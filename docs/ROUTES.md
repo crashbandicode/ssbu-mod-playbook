@@ -722,9 +722,10 @@ Training input owner).
 `routes:tr_change_stage(stage, cap=120)` loads a stage through TrainingRooms' Change Stage row.
 
 - **Use:** for a stage the stage select cannot identify, reach Training on Final Destination, then call this block.
-- **Gate:** each press needs one handled ACK and the predicted `editor.sel` cell.
-- **Proof:** the bridge's fenced stage event, the written settings' `direct_stage` and `direct_form`, and a closed
-  menu with native Training input ownership.
+- **Gate:** each press needs one handled ACK and the predicted `editor.sel` cell. A press is never repeated if the
+  menu's source changed without its ACK, so a closed menu never gets a second A.
+- **Proof:** the bridge's fenced stage event, the written settings' `direct_stage` and `direct_form`, and the closed
+  menu read fresh after the ACK with native Training input ownership.
 - **Known limit:** the grid page is not published; a wrong page is caught after one stage load.
 - **Not covered:** other forms, Stage Builder stages, the Waiting Room tile, or the waiting room.
 - **Not flown yet (2026-11-28):** the private Change Stage step flew; this block has not.

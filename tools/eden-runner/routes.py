@@ -5014,7 +5014,7 @@ def _room_menu_owner(state):
         raise RuntimeError(f'expected the waiting room menu without keyboard or recording popup; saw {state.values!r}')
 
 
-def _tr_input(io, before, macro, until, *, opened=True, scene='training'):
+def _tr_input(io, before, macro, until, *, opened=True, scene='training', source=()):
     """One input into the TrainingRooms menu, fenced by exactly one handled ACK of `tr.menu`. `scene` is the scene the
     menu must stay in (`lobby`: the waiting room); `opened=None` accepts the menu open or closed afterwards."""
     old_ack = native_picker.number(before, 'ack')
@@ -5037,10 +5037,13 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training'):
             latest = after
             ack = native_picker.number(after, 'ack')
             if ack == old_ack:
-                if scene == 'lobby' and any(after.values.get(key) != before.values.get(key)
-                                            for key in ('open', 'page', 'depth', 'group', 'cursor', 'focus',
-                                                        'action', 'row', 'row_id')):
-                    raise RuntimeError(f'{macro}: room menu source changed without its ACK; not retrying')
+                if (scene == 'lobby' or source) and any(
+                    after.values.get(key) != before.values.get(key)
+                    for key in ('open', 'page', 'depth', 'group', 'cursor', 'focus', 'action', 'row', 'row_id',
+                                *source)
+                ):
+                    owner = 'room menu' if scene == 'lobby' else 'Training Mod menu'
+                    raise RuntimeError(f'{macro}: {owner} source changed without its ACK; not retrying')
                 continue
             if ack > old_ack + 1:
                 raise RuntimeError(f'input handled twice: expected ACK {old_ack + 1}; saw {ack}')
@@ -6735,7 +6738,7 @@ def _tr_change_stage(ctx, stage, cap, metrics):
     grid = _tr_input(io, row, 'tap-a1', until)
     if _tr_depth(grid) != depth or grid.values.get('editor.sel') != '0' or grid.values.get('page') != 'fighters_stages':
         raise RuntimeError(f'Change Stage grid did not open at cell 0: {grid.values}')
-    grid = _tr_input(io, grid, 'main-menu-down', until)
+    grid = _tr_input(io, grid, 'main-menu-down', until, source=('editor.sel',))
     try:
         cols = int(grid.values['editor.sel'])
     except (KeyError, TypeError, ValueError):
@@ -6753,28 +6756,39 @@ def _tr_change_stage(ctx, stage, cap, metrics):
     check_cell(grid, cols)
     page, cell = divmod(tr_stage_cell(entry), cols * rows)
     for _ in range(page):
-        grid = _tr_input(io, grid, 'tap-r1', until)
+        grid = _tr_input(io, grid, 'tap-r1', until, source=('editor.sel',))
         check_cell(grid, cols)
     target_row, target_col = divmod(cell, cols)
     current_row = 1
     vertical = ['up'] if target_row == 0 else ['down'] * (target_row - 1)
     for direction in vertical:
         current_row += -1 if direction == 'up' else 1
-        grid = _tr_input(io, grid, f'main-menu-{direction}', until)
+        grid = _tr_input(io, grid, f'main-menu-{direction}', until, source=('editor.sel',))
         check_cell(grid, current_row * cols)
     for col in range(1, target_col + 1):
-        grid = _tr_input(io, grid, 'main-menu-right', until)
+        grid = _tr_input(io, grid, 'main-menu-right', until, source=('editor.sel',))
         check_cell(grid, current_row * cols + col)
     io.mark_training_stage(grid, 5)
     window = io.stage_window
     writer = LogCursor(instance_path(ctx, 'bridge_log'), hold=False)
-    menu = _tr_input(io, grid, 'tap-a1', until, opened=None)
+    menu = _tr_input(io, grid, 'tap-a1', until, opened=None, source=('editor.sel',))
     # The input's finish() clears the fence; the window keeps events seen before the press.
     io.stage_window = window
     stage_id, event = io.training_stage(remaining())
     if stage_id != entry['id']:
         raise RuntimeError(f"Change Stage loaded stage {stage_id!r}; expected {entry['id']} ({name})")
-    menu = _wait_tr_menu(io, until, opened=False, after=menu)
+    if menu.values.get('open') == '0':
+        closed = _remember(io, io.read('tr.menu', remaining()))
+        native_picker.same_epoch(menu, closed, in_flight=True)
+        block = closed.block
+        if (block.get('name') != 'tr.menu' or block.get('schema') != 'tr.menu/1'
+                or type(block.get('rev')) is not int or block['rev'] <= 0
+                or block['rev'] < menu.block['rev'] or block.get('filtered') is not False
+                or not _fields_match(closed, {'scene': 'training', 'keyboard': '0', 'open': '0'})):
+            raise RuntimeError(f'Change Stage menu did not stay closed after its ACK: {closed.values}')
+        menu = closed
+    else:
+        menu = _wait_tr_menu(io, until, opened=False, after=menu)
     _wait_training_owner(io, menu, until, 'native')
     writer_line = _wait_writer(ctx, writer, until)
     prefs = json.loads(_fetch_settings(ctx, cap=remaining())).get('stage_preferences', {})
