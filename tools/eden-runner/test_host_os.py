@@ -155,6 +155,36 @@ class HostOsTests(unittest.TestCase):
                 end.assert_called_once()
                 self.assertFalse((Path(folder) / f'{names[0]}.task.xml').exists())
 
+    def test_covering_windows_overlap_and_flags(self):
+        def window(title, rect, **flags):
+            return {'title': title, 'class': 'Example', 'pid': 12, 'rect': rect, 'topmost': True,
+                    'visible': True, 'minimized': False, 'cloaked': False, **flags}
+        windows = [
+            window('full', [0, 0, 100, 100]),
+            window('less than one percent', [0, 0, 9, 10]),
+            window('one percent', [90, 90, 110, 110]),
+            window('touching', [100, 0, 120, 100]),
+            window('empty', [0, 0, 0, 100]),
+            window('hidden', [0, 0, 100, 100], visible=False),
+            window('minimized', [0, 0, 100, 100], minimized=True),
+            window('cloaked', [0, 0, 100, 100], cloaked=True),
+        ]
+        self.assertEqual(host_os.covering_windows([0, 0, 100, 100], windows), [
+            {'title': 'full', 'class': 'Example', 'pid': 12, 'rect': [0, 0, 100, 100], 'topmost': True},
+            {'title': 'one percent', 'class': 'Example', 'pid': 12, 'rect': [90, 90, 110, 110],
+             'topmost': True},
+        ])
+        self.assertEqual(host_os.covering_windows([0, 0, 0, 100], windows), [])
+
+    def test_covering_windows_preserves_z_order_and_caps_at_ten(self):
+        windows = [{'title': str(index), 'class': 'Example', 'pid': index, 'rect': [-10, -10, 10, 10],
+                    'topmost': index % 2 == 0, 'visible': True, 'minimized': False, 'cloaked': False}
+                   for index in range(12)]
+        result = host_os.covering_windows([-10, -10, 10, 10], windows)
+        self.assertEqual([item['title'] for item in result], [str(index) for index in range(10)])
+        self.assertEqual(result[0]['topmost'], True)
+        self.assertEqual(result[1]['topmost'], False)
+
     def test_windows_remove_file_flags_and_failures(self):
         kernel = mock.Mock()
         kernel.CreateFileW.return_value = 123

@@ -274,7 +274,7 @@ while time.monotonic() < end:
         recorder.finish.return_value = {'returncode': 0}
         probe = {'duration': '3', 'width': 1920, 'height': 1080}
         window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': False,
-                  'rect': [0, 0, 1280, 696], 'monitor': [0, 0, 1280, 720]}
+                  'rect': [0, 0, 1280, 696], 'monitor': [0, 0, 1280, 720], 'covered_by': []}
         with mock.patch.object(host_os, 'WINDOWS', True), \
                 mock.patch.object(host_os, 'eden_pid', return_value=42, create=True) as eden_pid, \
                 mock.patch.object(host_os, 'window_front', return_value=window, create=True) as front, \
@@ -303,6 +303,26 @@ while time.monotonic() < end:
                 with film.take(ctx, 'clip', 3, before=0, after=0):
                     pass
         recorder.return_value.start.assert_not_called()
+
+    def test_take_refuses_a_covering_window_or_missing_check(self):
+        ctx = self.context()
+        for covered, message in (
+                ([{'title': 'Armoury Crate SE', 'class': 'ApplicationFrameWindow',
+                   'pid': 45, 'rect': [0, 0, 1280, 720], 'topmost': True}],
+                 'film: another window is drawn over Eden: Armoury Crate SE \\(ApplicationFrameWindow\\)'),
+                (None, 'film: the window check did not report what covers Eden')):
+            with self.subTest(covered=covered):
+                window = {'foreground': True, 'foreground_title': 'Eden'}
+                if covered is not None:
+                    window['covered_by'] = covered
+                with mock.patch.object(host_os, 'WINDOWS', True), \
+                        mock.patch.object(host_os, 'eden_pid', return_value=42), \
+                        mock.patch.object(host_os, 'window_front', return_value=window), \
+                        mock.patch.object(film, 'Recorder') as recorder:
+                    with self.assertRaisesRegex(RuntimeError, '^' + message + '$'):
+                        with film.take(ctx, 'clip', 3, before=0, after=0):
+                            pass
+                recorder.return_value.start.assert_not_called()
 
     def test_smoke_output_includes_capture_rate(self):
         for capture in (None, 120):
