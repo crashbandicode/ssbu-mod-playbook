@@ -87,7 +87,14 @@ none on `PATH`.
 Check a host before a film run:
 `python3 film.py smoke --out <dir> --seconds 3 [--display :N]`. Linux needs
 the display; Windows refuses one. On 2026-11-27 the Ally's 3 s smoke used
-`ddagrab` at 1920x1080: 179 frames, 59.67 captured frames/s. `gdigrab`
+`ddagrab` at 1920x1080: 179 frames, 59.67 captured frames/s. Windows capture
+takes a frame when the desktop has a new one at the panel's refresh rate and
+writes a constant 60 frames/s. On the Ally's 120 Hz panel on 2026-11-28, a
+60 frames/s test pattern stored 54.9 frames/s with 43–57 distinct frames/s
+at 60 Hz; taking new frames at 120 Hz and writing a constant 60 stored
+60.0 frames/s with 58–60 distinct frames/s in every second over three runs.
+This fixes the recorder only: a film cannot have more distinct frames than
+Eden presents. `gdigrab`
 measured 47–55 frames/s there and is not offered. An Ally film run needs the
 interactive session: the recorder starts through a one-shot scheduled task
 with `pythonw.exe`. In `xplat-ally-10`, the film row passed using `ddagrab`:

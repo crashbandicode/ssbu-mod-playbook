@@ -398,3 +398,5 @@ boot, bridge, training-route and toggle. Crouch read and stored `[0, 1]` → `[1
 `[1, 0]` → `[0, 1]`; neither `tr_set` received an inactive `ssbu.ui` reply, so neither
 waited through one. There was no film row. Why earlier reads became inactive remains
 unestablished; the raw observations are in the lane's files.
+
+2026-11-28, film: on the Ally's 120 Hz panel a 60 frames/s test pattern stored 54.9 frames/s with 43–57 distinct frames/s at 60 Hz, versus 60.0 stored and 58–60 distinct frames/s in three 120 Hz new-frame/CFR-60 runs; Windows capture now uses the panel rate and CFR. Host tests only; the fix has no runtime acceptance.

@@ -101,6 +101,23 @@ def windows_processes(run=subprocess.run):
         raise OSError(f'cannot read Windows processes: {exc}') from exc
 
 
+def display_refresh_hz(run=subprocess.run):
+    if not WINDOWS:
+        raise OSError('cannot read the display refresh rate: not a Windows host')
+    command = ('$ErrorActionPreference="Stop"; Get-CimInstance Win32_VideoController | '
+               'Where-Object CurrentRefreshRate | ForEach-Object CurrentRefreshRate | ConvertTo-Json -Compress')
+    try:
+        text = _run([_POWERSHELL, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], run)
+        values = json.loads(text)
+        if not isinstance(values, list):
+            values = [values]
+        if not values or any(type(value) is not int or not 24 <= value <= 1000 for value in values):
+            raise ValueError('expected refresh rates from 24 to 1000 Hz')
+        return max(values)
+    except (RuntimeError, ValueError, TypeError) as exc:
+        raise OSError(f'cannot read the display refresh rate: {exc}') from exc
+
+
 def windows_busy_path(root):
     """Command lines do not include every open file or current directory. Probe sharing without changing the tree."""
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
