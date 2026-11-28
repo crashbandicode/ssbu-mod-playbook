@@ -258,6 +258,14 @@ def eden_pid(run=subprocess.run):
 
 
 def window_front(pid, folder, run=subprocess.run, timeout=30):
+    return _window_task(pid, folder, 'window-front', 'cannot bring the Eden window to the front', run, timeout)
+
+
+def window_state(pid, folder, run=subprocess.run, timeout=30):
+    return _window_task(pid, folder, 'window-state', 'cannot read the Eden window', run, timeout)
+
+
+def _window_task(pid, folder, command, error_prefix, run, timeout):
     folder = Path(folder).absolute()
     name = 'EdenFilm-' + uuid.uuid4().hex[:12]
     output = folder / f'{name}.window.json'
@@ -265,7 +273,7 @@ def window_front(pid, folder, run=subprocess.run, timeout=30):
     try:
         interactive_task_start(
             name, [str(Path(sys.executable).with_name('pythonw.exe')), '-X', 'utf8', '-B',
-                   str(Path(__file__).resolve()), 'window-front', str(pid), str(output)],
+                   str(Path(__file__).resolve()), command, str(pid), str(output)],
             cwd=folder, limit_s=timeout + 60, run=run)
         deadline = time.monotonic() + timeout
         wait = threading.Event()
@@ -281,7 +289,7 @@ def window_front(pid, folder, run=subprocess.run, timeout=30):
             raise ValueError(result['error'])
         return result
     except (OSError, ValueError, RuntimeError) as exc:
-        raise OSError(f'cannot bring the Eden window to the front: {exc}') from exc
+        raise OSError(f'{error_prefix}: {exc}') from exc
     finally:
         interactive_task_end(name, run=run)
         xml.unlink(missing_ok=True)
@@ -309,7 +317,11 @@ def covering_windows(eden_rect, windows_above):
     return result
 
 
-def _window_front_state(pid):
+def needs_front(state):
+    return not (state.get('foreground') is True and state.get('covered_by') == [])
+
+
+def _window_state(pid, activate):
     user32 = ctypes.WinDLL('user32', use_last_error=True)
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -354,66 +366,75 @@ def _window_front_state(pid):
     if not found:
         return {'error': 'no visible window'}
     hwnd = max(found)[1]
-    user32.keybd_event(0x12, 0, 0, 0)
-    user32.keybd_event(0x12, 0, 2, 0)
-    user32.SetForegroundWindow(hwnd)
-    user32.BringWindowToTop(hwnd)
-    threading.Event().wait(0.5)
-    rect = wintypes.RECT()
-    if (not user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            or rect.right <= rect.left or rect.bottom <= rect.top):
-        raise OSError('cannot read the window rectangle')
-    info = MonitorInfo()
-    info.cbSize = ctypes.sizeof(MonitorInfo)
-    if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):
-        raise OSError('cannot read the window monitor')
-    title = ctypes.create_unicode_buffer(256)
-    user32.GetWindowTextW(hwnd, title, len(title))
-    foreground = user32.GetForegroundWindow()
-    foreground_title = ctypes.create_unicode_buffer(256)
-    if foreground:
-        user32.GetWindowTextW(foreground, foreground_title, len(foreground_title))
-    r, m, w = rect, info.rcMonitor, info.rcWork
-    eden_rect = [r.left, r.top, r.right, r.bottom]
-    windows_above = []
-    seen = {hwnd}
-    above = user32.GetWindow(hwnd, 3)
-    while above:
-        if above in seen:
-            raise OSError('cannot inspect window z-order')
-        seen.add(above)
-        above_rect = wintypes.RECT()
-        user32.GetWindowRect(above, ctypes.byref(above_rect))
-        above_title = ctypes.create_unicode_buffer(256)
-        above_class = ctypes.create_unicode_buffer(256)
-        user32.GetWindowTextW(above, above_title, len(above_title))
-        user32.GetClassNameW(above, above_class, len(above_class))
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(above, ctypes.byref(owner))
-        cloaked = wintypes.DWORD()
-        cloaked_ok = dwm is not None and dwm.DwmGetWindowAttribute(
-            above, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0
-        windows_above.append({
-            'title': above_title.value, 'class': above_class.value, 'pid': owner.value,
-            'rect': [above_rect.left, above_rect.top, above_rect.right, above_rect.bottom],
-            'topmost': bool(user32.GetWindowLongW(above, -20) & 0x8),
-            'visible': bool(user32.IsWindowVisible(above)), 'minimized': bool(user32.IsIconic(above)),
-            'cloaked': bool(cloaked_ok and cloaked.value),
-        })
-        above = user32.GetWindow(above, 3)
-    windows_above.reverse()
-    return {'hwnd': hwnd, 'title': title.value, 'rect': [r.left, r.top, r.right, r.bottom],
-            'monitor': [m.left, m.top, m.right, m.bottom], 'work_area': [w.left, w.top, w.right, w.bottom],
-            'covers_monitor': r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom,
-            'foreground': foreground == hwnd, 'foreground_title': foreground_title.value,
-            'covered_by': covering_windows(eden_rect, windows_above)}
+
+    def read():
+        rect = wintypes.RECT()
+        if (not user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                or rect.right <= rect.left or rect.bottom <= rect.top):
+            raise OSError('cannot read the window rectangle')
+        info = MonitorInfo()
+        info.cbSize = ctypes.sizeof(MonitorInfo)
+        if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):
+            raise OSError('cannot read the window monitor')
+        title = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, title, len(title))
+        foreground = user32.GetForegroundWindow()
+        foreground_title = ctypes.create_unicode_buffer(256)
+        if foreground:
+            user32.GetWindowTextW(foreground, foreground_title, len(foreground_title))
+        r, m, w = rect, info.rcMonitor, info.rcWork
+        eden_rect = [r.left, r.top, r.right, r.bottom]
+        windows_above = []
+        seen = {hwnd}
+        above = user32.GetWindow(hwnd, 3)
+        while above:
+            if above in seen:
+                raise OSError('cannot inspect window z-order')
+            seen.add(above)
+            above_rect = wintypes.RECT()
+            user32.GetWindowRect(above, ctypes.byref(above_rect))
+            above_title = ctypes.create_unicode_buffer(256)
+            above_class = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(above, above_title, len(above_title))
+            user32.GetClassNameW(above, above_class, len(above_class))
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(above, ctypes.byref(owner))
+            cloaked = wintypes.DWORD()
+            cloaked_ok = dwm is not None and dwm.DwmGetWindowAttribute(
+                above, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0
+            windows_above.append({
+                'title': above_title.value, 'class': above_class.value, 'pid': owner.value,
+                'rect': [above_rect.left, above_rect.top, above_rect.right, above_rect.bottom],
+                'topmost': bool(user32.GetWindowLongW(above, -20) & 0x8),
+                'visible': bool(user32.IsWindowVisible(above)), 'minimized': bool(user32.IsIconic(above)),
+                'cloaked': bool(cloaked_ok and cloaked.value),
+            })
+            above = user32.GetWindow(above, 3)
+        windows_above.reverse()
+        return {'hwnd': hwnd, 'title': title.value, 'rect': [r.left, r.top, r.right, r.bottom],
+                'monitor': [m.left, m.top, m.right, m.bottom], 'work_area': [w.left, w.top, w.right, w.bottom],
+                'covers_monitor': r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom,
+                'foreground': foreground == hwnd, 'foreground_title': foreground_title.value,
+                'covered_by': covering_windows(eden_rect, windows_above)}
+
+    state = read()
+    activated = activate and needs_front(state)
+    if activated:
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, 2, 0)
+        user32.SetForegroundWindow(hwnd)
+        user32.BringWindowToTop(hwnd)
+        threading.Event().wait(0.5)
+        state = read()
+    state['activated'] = activated
+    return state
 
 
 if __name__ == '__main__':
-    if not WINDOWS or len(sys.argv) != 4 or sys.argv[1] != 'window-front':
+    if not WINDOWS or len(sys.argv) != 4 or sys.argv[1] not in ('window-front', 'window-state'):
         sys.exit(2)
     try:
-        result = _window_front_state(int(sys.argv[2]))
+        result = _window_state(int(sys.argv[2]), sys.argv[1] == 'window-front')
     except (OSError, ValueError) as exc:
         result = {'error': str(exc)}
     path = Path(sys.argv[3])
