@@ -358,7 +358,8 @@ the work itself.
    - **Build at low priority.** On an Eden host, run every cargo call under `nice -n 19` with two jobs
      (`CARGO_BUILD_JOBS=2`), so the emulator keeps the CPU.
    - **What the lifecycle admits.** While compilers run, it admits an `Up` only when every compiler process runs at
-     nice 10 or higher, and MemAvailable covers the instance floor (10 GiB for the first instance, 9 GiB for a second)
+     nice 10 or higher, and MemAvailable covers the instance floor (10 GiB for the first instance, 9 GiB for a second;
+     on the Ally a configured floor can raise but not lower the second-instance minimum)
      plus a compile reserve.
      - The reserve's default is 4 GiB, measured from a two-job TrainingRooms build and test on the Surface (peak 2.43 GiB); set `compile_reserve_bytes` in the config to change it.
      - An un-niced compiler still refuses the `Up`. A Windows host reports no nice value, so any compiler there refuses

@@ -991,6 +991,7 @@ class Host:
     # Linux rigs (Surface, Yoga, XPS: 32 GB): two Eden instances at once, each under its own 8 GiB unit (operator
     # 2026-11-04; the XPS 2026-11-06).
     max_eden = 2
+    second_floor_is_minimum = False
     """Real Linux executor. Tests replace this class; no shell-string commands."""
     clock = staticmethod(time.monotonic)
     sleep = staticmethod(time.sleep)
@@ -1254,6 +1255,8 @@ class WindowsHost(Host):
     All RPCs use the pinned asynchronous PowerShell named-pipe client.
     """
     max_eden = 2  # the Ally (21.7 GiB visible since 2 GB went to the GPU on 2026-11-28): a second Eden under the same 9 GiB floor
+    # a configured memory floor can raise, never lower, the 9 GiB a second Eden needs here
+    second_floor_is_minimum = True
 
     def __init__(self, config, job_api=None):
         self.config, self._job, self.peaks = config, job_api, {}
@@ -2056,12 +2059,22 @@ class Lifecycle:
         checks.append(slot)
         need = MIN_MEMORY_SECOND if running else MIN_MEMORY
         floor = self.c.get('memory_floor_bytes', need)
+        configured = floor
+        raised_floor = bool(running and getattr(self.host, 'second_floor_is_minimum', False)
+                            and configured < MIN_MEMORY_SECOND)
+        if raised_floor:
+            floor = MIN_MEMORY_SECOND
         available = value['mem_available']
         memory = {'name': 'memory', 'available': available, 'floor': floor}
+        if raised_floor:
+            memory['configured_floor'] = configured
         if reserve:
             memory.update(reserve=reserve, headroom=available - floor - reserve)
         if available < floor:
-            if 'memory_floor_bytes' in self.c:
+            if raised_floor:
+                detail = (f'MemAvailable {available} is below the second-instance minimum {MIN_MEMORY_SECOND}; '
+                          f'the configured floor {configured} cannot lower it on this host')
+            elif 'memory_floor_bytes' in self.c:
                 detail = f'MemAvailable {available} is below the per-instance floor {floor}'
             else:
                 detail = f'MemAvailable below {need // GIB} GiB'
