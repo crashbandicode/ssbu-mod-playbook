@@ -90,7 +90,7 @@ The data the blocks use is in `tools/eden-runner/library/routes/`:
 | `wait_lines` `{lines: [[source, regex]]}` | any | each boot line is present, for example TrainingRooms' `result=installed`. Use it instead of a fixed post-load sleep. A source may be `sdmc:<path>` |
 | `to_main` | qualified Title opening, Title prompt, How to Play skip prompt, or Main | a fresh bridge observation of native Main Menu top-tab focus |
 | `main_to_stage` | anywhere `to_main` handles | Training's stage select (`stage` gate) |
-| `pick_stage` `{stage, allow_derived}` | stage select | picks Training, Battlefield, Small Battlefield, Big Battlefield or Final Destination; refuses other stages before input. `allow_derived` is accepted and has no effect |
+| `pick_stage` `{stage, allow_derived}` | stage select | one of Training, Battlefield, Small Battlefield, Big Battlefield or Final Destination: its tile settled (`at` equals `to`), A pressed, the character select (`css` gate). Another stage is refused before any input (use `tr_change_stage`). `allow_derived` is accepted and has no effect |
 | `pick_fighters` `{p1, cpu, take_back}` | character select | P1 placed; when `cpu` is supplied, the CPU coin is placed too. `take_back` defaults to false for P1-only callers |
 | `pick_cpu` `{fighter, topology, form}` | Training character select, P1 placed | the CPU coin placed on the target; P1's original medal unchanged |
 | `enter_training` `{cap, stage_ids, fighters}` | both placed | Training and the verified stage; fresh roster entries 0 and 1, checked against remembered or supplied fighters where known |

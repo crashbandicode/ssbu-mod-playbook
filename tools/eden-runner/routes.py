@@ -6769,6 +6769,7 @@ def _tr_change_stage(ctx, stage, cap, metrics):
     window = io.stage_window
     writer = LogCursor(instance_path(ctx, 'bridge_log'), hold=False)
     menu = _tr_input(io, grid, 'tap-a1', until, opened=None)
+    # The input's finish() clears the fence; the window keeps events seen before the press.
     io.stage_window = window
     stage_id, event = io.training_stage(remaining())
     if stage_id != entry['id']:
