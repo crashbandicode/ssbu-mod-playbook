@@ -98,6 +98,41 @@ class StageGrid(MenuReplay):
         self.menu['editor.sel'] = str(self.cell)
 
 
+class AdverseStageGrid(StageGrid):
+    def __init__(self, ctx, mode):
+        super().__init__(ctx)
+        self.mode = mode
+        self.closed_rev = None
+        self.moved_without_ack = False
+
+    def send(self, segment, until=None):
+        if self.mode == 'source_lost' and segment == 'tap-a1' and self.menu['depth'] == '1':
+            self.actions.append(segment)
+            self.menu.update({'open': '0', 'depth': '0', 'editor.sel': '-1'})
+            return
+        if self.mode == 'source_lost' and self.menu['open'] == '0':
+            self.actions.append(segment)
+            raise RuntimeError('sent into closed menu')
+        if self.mode == 'move_without_ack' and segment == 'main-menu-right':
+            if self.moved_without_ack:
+                self.actions.append(segment)
+                raise RuntimeError('retried a changed grid source')
+            ack = self.menu['ack']
+            super().send(segment, until)
+            self.menu['ack'] = ack
+            self.moved_without_ack = True
+            return
+        super().send(segment, until)
+
+    def read(self, provider, cap):
+        routes.time.sleep(.025)
+        if self.mode == 'stable_closed' and provider == 'tr.menu' and self.menu['open'] == '0':
+            if self.closed_rev is None:
+                self.closed_rev = self.rev + 1
+            return recorded.snapshot(provider, self.closed_rev, self.menu)
+        return super().read(provider, cap)
+
+
 class StageSelectReplay:
     def __init__(self):
         self.actions = []
@@ -201,6 +236,36 @@ class ChangeStageTests(unittest.TestCase):
             self.run_stage(io, 'Pokémon Stadium 2')
         self.assertEqual(io.actions.count('tap-a1'), 1)
         self.assertEqual(io.actions[-1], 'main-menu-right')
+
+    def test_closed_menu_without_ack_never_gets_a_second_commit(self):
+        io = AdverseStageGrid(self.ctx, 'source_lost')
+        try:
+            with self.assertRaisesRegex(RuntimeError, 'source changed without its ACK'):
+                self.run_stage(io, 'Pokémon Stadium 2')
+        finally:
+            self.assertEqual(io.actions.count('tap-a1'), 2)
+            self.assertEqual(io.actions, ['tap-a1', 'main-menu-down', 'tap-r1', 'main-menu-up',
+                                          'main-menu-right', 'main-menu-right', 'tap-a1'])
+            self.assertFalse((self.root / 'routes-expect.json').exists())
+
+    def test_ack_that_already_closed_the_menu_needs_no_second_revision(self):
+        io = AdverseStageGrid(self.ctx, 'stable_closed')
+        result = self.run_stage(io, 'Pokémon Stadium 2')
+        self.assertEqual(result['verified']['stage_id'], 107)
+        self.assertEqual((result['verified']['direct_stage'], result['verified']['direct_form']), (107, 'normal'))
+        self.assertEqual(json.loads((self.root / 'routes-expect.json').read_text())['stage_id'], 107)
+        self.assertIsNotNone(io.closed_rev)
+
+    def test_grid_move_whose_source_changes_without_ack_is_not_retried(self):
+        io = AdverseStageGrid(self.ctx, 'move_without_ack')
+        try:
+            with self.assertRaisesRegex(RuntimeError, 'source changed without its ACK'):
+                self.run_stage(io, 'Pokémon Stadium 2')
+        finally:
+            self.assertEqual(io.actions.count('main-menu-right'), 1)
+            self.assertEqual(io.actions[-1], 'main-menu-right')
+            self.assertEqual(io.actions.count('tap-a1'), 1)
+            self.assertFalse((self.root / 'routes-expect.json').exists())
 
     def test_wrong_loaded_stage_does_not_remember(self):
         io = StageGrid(self.ctx, wrong_stage=True)
