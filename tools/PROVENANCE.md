@@ -402,3 +402,5 @@ unestablished; the raw observations are in the lane's files.
 2026-11-28, film: on the Ally's 120 Hz panel a 60 frames/s test pattern stored 54.9 frames/s with 43–57 distinct frames/s at 60 Hz, versus 60.0 stored and 58–60 distinct frames/s in three 120 Hz new-frame/CFR-60 runs; Windows capture now uses the panel rate and CFR. Host tests only; the fix has no runtime acceptance.
 
 2026-11-28, film foreground: Ally `fps-ally-gate-smoke2` passed a 10 s take showing another program throughout (600 frames, one distinct); the take now brings Eden forward and records window coverage. Host tests only.
+
+2026-11-28, film coverage: Ally `fps-ally-film-1` reported Eden foreground while always-on-top Armoury Crate SE covered the film for all 10 s; the take now refuses overlapping windows above Eden. Host tests only.

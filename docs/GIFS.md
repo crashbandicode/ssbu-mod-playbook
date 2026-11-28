@@ -95,7 +95,8 @@ at 60 Hz; taking new frames at 120 Hz and writing a constant 60 stored
 60.0 frames/s with 58–60 distinct frames/s in every second over three runs.
 This fixes the recorder only: a film cannot have more distinct frames than
 Eden presents. A take brings Eden's window to the front and refuses to record
-if another window stays in front, because Windows capture films the whole
+if another window stays in front or a visible window is drawn over Eden, for
+example an always-on-top window, because Windows capture films the whole
 desktop. The receipt records whether Eden's window covers the monitor; on the
 Ally it currently covers only the work area, and the cause is open. `gdigrab`
 measured 47–55 frames/s there and is not offered. An Ally film run needs the

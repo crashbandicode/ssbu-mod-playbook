@@ -265,6 +265,11 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         window = host_os.window_front(host_os.eden_pid(), output.parent)
         if window.get('foreground') is not True:
             raise RuntimeError(f"film: the Eden window is not in front: {window.get('foreground_title')} is")
+        if not isinstance(window.get('covered_by'), list):
+            raise RuntimeError('film: the window check did not report what covers Eden')
+        if window['covered_by']:
+            covering = window['covered_by'][0]
+            raise RuntimeError(f"film: another window is drawn over Eden: {covering['title']} ({covering['class']})")
     recorder.start()
     origin = time.monotonic()
     cues = []

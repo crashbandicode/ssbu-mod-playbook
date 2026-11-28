@@ -288,6 +288,27 @@ def window_front(pid, folder, run=subprocess.run, timeout=30):
         output.unlink(missing_ok=True)
 
 
+def covering_windows(eden_rect, windows_above):
+    left, top, right, bottom = eden_rect
+    area = max(0, right - left) * max(0, bottom - top)
+    if not area:
+        return []
+    result = []
+    for window in windows_above:
+        if not window['visible'] or window['minimized'] or window['cloaked']:
+            continue
+        x1, y1, x2, y2 = window['rect']
+        if x2 <= x1 or y2 <= y1:
+            continue
+        overlap = max(0, min(right, x2) - max(left, x1)) * max(0, min(bottom, y2) - max(top, y1))
+        if overlap * 100 < area:
+            continue
+        result.append({key: window[key] for key in ('title', 'class', 'pid', 'rect', 'topmost')})
+        if len(result) == 10:
+            break
+    return result
+
+
 def _window_front_state(pid):
     user32 = ctypes.WinDLL('user32', use_last_error=True)
     user32.GetForegroundWindow.restype = wintypes.HWND
@@ -295,6 +316,11 @@ def _window_front_state(pid):
     user32.GetWindowTextW.argtypes = [wintypes.HWND, ctypes.c_wchar_p, ctypes.c_int]
     user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
     user32.BringWindowToTop.argtypes = [wintypes.HWND]
     user32.MonitorFromWindow.restype = wintypes.HANDLE
@@ -306,6 +332,12 @@ def _window_front_state(pid):
                     ('rcWork', wintypes.RECT), ('dwFlags', wintypes.DWORD)]
 
     user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+    try:
+        dwm = ctypes.WinDLL('dwmapi', use_last_error=True)
+        dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwm.DwmGetWindowAttribute.restype = ctypes.c_long
+    except OSError:
+        dwm = None
     found = []
 
     @enum_callback
@@ -328,7 +360,8 @@ def _window_front_state(pid):
     user32.BringWindowToTop(hwnd)
     threading.Event().wait(0.5)
     rect = wintypes.RECT()
-    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+    if (not user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            or rect.right <= rect.left or rect.bottom <= rect.top):
         raise OSError('cannot read the window rectangle')
     info = MonitorInfo()
     info.cbSize = ctypes.sizeof(MonitorInfo)
@@ -341,10 +374,39 @@ def _window_front_state(pid):
     if foreground:
         user32.GetWindowTextW(foreground, foreground_title, len(foreground_title))
     r, m, w = rect, info.rcMonitor, info.rcWork
+    eden_rect = [r.left, r.top, r.right, r.bottom]
+    windows_above = []
+    seen = {hwnd}
+    above = user32.GetWindow(hwnd, 3)
+    while above:
+        if above in seen:
+            raise OSError('cannot inspect window z-order')
+        seen.add(above)
+        above_rect = wintypes.RECT()
+        user32.GetWindowRect(above, ctypes.byref(above_rect))
+        above_title = ctypes.create_unicode_buffer(256)
+        above_class = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(above, above_title, len(above_title))
+        user32.GetClassNameW(above, above_class, len(above_class))
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(above, ctypes.byref(owner))
+        cloaked = wintypes.DWORD()
+        cloaked_ok = dwm is not None and dwm.DwmGetWindowAttribute(
+            above, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0
+        windows_above.append({
+            'title': above_title.value, 'class': above_class.value, 'pid': owner.value,
+            'rect': [above_rect.left, above_rect.top, above_rect.right, above_rect.bottom],
+            'topmost': bool(user32.GetWindowLongW(above, -20) & 0x8),
+            'visible': bool(user32.IsWindowVisible(above)), 'minimized': bool(user32.IsIconic(above)),
+            'cloaked': bool(cloaked_ok and cloaked.value),
+        })
+        above = user32.GetWindow(above, 3)
+    windows_above.reverse()
     return {'hwnd': hwnd, 'title': title.value, 'rect': [r.left, r.top, r.right, r.bottom],
             'monitor': [m.left, m.top, m.right, m.bottom], 'work_area': [w.left, w.top, w.right, w.bottom],
             'covers_monitor': r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom,
-            'foreground': foreground == hwnd, 'foreground_title': foreground_title.value}
+            'foreground': foreground == hwnd, 'foreground_title': foreground_title.value,
+            'covered_by': covering_windows(eden_rect, windows_above)}
 
 
 if __name__ == '__main__':
