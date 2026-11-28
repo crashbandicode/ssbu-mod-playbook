@@ -273,8 +273,8 @@ while time.monotonic() < end:
         recorder.capture_hz = 120
         recorder.finish.return_value = {'returncode': 0}
         probe = {'duration': '3', 'width': 1920, 'height': 1080}
-        window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': False,
-                  'rect': [0, 0, 1280, 696], 'monitor': [0, 0, 1280, 720], 'covered_by': []}
+        window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': True,
+                  'rect': [0, 0, 1920, 1080], 'monitor': [0, 0, 1920, 1080], 'covered_by': []}
         with mock.patch.object(host_os, 'WINDOWS', True), \
                 mock.patch.object(host_os, 'eden_pid', return_value=42, create=True) as eden_pid, \
                 mock.patch.object(host_os, 'window_front', return_value=window, create=True) as front, \
@@ -304,6 +304,38 @@ while time.monotonic() < end:
                     pass
         recorder.return_value.start.assert_not_called()
 
+    def test_take_refuses_when_eden_does_not_cover_the_monitor(self):
+        ctx = self.context()
+        window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': False,
+                  'rect': [0, 0, 1920, 1044], 'monitor': [0, 0, 1920, 1080], 'covered_by': []}
+        recorder = mock.Mock()
+        recorder.backend = 'ddagrab'
+        recorder.capture_hz = 120
+        recorder.finish.return_value = {'returncode': 0}
+        probe = {'duration': '3', 'width': 1920, 'height': 1080}
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid', return_value=42), \
+                mock.patch.object(host_os, 'window_front', return_value=window), \
+                mock.patch.object(film, 'Recorder', return_value=recorder), \
+                mock.patch.object(film, 'film_probe', return_value=probe), \
+                mock.patch.object(film.time, 'sleep'):
+            with self.assertRaisesRegex(
+                    RuntimeError, r'^film: the Eden window \[0, 0, 1920, 1044\] '
+                                  r'does not cover its monitor \[0, 0, 1920, 1080\]$'):
+                with film.take(ctx, 'clip', 3, before=0, after=0):
+                    pass
+            recorder.start.assert_not_called()
+            for value in ('missing', None, 1, 'true'):
+                with self.subTest(covers_monitor=value):
+                    window.pop('covers_monitor', None)
+                    if value != 'missing':
+                        window['covers_monitor'] = value
+                    with self.assertRaisesRegex(
+                            RuntimeError, '^film: the window check did not report whether Eden covers its monitor$'):
+                        with film.take(ctx, 'clip', 3, before=0, after=0):
+                            pass
+                    recorder.start.assert_not_called()
+
     def test_take_refuses_a_covering_window_or_missing_check(self):
         ctx = self.context()
         for covered, message in (
@@ -312,7 +344,7 @@ while time.monotonic() < end:
                  'film: another window is drawn over Eden: Armoury Crate SE \\(ApplicationFrameWindow\\)'),
                 (None, 'film: the window check did not report what covers Eden')):
             with self.subTest(covered=covered):
-                window = {'foreground': True, 'foreground_title': 'Eden'}
+                window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': True}
                 if covered is not None:
                     window['covered_by'] = covered
                 with mock.patch.object(host_os, 'WINDOWS', True), \
