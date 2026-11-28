@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -6,7 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -36,12 +37,32 @@ class FilmTests(unittest.TestCase):
                 film.capture_command('ffmpeg', 'a.mkv', 3, display=value, windows=False)
 
     def test_capture_command_windows(self):
-        self.assertEqual(film.capture_command('ffmpeg', 'a.mkv', 3, 60, None, True),
+        self.assertEqual(film.capture_command('ffmpeg', 'a.mkv', 3, 60, None, True, refresh_hz=120),
                          ['ffmpeg', '-hide_banner', '-loglevel', 'warning', '-y', '-f', 'lavfi', '-i',
-                          'ddagrab=framerate=60:draw_mouse=0,hwdownload,format=bgra', '-t', '3',
-                          '-an', '-c:v', 'mjpeg', '-q:v', '3', '-pix_fmt', 'yuvj420p', 'a.mkv'])
+                          'ddagrab=framerate=120:dup_frames=0:draw_mouse=0,hwdownload,format=bgra',
+                          '-t', '3', '-an', '-fps_mode', 'cfr', '-r', '60',
+                          '-c:v', 'mjpeg', '-q:v', '3', '-pix_fmt', 'yuvj420p', 'a.mkv'])
         with self.assertRaises(ValueError):
-            film.capture_command('ffmpeg', 'a.mkv', 3, display=':1', windows=True)
+            film.capture_command('ffmpeg', 'a.mkv', 3, display=':1', windows=True, refresh_hz=120)
+
+    def test_capture_command_windows_panel_rates(self):
+        for refresh, capture in ((48, 60), (60, 60), (144, 144)):
+            with self.subTest(refresh=refresh):
+                command = film.capture_command('ffmpeg', 'a.mkv', 3, windows=True, refresh_hz=refresh)
+                self.assertIn(f'ddagrab=framerate={capture}:dup_frames=0:draw_mouse=0,hwdownload,format=bgra',
+                              command)
+                self.assertEqual(command[command.index('-an') + 1:command.index('-c:v')],
+                                 ['-fps_mode', 'cfr', '-r', '60'])
+
+    def test_capture_command_windows_requires_integer_refresh(self):
+        for refresh in (None, 0, -1, 60.0, '120', True):
+            with self.subTest(refresh=refresh), \
+                    self.assertRaisesRegex(ValueError, '^Windows capture needs the display refresh rate$'):
+                film.capture_command('ffmpeg', 'a.mkv', 3, windows=True, refresh_hz=refresh)
+
+    def test_capture_command_linux_ignores_refresh(self):
+        expected = film.capture_command('ffmpeg', 'a.mkv', 3, 60, ':23', False)
+        self.assertEqual(film.capture_command('ffmpeg', 'a.mkv', 3, 60, ':23', False, refresh_hz=144), expected)
 
     def test_probe_parses_framemd5(self):
         path = self.root / 'film.mkv'
@@ -128,7 +149,8 @@ while time.monotonic() < end:
         receipt = json.loads((ctx.row_dir / 'clip-take.json').read_text())
         self.assertEqual(set(receipt), {'display', 'size', 'fps', 'source', 'cues_after_first_bytes',
                                        'capture_status', 'cap_s', 'backend', 'host_os', 'recorder',
-                                       'film_probe', 'length_vs_cap'})
+                                       'film_probe', 'length_vs_cap', 'capture_hz'})
+        self.assertIsNone(receipt['capture_hz'])
         self.assertEqual((receipt['display'], receipt['size'], receipt['fps'], receipt['capture_status']),
                          (':123', [1920, 1080], 60, 0))
         self.assertEqual([c['label'] for c in receipt['cues_after_first_bytes']], ['one', 'two'])
@@ -195,6 +217,7 @@ while time.monotonic() < end:
             thread.join()
             return xml
         with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'display_refresh_hz', return_value=120, create=True) as refresh, \
                 mock.patch.object(host_os, 'interactive_task_start', side_effect=start), \
                 mock.patch.object(host_os, 'interactive_task_running'), \
                 mock.patch.object(host_os, 'interactive_task_end') as end, \
@@ -202,6 +225,13 @@ while time.monotonic() < end:
             recorder = film.Recorder(output, 3, ffmpeg='ffmpeg')
             recorder.start()
             status = recorder.finish(5)
+        refresh.assert_called_once_with()
+        self.assertEqual(recorder.refresh_hz, 120)
+        self.assertEqual(recorder.capture_hz, 120)
+        spec = json.loads(recorder.spec.read_text())
+        self.assertEqual(spec['capture_hz'], 120)
+        self.assertIn('ddagrab=framerate=120:dup_frames=0:draw_mouse=0,hwdownload,format=bgra',
+                      spec['command'])
         name, argv, cwd, limit = calls[0]
         self.assertRegex(name, r'^EdenFilm-[0-9a-f]{12}$')
         self.assertEqual(Path(argv[0]).name, 'pythonw.exe')
@@ -220,11 +250,50 @@ while time.monotonic() < end:
                 Path(spec['command'][-1]).write_bytes(b'movie')
                 Path(spec['status']).write_text('{"returncode": 0}')
         with chdir(self.root), mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'display_refresh_hz', return_value=120, create=True), \
                 mock.patch.object(host_os, 'interactive_task_start', side_effect=start), \
                 mock.patch.object(host_os, 'interactive_task_end'):
             rec = film.Recorder('takes/clip.mkv', 3, ffmpeg='ffmpeg')
             rec.start()
             self.assertEqual(rec.finish(1)['returncode'], 0)
+
+    def test_windows_recorder_refuses_unknown_refresh(self):
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'display_refresh_hz', side_effect=OSError('no refresh'), create=True):
+            with self.assertRaisesRegex(OSError, 'no refresh'):
+                film.Recorder(self.root / 'film.mkv', 3, ffmpeg='ffmpeg')
+
+    def test_take_receipt_includes_windows_capture_rate(self):
+        ctx = self.context()
+        recorder = mock.Mock()
+        recorder.backend = 'ddagrab'
+        recorder.capture_hz = 120
+        recorder.finish.return_value = {'returncode': 0}
+        probe = {'duration': '3', 'width': 1920, 'height': 1080}
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(film, 'Recorder', return_value=recorder), \
+                mock.patch.object(film, 'film_probe', return_value=probe), \
+                mock.patch.object(film.time, 'sleep'):
+            with film.take(ctx, 'clip', 3, before=0, after=0):
+                pass
+        receipt = json.loads((ctx.row_dir / 'clip-take.json').read_text())
+        self.assertEqual((receipt['host_os'], receipt['backend'], receipt['capture_hz']),
+                         ('windows', 'ddagrab', 120))
+
+    def test_smoke_output_includes_capture_rate(self):
+        for capture in (None, 120):
+            with self.subTest(capture=capture):
+                recorder = mock.Mock()
+                recorder.backend = 'ddagrab' if capture else 'x11grab'
+                recorder.capture_hz = capture
+                recorder.finish.return_value = {'returncode': 0}
+                probe = {'width': 1920, 'height': 1080}
+                output = io.StringIO()
+                with mock.patch.object(film, 'Recorder', return_value=recorder), \
+                        mock.patch.object(film, 'film_probe', return_value=probe), \
+                        redirect_stdout(output):
+                    self.assertEqual(film.main(['smoke', '--out', str(self.root)]), 0)
+                self.assertEqual(json.loads(output.getvalue())['capture_hz'], capture)
 
     def test_fullscreen_hook(self):
         class Ctx:

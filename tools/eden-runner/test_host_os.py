@@ -63,6 +63,44 @@ class HostOsTests(unittest.TestCase):
         with self.assertRaisesRegex(OSError, 'access failed'):
             host_os.windows_interfaces(run)
 
+    def test_display_refresh_hz_windows(self):
+        run = mock.Mock(return_value=result('[60, 120]'))
+        with mock.patch.object(host_os, 'WINDOWS', True):
+            self.assertEqual(host_os.display_refresh_hz(run), 120)
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[:5], [host_os._POWERSHELL, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command'])
+            self.assertIn('Get-CimInstance Win32_VideoController', argv[-1])
+            self.assertIn('Where-Object CurrentRefreshRate', argv[-1])
+            self.assertIn('ForEach-Object CurrentRefreshRate', argv[-1])
+            self.assertIn('ConvertTo-Json', argv[-1])
+            self.assertEqual(run.call_args.kwargs['timeout'], 20)
+            run.return_value = result('120')
+            self.assertEqual(host_os.display_refresh_hz(run), 120)
+            run.return_value = result('[24, 1000]')
+            self.assertEqual(host_os.display_refresh_hz(run), 1000)
+
+    def test_display_refresh_hz_rejects_unreadable_or_invalid_rates(self):
+        run = mock.Mock()
+        with mock.patch.object(host_os, 'WINDOWS', True):
+            for value in ('', '[]', 'null', '0', '23', '1001', '120.0', '"120"', 'true', '[60, null]',
+                          '[60, 23]', '[60, 1001]', '[60, "120"]', '{}', 'not json'):
+                run.return_value = result(value)
+                with self.subTest(value=value), self.assertRaisesRegex(OSError, '^cannot read the display refresh rate:'):
+                    host_os.display_refresh_hz(run)
+            run.return_value = result(rc=1, error='access failed')
+            with self.assertRaisesRegex(OSError, '^cannot read the display refresh rate: .*access failed'):
+                host_os.display_refresh_hz(run)
+            run.side_effect = subprocess.TimeoutExpired(host_os._POWERSHELL, 20)
+            with self.assertRaisesRegex(OSError, '^cannot read the display refresh rate: .*timed out'):
+                host_os.display_refresh_hz(run)
+
+    def test_display_refresh_hz_refuses_non_windows(self):
+        run = mock.Mock()
+        with mock.patch.object(host_os, 'WINDOWS', False), \
+                self.assertRaisesRegex(OSError, '^cannot read the display refresh rate:'):
+            host_os.display_refresh_hz(run)
+        run.assert_not_called()
+
     def test_windows_remove_file_flags_and_failures(self):
         kernel = mock.Mock()
         kernel.CreateFileW.return_value = 123
