@@ -8,7 +8,10 @@ import os
 import re
 import stat
 import subprocess
+import sys
+import threading
 import time
+import uuid
 from ctypes import wintypes
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -244,3 +247,114 @@ def interactive_task_end(name, run=subprocess.run):
                 pass
     except Exception:
         pass
+
+
+def eden_pid(run=subprocess.run):
+    pids = [process['pid'] for process in windows_processes(run)
+            if isinstance(process.get('name'), str) and process['name'].casefold() == 'eden.exe']
+    if len(pids) != 1:
+        raise OSError(f'expected one eden.exe process, found {len(pids)}')
+    return pids[0]
+
+
+def window_front(pid, folder, run=subprocess.run, timeout=30):
+    folder = Path(folder).absolute()
+    name = 'EdenFilm-' + uuid.uuid4().hex[:12]
+    output = folder / f'{name}.window.json'
+    xml = folder / f'{name}.task.xml'
+    try:
+        interactive_task_start(
+            name, [str(Path(sys.executable).with_name('pythonw.exe')), '-X', 'utf8', '-B',
+                   str(Path(__file__).resolve()), 'window-front', str(pid), str(output)],
+            cwd=folder, limit_s=timeout + 60, run=run)
+        deadline = time.monotonic() + timeout
+        wait = threading.Event()
+        while not output.is_file():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError('timed out waiting for window result')
+            wait.wait(min(0.2, remaining))
+        result = json.loads(output.read_text(encoding='utf-8'))
+        if not isinstance(result, dict):
+            raise ValueError('invalid window result')
+        if 'error' in result:
+            raise ValueError(result['error'])
+        return result
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise OSError(f'cannot bring the Eden window to the front: {exc}') from exc
+    finally:
+        interactive_task_end(name, run=run)
+        xml.unlink(missing_ok=True)
+        output.unlink(missing_ok=True)
+
+
+def _window_front_state(pid):
+    user32 = ctypes.WinDLL('user32', use_last_error=True)
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.MonitorFromWindow.restype = wintypes.HANDLE
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    enum_callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', wintypes.RECT),
+                    ('rcWork', wintypes.RECT), ('dwFlags', wintypes.DWORD)]
+
+    user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+    found = []
+
+    @enum_callback
+    def each(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd):
+            rect = wintypes.RECT()
+            if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                found.append(((rect.right - rect.left) * (rect.bottom - rect.top), int(hwnd)))
+        return True
+
+    user32.EnumWindows(each, 0)
+    if not found:
+        return {'error': 'no visible window'}
+    hwnd = max(found)[1]
+    user32.keybd_event(0x12, 0, 0, 0)
+    user32.keybd_event(0x12, 0, 2, 0)
+    user32.SetForegroundWindow(hwnd)
+    user32.BringWindowToTop(hwnd)
+    threading.Event().wait(0.5)
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        raise OSError('cannot read the window rectangle')
+    info = MonitorInfo()
+    info.cbSize = ctypes.sizeof(MonitorInfo)
+    if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):
+        raise OSError('cannot read the window monitor')
+    title = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(hwnd, title, len(title))
+    foreground = user32.GetForegroundWindow()
+    foreground_title = ctypes.create_unicode_buffer(256)
+    if foreground:
+        user32.GetWindowTextW(foreground, foreground_title, len(foreground_title))
+    r, m, w = rect, info.rcMonitor, info.rcWork
+    return {'hwnd': hwnd, 'title': title.value, 'rect': [r.left, r.top, r.right, r.bottom],
+            'monitor': [m.left, m.top, m.right, m.bottom], 'work_area': [w.left, w.top, w.right, w.bottom],
+            'covers_monitor': r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom,
+            'foreground': foreground == hwnd, 'foreground_title': foreground_title.value}
+
+
+if __name__ == '__main__':
+    if not WINDOWS or len(sys.argv) != 4 or sys.argv[1] != 'window-front':
+        sys.exit(2)
+    try:
+        result = _window_front_state(int(sys.argv[2]))
+    except (OSError, ValueError) as exc:
+        result = {'error': str(exc)}
+    path = Path(sys.argv[3])
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(json.dumps(result) + '\n', encoding='utf-8')
+    os.replace(temporary, path)

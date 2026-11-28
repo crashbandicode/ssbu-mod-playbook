@@ -260,6 +260,11 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
             raise RuntimeError('capture requires the instance display in config.json')
     output = Path(ctx.row_dir) / f'{name}-1080p-capture.mkv'
     recorder = Recorder(output, cap, fps, display)
+    window = None
+    if host_os.WINDOWS:
+        window = host_os.window_front(host_os.eden_pid(), output.parent)
+        if window.get('foreground') is not True:
+            raise RuntimeError(f"film: the Eden window is not in front: {window.get('foreground_title')} is")
     recorder.start()
     origin = time.monotonic()
     cues = []
@@ -286,7 +291,7 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         receipt = {'display': display, 'size': list(FILM_SIZE), 'fps': fps, 'source': str(output),
                    'cues_after_first_bytes': cues, 'capture_status': status['returncode'], 'cap_s': cap,
                    'backend': recorder.backend, 'host_os': 'windows' if host_os.WINDOWS else 'linux',
-                   'capture_hz': recorder.capture_hz,
+                   'capture_hz': recorder.capture_hz, 'window': window,
                    'recorder': status, 'film_probe': probe,
                    'length_vs_cap': round(float(probe['duration']) / cap, 4) if probe else None}
         if error is not None:
