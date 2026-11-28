@@ -262,7 +262,8 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
     recorder = Recorder(output, cap, fps, display)
     window = None
     if host_os.WINDOWS:
-        window = host_os.window_front(host_os.eden_pid(), output.parent)
+        pid = host_os.eden_pid()
+        window = host_os.window_front(pid, output.parent)
         if window.get('foreground') is not True:
             raise RuntimeError(f"film: the Eden window is not in front: {window.get('foreground_title')} is")
         if window.get('covers_monitor') is not True:
@@ -293,6 +294,13 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         if stop_after_body and not ended_early:
             recorder.stop_early()
         status = recorder.finish(15 if stop_after_body else cap + 12)
+        window_end = None
+        window_end_error = None
+        if host_os.WINDOWS:
+            try:
+                window_end = host_os.window_state(pid, output.parent)
+            except OSError as exc:
+                window_end_error = str(exc)
         try:
             probe = film_probe(output)
             error = None
@@ -301,9 +309,11 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         receipt = {'display': display, 'size': list(FILM_SIZE), 'fps': fps, 'source': str(output),
                    'cues_after_first_bytes': cues, 'capture_status': status['returncode'], 'cap_s': cap,
                    'backend': recorder.backend, 'host_os': 'windows' if host_os.WINDOWS else 'linux',
-                   'capture_hz': recorder.capture_hz, 'window': window,
+                   'capture_hz': recorder.capture_hz, 'window': window, 'window_end': window_end,
                    'recorder': status, 'film_probe': probe,
                    'length_vs_cap': round(float(probe['duration']) / cap, 4) if probe else None}
+        if window_end_error is not None:
+            receipt['window_end_error'] = window_end_error
         if error is not None:
             receipt['film_probe_error'] = error
         routes._save(ctx, f'{name}-take', receipt)
@@ -311,6 +321,24 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
             raise RuntimeError(f'1080p capture ended before the rehearsal body: {output}')
         if status['returncode']:
             raise RuntimeError(f"1080p capture failed: {output.with_suffix('.log')}")
+        if host_os.WINDOWS and completed:
+            if window_end is None:
+                raise RuntimeError(f'film: the window check after the take failed: {window_end_error}')
+            if window_end.get('foreground') is not True:
+                raise RuntimeError(
+                    f"film: the Eden window was no longer in front when the take ended: "
+                    f"{window_end.get('foreground_title')} is")
+            if window_end.get('covers_monitor') is not True:
+                raise RuntimeError(
+                    f"film: the Eden window {window_end.get('rect')} no longer covered its monitor "
+                    f"{window_end.get('monitor')} when the take ended")
+            if not isinstance(window_end.get('covered_by'), list):
+                raise RuntimeError('film: the window check after the take did not report what covers Eden')
+            if window_end['covered_by']:
+                covering = window_end['covered_by'][0]
+                raise RuntimeError(
+                    f"film: another window was drawn over Eden when the take ended: "
+                    f"{covering['title']} ({covering['class']})")
 
 
 def fullscreen(ctx):

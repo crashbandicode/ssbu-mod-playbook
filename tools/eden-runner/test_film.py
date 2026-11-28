@@ -152,7 +152,7 @@ while time.monotonic() < end:
         receipt = json.loads((ctx.row_dir / 'clip-take.json').read_text())
         self.assertEqual(set(receipt), {'display', 'size', 'fps', 'source', 'cues_after_first_bytes',
                                        'capture_status', 'cap_s', 'backend', 'host_os', 'recorder',
-                                       'film_probe', 'length_vs_cap', 'capture_hz', 'window'})
+                                       'film_probe', 'length_vs_cap', 'capture_hz', 'window', 'window_end'})
         self.assertIsNone(receipt['capture_hz'])
         self.assertIsNone(receipt['window'])
         self.assertEqual((receipt['display'], receipt['size'], receipt['fps'], receipt['capture_status']),
