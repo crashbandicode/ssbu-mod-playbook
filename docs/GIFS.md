@@ -94,7 +94,8 @@ writes a constant 60 frames/s. On the Ally's 120 Hz panel on 2026-11-28, a
 at 60 Hz; taking new frames at 120 Hz and writing a constant 60 stored
 60.0 frames/s with 58–60 distinct frames/s in every second over three runs.
 This fixes the recorder only: a film cannot have more distinct frames than
-Eden presents. A take brings Eden's window to the front and refuses to record
+Eden presents. A take matches the live Eden PID and creation time to the
+run's journal before bringing its window to the front, and refuses to record
 if another window stays in front or a visible window is drawn over Eden, for
 example an always-on-top window, because Windows capture films the whole
 desktop. A take also refuses if Eden's window does not cover the monitor. On
@@ -104,7 +105,9 @@ maximised frameless window to the work area; the Eden fork fix
 front step is skipped when Eden is already in front and uncovered, because
 repeating it in `fps-ally-gate-b3` brought the taskbar back over Eden. A take
 checks the window again when recording ends and fails if Eden lost the front,
-no longer covers the monitor or is covered, because `fps-ally-gate-b1` passed
+no longer covers the monitor or is covered. Any positive overlap with a
+visible, non-minimized, non-cloaked window above Eden counts. These are
+endpoint checks, not continuous monitoring: `fps-ally-gate-b1` passed
 the opening check but its film showed the taskbar strip. `gdigrab`
 measured 47–55 frames/s there and is not offered. An Ally film run needs the
 interactive session: the recorder starts through a one-shot scheduled task

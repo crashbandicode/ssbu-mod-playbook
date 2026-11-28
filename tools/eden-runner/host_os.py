@@ -249,12 +249,20 @@ def interactive_task_end(name, run=subprocess.run):
         pass
 
 
-def eden_pid(run=subprocess.run):
-    pids = [process['pid'] for process in windows_processes(run)
-            if isinstance(process.get('name'), str) and process['name'].casefold() == 'eden.exe']
-    if len(pids) != 1:
-        raise OSError(f'expected one eden.exe process, found {len(pids)}')
-    return pids[0]
+def eden_pid(owned, run=subprocess.run):
+    command = ('@(Get-Process -Name eden -ErrorAction SilentlyContinue | ForEach-Object {'
+               '@{pid=$_.Id;start=$_.StartTime.ToFileTimeUtc().ToString()}}) | '
+               'ConvertTo-Json -AsArray -Compress')
+    text = _run([_POWERSHELL, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], run)
+    live = json.loads(text) if text.strip() else []
+    if not isinstance(live, list) or len(live) != 1:
+        raise OSError('expected one live eden.exe process')
+    pid, start = live[0]['pid'], live[0]['start']
+    if (type(pid) is not int or not isinstance(start, str) or not start.isdecimal()
+            or not any(isinstance(row, dict) and row.get('pid') == pid and row.get('start') == start
+                       for row in owned)):
+        raise RuntimeError('film: the run does not own the live Eden process')
+    return pid
 
 
 def window_front(pid, folder, run=subprocess.run, timeout=30):
@@ -309,7 +317,7 @@ def covering_windows(eden_rect, windows_above):
         if x2 <= x1 or y2 <= y1:
             continue
         overlap = max(0, min(right, x2) - max(left, x1)) * max(0, min(bottom, y2) - max(top, y1))
-        if overlap * 100 < area:
+        if not overlap:
             continue
         result.append({key: window[key] for key in ('title', 'class', 'pid', 'rect', 'topmost')})
         if len(result) == 10:

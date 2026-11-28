@@ -262,7 +262,7 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
     recorder = Recorder(output, cap, fps, display)
     window = None
     if host_os.WINDOWS:
-        pid = host_os.eden_pid()
+        pid = host_os.eden_pid(journal['owned_pids'])
         window = host_os.window_front(pid, output.parent)
         if window.get('foreground') is not True:
             raise RuntimeError(f"film: the Eden window is not in front: {window.get('foreground_title')} is")

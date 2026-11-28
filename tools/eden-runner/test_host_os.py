@@ -103,14 +103,15 @@ class HostOsTests(unittest.TestCase):
 
     def test_eden_pid_requires_exactly_one_process(self):
         run = mock.Mock()
-        with mock.patch.object(host_os, 'windows_processes') as processes:
-            processes.return_value = [{'pid': 12, 'name': 'EDEN.EXE'}, {'pid': 34, 'name': 'other.exe'}]
-            self.assertEqual(host_os.eden_pid(run), 12)
-            processes.assert_called_once_with(run)
-            for rows in ([], [{'pid': 12, 'name': 'eden.exe'}, {'pid': 13, 'name': 'eden.exe'}]):
-                processes.return_value = rows
+        owned = [{'pid': 12, 'start': '134403090666084862'}]
+        with mock.patch.object(host_os, '_run', return_value=json.dumps(owned)) as processes:
+            self.assertEqual(host_os.eden_pid(owned, run), 12)
+            with self.assertRaisesRegex(RuntimeError, 'does not own'):
+                host_os.eden_pid([{'pid': 12, 'start': '134403090666084863'}], run)
+            for rows in ([], owned * 2):
+                processes.return_value = json.dumps(rows)
                 with self.subTest(rows=rows), self.assertRaises(OSError):
-                    host_os.eden_pid(run)
+                    host_os.eden_pid(owned, run)
 
     def test_window_front_task_result_and_cleanup(self):
         expected = {'hwnd': 123, 'title': 'Eden', 'rect': [0, 0, 1280, 696],
@@ -164,6 +165,12 @@ class HostOsTests(unittest.TestCase):
                 ({'foreground': 1, 'covered_by': []}, True)):
             with self.subTest(state=state):
                 self.assertIs(host_os.needs_front(state), expected)
+
+    def test_small_visible_overlay_covers_eden(self):
+        toast = {'visible': True, 'minimized': False, 'cloaked': False, 'rect': [100, 100, 300, 150],
+                 'title': 'notification', 'class': 'Toast', 'pid': 7, 'topmost': True}
+        covering = host_os.covering_windows([0, 0, 1920, 1080], [toast])
+        self.assertEqual([window['title'] for window in covering], ['notification'])
 
     def test_window_state_task_result_and_errors(self):
         expected = {'foreground': True, 'covered_by': [], 'activated': False}
@@ -249,6 +256,8 @@ class HostOsTests(unittest.TestCase):
         ]
         self.assertEqual(host_os.covering_windows([0, 0, 100, 100], windows), [
             {'title': 'full', 'class': 'Example', 'pid': 12, 'rect': [0, 0, 100, 100], 'topmost': True},
+            {'title': 'less than one percent', 'class': 'Example', 'pid': 12, 'rect': [0, 0, 9, 10],
+             'topmost': True},
             {'title': 'one percent', 'class': 'Example', 'pid': 12, 'rect': [90, 90, 110, 110],
              'topmost': True},
         ])

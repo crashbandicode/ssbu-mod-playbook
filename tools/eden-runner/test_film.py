@@ -114,7 +114,7 @@ class FilmTests(unittest.TestCase):
         row.mkdir(parents=True)
         state = self.root / 'state' / 'run-offline'
         state.mkdir(parents=True)
-        (state / 'run.json').write_text(json.dumps({'owned_pids': [{'pid': 123}]}))
+        (state / 'run.json').write_text(json.dumps({'owned_pids': [{'pid': 42, 'start': '1234'}]}))
         (self.root / 'config.json').write_text(json.dumps({'instances': [{'key': 'offline', 'display': ':123'}]}))
         return SimpleNamespace(row_dir=row, on='offline', runner=SimpleNamespace(out=out), check_stop=lambda: None)
 
@@ -291,10 +291,22 @@ while time.monotonic() < end:
                          ('windows', 'ddagrab', 120))
         self.assertEqual(receipt['window'], window)
         self.assertEqual(receipt['window_end'], window_end)
-        eden_pid.assert_called_once_with()
+        eden_pid.assert_called_once_with([{'pid': 42, 'start': '1234'}])
         front.assert_called_once_with(42, ctx.row_dir)
         end.assert_called_once_with(42, ctx.row_dir)
         recorder.start.assert_called_once_with()
+
+    def test_take_never_fronts_a_foreign_eden(self):
+        ctx = self.context()
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, '_run', return_value='[{"pid":123,"start":"1234"}]'), \
+                mock.patch.object(host_os, 'window_front') as front, \
+                mock.patch.object(film, 'Recorder') as recorder:
+            with self.assertRaisesRegex(RuntimeError, 'does not own'):
+                with film.take(ctx, 'foreign', 3):
+                    self.fail('foreign Eden accepted')
+            front.assert_not_called()
+            recorder.return_value.start.assert_not_called()
 
     def test_take_checks_the_window_when_recording_ends(self):
         ctx = self.context()
