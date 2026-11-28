@@ -16,7 +16,7 @@ from test_setup_calls import MenuReplay
 
 
 class StageGrid(MenuReplay):
-    def __init__(self, ctx, *, columns=5, drop_move=False, wrong_stage=False, form='normal'):
+    def __init__(self, ctx, *, columns=5, drop_move=False, wrong_stage=False, wrong_settings=False, form='normal'):
         super().__init__()
         self.ctx = ctx
         self.columns = columns
@@ -26,6 +26,7 @@ class StageGrid(MenuReplay):
         self.stage_window = None
         self.drop_move = drop_move
         self.wrong_stage = wrong_stage
+        self.wrong_settings = wrong_settings
         self.event = None
         self.settings = {'stage_preferences': {'rotation_forms': ['normal'] * 117}}
         self.settings['stage_preferences']['rotation_forms'][41] = form
@@ -57,15 +58,17 @@ class StageGrid(MenuReplay):
                 self.menu.update({'depth': '1', 'editor.sel': '0'})
                 return
             stage = self.cells[self.page * self.columns * self.rows + self.cell]
-            self.settings['stage_preferences'].update({'direct_stage': stage, 'direct_form': 'normal'})
+            self.settings['stage_preferences'].update({'direct_stage': 0 if self.wrong_settings else stage,
+                                                       'direct_form': 'normal'})
             self.event = (0 if self.wrong_stage else stage,
                           {'sequence': 11, 'frame': 101, 'wall_ms': 1001, 'boot': self.boot})
             self.menu['open'] = '0'
             with self.writer_log.open('a') as log:
                 log.write('[TrainingRooms] settings.json written by the writer thread frame=1 wall=1\n')
             return
-        if segment == 'tap-r1':
-            self.page = min(self.page + 1, (len(self.cells) - 1) // (self.columns * self.rows))
+        if segment in ('tap-l1', 'tap-r1'):
+            pages = (len(self.cells) + self.columns * self.rows - 1) // (self.columns * self.rows)
+            self.page = (self.page + (1 if segment == 'tap-r1' else -1)) % pages
             length = min(self.columns * self.rows, len(self.cells) - self.page * self.columns * self.rows)
             self.cell = min(self.cell, length - 1)
         elif segment.startswith('main-menu-'):
@@ -176,6 +179,22 @@ class ChangeStageTests(unittest.TestCase):
                             ['tap-a1', 'main-menu-down', 'main-menu-up', 'main-menu-right',
                              'main-menu-right', 'tap-a1'], 0, 0, 2)
 
+    def test_docked_training(self):
+        self.assert_success(5, 'Training',
+                            ['tap-a1', 'main-menu-down', 'main-menu-up', 'main-menu-right', 'tap-a1'],
+                            308, 0, 1)
+
+    def test_grid_pages_wrap_and_clamp_then_skip_empty_cells(self):
+        io = StageGrid(self.ctx)
+        io.menu['depth'] = '1'
+        io.cell = 39
+        io.send('tap-l1')
+        self.assertEqual((io.page, io.cell, io.menu['editor.sel']), (2, 36, '36'))
+        io.send('main-menu-down')
+        self.assertEqual((io.page, io.cell, io.menu['editor.sel']), (2, 1, '1'))
+        io.send('tap-r1')
+        self.assertEqual((io.page, io.cell, io.menu['editor.sel']), (0, 1, '1'))
+
     def test_unexpected_cell_stops_before_final_a(self):
         io = StageGrid(self.ctx, drop_move=True)
         with self.assertRaisesRegex(RuntimeError, '(?i)predicted.*(seen|saw)'):
@@ -192,6 +211,12 @@ class ChangeStageTests(unittest.TestCase):
             self.run_stage(io, 'Pokémon Stadium 2')
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.ctx.runner.routes_expect, {})
+
+    def test_wrong_settings_do_not_remember(self):
+        io = StageGrid(self.ctx, wrong_settings=True)
+        with self.assertRaisesRegex(RuntimeError, 'settings differ'):
+            self.run_stage(io, 'Pokémon Stadium 2')
+        self.assertFalse((self.root / 'routes-expect.json').exists())
 
     def test_non_normal_form_refused_before_input(self):
         io = StageGrid(self.ctx, form='omega')

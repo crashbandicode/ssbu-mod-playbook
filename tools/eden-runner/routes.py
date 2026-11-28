@@ -2523,6 +2523,15 @@ def stage_entry(name):
     raise KeyError(f'stage {name!r} is not in TrainingRooms lobby_stages (tables.json)')
 
 
+def _require_identified_stage(entry):
+    if entry.get('sss_identified') is True:
+        return
+    names = [row['name'] for row in tables()['sss_training_tiles'] if row.get('sss_identified') is True]
+    identified = ', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else ', '.join(names)
+    raise RuntimeError(f"stage {entry['name']} (tile {entry['tile']}) cannot be picked on the stage select: "
+                       f'it identifies only {identified}. Reach Training on one of those and use routes:tr_change_stage')
+
+
 def fighter_entry(name):
     """The CSS tile for a fighter name or native kind id, from tables.json (TrainingRooms' roster grid)."""
     for entry in tables()['css_tiles']:
@@ -2562,6 +2571,7 @@ def pick_stage(ctx, stage, allow_derived=False, transition_cap=60, *, topology=N
                next_screen='css.training'):
     """Select the typed native stage and verify the expected CSS transition."""
     entry = stage_entry(stage)
+    _require_identified_stage(entry)
     io = BridgePickerIO(ctx)
     prepared = native_picker.hover(io, 'sss', _native_target(entry, form), _tile_topology(topology),
                                    expected_context=_stage_pick_context(next_screen))
@@ -3808,8 +3818,10 @@ def _finish_native_pick(ctx, io, screen, prepared, entry, next_screen, transitio
 
 def pick_stage_hw(ctx, stage, allow_derived=False, *, topology=None, form='normal', next_screen='css.training'):
     """Prepare a state-checked stage hover. confirm_pick rechecks it before A."""
+    entry = stage_entry(stage)
+    _require_identified_stage(entry)
     _need_switch(ctx, 'pick_stage_hw')
-    return _native_prepare(ctx, 'sss', stage_entry(stage), topology, form, next_screen)
+    return _native_prepare(ctx, 'sss', entry, topology, form, next_screen)
 
 
 def pick_fighter_hw(ctx, p1, *, topology=None, form='default'):
@@ -6688,6 +6700,97 @@ def set_player(ctx, fighter, cap=60):
     return _with_setup_metrics(ctx, lambda metrics: _set_fighter(ctx, fighter, 0, cap, metrics))
 
 
+def tr_stage_cell(entry):
+    return 1 if entry['tile'] == 0 else entry['tile'] + 1
+
+
+def tr_change_stage(ctx, stage, cap=120):
+    return _with_setup_metrics(ctx, lambda metrics: _tr_change_stage(ctx, stage, cap, metrics))
+
+
+def _tr_change_stage(ctx, stage, cap, metrics):
+    started = time.monotonic()
+    until = started + cap
+    entry = stage_entry(stage)
+    name = entry['name']
+
+    def remaining():
+        left = until - time.monotonic()
+        if left <= 0:
+            raise RuntimeError('Change Stage deadline expired')
+        return left
+
+    settings = _current_settings(ctx, remaining())
+    prefs = settings.get('stage_preferences', {})
+    forms = prefs.get('rotation_forms')
+    index = entry['tile'] if entry['tile'] >= 1 else len(tables()['sss_training_tiles'])
+    if isinstance(forms, list) and index < len(forms) and forms[index] != 'normal':
+        raise RuntimeError(f'Change Stage would load {name} as {forms[index]!r}; this block loads the normal form only')
+    tr_goto(ctx, 'fighters_stages', [{'row': 'Change Stage'}], cap=remaining())
+    io = BridgePickerIO(ctx)
+    row = _tr_current(io, until)
+    if row.values.get('row') != 'Change Stage' or row.values.get('page') != 'fighters_stages':
+        raise RuntimeError(f'expected row Change Stage, saw {row.values}')
+    depth = _tr_depth(row) + 1
+    grid = _tr_input(io, row, 'tap-a1', until)
+    if _tr_depth(grid) != depth or grid.values.get('editor.sel') != '0' or grid.values.get('page') != 'fighters_stages':
+        raise RuntimeError(f'Change Stage grid did not open at cell 0: {grid.values}')
+    grid = _tr_input(io, grid, 'main-menu-down', until)
+    try:
+        cols = int(grid.values['editor.sel'])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError(f'Change Stage grid column count is unknown: {grid.values.get("editor.sel")!r}') from None
+    if cols not in (4, 5):
+        raise RuntimeError(f'unsupported Change Stage grid column count {cols}')
+    rows = 8 if cols == 5 else 4
+
+    def check_cell(state, predicted):
+        seen = state.values.get('editor.sel')
+        if (seen != str(predicted) or state.values.get('open') != '1'
+                or state.values.get('page') != 'fighters_stages' or state.values.get('depth') != str(depth)):
+            raise RuntimeError(f'Change Stage predicted cell {predicted}; saw {seen!r}: {state.values}')
+
+    check_cell(grid, cols)
+    page, cell = divmod(tr_stage_cell(entry), cols * rows)
+    for _ in range(page):
+        grid = _tr_input(io, grid, 'tap-r1', until)
+        check_cell(grid, cols)
+    target_row, target_col = divmod(cell, cols)
+    current_row = 1
+    vertical = ['up'] if target_row == 0 else ['down'] * (target_row - 1)
+    for direction in vertical:
+        current_row += -1 if direction == 'up' else 1
+        grid = _tr_input(io, grid, f'main-menu-{direction}', until)
+        check_cell(grid, current_row * cols)
+    for col in range(1, target_col + 1):
+        grid = _tr_input(io, grid, 'main-menu-right', until)
+        check_cell(grid, current_row * cols + col)
+    io.mark_training_stage(grid, 5)
+    window = io.stage_window
+    writer = LogCursor(instance_path(ctx, 'bridge_log'), hold=False)
+    menu = _tr_input(io, grid, 'tap-a1', until, opened=None)
+    io.stage_window = window
+    stage_id, event = io.training_stage(remaining())
+    if stage_id != entry['id']:
+        raise RuntimeError(f"Change Stage loaded stage {stage_id!r}; expected {entry['id']} ({name})")
+    menu = _wait_tr_menu(io, until, opened=False, after=menu)
+    _wait_training_owner(io, menu, until, 'native')
+    writer_line = _wait_writer(ctx, writer, until)
+    prefs = json.loads(_fetch_settings(ctx, cap=remaining())).get('stage_preferences', {})
+    direct_stage, direct_form = prefs.get('direct_stage'), prefs.get('direct_form')
+    if direct_stage != entry['id'] or direct_form != 'normal':
+        raise RuntimeError(f'Change Stage settings differ: direct_stage={direct_stage!r}, direct_form={direct_form!r}')
+    io.finish()
+    remember(ctx, stage_id=entry['id'], stage=name)
+    elapsed = round((time.monotonic() - started) * 1000)
+    return _save(ctx, 'routes-tr-change-stage', {
+        'block': 'tr_change_stage', 'args': {'stage': stage},
+        'verified': {'stage_id': stage_id, 'stage_event': event, 'direct_stage': direct_stage,
+                     'direct_form': direct_form, 'grid': {'columns': cols, 'page': page, 'cell': cell}},
+        'writer': writer_line, **metrics, 'ms': {'total': elapsed}, 'skipped': [],
+    })
+
+
 def tr_settings(ctx, values=None, file=None, cap=20, *, verify_roster=False):
     return _with_setup_metrics(ctx, lambda metrics: _tr_settings(
         ctx, values, file, cap, verify_roster, metrics,
@@ -6815,7 +6918,9 @@ def _reach_training_main_checkpoint(ui):
 def reach_training(ctx, p1, cpu=None, stage='Final Destination', form='normal', cap=240):
     started = time.monotonic()
     until = started + cap
-    wanted_stage = stage_entry(stage)['id']
+    entry = stage_entry(stage)
+    _require_identified_stage(entry)
+    wanted_stage = entry['id']
     wanted_p1 = fighter_entry(p1)['kind']
     wanted_cpu = fighter_entry(cpu)['kind'] if cpu is not None else None
     metrics = {'inputs': 0, 'bridge_requests': 0, 'bridge_boot': None, 'revisions': {}, 'retries': 0, 'stalls': []}

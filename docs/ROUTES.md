@@ -90,11 +90,12 @@ The data the blocks use is in `tools/eden-runner/library/routes/`:
 | `wait_lines` `{lines: [[source, regex]]}` | any | each boot line is present, for example TrainingRooms' `result=installed`. Use it instead of a fixed post-load sleep. A source may be `sdmc:<path>` |
 | `to_main` | qualified Title opening, Title prompt, How to Play skip prompt, or Main | a fresh bridge observation of native Main Menu top-tab focus |
 | `main_to_stage` | anywhere `to_main` handles | Training's stage select (`stage` gate) |
-| `pick_stage` `{stage, allow_derived}` | stage select | the named stage's tile settled (`at` equals `to`), A pressed, the character select (`css` gate). An unproven tile needs `allow_derived` and the stage-id check after the load |
+| `pick_stage` `{stage, allow_derived}` | stage select | picks Training, Battlefield, Small Battlefield, Big Battlefield or Final Destination; refuses other stages before input. `allow_derived` is accepted and has no effect |
 | `pick_fighters` `{p1, cpu, take_back}` | character select | P1 placed; when `cpu` is supplied, the CPU coin is placed too. `take_back` defaults to false for P1-only callers |
 | `pick_cpu` `{fighter, topology, form}` | Training character select, P1 placed | the CPU coin placed on the target; P1's original medal unchanged |
 | `enter_training` `{cap, stage_ids, fighters}` | both placed | Training and the verified stage; fresh roster entries 0 and 1, checked against remembered or supplied fighters where known |
 | `set_cpu` `{fighter, cap}` | Training | the CPU selected through the Training Mod menu; settings, roster and live body verified |
+| `tr_change_stage` `{stage, cap}` | Training | the named stage loaded in its normal form through TrainingRooms' Change Stage; the stage id from the bridge's stage event and the settings' `direct_stage` verified |
 | `set_player` `{fighter, cap}` | Training character select or Training | P1 selected; in Training, settings, roster and live body verified |
 | `tr_open` `{page, cap}` | Training, native or TR menu owner | TR menu open and owned; optional page reached at depth 0 |
 | `tr_close` `{cap}` | Training, native or TR menu owner | menu closed and native owner restored |
@@ -716,6 +717,21 @@ Training input owner).
 
 ```json
 {"run": "routes:tr_menu_in_room", "args": {"page": "fighters_stages", "path": ["game.6", "start.6"], "then": "press"}}
+```
+
+`routes:tr_change_stage(stage, cap=120)` loads a stage through TrainingRooms' Change Stage row.
+
+- **Use:** for a stage the stage select cannot identify, reach Training on Final Destination, then call this block.
+- **Gate:** each press needs one handled ACK and the predicted `editor.sel` cell.
+- **Proof:** the bridge's fenced stage event, the written settings' `direct_stage` and `direct_form`, and a closed
+  menu with native Training input ownership.
+- **Known limit:** the grid page is not published; a wrong page is caught after one stage load.
+- **Not covered:** other forms, Stage Builder stages, the Waiting Room tile, or the waiting room.
+- **Not flown yet (2026-11-28):** the private Change Stage step flew; this block has not.
+
+```json
+{"run": "routes:reach_training", "args": {"p1": "Mario", "cpu": "Link", "stage": "Final Destination"}}
+{"run": "routes:tr_change_stage", "args": {"stage": "Pokémon Stadium 2"}, "check": true}
 ```
 
 `routes:tr_goto(page, path, cap=30)` opens the menu and walks action IDs, or objects containing `action` and/or
