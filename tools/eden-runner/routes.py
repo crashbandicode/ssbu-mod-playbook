@@ -6735,7 +6735,7 @@ def _tr_change_stage(ctx, stage, cap, metrics):
     if row.values.get('row') != 'Change Stage' or row.values.get('page') != 'fighters_stages':
         raise RuntimeError(f'expected row Change Stage, saw {row.values}')
     depth = _tr_depth(row) + 1
-    grid = _tr_input(io, row, 'tap-a1', until)
+    grid = _tr_input(io, row, 'tap-a1', until, source=('editor.sel',))
     if _tr_depth(grid) != depth or grid.values.get('editor.sel') != '0' or grid.values.get('page') != 'fighters_stages':
         raise RuntimeError(f'Change Stage grid did not open at cell 0: {grid.values}')
     grid = _tr_input(io, grid, 'main-menu-down', until, source=('editor.sel',))
