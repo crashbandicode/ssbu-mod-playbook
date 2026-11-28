@@ -106,11 +106,21 @@ class AdverseStageGrid(StageGrid):
         self.moved_without_ack = False
 
     def send(self, segment, until=None):
+        if self.mode.startswith('opening_') and segment == 'tap-a1' and not self.actions:
+            if self.mode == 'opening_grid':
+                ack = self.menu['ack']
+                super().send(segment, until)
+                self.menu['ack'] = ack
+            else:
+                self.actions.append(segment)
+                if self.mode == 'opening_closed':
+                    self.menu.update({'open': '0', 'depth': '0', 'editor.sel': '-1'})
+            return
         if self.mode == 'source_lost' and segment == 'tap-a1' and self.menu['depth'] == '1':
             self.actions.append(segment)
             self.menu.update({'open': '0', 'depth': '0', 'editor.sel': '-1'})
             return
-        if self.mode == 'source_lost' and self.menu['open'] == '0':
+        if self.mode in ('source_lost', 'opening_closed') and self.menu['open'] == '0':
             self.actions.append(segment)
             raise RuntimeError('sent into closed menu')
         if self.mode == 'move_without_ack' and segment == 'main-menu-right':
@@ -247,6 +257,23 @@ class ChangeStageTests(unittest.TestCase):
             self.assertEqual(io.actions, ['tap-a1', 'main-menu-down', 'tap-r1', 'main-menu-up',
                                           'main-menu-right', 'main-menu-right', 'tap-a1'])
             self.assertFalse((self.root / 'routes-expect.json').exists())
+
+    def test_opening_a_is_not_repeated_after_its_row_is_gone(self):
+        for mode in ('opening_closed', 'opening_grid'):
+            with self.subTest(mode=mode):
+                io = AdverseStageGrid(self.ctx, mode)
+                with self.assertRaises(RuntimeError) as error:
+                    self.run_stage(io, 'Pokémon Stadium 2')
+                self.assertEqual(io.actions, ['tap-a1'])
+                self.assertRegex(str(error.exception), 'source changed without its ACK')
+                self.assertIsNone(io.event)
+                self.assertFalse((self.root / 'routes-expect.json').exists())
+
+    def test_dropped_opening_a_retries_on_the_same_change_stage_row(self):
+        io = AdverseStageGrid(self.ctx, 'opening_dropped')
+        result = self.run_stage(io, 'Pokémon Stadium 2')
+        self.assertEqual(io.actions[:3], ['tap-a1', 'tap-a1', 'main-menu-down'])
+        self.assertEqual(result['verified']['stage_id'], 107)
 
     def test_ack_that_already_closed_the_menu_needs_no_second_revision(self):
         io = AdverseStageGrid(self.ctx, 'stable_closed')
