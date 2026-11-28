@@ -408,3 +408,5 @@ unestablished; the raw observations are in the lane's files.
 2026-11-28, film monitor coverage: Ally `fps-ally-win-3` measured Eden's full-screen window as the work area ([0, 0, 1920, 1044] of 1920x1080, maximised frameless); the take now refuses a window that does not cover its monitor. Host tests only.
 
 2026-11-28, film end check: Ally `fps-ally-gate-b1` passed the opening window checks and filmed the taskbar strip for 10 s; in `fps-ally-gate-b3` a repeated front step brought the taskbar back over Eden. The front step now leaves a front, uncovered window alone and the take checks the window again when the recording ends. Host tests only.
+
+2026-11-28, film cover exception: with any overlap counting, RustDesk's helper window (class `Tao Thread Event Target`, 22×22, layered and click-through, no layered attributes, screen pixels unchanged) would refuse every Ally take; it was above Eden during the clean `fps-ally-gate-b3` take. It alone is skipped, by class and process name, and listed in the receipt. Host tests only.

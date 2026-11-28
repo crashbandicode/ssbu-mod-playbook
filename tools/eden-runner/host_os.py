@@ -13,10 +13,15 @@ import threading
 import time
 import uuid
 from ctypes import wintypes
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from xml.sax.saxutils import escape
 
 WINDOWS = os.name == 'nt'
+# The Ally, 2026-11-28: measured to draw nothing (layered, no layered attributes, screen pixels unchanged).
+# Skip only matching class and process image when the window is both layered and click-through.
+INVISIBLE_HELPER_WINDOWS = (('Tao Thread Event Target', 'rustdesk.exe'),)
+
+
 def _runs_root(windows):
     return Path('C:/home/intpa/eden-runs' if windows else '/home/intpa/eden-runs')
 
@@ -304,12 +309,16 @@ def _window_task(pid, folder, command, error_prefix, run, timeout):
         output.unlink(missing_ok=True)
 
 
-def covering_windows(eden_rect, windows_above):
+def invisible_helper(window):
+    return ((window.get('class'), str(window.get('exe') or '').casefold()) in INVISIBLE_HELPER_WINDOWS
+            and window.get('layered') is True and window.get('click_through') is True)
+
+
+def _overlapping_windows(eden_rect, windows_above):
     left, top, right, bottom = eden_rect
     area = max(0, right - left) * max(0, bottom - top)
     if not area:
-        return []
-    result = []
+        return
     for window in windows_above:
         if not window['visible'] or window['minimized'] or window['cloaked']:
             continue
@@ -319,7 +328,26 @@ def covering_windows(eden_rect, windows_above):
         overlap = max(0, min(right, x2) - max(left, x1)) * max(0, min(bottom, y2) - max(top, y1))
         if not overlap:
             continue
+        yield window
+
+
+def covering_windows(eden_rect, windows_above):
+    result = []
+    for window in _overlapping_windows(eden_rect, windows_above):
+        if invisible_helper(window):
+            continue
         result.append({key: window[key] for key in ('title', 'class', 'pid', 'rect', 'topmost')})
+        if len(result) == 10:
+            break
+    return result
+
+
+def ignored_windows(eden_rect, windows_above):
+    result = []
+    for window in _overlapping_windows(eden_rect, windows_above):
+        if not invisible_helper(window):
+            continue
+        result.append({key: window[key] for key in ('title', 'class', 'pid', 'rect', 'topmost', 'exe')})
         if len(result) == 10:
             break
     return result
@@ -331,6 +359,14 @@ def needs_front(state):
 
 def _window_state(pid, activate):
     user32 = ctypes.WinDLL('user32', use_last_error=True)
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.GetWindowTextW.argtypes = [wintypes.HWND, ctypes.c_wchar_p, ctypes.c_int]
@@ -407,13 +443,25 @@ def _window_state(pid, activate):
             user32.GetClassNameW(above, above_class, len(above_class))
             owner = wintypes.DWORD()
             user32.GetWindowThreadProcessId(above, ctypes.byref(owner))
+            exe = None
+            process = kernel32.OpenProcess(0x1000, False, owner.value)
+            if process:
+                try:
+                    length = wintypes.DWORD(32768)
+                    image = ctypes.create_unicode_buffer(length.value)
+                    if kernel32.QueryFullProcessImageNameW(process, 0, image, ctypes.byref(length)):
+                        exe = PureWindowsPath(image.value).name
+                finally:
+                    kernel32.CloseHandle(process)
+            exstyle = user32.GetWindowLongW(above, -20)
             cloaked = wintypes.DWORD()
             cloaked_ok = dwm is not None and dwm.DwmGetWindowAttribute(
                 above, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)) == 0
             windows_above.append({
                 'title': above_title.value, 'class': above_class.value, 'pid': owner.value,
                 'rect': [above_rect.left, above_rect.top, above_rect.right, above_rect.bottom],
-                'topmost': bool(user32.GetWindowLongW(above, -20) & 0x8),
+                'topmost': bool(exstyle & 0x8), 'exe': exe,
+                'layered': bool(exstyle & 0x00080000), 'click_through': bool(exstyle & 0x20),
                 'visible': bool(user32.IsWindowVisible(above)), 'minimized': bool(user32.IsIconic(above)),
                 'cloaked': bool(cloaked_ok and cloaked.value),
             })
@@ -423,7 +471,8 @@ def _window_state(pid, activate):
                 'monitor': [m.left, m.top, m.right, m.bottom], 'work_area': [w.left, w.top, w.right, w.bottom],
                 'covers_monitor': r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom,
                 'foreground': foreground == hwnd, 'foreground_title': foreground_title.value,
-                'covered_by': covering_windows(eden_rect, windows_above)}
+                'covered_by': covering_windows(eden_rect, windows_above),
+                'ignored_above': ignored_windows(eden_rect, windows_above)}
 
     state = read()
     activated = activate and needs_front(state)

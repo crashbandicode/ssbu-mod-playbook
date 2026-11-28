@@ -106,7 +106,10 @@ front step is skipped when Eden is already in front and uncovered, because
 repeating it in `fps-ally-gate-b3` brought the taskbar back over Eden. A take
 checks the window again when recording ends and fails if Eden lost the front,
 no longer covers the monitor or is covered. Any positive overlap with a
-visible, non-minimized, non-cloaked window above Eden counts. These are
+visible, non-minimized, non-cloaked window above Eden counts. One named exception
+is recorded in the receipt as `ignored_above`: RustDesk's 22×22 helper window
+(`Tao Thread Event Target`), which on the Ally sits above every window and was
+measured to draw nothing. These are
 endpoint checks, not continuous monitoring: `fps-ally-gate-b1` passed
 the opening check but its film showed the taskbar strip. `gdigrab`
 measured 47–55 frames/s there and is not offered. An Ally film run needs the
