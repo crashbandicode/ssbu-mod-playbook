@@ -404,3 +404,5 @@ unestablished; the raw observations are in the lane's files.
 2026-11-28, film foreground: Ally `fps-ally-gate-smoke2` passed a 10 s take showing another program throughout (600 frames, one distinct); the take now brings Eden forward and records window coverage. Host tests only.
 
 2026-11-28, film coverage: Ally `fps-ally-film-1` reported Eden foreground while always-on-top Armoury Crate SE covered the film for all 10 s; the take now refuses overlapping windows above Eden. Host tests only.
+
+2026-11-28, film monitor coverage: Ally `fps-ally-win-3` measured Eden's full-screen window as the work area ([0, 0, 1920, 1044] of 1920x1080, maximised frameless); the take now refuses a window that does not cover its monitor. Host tests only.

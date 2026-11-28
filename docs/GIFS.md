@@ -97,8 +97,10 @@ This fixes the recorder only: a film cannot have more distinct frames than
 Eden presents. A take brings Eden's window to the front and refuses to record
 if another window stays in front or a visible window is drawn over Eden, for
 example an always-on-top window, because Windows capture films the whole
-desktop. The receipt records whether Eden's window covers the monitor; on the
-Ally it currently covers only the work area, and the cause is open. `gdigrab`
+desktop. A take also refuses if Eden's window does not cover the monitor. On
+the Ally, Windows maximised windows with a maximise button and Qt sized a
+maximised frameless window to the work area; the Eden fork fix
+`fix/windows-borderless-covers-screen` is not yet released on the Ally. `gdigrab`
 measured 47–55 frames/s there and is not offered. An Ally film run needs the
 interactive session: the recorder starts through a one-shot scheduled task
 with `pythonw.exe`. In `xplat-ally-10`, the film row passed using `ddagrab`:
