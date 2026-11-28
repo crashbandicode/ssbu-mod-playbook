@@ -4883,6 +4883,35 @@ class WindowsTests(unittest.TestCase):
         item.pop('display')
         self.host = FakeWindowsHost(self.order)
 
+    def test_ally_windows_host_admits_two_eden_instances(self):
+        self.assertEqual(life.WindowsHost.max_eden, 2)
+
+    def test_ally_default_host_reports_two_slots_in_admission(self):
+        Path(self.config['state_dir']).mkdir(parents=True, exist_ok=True)
+        c = life.Lifecycle(self.config, ledger=self.ledger)
+        self.assertIsInstance(c.host, life.WindowsHost)
+        with patch.object(c.host, 'resources', side_effect=self.host.resources):
+            self.assertEqual(c.admission()['max_eden'], 2)
+
+    def test_ally_second_eden_up_refuses_below_the_memory_floor(self):
+        self.host.max_eden = life.WindowsHost.max_eden
+        self.host.foreign = [{'pid': 501, 'name': 'eden.exe'}]
+        self.host.available = life.MIN_MEMORY_SECOND - 1
+        with self.assertRaisesRegex(life.Refused, 'MemAvailable below 9 GiB'):
+            self.controller().up()
+        self.assertFalse(self.ledger.claimed)
+        self.assertNotIn('launch-a', self.order)
+
+    def test_ally_second_eden_admitted_at_floor_but_third_refused(self):
+        Path(self.config['state_dir']).mkdir(parents=True, exist_ok=True)
+        self.host.max_eden = life.WindowsHost.max_eden
+        self.host.available = life.MIN_MEMORY_SECOND
+        self.host.foreign = [{'pid': 501, 'name': 'eden.exe'}]
+        self.assertEqual(self.controller().admission()['max_eden'], 2)
+        self.host.foreign.append({'pid': 502, 'name': 'eden.exe'})
+        with self.assertRaisesRegex(life.Refused, r'2 Eden instance\(s\) already active on host \(limit 2\)'):
+            self.controller().admission()
+
     def test_ally_pending_release_does_not_start_a_settle_unit(self):
         c = self.controller()
         c.up()
