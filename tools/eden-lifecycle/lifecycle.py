@@ -565,7 +565,7 @@ def claim_admission(text, host, owner, stale_claim_hours=None, admission=None, n
     # Operator 2026-11-04: the Surface and the Yoga run two emulators. A claim this tool wrote for another run on the
     # same host (`host=<host> lifecycle=<token> Eden lifecycle admitted`; each run has its own profile copy) is a
     # concurrent instance, not a block, while fewer than the host's `max_eden` are open. Admission's process, memory
-    # and compiler checks still run first. Manual and foreign claims block as before; the Ally's limit stays 1.
+    # and compiler checks still run first. Manual and foreign claims block as before; the Ally's second slot is proposed.
     limit = admission.get('max_eden', 1) if isinstance(admission, dict) else 1
     lifecycle_claim = re.compile(r'CLAIMED:\s*\S+(?:\s+\S+)*?\s+host=' + re.escape(host) +
                                  r'\s+lifecycle=[A-Za-z0-9_-]+\s+Eden lifecycle admitted\s*$', re.I)
@@ -1253,7 +1253,7 @@ class WindowsHost(Host):
     Reuses the pinned, reviewed winjob API, not its installed-profile controllers.
     All RPCs use the pinned asynchronous PowerShell named-pipe client.
     """
-    max_eden = 1  # the Ally (18.7 GB, 23 GB commit limit) runs one Eden at a time
+    max_eden = 2  # the Ally (21.7 GiB visible since 2 GB went to the GPU on 2026-11-28): a second Eden under the same 9 GiB floor
 
     def __init__(self, config, job_api=None):
         self.config, self._job, self.peaks = config, job_api, {}
@@ -1979,8 +1979,8 @@ class Lifecycle:
         self.record('admission', value)
         # Compilers block an Up unless every one runs at nice >= COMPILE_NICE_MIN and MemAvailable covers the floor plus
         # the compile reserve (operator 2026-11-10); a perf_sensitive config still refuses any compiler. Other Eden
-        # instances are allowed up to the host's limit (operator 2026-11-04:
-        # the Surface and the Yoga can each run two emulators; the Ally stays at one). Only the emulator binary counts
+        # instances are allowed up to the host's limit (operator 2026-11-04 for Surface and Yoga; the Ally takes two
+        # since 2026-11-28 as a proposal, the operator asked for a second slot). Only the emulator binary counts
         # as an instance; its AppImage launcher and LAN helper processes belong to the same instance.
         # The first instance needs 10 GiB available. A second one, foreign or already launched by this run,
         # needs 9 GiB: its unit caps it at 8 GiB, plus 1 GiB.

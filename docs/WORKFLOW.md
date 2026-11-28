@@ -353,7 +353,7 @@ the work itself.
    - a worker **quiet for 12 minutes without updating its report**.
 
    Anything else needs no action.
-8. **Hosts take turns.** At most two Eden boots on the Surface, Yoga or XPS, and one on the Ally (the lifecycle enforces it). The ledger admits a second claim only when the open one is the lifecycle's own (`host=<h> lifecycle=<token> Eden lifecycle admitted`, each run with its own profile copy); a manual or foreign claim still blocks (operator 2026-11-04). Compiles may run beside Eden when the host has headroom (operator 2026-11-10: "if there's headroom it should be
+8. **Hosts take turns.** At most two Eden boots on every host (the lifecycle enforces it). On the Ally the second slot is a proposal measured only for memory admission so far (one Eden leaves 9.4 GiB available and 18.0 GiB committed of a 24.95 GiB commit limit; a second Eden adds about 9.7 GiB of commit, so Windows has to grow the page file); two Edens side by side have not run yet. The ledger admits a second claim only when the open one is the lifecycle's own (`host=<h> lifecycle=<token> Eden lifecycle admitted`, each run with its own profile copy); a manual or foreign claim still blocks (operator 2026-11-04). Compiles may run beside Eden when the host has headroom (operator 2026-11-10: "if there's headroom it should be
    allowed"):
    - **Build at low priority.** On an Eden host, run every cargo call under `nice -n 19` with two jobs
      (`CARGO_BUILD_JOBS=2`), so the emulator keeps the CPU.
