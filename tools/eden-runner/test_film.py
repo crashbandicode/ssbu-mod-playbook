@@ -142,15 +142,18 @@ while time.monotonic() < end:
         fake = self.fake_ffmpeg()
         probe = {'duration': '0.300000', 'width': 1920, 'height': 1080}
         with mock.patch.dict(os.environ, {'EDEN_FFMPEG': str(fake)}), \
+                mock.patch.object(host_os, 'window_front', create=True) as front, \
                 mock.patch.object(film, 'film_probe', return_value=probe):
             with film.take(ctx, 'clip', 0.3, before=0, after=0) as cue:
                 cue('one')
                 cue('two')
+        front.assert_not_called()
         receipt = json.loads((ctx.row_dir / 'clip-take.json').read_text())
         self.assertEqual(set(receipt), {'display', 'size', 'fps', 'source', 'cues_after_first_bytes',
                                        'capture_status', 'cap_s', 'backend', 'host_os', 'recorder',
-                                       'film_probe', 'length_vs_cap', 'capture_hz'})
+                                       'film_probe', 'length_vs_cap', 'capture_hz', 'window'})
         self.assertIsNone(receipt['capture_hz'])
+        self.assertIsNone(receipt['window'])
         self.assertEqual((receipt['display'], receipt['size'], receipt['fps'], receipt['capture_status']),
                          (':123', [1920, 1080], 60, 0))
         self.assertEqual([c['label'] for c in receipt['cues_after_first_bytes']], ['one', 'two'])
@@ -270,7 +273,11 @@ while time.monotonic() < end:
         recorder.capture_hz = 120
         recorder.finish.return_value = {'returncode': 0}
         probe = {'duration': '3', 'width': 1920, 'height': 1080}
+        window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': False,
+                  'rect': [0, 0, 1280, 696], 'monitor': [0, 0, 1280, 720]}
         with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid', return_value=42, create=True) as eden_pid, \
+                mock.patch.object(host_os, 'window_front', return_value=window, create=True) as front, \
                 mock.patch.object(film, 'Recorder', return_value=recorder), \
                 mock.patch.object(film, 'film_probe', return_value=probe), \
                 mock.patch.object(film.time, 'sleep'):
@@ -279,6 +286,23 @@ while time.monotonic() < end:
         receipt = json.loads((ctx.row_dir / 'clip-take.json').read_text())
         self.assertEqual((receipt['host_os'], receipt['backend'], receipt['capture_hz']),
                          ('windows', 'ddagrab', 120))
+        self.assertEqual(receipt['window'], window)
+        eden_pid.assert_called_once_with()
+        front.assert_called_once_with(42, ctx.row_dir)
+        recorder.start.assert_called_once_with()
+
+    def test_take_refuses_when_eden_is_not_foreground(self):
+        ctx = self.context()
+        window = {'foreground': False, 'foreground_title': 'Armoury Crate SE', 'covers_monitor': False}
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid', return_value=42, create=True), \
+                mock.patch.object(host_os, 'window_front', return_value=window, create=True), \
+                mock.patch.object(film, 'Recorder') as recorder:
+            with self.assertRaisesRegex(RuntimeError,
+                                        '^film: the Eden window is not in front: Armoury Crate SE is$'):
+                with film.take(ctx, 'clip', 3, before=0, after=0):
+                    pass
+        recorder.return_value.start.assert_not_called()
 
     def test_smoke_output_includes_capture_rate(self):
         for capture in (None, 120):

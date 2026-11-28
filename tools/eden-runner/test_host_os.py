@@ -101,6 +101,60 @@ class HostOsTests(unittest.TestCase):
             host_os.display_refresh_hz(run)
         run.assert_not_called()
 
+    def test_eden_pid_requires_exactly_one_process(self):
+        run = mock.Mock()
+        with mock.patch.object(host_os, 'windows_processes') as processes:
+            processes.return_value = [{'pid': 12, 'name': 'EDEN.EXE'}, {'pid': 34, 'name': 'other.exe'}]
+            self.assertEqual(host_os.eden_pid(run), 12)
+            processes.assert_called_once_with(run)
+            for rows in ([], [{'pid': 12, 'name': 'eden.exe'}, {'pid': 13, 'name': 'eden.exe'}]):
+                processes.return_value = rows
+                with self.subTest(rows=rows), self.assertRaises(OSError):
+                    host_os.eden_pid(run)
+
+    def test_window_front_task_result_and_cleanup(self):
+        expected = {'hwnd': 123, 'title': 'Eden', 'rect': [0, 0, 1280, 696],
+                    'monitor': [0, 0, 1280, 720], 'work_area': [0, 0, 1280, 696],
+                    'covers_monitor': False, 'foreground': True, 'foreground_title': 'Eden'}
+        with tempfile.TemporaryDirectory() as folder:
+            calls = []
+            def start(name, argv, cwd, limit_s, **kwargs):
+                calls.append((name, argv, Path(cwd), limit_s))
+                (Path(cwd) / f'{name}.task.xml').write_text('task')
+                Path(argv[-1]).write_text(json.dumps(expected))
+            with mock.patch.object(host_os, 'interactive_task_start', side_effect=start), \
+                    mock.patch.object(host_os, 'interactive_task_end') as end:
+                self.assertEqual(host_os.window_front(42, folder), expected)
+            name, argv, cwd, limit = calls[0]
+            self.assertRegex(name, '^EdenFilm-[0-9a-f]{12}$')
+            self.assertEqual(Path(argv[0]).name, 'pythonw.exe')
+            self.assertEqual(argv[1:3], ['-X', 'utf8'])
+            self.assertIn('-B', argv)
+            self.assertEqual(argv[-3:-1], ['window-front', '42'])
+            self.assertEqual(cwd, Path(folder))
+            self.assertGreaterEqual(limit, 30)
+            self.assertEqual(end.call_count, 1)
+            self.assertEqual(end.call_args.args[0], name)
+            self.assertFalse((Path(folder) / f'{name}.task.xml').exists())
+
+    def test_window_front_failure_and_timeout_still_end_task(self):
+        for contents in ('{"error":"no visible window"}', None):
+            with self.subTest(contents=contents), tempfile.TemporaryDirectory() as folder:
+                names = []
+                def start(name, argv, cwd, limit_s, **kwargs):
+                    names.append(name)
+                    (Path(cwd) / f'{name}.task.xml').write_text('task')
+                    if contents is not None:
+                        Path(argv[-1]).write_text(contents)
+                with mock.patch.object(host_os, 'interactive_task_start', side_effect=start), \
+                        mock.patch.object(host_os, 'interactive_task_end') as end:
+                    pattern = 'no visible window' if contents else 'timed out'
+                    with self.assertRaisesRegex(OSError, f'^cannot bring the Eden window to the front: .*{pattern}'):
+                        host_os.window_front(42, folder, timeout=0.01)
+                self.assertEqual(end.call_args.args[0], names[0])
+                end.assert_called_once()
+                self.assertFalse((Path(folder) / f'{names[0]}.task.xml').exists())
+
     def test_windows_remove_file_flags_and_failures(self):
         kernel = mock.Mock()
         kernel.CreateFileW.return_value = 123
