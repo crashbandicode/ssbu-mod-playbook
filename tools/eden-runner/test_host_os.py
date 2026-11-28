@@ -172,6 +172,94 @@ class HostOsTests(unittest.TestCase):
         covering = host_os.covering_windows([0, 0, 1920, 1080], [toast])
         self.assertEqual([window['title'] for window in covering], ['notification'])
 
+    def test_measured_invisible_helper_is_recorded_not_covering(self):
+        eden = [0, 0, 1920, 1080]
+        helper = {'visible': True, 'minimized': False, 'cloaked': False, 'rect': [0, 0, 22, 22],
+                  'title': '', 'class': 'Tao Thread Event Target', 'pid': 9, 'topmost': False,
+                  'exe': 'RustDesk.exe', 'layered': True, 'click_through': True}
+        covering_keys = ('title', 'class', 'pid', 'rect', 'topmost')
+        ignored_keys = (*covering_keys, 'exe')
+        ignored = {key: helper[key] for key in ignored_keys}
+        with self.subTest(case='measured helper'):
+            self.assertEqual(host_os.covering_windows(eden, [helper]), [])
+            self.assertEqual(host_os.ignored_windows(eden, [helper]), [ignored])
+        for changes in ({'exe': 'other.exe'}, {'exe': None}, {'layered': False},
+                        {'click_through': False}, {'class': 'Toast'},
+                        {'layered': 1}, {'click_through': 1}):
+            with self.subTest(changes=changes):
+                window = {**helper, **changes}
+                self.assertEqual(host_os.covering_windows(eden, [window]),
+                                 [{key: window[key] for key in covering_keys}])
+                self.assertEqual(host_os.ignored_windows(eden, [window]), [])
+        for changes in ({'rect': [1920, 0, 1942, 22]}, {'cloaked': True},
+                        {'visible': False}, {'minimized': True}):
+            with self.subTest(changes=changes):
+                window = {**helper, **changes}
+                self.assertEqual(host_os.covering_windows(eden, [window]), [])
+                self.assertEqual(host_os.ignored_windows(eden, [window]), [])
+        with self.subTest(case='order and limit'):
+            windows = [{**helper, 'pid': index} for index in range(12)]
+            self.assertEqual([window['pid'] for window in host_os.ignored_windows(eden, windows)],
+                             list(range(10)))
+
+        for process_open, query_ok in ((True, True), (True, False), (False, False)):
+            with self.subTest(process_open=process_open, query_ok=query_ok):
+                user, kernel, dwm = mock.Mock(), mock.Mock(), mock.Mock()
+
+                def owner(hwnd, pointer):
+                    pointer._obj.value = 42 if hwnd == 10 else 9
+                    return 1
+
+                def rectangle(hwnd, pointer):
+                    rect = pointer._obj
+                    rect.left = rect.top = 0
+                    rect.right, rect.bottom = (1920, 1080) if hwnd == 10 else (22, 22)
+                    return 1
+
+                def monitor(_hwnd, pointer):
+                    info = pointer._obj
+                    info.rcMonitor.right, info.rcMonitor.bottom = 1920, 1080
+                    info.rcWork.right, info.rcWork.bottom = 1920, 1080
+                    return 1
+
+                def class_name(_hwnd, buffer, _length):
+                    buffer.value = 'Tao Thread Event Target'
+                    return len(buffer.value)
+
+                def image_name(_handle, _flags, buffer, _size):
+                    if query_ok:
+                        buffer.value = r'C:\Program Files\RustDesk\RustDesk.exe'
+                    return query_ok
+
+                user.EnumWindows.side_effect = lambda callback, _: callback(10, 0)
+                user.GetWindowThreadProcessId.side_effect = owner
+                user.GetWindowRect.side_effect = rectangle
+                user.GetMonitorInfoW.side_effect = monitor
+                user.GetClassNameW.side_effect = class_name
+                user.GetWindow.side_effect = lambda hwnd, _direction: 20 if hwnd == 10 else 0
+                user.IsWindowVisible.return_value = True
+                user.IsIconic.return_value = False
+                user.GetForegroundWindow.return_value = 10
+                user.GetWindowLongW.return_value = 0x00080020
+                dwm.DwmGetWindowAttribute.return_value = 0
+                kernel.OpenProcess.return_value = 100 if process_open else 0
+                kernel.QueryFullProcessImageNameW.side_effect = image_name
+                libraries = {'user32': user, 'kernel32': kernel, 'dwmapi': dwm}
+                with mock.patch.object(host_os.ctypes, 'WinDLL',
+                                       side_effect=lambda name, **_kwargs: libraries[name], create=True), \
+                        mock.patch.object(host_os.ctypes, 'WINFUNCTYPE',
+                                          return_value=lambda function: function, create=True):
+                    state = host_os._window_state(42, False)
+                kernel.OpenProcess.assert_called_once_with(0x1000, False, 9)
+                self.assertEqual(kernel.QueryFullProcessImageNameW.call_count, int(process_open))
+                self.assertEqual(kernel.CloseHandle.call_count, int(process_open))
+                if query_ok:
+                    self.assertEqual(state['covered_by'], [])
+                    self.assertEqual(state['ignored_above'], [ignored])
+                else:
+                    self.assertEqual(state['covered_by'], [{key: helper[key] for key in covering_keys}])
+                    self.assertEqual(state['ignored_above'], [])
+
     def test_window_state_task_result_and_errors(self):
         expected = {'foreground': True, 'covered_by': [], 'activated': False}
         for contents in (json.dumps(expected), '{"error":"no visible window"}', None):
