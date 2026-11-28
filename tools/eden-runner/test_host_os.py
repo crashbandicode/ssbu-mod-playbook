@@ -155,6 +155,84 @@ class HostOsTests(unittest.TestCase):
                 end.assert_called_once()
                 self.assertFalse((Path(folder) / f'{names[0]}.task.xml').exists())
 
+    def test_needs_front(self):
+        for state, expected in (
+                ({'foreground': True, 'covered_by': []}, False),
+                ({'foreground': False, 'covered_by': []}, True),
+                ({'foreground': True, 'covered_by': [{'title': 'other'}]}, True),
+                ({'foreground': True}, True),
+                ({'foreground': 1, 'covered_by': []}, True)):
+            with self.subTest(state=state):
+                self.assertIs(host_os.needs_front(state), expected)
+
+    def test_window_state_task_result_and_errors(self):
+        expected = {'foreground': True, 'covered_by': [], 'activated': False}
+        for contents in (json.dumps(expected), '{"error":"no visible window"}', None):
+            with self.subTest(contents=contents), tempfile.TemporaryDirectory() as folder:
+                calls = []
+                def start(name, argv, cwd, limit_s, **kwargs):
+                    calls.append((name, argv))
+                    (Path(cwd) / f'{name}.task.xml').write_text('task')
+                    if contents is not None:
+                        Path(argv[-1]).write_text(contents)
+                with mock.patch.object(host_os, 'interactive_task_start', side_effect=start), \
+                        mock.patch.object(host_os, 'interactive_task_end') as end:
+                    if contents == json.dumps(expected):
+                        self.assertEqual(host_os.window_state(42, folder, timeout=0.01), expected)
+                    else:
+                        reason = 'no visible window' if contents else 'timed out'
+                        with self.assertRaisesRegex(OSError, f'^cannot read the Eden window: .*{reason}'):
+                            host_os.window_state(42, folder, timeout=0.01)
+                name, argv = calls[0]
+                self.assertEqual(argv[-3:-1], ['window-state', '42'])
+                end.assert_called_once()
+                self.assertEqual(end.call_args.args[0], name)
+                self.assertFalse((Path(folder) / f'{name}.task.xml').exists())
+
+    def test_window_state_activates_only_when_needed(self):
+        for activate, foregrounds, expected in (
+                (True, [10], False), (True, [99, 10], True), (False, [99], False)):
+            with self.subTest(activate=activate, foregrounds=foregrounds):
+                user = mock.Mock()
+                dwm = mock.Mock()
+                def owner(hwnd, pointer):
+                    pointer._obj.value = 42
+                    return 1
+                def rect(hwnd, pointer):
+                    r = pointer._obj
+                    r.left, r.top, r.right, r.bottom = 0, 0, 100, 100
+                    return 1
+                def monitor(handle, pointer):
+                    info = pointer._obj
+                    for r in (info.rcMonitor, info.rcWork):
+                        r.left, r.top, r.right, r.bottom = 0, 0, 100, 100
+                    return 1
+                def title(hwnd, buffer, size):
+                    buffer.value = 'Eden' if hwnd == 10 else 'other'
+                    return len(buffer.value)
+                user.GetWindowThreadProcessId.side_effect = owner
+                user.GetWindowRect.side_effect = rect
+                user.GetMonitorInfoW.side_effect = monitor
+                user.GetWindowTextW.side_effect = title
+                user.EnumWindows.side_effect = lambda callback, param: callback(10, param)
+                user.IsWindowVisible.return_value = 1
+                user.MonitorFromWindow.return_value = 1
+                user.GetWindow.return_value = 0
+                user.GetForegroundWindow.side_effect = foregrounds
+                with mock.patch.object(host_os.ctypes, 'WinDLL',
+                                       side_effect=lambda name, **kwargs: user if name == 'user32' else dwm,
+                                       create=True), \
+                        mock.patch.object(host_os.ctypes, 'WINFUNCTYPE',
+                                          return_value=lambda func: func, create=True), \
+                        mock.patch.object(host_os.threading, 'Event') as event:
+                    state = host_os._window_state(42, activate)
+                self.assertIs(state['activated'], expected)
+                self.assertIs(state['foreground'], foregrounds[-1] == 10)
+                self.assertEqual(user.SetForegroundWindow.call_count, int(expected))
+                self.assertEqual(user.BringWindowToTop.call_count, int(expected))
+                self.assertEqual(user.keybd_event.call_count, 2 * int(expected))
+                self.assertEqual(event.return_value.wait.call_count, int(expected))
+
     def test_covering_windows_overlap_and_flags(self):
         def window(title, rect, **flags):
             return {'title': title, 'class': 'Example', 'pid': 12, 'rect': rect, 'topmost': True,
