@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -204,7 +204,9 @@ class Recorder:
 def _enlarged(status):
     sw, sh = status.get('source_width'), status.get('source_height')
     w, h = status.get('width'), status.get('height')
-    if all(type(value) is int for value in (sw, sh, w, h)) and sw >= w and sh >= h:
+    if (w, h) != FILM_SIZE or any(type(value) is not int for value in (w, h)):
+        return f'film: Eden reports a {w}x{h} recording; the request was {FILM_SIZE[0]}x{FILM_SIZE[1]}'
+    if all(type(value) is int for value in (sw, sh)) and sw >= w and sh >= h:
         return None
     return f'film: Eden drew the game at {sw}x{sh}, under the {w}x{h} film: an enlarged copy'
 
@@ -219,6 +221,15 @@ class NativeRecorder:
         self.seconds = seconds
         self.fps = fps
 
+    def _status(self):
+        # Only used after our start was accepted. A stopped run must still release its recorder.
+        try:
+            return self.ctx.call('recording.status', {})
+        except Exception:
+            with suppress(Exception):
+                self.stop_early()
+            raise
+
     def start(self):
         self.output.unlink(missing_ok=True)
         self.ctx.call('recording.start', {'path': str(self.output), 'format': 'mp4', 'fps': self.fps,
@@ -227,7 +238,7 @@ class NativeRecorder:
         until = self.film_zero + NATIVE_START_S
         status = {}
         while time.monotonic() < until:
-            status = self.ctx.call('recording.status', {})
+            status = self._status()
             if status.get('state') != 'recording':
                 break
             if status.get('source_width'):
@@ -240,7 +251,7 @@ class NativeRecorder:
         raise RuntimeError(f'1080p capture did not start: {status}')
 
     def running(self):
-        return self.ctx.call('recording.status', {}).get('state') == 'recording'
+        return self._status().get('state') == 'recording'
 
     def stop_early(self):
         self.ctx.call('recording.stop', {})
@@ -248,7 +259,7 @@ class NativeRecorder:
     def finish(self, timeout):
         until = time.monotonic() + timeout
         while time.monotonic() < until:
-            status = self.ctx.call('recording.status', {})
+            status = self._status()
             if status.get('state') != 'recording':
                 return {**status, 'returncode': 0 if status.get('state') == 'finished' and
                         not status.get('error') else 1}
@@ -451,6 +462,8 @@ def main(argv=None):
     probe = sub.add_parser('probe')
     probe.add_argument('films', nargs='+')
     smoke = sub.add_parser('smoke')
+    smoke.add_argument('--backend', choices=['desktop'], required=True,
+                       help='explicitly allow this smoke test to record the desktop')
     smoke.add_argument('--out', required=True)
     smoke.add_argument('--seconds', type=int, default=3)
     smoke.add_argument('--display')

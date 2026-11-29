@@ -1733,7 +1733,7 @@ class Runner:
         """One control call. An accepted job is followed to completion within job_cap seconds. With running_ok, a
         job still running at the cap is fine: a ui click that opens a modal dialog (Host Room, a confirm box) stays
         running until that dialog is handled, by design (CLIControl.md); the next gate checks the outcome."""
-        if method not in ('macro.stop', 'input.reset', 'recording.session_mark', 'recording.session_split',
+        if method not in ('macro.stop', 'input.reset', 'recording.stop', 'recording.session_mark', 'recording.session_split',
                           'recording.session_ensure', 'recording.session_stop'):
             self.check_stop()  # cleanup and bookkeeping calls still go through after a STOP
         if not self._gate_valid():

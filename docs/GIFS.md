@@ -62,6 +62,8 @@ Eden cannot get into the film, and two Edens on one host can each record
 their own take. Run `film:fullscreen` first: a windowed Eden can enlarge
 its picture, and the take checks the first picture and the final status,
 refusing with `film: Eden drew the game at <source_width>x<source_height>, under the 1920x1080 film: an enlarged copy`.
+The encoded picture must also be 1920x1080. If Eden reports a different height
+for the requested width, select 16:9 before filming.
 When the step has to switch to full screen it then waits 3 s
 (`FULLSCREEN_SETTLE_S`) before returning, and its receipt records `settled_s`.
 Desktop capture runs only when a take asks for it with `"backend": "desktop"`.
@@ -114,7 +116,7 @@ ffmpeg is found in order at `$EDEN_FFMPEG`, on `PATH`,
 none on `PATH`.
 
 Check a host before a film run:
-`python3 film.py smoke --out <dir> --seconds 3 [--display :N]`. Linux needs
+`python3 film.py smoke --backend desktop --out <dir> --seconds 3 [--display :N]`. Linux needs
 the display; Windows refuses one. On 2026-11-27 the Ally's 3 s smoke used
 `ddagrab` at 1920x1080: 179 frames, 59.67 captured frames/s. Windows capture
 takes a frame when the desktop has a new one at the panel's refresh rate and
