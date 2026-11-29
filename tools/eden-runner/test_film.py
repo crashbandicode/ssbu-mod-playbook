@@ -198,7 +198,7 @@ while time.monotonic() < end:
         with mock.patch.dict(os.environ, {'EDEN_FFMPEG': str(fake)}), \
                 mock.patch.object(host_os, 'window_front', create=True) as front, \
                 mock.patch.object(film, 'film_probe', return_value=probe):
-            with film.take(ctx, 'clip', 0.3, before=0, after=0) as cue:
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='desktop') as cue:
                 cue('one')
                 cue('two')
         front.assert_not_called()
@@ -222,7 +222,7 @@ while time.monotonic() < end:
         start = time.monotonic()
         with mock.patch.dict(os.environ, {'EDEN_FFMPEG': str(fake)}), \
                 mock.patch.object(film, 'film_probe', return_value={'duration': '1', 'width': 1920, 'height': 1080}):
-            with film.take(ctx, 'early', 30, before=0, after=0, stop_after_body=True):
+            with film.take(ctx, 'early', 30, before=0, after=0, stop_after_body=True, backend='desktop'):
                 pass
         receipt = json.loads((ctx.row_dir / 'early-take.json').read_text())
         self.assertTrue(receipt['recorder']['stopped_early'])
@@ -242,7 +242,7 @@ while time.monotonic() < end:
             for instances in ([], [{'key': 'offline'}]):
                 (self.root / 'config.json').write_text(json.dumps({'instances': instances}))
                 with self.assertRaisesRegex(RuntimeError, '^capture requires the instance display in config.json$'):
-                    with film.take(ctx, 'refused', 3):
+                    with film.take(ctx, 'refused', 3, backend='desktop'):
                         pass
 
     @unittest.skipIf(os.name == 'nt', 'POSIX fake ffmpeg executable')
@@ -250,7 +250,7 @@ while time.monotonic() < end:
         ctx = self.context()
         with mock.patch.dict(os.environ, {'EDEN_FFMPEG': str(self.fake_ffmpeg(fails=True))}):
             with self.assertRaisesRegex(RuntimeError, '1080p capture did not start'):
-                with film.take(ctx, 'bad', 3, before=0, after=0):
+                with film.take(ctx, 'bad', 3, before=0, after=0, backend='desktop'):
                     pass
 
     def test_windows_recorder_goes_through_the_interactive_task(self):
@@ -337,7 +337,7 @@ while time.monotonic() < end:
                 mock.patch.object(film, 'Recorder', return_value=recorder), \
                 mock.patch.object(film, 'film_probe', return_value=probe), \
                 mock.patch.object(film.time, 'sleep'):
-            with film.take(ctx, 'clip', 3, before=0, after=0):
+            with film.take(ctx, 'clip', 3, before=0, after=0, backend='desktop'):
                 pass
         receipt = json.loads((ctx.row_dir / 'clip-take.json').read_text())
         self.assertEqual((receipt['host_os'], receipt['backend'], receipt['capture_hz']),
@@ -356,7 +356,7 @@ while time.monotonic() < end:
                 mock.patch.object(host_os, 'window_front') as front, \
                 mock.patch.object(film, 'Recorder') as recorder:
             with self.assertRaisesRegex(RuntimeError, 'does not own'):
-                with film.take(ctx, 'foreign', 3):
+                with film.take(ctx, 'foreign', 3, backend='desktop'):
                     self.fail('foreign Eden accepted')
             front.assert_not_called()
             recorder.return_value.start.assert_not_called()
@@ -392,7 +392,7 @@ while time.monotonic() < end:
                         mock.patch.object(film, 'film_probe', return_value={'duration': '3'}), \
                         mock.patch.object(film.time, 'sleep'):
                     with self.assertRaisesRegex(RuntimeError, '^' + re.escape(message) + '$'):
-                        with film.take(ctx, f'clip-{index}', 3, before=0, after=0):
+                        with film.take(ctx, f'clip-{index}', 3, before=0, after=0, backend='desktop'):
                             pass
                 recorder.finish.assert_called_once()
                 end.assert_called_once_with(42, ctx.row_dir)
@@ -417,7 +417,7 @@ while time.monotonic() < end:
                 mock.patch.object(film, 'film_probe', return_value={'duration': '3'}), \
                 mock.patch.object(film.time, 'sleep'):
             with self.assertRaisesRegex(ValueError, '^body$'):
-                with film.take(ctx, 'clip', 3, before=0, after=0):
+                with film.take(ctx, 'clip', 3, before=0, after=0, backend='desktop'):
                     raise ValueError('body')
         recorder.finish.assert_called_once()
         end.assert_called_once_with(42, ctx.row_dir)
@@ -432,7 +432,7 @@ while time.monotonic() < end:
                 mock.patch.object(film, 'Recorder', return_value=recorder), \
                 mock.patch.object(film, 'film_probe', return_value={'duration': '3'}), \
                 mock.patch.object(film.time, 'sleep'):
-            with film.take(ctx, 'clip', 3, before=0, after=0):
+            with film.take(ctx, 'clip', 3, before=0, after=0, backend='desktop'):
                 pass
         end.assert_not_called()
         self.assertIsNone(json.loads((ctx.row_dir / 'clip-take.json').read_text())['window_end'])
@@ -446,7 +446,7 @@ while time.monotonic() < end:
                 mock.patch.object(film, 'Recorder') as recorder:
             with self.assertRaisesRegex(RuntimeError,
                                         '^film: the Eden window is not in front: Armoury Crate SE is$'):
-                with film.take(ctx, 'clip', 3, before=0, after=0):
+                with film.take(ctx, 'clip', 3, before=0, after=0, backend='desktop'):
                     pass
         recorder.return_value.start.assert_not_called()
 
@@ -468,7 +468,7 @@ while time.monotonic() < end:
             with self.assertRaisesRegex(
                     RuntimeError, r'^film: the Eden window \[0, 0, 1920, 1044\] '
                                   r'does not cover its monitor \[0, 0, 1920, 1080\]$'):
-                with film.take(ctx, 'clip', 3, before=0, after=0):
+                with film.take(ctx, 'clip', 3, before=0, after=0, backend='desktop'):
                     pass
             recorder.start.assert_not_called()
             for value in ('missing', None, 1, 'true'):
@@ -478,7 +478,7 @@ while time.monotonic() < end:
                         window['covers_monitor'] = value
                     with self.assertRaisesRegex(
                             RuntimeError, '^film: the window check did not report whether Eden covers its monitor$'):
-                        with film.take(ctx, 'clip', 3, before=0, after=0):
+                        with film.take(ctx, 'clip', 3, before=0, after=0, backend='desktop'):
                             pass
                     recorder.start.assert_not_called()
 
@@ -498,7 +498,7 @@ while time.monotonic() < end:
                         mock.patch.object(host_os, 'window_front', return_value=window), \
                         mock.patch.object(film, 'Recorder') as recorder:
                     with self.assertRaisesRegex(RuntimeError, '^' + message + '$'):
-                        with film.take(ctx, 'clip', 3, before=0, after=0):
+                        with film.take(ctx, 'clip', 3, before=0, after=0, backend='desktop'):
                             pass
                 recorder.return_value.start.assert_not_called()
 
@@ -527,21 +527,27 @@ while time.monotonic() < end:
                 if method == 'ui.tree':
                     return [{'name': 'action_Fullscreen', 'properties': {'checked': {'value': self.checked}}}]
                 self.checked = True
-        ctx = Ctx()
-        self.assertEqual(film.fullscreen(ctx), {'fullscreen': True, 'was': False})
-        self.assertEqual(ctx.calls, [('ui.tree', {'target': 'action_Fullscreen'}),
-                                     ('ui.trigger', {'target': 'action_Fullscreen'}),
-                                     ('ui.tree', {'target': 'action_Fullscreen'})])
-        ctx.calls.clear()
-        self.assertEqual(film.fullscreen(ctx), {'fullscreen': True, 'was': True})
-        self.assertEqual(ctx.calls, [('ui.tree', {'target': 'action_Fullscreen'}),
-                                     ('ui.tree', {'target': 'action_Fullscreen'})])
-        missing = SimpleNamespace(call=lambda method, params: [])
-        with self.assertRaisesRegex(RuntimeError, '^fullscreen action is not readable$'):
-            film.fullscreen(missing)
-        stuck = SimpleNamespace(call=lambda method, params: [{'properties': {'checked': {'value': False}}}])
-        with self.assertRaisesRegex(RuntimeError, '^fullscreen did not stay on$'):
-            film.fullscreen(stuck)
+        with mock.patch.object(film.time, 'sleep') as sleep:
+            ctx = Ctx()
+            self.assertEqual(film.fullscreen(ctx), {'fullscreen': True, 'was': False, 'settled_s': 3.0})
+            self.assertEqual(ctx.calls, [('ui.tree', {'target': 'action_Fullscreen'}),
+                                         ('ui.trigger', {'target': 'action_Fullscreen'}),
+                                         ('ui.tree', {'target': 'action_Fullscreen'})])
+            sleep.assert_called_once_with(3.0)
+            sleep.reset_mock()
+            ctx.calls.clear()
+            self.assertEqual(film.fullscreen(ctx), {'fullscreen': True, 'was': True, 'settled_s': 0})
+            self.assertEqual(ctx.calls, [('ui.tree', {'target': 'action_Fullscreen'}),
+                                         ('ui.tree', {'target': 'action_Fullscreen'})])
+            sleep.assert_not_called()
+            missing = SimpleNamespace(call=lambda method, params: [])
+            with self.assertRaisesRegex(RuntimeError, '^fullscreen action is not readable$'):
+                film.fullscreen(missing)
+            sleep.assert_not_called()
+            stuck = SimpleNamespace(call=lambda method, params: [{'properties': {'checked': {'value': False}}}])
+            with self.assertRaisesRegex(RuntimeError, '^fullscreen did not stay on$'):
+                film.fullscreen(stuck)
+            sleep.assert_not_called()
 
     def test_shared_hook_registration(self):
         self.assertIn('film', runner.SHARED_HOOKS)
@@ -735,14 +741,18 @@ class NativeFilmTests(unittest.TestCase):
         recorder.finish.return_value = {'returncode': 0}
         old = mock.Mock(return_value={'state': 'idle'})
         ctx.call = old
+        message = ('film: this Eden has no native MP4 recorder; '
+                   'for desktop capture pass "backend": "desktop"')
         with mock.patch.object(film, 'Recorder', return_value=recorder) as desktop:
-            with film.take(ctx, 'clip', 0.3, before=0, after=0):
-                pass
-        desktop.assert_called_once()
-        old.assert_called_once_with('recording.status', {})
-        with self.assertRaisesRegex(RuntimeError, '^film: this Eden has no native MP4 recorder$'):
-            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
-                pass
+            for backend in (None, 'native'):
+                with self.subTest(backend=backend):
+                    old.reset_mock()
+                    desktop.reset_mock()
+                    with self.assertRaisesRegex(RuntimeError, '^' + re.escape(message) + '$'):
+                        with film.take(ctx, 'clip', 0.3, before=0, after=0, backend=backend):
+                            self.fail('body entered')
+                    desktop.assert_not_called()
+                    old.assert_called_once_with('recording.status', {})
         eden = FakeEden()
         ctx.call = eden.call
         recorder.backend = 'ddagrab'
@@ -760,6 +770,20 @@ class NativeFilmTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '^film: backend must be native or desktop$'):
             with film.take(ctx, 'clip', 0.3, backend='bogus'):
                 pass
+
+    def test_record_default_refuses_old_eden(self):
+        ctx = self.context()
+        old = mock.Mock(return_value={'state': 'idle'})
+        ctx.call = old
+        recorder = mock.Mock(backend='x11grab', capture_hz=None)
+        recorder.finish.return_value = {'returncode': 0}
+        message = ('film: this Eden has no native MP4 recorder; '
+                   'for desktop capture pass "backend": "desktop"')
+        with mock.patch.object(film, 'Recorder', return_value=recorder) as desktop:
+            with self.assertRaisesRegex(RuntimeError, '^' + re.escape(message) + '$'):
+                film.record(ctx, 'clip', 3)
+            desktop.assert_not_called()
+        old.assert_called_once_with('recording.status', {})
 
     def test_record_passes_backend_to_take(self):
         ctx = self.context()
