@@ -21,6 +21,58 @@ import routes
 import runner
 
 
+class FakeEden:
+    def __init__(self, zero_polls=0, finish_after=3, source=(1920, 1080),
+                 final_source=None, final_state='finished', error=None, final_overrides=None):
+        self.calls = []
+        self.zero_polls = zero_polls
+        self.finish_after = finish_after
+        self.source = source
+        self.final_source = final_source if final_source is not None else source
+        self.final_state = final_state
+        self.error = error
+        self.final_overrides = final_overrides or {}
+        self.state = 'idle'
+        self.polls = 0
+        self.params = {}
+
+    def status(self):
+        source = self.final_source if self.state in ('finished', 'error') else (
+            self.source if self.polls > self.zero_polls else (0, 0))
+        status = {'state': self.state, 'path': self.params.get('path', ''), 'frames': 1,
+                  'dropped_frames': 0, 'elapsed_ms': 100, 'duration_ms': self.params.get('duration_ms', 0),
+                  'fps': self.params.get('fps', 60), 'width': 1920, 'height': 1080,
+                  'source_width': source[0], 'source_height': source[1],
+                  'format': 'mp4', 'encoder': 'libx264',
+                  'error': self.error if self.state == 'error' else ''}
+        if self.state in ('finished', 'error'):
+            for key, value in self.final_overrides.items():
+                if value is ...:
+                    status.pop(key, None)
+                else:
+                    status[key] = value
+        return status
+
+    def call(self, method, params):
+        self.calls.append((method, params))
+        if method == 'recording.start':
+            if Path(params['path']).exists():
+                raise RuntimeError('output already exists')
+            self.params = params
+            self.state = 'recording'
+            self.polls = 0
+        elif method == 'recording.stop':
+            self.state = self.final_state
+        elif method == 'recording.status':
+            if self.state == 'recording':
+                self.polls += 1
+                if self.polls - self.zero_polls >= self.finish_after:
+                    self.state = self.final_state
+        else:
+            raise AssertionError(method)
+        return self.status()
+
+
 class FilmTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -116,7 +168,8 @@ class FilmTests(unittest.TestCase):
         state.mkdir(parents=True)
         (state / 'run.json').write_text(json.dumps({'owned_pids': [{'pid': 42, 'start': '1234'}]}))
         (self.root / 'config.json').write_text(json.dumps({'instances': [{'key': 'offline', 'display': ':123'}]}))
-        return SimpleNamespace(row_dir=row, on='offline', runner=SimpleNamespace(out=out), check_stop=lambda: None)
+        return SimpleNamespace(row_dir=row, on='offline', runner=SimpleNamespace(out=out),
+                               check_stop=lambda: None, call=lambda method, params: {'state': 'idle'})
 
     def fake_ffmpeg(self, fails=False):
         path = self.root / 'ffmpeg'
@@ -493,6 +546,194 @@ while time.monotonic() < end:
     def test_shared_hook_registration(self):
         self.assertIn('film', runner.SHARED_HOOKS)
         self.assertEqual(runner.load_step(self.root, 'film:record').__name__, 'record')
+
+
+class NativeFilmTests(unittest.TestCase):
+    context = FilmTests.context
+
+    def setUp(self):
+        FilmTests.setUp(self)
+        self.enterContext(mock.patch.object(host_os, 'WINDOWS', False))
+        self.enterContext(mock.patch.object(film.time, 'sleep'))
+        self.enterContext(mock.patch.object(
+            film, 'film_probe', return_value={'duration': '0.300000', 'width': 1920, 'height': 1080}))
+
+    def eden_context(self, **kwargs):
+        ctx = self.context()
+        eden = FakeEden(**kwargs)
+        ctx.call = eden.call
+        return ctx, eden
+
+    def receipt(self, ctx):
+        return json.loads((ctx.row_dir / 'clip-take.json').read_text())
+
+    def methods(self, eden, method):
+        return [params for name, params in eden.calls if name == method]
+
+    def test_native_default_flow_and_receipt(self):
+        ctx, eden = self.eden_context(zero_polls=2)
+        with mock.patch.object(film, 'Recorder') as desktop:
+            desktop.return_value.finish.return_value = {'returncode': 0}
+            with film.take(ctx, 'clip', 0.3, before=0, after=0) as cue:
+                cue('one')
+                cue('two')
+        desktop.assert_not_called()
+        self.assertEqual(self.methods(eden, 'recording.start'), [{
+            'path': str(ctx.row_dir / 'clip-1080p-capture.mp4'), 'format': 'mp4',
+            'fps': 60, 'width': 1920, 'duration_ms': 300}])
+        receipt = self.receipt(ctx)
+        self.assertEqual(set(receipt), {'display', 'size', 'fps', 'source', 'cues_after_first_bytes',
+                                       'capture_status', 'cap_s', 'backend', 'host_os', 'recorder',
+                                       'film_probe', 'length_vs_cap', 'capture_hz', 'window', 'window_end'})
+        self.assertEqual(receipt['backend'], 'native')
+        self.assertEqual(receipt['source'], str(ctx.row_dir / 'clip-1080p-capture.mp4'))
+        self.assertEqual(receipt['capture_status'], 0)
+        self.assertEqual(receipt['recorder']['state'], 'finished')
+        self.assertEqual(receipt['display'], ':123')
+        self.assertEqual((receipt['capture_hz'], receipt['window'], receipt['window_end']), (None, None, None))
+        self.assertEqual([cue['label'] for cue in receipt['cues_after_first_bytes']], ['one', 'two'])
+        self.assertEqual(receipt['length_vs_cap'], 1)
+
+    def test_native_removes_stale_output_before_start(self):
+        ctx, eden = self.eden_context()
+        output = ctx.row_dir / 'clip-1080p-capture.mp4'
+        output.write_bytes(b'stale')
+        with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+            pass
+        self.assertEqual(len(self.methods(eden, 'recording.start')), 1)
+        self.assertFalse(output.exists())
+
+    def test_native_windows_does_not_query_desktop(self):
+        ctx, eden = self.eden_context()
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid') as pid, \
+                mock.patch.object(host_os, 'window_front') as front, \
+                mock.patch.object(host_os, 'window_state') as state, \
+                mock.patch.object(host_os, 'display_refresh_hz') as refresh:
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                pass
+        for check in (pid, front, state, refresh):
+            check.assert_not_called()
+        self.assertEqual(self.receipt(ctx)['host_os'], 'windows')
+        self.assertEqual(len(self.methods(eden, 'recording.start')), 1)
+
+    def test_native_linux_without_display(self):
+        ctx, eden = self.eden_context()
+        (self.root / 'config.json').write_text(json.dumps({'instances': [{'key': 'offline'}]}))
+        with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+            pass
+        self.assertIsNone(self.receipt(ctx)['display'])
+        self.assertEqual(len(self.methods(eden, 'recording.start')), 1)
+
+    def test_native_refuses_enlarged_first_picture(self):
+        ctx, eden = self.eden_context(source=(1280, 720))
+        message = 'film: Eden drew the game at 1280x720, under the 1920x1080 film: an enlarged copy'
+        with self.assertRaisesRegex(RuntimeError, '^' + re.escape(message) + '$'):
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                self.fail('body entered')
+        self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
+
+    def test_native_refuses_picture_that_shrank_at_end(self):
+        ctx, eden = self.eden_context(final_source=(1280, 720))
+        message = 'film: Eden drew the game at 1280x720, under the 1920x1080 film: an enlarged copy'
+        body = []
+        with self.assertRaisesRegex(RuntimeError, '^' + re.escape(message) + '$'):
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                body.append(True)
+        self.assertEqual(body, [True])
+        self.assertEqual(self.receipt(ctx)['recorder']['source_width'], 1280)
+
+    def test_native_refuses_missing_or_noninteger_final_width(self):
+        ctx = self.context()
+        for value in (..., '1920'):
+            with self.subTest(value=value):
+                eden = FakeEden(final_overrides={'source_width': value})
+                ctx.call = eden.call
+                rendered = None if value is ... else value
+                message = f'film: Eden drew the game at {rendered}x1080, under the 1920x1080 film: an enlarged copy'
+                with self.assertRaisesRegex(RuntimeError, '^' + re.escape(message) + '$'):
+                    with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                        pass
+                self.assertEqual(self.receipt(ctx)['recorder'].get('source_width'), rendered)
+
+    def test_native_eden_error_is_recorded_and_reported(self):
+        ctx, eden = self.eden_context(final_state='error', error='disk full')
+        with self.assertRaisesRegex(RuntimeError, '^1080p capture failed: disk full$'):
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                pass
+        self.assertEqual(self.receipt(ctx)['capture_status'], 1)
+        self.assertEqual(self.receipt(ctx)['recorder']['error'], 'disk full')
+
+    def test_native_no_first_picture_stops(self):
+        ctx, eden = self.eden_context(zero_polls=10000)
+        ticks = iter(i * 0.05 for i in range(100))
+        with mock.patch.object(film, 'NATIVE_START_S', 0.15, create=True), \
+                mock.patch.object(film.time, 'monotonic', side_effect=lambda: next(ticks)):
+            with self.assertRaisesRegex(RuntimeError, '^1080p capture did not start: '):
+                with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                    self.fail('body entered')
+        self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
+
+    def test_native_stop_after_body_is_synchronous(self):
+        ctx, eden = self.eden_context(finish_after=100)
+        with film.take(ctx, 'clip', 30, before=0, after=0, stop_after_body=True, backend='native'):
+            self.assertEqual(self.methods(eden, 'recording.stop'), [])
+        self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
+        self.assertEqual(self.receipt(ctx)['recorder']['state'], 'finished')
+
+    def test_native_body_exception_wins_over_shrunken_picture(self):
+        ctx, eden = self.eden_context(final_source=(1280, 720))
+        with self.assertRaisesRegex(ValueError, '^body$'):
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                raise ValueError('body')
+        self.assertEqual(self.receipt(ctx)['recorder']['source_width'], 1280)
+
+    def test_native_body_exception_wins_over_recording_error(self):
+        ctx, eden = self.eden_context(final_state='error', error='disk full')
+        with self.assertRaisesRegex(ValueError, '^body$'):
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                raise ValueError('body')
+        self.assertEqual(self.receipt(ctx)['capture_status'], 1)
+
+    def test_backend_selection_and_validation(self):
+        ctx = self.context()
+        recorder = mock.Mock(backend='x11grab', capture_hz=None)
+        recorder.finish.return_value = {'returncode': 0}
+        old = mock.Mock(return_value={'state': 'idle'})
+        ctx.call = old
+        with mock.patch.object(film, 'Recorder', return_value=recorder) as desktop:
+            with film.take(ctx, 'clip', 0.3, before=0, after=0):
+                pass
+        desktop.assert_called_once()
+        old.assert_called_once_with('recording.status', {})
+        with self.assertRaisesRegex(RuntimeError, '^film: this Eden has no native MP4 recorder$'):
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                pass
+        eden = FakeEden()
+        ctx.call = eden.call
+        recorder.backend = 'ddagrab'
+        good = {'foreground': True, 'covers_monitor': True, 'covered_by': []}
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid', return_value=42), \
+                mock.patch.object(host_os, 'window_front', return_value=good) as front, \
+                mock.patch.object(host_os, 'window_state', return_value=good), \
+                mock.patch.object(film, 'Recorder', return_value=recorder) as desktop:
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='desktop'):
+                pass
+        desktop.assert_called_once()
+        front.assert_called_once()
+        self.assertEqual(eden.calls, [])
+        with self.assertRaisesRegex(ValueError, '^film: backend must be native or desktop$'):
+            with film.take(ctx, 'clip', 0.3, backend='bogus'):
+                pass
+
+    def test_record_passes_backend_to_take(self):
+        ctx = self.context()
+        (ctx.row_dir / 'clip-take.json').write_text(json.dumps({'film_probe': {'width': 1920, 'height': 1080}}))
+        manager = mock.MagicMock()
+        with mock.patch.object(film, 'take', return_value=manager) as take:
+            film.record(ctx, 'clip', 3, backend='desktop')
+        take.assert_called_once_with(ctx, 'clip', 3, backend='desktop')
 
 
 if __name__ == '__main__':

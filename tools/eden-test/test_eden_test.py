@@ -5239,6 +5239,7 @@ class LaneControllerTests(unittest.TestCase):
                                              '--to', str(output)]), 0)
         self.assertEqual(len(sh.call_args_list), len(eden_test._COLLECT_NAMES))
         self.assertTrue(all('--exclude=*.mkv' in c.args[0] and '--exclude=*.capture.gif' in c.args[0]
+                            and '--exclude=*-1080p-capture.mp4' in c.args[0]
                             for c in sh.call_args_list))
         calls = []
         def remote(command):
@@ -5259,6 +5260,7 @@ class LaneControllerTests(unittest.TestCase):
         self.assertIn("$run='C:/home/intpa/eden-runs/win';", script)
         self.assertIn("--exclude='*.mkv'", script)
         self.assertIn("--exclude='*.capture.gif'", script)
+        self.assertIn("--exclude='*-1080p-capture.mp4'", script)
         self.assertIn("'config.json','lifecycle-*.log'", script)
         calls.clear()
         with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
