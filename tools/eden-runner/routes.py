@@ -2523,15 +2523,6 @@ def stage_entry(name):
     raise KeyError(f'stage {name!r} is not in TrainingRooms lobby_stages (tables.json)')
 
 
-def _require_identified_stage(entry):
-    if entry.get('sss_identified') is True:
-        return
-    names = [row['name'] for row in tables()['sss_training_tiles'] if row.get('sss_identified') is True]
-    identified = ', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else ', '.join(names)
-    raise RuntimeError(f"stage {entry['name']} (tile {entry['tile']}) cannot be picked on the stage select: "
-                       f'it identifies only {identified}. Reach Training on one of those and use routes:tr_change_stage')
-
-
 def fighter_entry(name):
     """The CSS tile for a fighter name or native kind id, from tables.json (TrainingRooms' roster grid)."""
     for entry in tables()['css_tiles']:
@@ -2571,11 +2562,11 @@ def pick_stage(ctx, stage, allow_derived=False, transition_cap=60, *, topology=N
                next_screen='css.training'):
     """Select the typed native stage and verify the expected CSS transition."""
     entry = stage_entry(stage)
-    _require_identified_stage(entry)
     io = BridgePickerIO(ctx)
-    prepared = native_picker.hover(io, 'sss', _native_target(entry, form), _tile_topology(topology),
+    topology = _tile_topology(topology)
+    prepared = native_picker.hover(io, 'sss', _native_target(entry, form), topology,
                                    expected_context=_stage_pick_context(next_screen))
-    return _finish_native_pick(ctx, io, 'sss', prepared, entry, next_screen, transition_cap)
+    return _finish_native_pick(ctx, io, 'sss', prepared, entry, next_screen, transition_cap, topology=topology)
 
 
 def _probe_step(ctx, walker, direction='left', cap=2.5):
@@ -3341,9 +3332,14 @@ def _tile_topology(pin):
     if hashlib.sha256(artifact).hexdigest() != pin['sha256']:
         raise RuntimeError('native tile topology SHA-256 changed')
     data = json.loads(artifact)
-    return native_picker.Topology(data['layout'], data['neighbors'],
-                                  {index: native_picker.Target(**identity)
-                                   for index, identity in data['targets'].items()})
+    targets = {index: native_picker.Target(**identity) for index, identity in data['targets'].items()}
+    table = tables()
+    if data['layout'] == table['sss_layout']:
+        rows = table['sss_training_tiles']
+        return native_picker.Topology(data['layout'], data['neighbors'], targets,
+                                      {str(row['tile']): row['ui_kind'] for row in rows},
+                                      frozenset(str(row['tile']) for row in rows if row.get('sss_identified')))
+    return native_picker.Topology(data['layout'], data['neighbors'], targets)
 
 
 def tr_grid_step(cell, direction):
@@ -3798,17 +3794,19 @@ def _native_prepare(ctx, screen, entry, topology, form, next_screen):
     pending.pop(ctx.on, None)
     ctx.runner.native_picks = pending
     io = BridgePickerIO(ctx)
-    prepared = native_picker.hover(io, screen, _native_target(entry, form), _tile_topology(topology),
+    topology = _tile_topology(topology)
+    prepared = native_picker.hover(io, screen, _native_target(entry, form), topology,
                                    expected_context=_stage_pick_context(next_screen))
-    pending[ctx.on] = (io, screen, prepared, entry, next_screen)
+    pending[ctx.on] = (io, screen, prepared, entry, next_screen, topology)
     return {'expect': entry['name'], 'kind': prepared[2].kind, 'tile': prepared[0].values['at']}
 
 
-def _finish_native_pick(ctx, io, screen, prepared, entry, next_screen, transition_cap, *, expected_context=None):
+def _finish_native_pick(ctx, io, screen, prepared, entry, next_screen, transition_cap, *, expected_context=None,
+                        topology=None):
     if screen == 'sss':
         expected_context = _stage_pick_context(next_screen)
     result = native_picker.confirm(io, screen, prepared, next_screen=next_screen, transition_cap=transition_cap,
-                                   expected_context=expected_context)
+                                   expected_context=expected_context, topology=topology)
     if screen == 'sss':
         remember(ctx, stage_id=entry['id'], stage=entry['name'], tile=int(result['tile']))
     elif result['seat'] == '0':
@@ -3819,7 +3817,6 @@ def _finish_native_pick(ctx, io, screen, prepared, entry, next_screen, transitio
 def pick_stage_hw(ctx, stage, allow_derived=False, *, topology=None, form='normal', next_screen='css.training'):
     """Prepare a state-checked stage hover. confirm_pick rechecks it before A."""
     entry = stage_entry(stage)
-    _require_identified_stage(entry)
     _need_switch(ctx, 'pick_stage_hw')
     return _native_prepare(ctx, 'sss', entry, topology, form, next_screen)
 
@@ -3836,7 +3833,7 @@ def confirm_pick(ctx, expect, transition_cap=60):
     pending = getattr(ctx.runner, 'native_picks', {}).pop(ctx.on, None)
     if pending is None or _norm(pending[3]['name']) != _norm(expect):
         raise RuntimeError(f'no pending native pick for {expect!r} on this instance')
-    return _finish_native_pick(ctx, *pending, transition_cap)
+    return _finish_native_pick(ctx, *pending[:5], transition_cap, topology=pending[5])
 
 
 def pick_local_fighter(ctx, fighter, *, topology=None, form='default', take_back=False, expected_context=None):
@@ -6934,7 +6931,6 @@ def reach_training(ctx, p1, cpu=None, stage='Final Destination', form='normal', 
     started = time.monotonic()
     until = started + cap
     entry = stage_entry(stage)
-    _require_identified_stage(entry)
     wanted_stage = entry['id']
     wanted_p1 = fighter_entry(p1)['kind']
     wanted_cpu = fighter_entry(cpu)['kind'] if cpu is not None else None

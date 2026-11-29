@@ -1,5 +1,10 @@
 # Tool provenance
 
+2026-11-29: `library/routes/tables.json` `ui_kind` values come from ssbu-tile-cursor
+`src/layouts/sss.bin` at `c60d158`, SHA-256
+`9892b3a32e5c0164f051d3a11e06a317561d4edd9dad7b0f28255fc08fb7897e`.
+The first five equal the plugin's named constants; no boot has checked the other kinds yet.
+
 Copied 2026-10-31 from the paths below, unchanged unless the doc that uses
 them says otherwise. Paths, hosts, displays and labels inside are this
 workspace's. None of these files was in a git repository before.

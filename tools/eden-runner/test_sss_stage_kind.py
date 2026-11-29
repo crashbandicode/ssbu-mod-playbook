@@ -2,6 +2,9 @@
 
 import json
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,11 +28,16 @@ KINDS = {
 
 
 class StageSelectReplay:
-    def __init__(self, *, new=True, start=0, wrong_at=None, wrong_pre_a=False, unknown_at=None):
+    def __init__(self, *, new=True, start=0, wrong_at=None, wrong_pre_a=False, unknown_at=None,
+                 wrong_kind=None, wrong_before_step=None, wrong_named=False):
         self.new = new
         self.at = start
         self.wrong_at = wrong_at
         self.wrong_pre_a = wrong_pre_a
+        self.wrong_kind = wrong_kind
+        self.wrong_before_step = wrong_before_step
+        self.wrong_named = wrong_named
+        self.tile_reads = {}
         self.unknown_at = unknown_at
         self.actions = []
         self.rev = 473
@@ -51,6 +59,7 @@ class StageSelectReplay:
                 **{'screen.context': 'training'},
             )
         at = str(self.at)
+        self.tile_reads[self.at] = self.tile_reads.get(self.at, 0) + 1
         row = routes.tables()['sss_training_tiles'][self.at]
         named = self.at < 5
         values = {
@@ -81,11 +90,15 @@ class StageSelectReplay:
             value = KINDS[self.at]
             if self.wrong_at == self.at and self.last_step:
                 value = KINDS[1]
+            if self.wrong_before_step == self.at and self.tile_reads[self.at] >= 2:
+                value = KINDS[1]
             if self.wrong_pre_a and self.at in (1, 41):
                 self.goal_reads += 1
                 if self.goal_reads >= 2:
-                    value = KINDS[0]
+                    value = self.wrong_kind if self.wrong_kind is not None else KINDS[0]
             values['stage.kind'] = value
+        if self.wrong_named and named:
+            values['name'] = 'Wrong'
         if self.unknown_at == self.at and self.last_step:
             values.update({'stage.kind': 'unknown', 'focus': 'unknown', 'layout': 'unknown',
                            'controller': 'unknown', 'seat': 'unknown', 'local.token': 'unknown',
@@ -182,6 +195,81 @@ class StageKindTests(unittest.TestCase):
                                     'stage tile 41 cannot be identified.*tr_change_stage'):
             self.pick(io, 'Pokémon Stadium 2')
         self.assertEqual(io.actions, [])
+
+    def test_old_plugin_still_picks_the_named_stages(self):
+        for name, tile in (('Battlefield', 1), ('Final Destination', 4)):
+            with self.subTest(stage=name):
+                io = StageSelectReplay(new=False)
+                result = self.pick(io, name)
+                self.assertEqual(io.actions, ['tile-right'] * tile + ['tap-a1'])
+                self.assertEqual((result['tile'], result['stage_kind']), (str(tile), None))
+
+    def test_hardware_confirmation_rechecks_the_prepared_kind(self):
+        io = StageSelectReplay(wrong_pre_a=True)
+        with patch.object(routes, 'BridgePickerIO', return_value=io), patch.object(routes, '_need_switch'):
+            prepared = routes.pick_stage_hw(self.ctx, 'Pokémon Stadium 2', topology=self.pin)
+            self.assertEqual(prepared['tile'], '41')
+            with self.assertRaisesRegex(RuntimeError, 'stage tile 41'):
+                routes.confirm_pick(self.ctx, 'Pokémon Stadium 2')
+        self.assertEqual(io.actions, ['tile-down'] * 3 + ['tile-right'] * 8)
+
+    def test_invalid_kind_on_pre_a_read_is_refused(self):
+        for value in ('unknown', '0x690004154b5c439', '690004154b5c4392', '0x690004154b5c439z'):
+            with self.subTest(value=value):
+                io = StageSelectReplay(start=1, wrong_pre_a=True, wrong_kind=value)
+                with self.assertRaisesRegex(RuntimeError, 'stage tile 1'):
+                    self.pick(io, 'Battlefield')
+                self.assertEqual(io.actions, [])
+
+    def test_current_tile_is_rechecked_before_the_next_step(self):
+        io = StageSelectReplay(wrong_before_step=11)
+        with self.assertRaises(RuntimeError) as error:
+            self.pick(io, 'Pokémon Stadium 2')
+        for text in ('11', KINDS[11], KINDS[1]):
+            self.assertIn(text, str(error.exception))
+        self.assertEqual(io.actions, ['tile-down'])
+
+    def test_named_panel_also_requires_its_typed_identity(self):
+        io = StageSelectReplay(start=1, wrong_named=True)
+        with self.assertRaisesRegex(RuntimeError, 'typed identity'):
+            self.pick(io, 'Battlefield')
+        self.assertEqual(io.actions, [])
+
+    def test_stage_entry_accepts_an_unnamed_panel_with_a_valid_kind(self):
+        io = StageSelectReplay(start=41)
+        selected = recorded.native(1, screen='stage_select', focus='stage_select')
+        state = native_picker.wait_stage_tile(io, selected, native_picker.time.monotonic() + 1)
+        self.assertEqual((state.values['at'], state.values['stage.kind']), ('41', KINDS[41]))
+
+    @unittest.skipUnless(Path('/home/intpa/tile-cursor-stage-kind/src/layouts/sss.bin').is_file(),
+                         'tile cursor stage fixture is not present')
+    def test_kinds_only_reproduces_committed_table_and_refuses_bad_vectors(self):
+        fixture = Path('/home/intpa/tile-cursor-stage-kind/src/layouts/sss.bin')
+        generator = Path(routes.ROUTES) / 'build_tables.py'
+        original = Path(routes.ROUTES) / 'tables.json'
+        output = self.root / 'tables.json'
+        shutil.copyfile(original, output)
+
+        def generate(source):
+            return subprocess.run([sys.executable, '-I', '-B', str(generator), '--kinds-only',
+                                   '--sss-kinds', str(source), '--out', str(output)],
+                                  capture_output=True, text=True)
+
+        result = generate(fixture)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.read_bytes(), original.read_bytes())
+        data = fixture.read_bytes()
+        wrong_prefix = bytearray(data)
+        wrong_prefix[23] = 0
+        duplicate = bytearray(data)
+        duplicate[40:48] = duplicate[16:24]
+        for index, bad in enumerate((data[:-1], wrong_prefix, duplicate)):
+            vector = self.root / f'bad-{index}.bin'
+            vector.write_bytes(bad)
+            before = output.read_bytes()
+            result = generate(vector)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(output.read_bytes(), before)
 
 
 if __name__ == '__main__':
