@@ -764,7 +764,7 @@ class ReviewAdmissionTests(unittest.TestCase):
     def test_available_bridge_blocks_compose_as_library_only(self):
         plan = copy.deepcopy(self.plan)
         plan['setup'] = [{'state': 'training', 'via': 'hook', 'ref': 'routes:reach_training'}]
-        names = ('reach_training', 'set_cpu', 'set_player', 'tr_settings', 'setup_state', 'tr_open',
+        names = ('reach_training', 'set_cpu', 'tr_change_stage', 'set_player', 'tr_settings', 'setup_state', 'tr_open',
                  'tr_goto', 'tr_set', 'tr_close', 'wizard_place', 'drill_start', 'drill_observe', 'drill_stop')
         for name in names:
             self.assertTrue(callable(getattr(routes, name, None)), name)

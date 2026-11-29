@@ -108,6 +108,8 @@ that `at` equals `to` instead.
 On Training's stage select (2026-11-16), the grid is 11 tiles wide. Tile 0 is the Training stage. Tile k is
 TrainingRooms' `lobby_stages::STAGES[k]`: Battlefield 1, Small Battlefield 2, Big Battlefield 3, Final
 Destination 4, Peach's Castle 5, Kongo Jungle 6.
+- The plugin identifies only Training, Battlefield, Small Battlefield, Big Battlefield and Final Destination;
+  the routes refuse other stages before input. Use `routes:tr_change_stage` for them.
 - **Evidence:** the hover on entering is tile 0; the XPS stills show Battlefield at 1; a Yoga still shows Kongo
   Jungle at 6.
 - **Not this screen:** the older note "from Random, six L3 + Right steps landed on Final Destination (tiles 0→6)"
