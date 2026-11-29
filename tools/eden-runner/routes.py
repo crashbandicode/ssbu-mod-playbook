@@ -2563,7 +2563,7 @@ def pick_stage(ctx, stage, allow_derived=False, transition_cap=60, *, topology=N
     """Select the typed native stage and verify the expected CSS transition."""
     entry = stage_entry(stage)
     io = BridgePickerIO(ctx)
-    topology = _tile_topology(topology)
+    topology = _stage_topology(topology, next_screen)
     prepared = native_picker.hover(io, 'sss', _native_target(entry, form), topology,
                                    expected_context=_stage_pick_context(next_screen))
     return _finish_native_pick(ctx, io, 'sss', prepared, entry, next_screen, transition_cap, topology=topology)
@@ -3788,13 +3788,19 @@ def _stage_pick_context(next_screen):
     return 'training' if next_screen == 'css.training' else None
 
 
+def _stage_topology(pin, next_screen):
+    if pin is None and _stage_pick_context(next_screen) == 'training':
+        pin = library_topology('sss-training')
+    return _tile_topology(pin)
+
+
 def _native_prepare(ctx, screen, entry, topology, form, next_screen):
     # The checkpoint lives only in the current runner and console instance.
     pending = getattr(ctx.runner, 'native_picks', {})
     pending.pop(ctx.on, None)
     ctx.runner.native_picks = pending
     io = BridgePickerIO(ctx)
-    topology = _tile_topology(topology)
+    topology = _stage_topology(topology, next_screen) if screen == 'sss' else _tile_topology(topology)
     prepared = native_picker.hover(io, screen, _native_target(entry, form), topology,
                                    expected_context=_stage_pick_context(next_screen))
     pending[ctx.on] = (io, screen, prepared, entry, next_screen, topology)

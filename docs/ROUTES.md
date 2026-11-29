@@ -506,7 +506,8 @@ instance differs, and every input is a macro (no manual presses).
     `neighbors` (tile-to-direction-to-tile mappings) and `targets` (tile keys
     mapped to exact `kind`, `name` and `form`). Use decimal string tile keys
     and `none` as a source only for a verified position below the grid.
-    A pick on the correct settled tile needs no movement map.
+    Training stage picks default to the pinned `sss-training` topology, even when the hand
+    is already on the target: the fresh pre-A read still has to match that tile's kind.
   - Hardware and paired Eden release qualification remain open. See
     [Native UI state and tile cursor providers](/home/intpa/ssbu-hw-bridge/docs/NATIVE-UI-STATE.md)
     for the rollout gates.
