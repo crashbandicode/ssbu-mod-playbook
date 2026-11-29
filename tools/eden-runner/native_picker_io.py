@@ -56,13 +56,16 @@ def _reply_reason(asked, spool, folder, lines, fences, elapsed):
             pid = json.loads(raw)['pid']
             if type(pid) is not int or pid <= 0:
                 raise ValueError('invalid capture pid')
-            active = host_os.argv_has(pid, 'capture-bridge', str(folder))
-            if active is None:
-                state = f'no bridge capture is running (pid {pid} has ended)'
-            elif active:
-                state = f'the capture (pid {pid}) is running'
+            if host_os.WINDOWS:
+                state = f'capture pid {pid} not checked on this host'
             else:
-                state = f"no bridge capture is running (pid {pid} is not this run's capture)"
+                active = host_os.argv_has(pid, 'capture-bridge', str(folder))
+                if active is None:
+                    state = f'no bridge capture is running (pid {pid} has ended)'
+                elif active:
+                    state = f'the capture (pid {pid}) is running'
+                else:
+                    state = f"no bridge capture is running (pid {pid} is not this run's capture)"
         return f'the request was never taken from the spool; {state}'
     if not lines:
         return f'sent; the bridge wrote nothing in {elapsed:.1f} s'

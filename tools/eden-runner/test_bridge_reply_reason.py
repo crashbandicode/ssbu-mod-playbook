@@ -61,6 +61,17 @@ class ReplyReasonTests(unittest.TestCase):
         self.assertIn('the capture (pid 123456) is running', message)
         argv_has.assert_called_once_with(123456, 'capture-bridge', str(self.folder))
 
+    def test_windows_reports_capture_pid_without_looking_up_the_process(self):
+        (self.folder / 'capture.json').write_text(json.dumps({'pid': 123456}))
+        with patch.object(host_os, 'WINDOWS', True), \
+             patch.object(host_os, 'argv_has', side_effect=AssertionError('unexpected lookup')) as argv_has:
+            message = self.timeout()
+            self.assertIn('never taken from the spool', message)
+            self.assertIn('capture pid 123456 not checked on this host', message)
+            (self.folder / 'capture.json').unlink()
+            self.assertIn('no capture.json beside the bridge log', self.timeout())
+        argv_has.assert_not_called()
+
     def test_request_left_without_capture_json(self):
         self.assertIn('no capture.json beside the bridge log', self.timeout())
 

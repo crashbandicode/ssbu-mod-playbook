@@ -200,7 +200,8 @@ Each wireless bridge read gets at most 2 seconds and no more than the observatio
 under 0.05 seconds remaining is not started. An unanswered read preserves the last answered read and the source
 timer, but cannot authorise input; no new read begins at or after the deadline.
 Bridge timeout errors say whether the deadline passed before a request, the spool was not taken, no lines or fence
-arrived, or fenced replies were unusable; they do not by themselves establish a socket fault.
+arrived, or fenced replies were unusable; they do not by themselves establish a socket fault. When `capture.json`
+is present, the capture PID is checked on Linux only; Windows reports it without a process lookup.
 Training settle reads also have a 2-second floor and may finish up to 2 seconds after their settle cap.
 The Create form is refused by default until the bridge publishes active `ldn.create`;
 `unpublished_create='allow'` is an explicit, recorded exception.
