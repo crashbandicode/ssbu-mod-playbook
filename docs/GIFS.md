@@ -49,15 +49,30 @@ detail. MP4 is suitable for both. Keep the original recordings out of git.
 
 ## Film a 1080p60 take (2026-11-27)
 
-One recorder for every host: `tools/eden-runner/film.py`. In a hook use
+One tool with two backends: `tools/eden-runner/film.py`. In a hook use
 `with film.take(ctx, name, cap) as cue:`: `ctx` is the row context, `name`
 names the take and `cap` is its time cap in seconds. Optional arguments are
 `before=0.8`, `after=1.5`, `stop_after_body=False`, `fps=60` and
-`on_started=None`. The row gets `<name>-1080p-capture.mkv`,
-`<name>-1080p-capture.log` and `<name>-take.json`.
+`on_started=None`, plus `backend=None`, `"native"` or `"desktop"`.
+The native backend is the default when the run's Eden has it (release 3,
+`native-mp4-2026.11.29`, and later). It records Eden's own game picture as
+H.264 in `<name>-1080p-capture.mp4`; other windows, the taskbar and another
+Eden cannot get into the film, and two Edens on one host can each record
+their own take. Run `film:fullscreen` first: a windowed Eden can enlarge
+its picture, and the take checks the first picture and the final status,
+refusing with `film: Eden drew the game at <source_width>x<source_height>, under the 1920x1080 film: an enlarged copy`.
+The `"desktop"` backend selects desktop capture explicitly; an Eden without
+the native recorder also uses it. It writes `<name>-1080p-capture.mkv` and
+`<name>-1080p-capture.log`.
+
+Both backends write `<name>-take.json` with the same keys.
 The receipt keeps `display`, `size`, `fps`, `source`, `cues_after_first_bytes`,
 `capture_status` and `cap_s`, plus `backend`, `host_os`, `recorder`,
-`film_probe` and `length_vs_cap`.
+`film_probe`, `length_vs_cap`, `capture_hz`, `window` and `window_end`.
+For native capture, `recorder` holds Eden's final status and `returncode`,
+and the capture rate and window fields are null. For desktop capture it
+holds the ffmpeg recorder's process status and the window fields describe
+the Windows checks. ffmpeg is needed on the host for `film_probe` on both.
 
 As row steps:
 
@@ -67,6 +82,9 @@ As row steps:
   {"run": "film:record", "args": {"name": "...", "seconds": 10, "play": "<routes macro>"}}
 ]
 ```
+
+To select the desktop backend, add `"backend": "desktop"` to the
+`film:record` step's `args`.
 
 `film_probe` (also `python3 film.py probe <film>…`) uses `ffmpeg -f framemd5`,
 not ffprobe. It reports `duration`, `size`, `frames`, `width`, `height`,
@@ -78,6 +96,11 @@ repeats frames, so judge seconds of live gameplay.
 The film lanes' published-clip numbers (2026-11-27) are at least 55 distinct
 frames in each gameplay second and a file length equal to the take length.
 The tool reports; it does not gate.
+
+### Desktop fallback
+
+Only the desktop backend uses the window checks below and has the
+one-desktop-recorder-at-a-time limit.
 
 ffmpeg is found in order at `$EDEN_FFMPEG`, on `PATH`,
 `~/eden-runs/_eden-test/ffmpeg`, then on Windows
@@ -124,7 +147,8 @@ near the start of the take, based on the last request's host/guest clock alignme
 that speed sample covers the preceding 10 seconds, not just the take.
 
 Linux `x11grab` is host tests only; no boot has filmed through it yet. The
-film lanes' own GStreamer capture remains what was flown.
+film lanes' own GStreamer capture remains what was flown. The native backend
+is host-tested; record its first real takes in [tools/PROVENANCE.md](../tools/PROVENANCE.md).
 
 ## GIFs for image previews
 
@@ -144,12 +168,18 @@ used its built-in recorder.
 
 `recording.start` takes:
 
+For GIF:
+
 | Field | Range | Default |
 | --- | --- | --- |
 | `path` | absolute path on the Eden host | required |
 | `fps` | 1–30 | 10 |
 | `width` | 160–1280 | 640 |
 | `duration_ms` | 100–120,000 | 30,000 |
+
+For MP4, set `format: "mp4"`; `fps` is 1–60 (default 60), `width` is even
+and 160–1920 (default 1920), `duration_ms` is 100–600,000, and optional
+`bitrate_kbps` is 500–50,000.
 
 - **When:** it needs a game that has finished loading, and only one
   recording runs at a time.
@@ -159,7 +189,8 @@ used its built-in recorder.
   waits need more slack. Dropped frames keep their timestamps, so the GIF
   plays at game speed.
 - **Status:** `recording.status` reports `state`, `frames`,
-  `dropped_frames`, `error` and the other fields. Check `state` and `error`
+  `dropped_frames`, `source_width`, `source_height`, `format`, `encoder`,
+  `error` and the other fields. Check `state` and `error`
   at the end; an accepted start doesn't prove the file was written.
 
 `tools/eden-solo/record.ps1` starts a recording, waits a lead-in, sends

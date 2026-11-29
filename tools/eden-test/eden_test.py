@@ -2720,7 +2720,7 @@ def cmd_stop(args):
 
 _COLLECT_NAMES = ('config.json', 'lifecycle-*.log', 'runner.log', 'dry-run.log', 'RESULTS.md', 'REPORT.md',
                   'timing.json', 'go-result.json', 'harvest.json', 'out/', 'state/')
-_FILM_EXCLUDES = ('*.mkv', '*.capture.gif')
+_FILM_EXCLUDES = ('*.mkv', '*-1080p-capture.mp4', '*.capture.gif')
 
 
 def _extract_collect(archive, dest):

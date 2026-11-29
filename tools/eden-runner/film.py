@@ -21,6 +21,7 @@ if str(HERE) not in sys.path:
 import host_os
 
 FILM_SIZE = (1920, 1080)
+NATIVE_START_S = 10
 
 
 def ffmpeg_path():
@@ -199,6 +200,62 @@ class Recorder:
             self.kill()
 
 
+def _enlarged(status):
+    sw, sh = status.get('source_width'), status.get('source_height')
+    w, h = status.get('width'), status.get('height')
+    if all(type(value) is int for value in (sw, sh, w, h)) and sw >= w and sh >= h:
+        return None
+    return f'film: Eden drew the game at {sw}x{sh}, under the {w}x{h} film: an enlarged copy'
+
+
+class NativeRecorder:
+    backend = 'native'
+    capture_hz = None
+
+    def __init__(self, ctx, output, seconds, fps=60):
+        self.ctx = ctx
+        self.output = Path(output)
+        self.seconds = seconds
+        self.fps = fps
+
+    def start(self):
+        self.output.unlink(missing_ok=True)
+        self.ctx.call('recording.start', {'path': str(self.output), 'format': 'mp4', 'fps': self.fps,
+                                          'width': FILM_SIZE[0], 'duration_ms': round(self.seconds * 1000)})
+        self.film_zero = time.monotonic()
+        until = self.film_zero + NATIVE_START_S
+        status = {}
+        while time.monotonic() < until:
+            status = self.ctx.call('recording.status', {})
+            if status.get('state') != 'recording':
+                break
+            if status.get('source_width'):
+                if error := _enlarged(status):
+                    self.ctx.call('recording.stop', {})
+                    raise RuntimeError(error)
+                return self
+            time.sleep(0.05)
+        self.ctx.call('recording.stop', {})
+        raise RuntimeError(f'1080p capture did not start: {status}')
+
+    def running(self):
+        return self.ctx.call('recording.status', {}).get('state') == 'recording'
+
+    def stop_early(self):
+        self.ctx.call('recording.stop', {})
+
+    def finish(self, timeout):
+        until = time.monotonic() + timeout
+        while time.monotonic() < until:
+            status = self.ctx.call('recording.status', {})
+            if status.get('state') != 'recording':
+                return {**status, 'returncode': 0 if status.get('state') == 'finished' and
+                        not status.get('error') else 1}
+            time.sleep(0.05)
+        self.ctx.call('recording.stop', {})
+        raise RuntimeError(f'1080p capture exceeded its limit: {self.output}')
+
+
 def film_probe(path, ffmpeg=None, timeout=600):
     path = Path(path)
     command = [str(ffmpeg or ffmpeg_path()), '-nostdin', '-hide_banner', '-loglevel', 'error', '-i', str(path),
@@ -242,8 +299,10 @@ def film_probe(path, ffmpeg=None, timeout=600):
 
 
 @contextmanager
-def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, on_started=None):
+def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, on_started=None, backend=None):
     import routes
+    if backend not in (None, 'native', 'desktop'):
+        raise ValueError('film: backend must be native or desktop')
     run = Path(ctx.runner.out).parent
     try:
         journal = json.loads((run / 'state' / f'run-{ctx.on}' / 'run.json').read_text())
@@ -251,17 +310,23 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
             raise ValueError('no owned pids')
     except (OSError, ValueError, AttributeError):
         raise RuntimeError('capture requires the owned run') from None
+    native = False
+    if backend != 'desktop':
+        recorder_status = ctx.call('recording.status', {})
+        native = isinstance(recorder_status, dict) and 'format' in recorder_status
+        if backend == 'native' and not native:
+            raise RuntimeError('film: this Eden has no native MP4 recorder')
     display = None
-    if not host_os.WINDOWS:
+    if native or not host_os.WINDOWS:
         config = json.loads((run / 'config.json').read_text())
         instance = next((item for item in config.get('instances', []) if item.get('key') == ctx.on), None)
         display = instance.get('display') if instance is not None else None
-        if not display:
+        if not display and not native and not host_os.WINDOWS:
             raise RuntimeError('capture requires the instance display in config.json')
-    output = Path(ctx.row_dir) / f'{name}-1080p-capture.mkv'
-    recorder = Recorder(output, cap, fps, display)
+    output = Path(ctx.row_dir) / f'{name}-1080p-capture.{"mp4" if native else "mkv"}'
+    recorder = NativeRecorder(ctx, output, cap, fps) if native else Recorder(output, cap, fps, display)
     window = None
-    if host_os.WINDOWS:
+    if host_os.WINDOWS and not native:
         pid = host_os.eden_pid(journal['owned_pids'])
         window = host_os.window_front(pid, output.parent)
         if window.get('foreground') is not True:
@@ -277,7 +342,7 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
             covering = window['covered_by'][0]
             raise RuntimeError(f"film: another window is drawn over Eden: {covering['title']} ({covering['class']})")
     recorder.start()
-    origin = time.monotonic()
+    origin = recorder.film_zero if native else time.monotonic()
     cues = []
     completed = False
     try:
@@ -296,7 +361,7 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         status = recorder.finish(15 if stop_after_body else cap + 12)
         window_end = None
         window_end_error = None
-        if host_os.WINDOWS:
+        if host_os.WINDOWS and not native:
             try:
                 window_end = host_os.window_state(pid, output.parent)
             except OSError as exc:
@@ -320,8 +385,15 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         if ended_early and completed:
             raise RuntimeError(f'1080p capture ended before the rehearsal body: {output}')
         if status['returncode']:
-            raise RuntimeError(f"1080p capture failed: {output.with_suffix('.log')}")
-        if host_os.WINDOWS and completed:
+            if native:
+                if completed:
+                    raise RuntimeError(f"1080p capture failed: {status.get('error') or status.get('state')}")
+            else:
+                raise RuntimeError(f"1080p capture failed: {output.with_suffix('.log')}")
+        if native and completed:
+            if enlarged := _enlarged(status):
+                raise RuntimeError(enlarged)
+        if host_os.WINDOWS and not native and completed:
             if window_end is None:
                 raise RuntimeError(f'film: the window check after the take failed: {window_end_error}')
             if window_end.get('foreground') is not True:
@@ -356,9 +428,9 @@ def fullscreen(ctx):
     return {'fullscreen': True, 'was': was}
 
 
-def record(ctx, name, seconds, play=None):
+def record(ctx, name, seconds, play=None, backend=None):
     import routes
-    with take(ctx, name, seconds) as cue:
+    with take(ctx, name, seconds, backend=backend) as cue:
         if play is not None:
             cue(play)
             routes.play(ctx, play)

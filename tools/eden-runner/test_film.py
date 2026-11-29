@@ -674,6 +674,40 @@ class NativeFilmTests(unittest.TestCase):
                     self.fail('body entered')
         self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
 
+    def test_native_ended_before_first_picture_stops(self):
+        ctx, eden = self.eden_context(finish_after=1)
+        with self.assertRaisesRegex(RuntimeError, '^1080p capture did not start: '):
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
+                self.fail('body entered')
+        self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
+
+    def test_native_finish_timeout_stops(self):
+        ctx, eden = self.eden_context(finish_after=10000)
+        output = ctx.row_dir / 'clip-1080p-capture.mp4'
+        ticks = iter(i * 0.05 for i in range(100))
+        with mock.patch.object(film.time, 'monotonic', side_effect=lambda: next(ticks)):
+            recorder = film.NativeRecorder(ctx, output, 1).start()
+            with self.assertRaisesRegex(RuntimeError, '^' + re.escape(
+                    f'1080p capture exceeded its limit: {output}') + '$'):
+                recorder.finish(0.15)
+        self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
+
+    def test_native_cue_time_counts_from_start_not_first_picture(self):
+        ctx, eden = self.eden_context(zero_polls=2)
+        ticks = iter((100, 100.1, 100.2, 100.3, 101.4, 101.5, 101.6, 101.7))
+        with mock.patch.object(film.time, 'monotonic', side_effect=lambda: next(ticks)):
+            with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native') as cue:
+                cue('action')
+        self.assertEqual(self.receipt(ctx)['cues_after_first_bytes'], [{'label': 'action', 'seconds': 1.4}])
+
+    def test_enlarged_rejects_missing_or_noninteger_dimensions(self):
+        good = {'source_width': 1920, 'source_height': 1080, 'width': 1920, 'height': 1080}
+        self.assertIsNone(film._enlarged(good))
+        for field in good:
+            for value in (None, '1920', True):
+                with self.subTest(field=field, value=value):
+                    self.assertIsNotNone(film._enlarged({**good, field: value}))
+
     def test_native_stop_after_body_is_synchronous(self):
         ctx, eden = self.eden_context(finish_after=100)
         with film.take(ctx, 'clip', 30, before=0, after=0, stop_after_body=True, backend='native'):
