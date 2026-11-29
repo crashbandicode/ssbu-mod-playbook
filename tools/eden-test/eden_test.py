@@ -11,13 +11,14 @@ after `git -C ~/ssbu-mod-playbook pull --ff-only` there and copying the rows fol
   eden_test.py check <run folder>      check setup, pinned fixtures and volatile inputs without starting anything
   eden_test.py up   <run folder>        offline dry run, then lifecycle up
   eden_test.py run  <run folder> [--retry]   runner (with --retry: clear STOP-INPUT first; passed rows skip)
-  eden_test.py down <run folder> [--keep-state]   lifecycle down (and its prune), harvest, RESULTS.md, timing.json
+  eden_test.py down <run folder> [--keep-state] [--force]   lifecycle down, harvest, RESULTS.md, timing.json
   eden_test.py all  --from ... --label ... --rows ...   new + up + run + down (down always runs)
 
 A run folder is /home/intpa/eden-runs/<label>/ with config.json, rows/ (a copy of the rows folder), state/ and
 work/ (fresh every run), out/ (runner output) and RESULTS.md. A clean `down` copies the files the run wrote into
 out/post-run-<key>/ and prunes work/ and the state snapshots (about 3 GB a run); state/ keeps the journal and the
 run-<key>/ logs, and RESULTS.md's `Prune:` line gives the bytes. `--keep-state` skips the prune, only when asked.
+Down refuses while this run's runner is active; stop it first or use `--force` to end its capture anyway.
 Pins (Eden AppImage, plugins, files, game) carry over
 from the previous config unchanged; `new` checks each pinned file still has its sha256, `--app` swaps in a
 different Eden AppImage and `--plugin <new build>` swaps the pinned plugin with the same file name (resolved path;
@@ -3282,7 +3283,26 @@ def _path_bytes(path):
     return path.lstat().st_size if path.is_symlink() or not path.is_dir() else _target_size(path)[1]
 
 
-def cmd_down(run, keep_state=False):
+def active_runners(run):
+    target = str((run / 'out').resolve())
+    found = []
+    for pid, command in host_os.process_commands():
+        if pid == os.getpid():
+            continue
+        if host_os.WINDOWS:
+            text = command.replace('\\', '/').lower()
+            matches = 'runner.py' in text and ' run ' in text and target.replace('\\', '/').lower() in text
+        else:
+            matches = (any(Path(arg).name == 'runner.py' for arg in command) and 'run' in command
+                       and any(arg == '--out' and index + 1 < len(command)
+                               and Path(command[index + 1]).resolve() == Path(target)
+                               for index, arg in enumerate(command)))
+        if matches:
+            found.append(pid)
+    return sorted(found)
+
+
+def cmd_down(run, keep_state=False, forced_over_runner=None):
     restore_up_config(run)
     config = json.loads((run / 'config.json').read_text())
     for capture in stop_captures(run):  # before Eden stops: a capture would otherwise keep reconnecting to a dead port
@@ -3297,6 +3317,8 @@ def cmd_down(run, keep_state=False):
     read_journal = lambda: json.loads(journal_path.read_text()) if journal_path.is_file() else {}
     record = {'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'label': config.get('label'), 'skipped': None,
               'removed': [], 'kept': []}
+    if forced_over_runner:
+        record['forced_over_runner'] = list(forced_over_runner)
     guard, pruned = None, False
     keep = lambda what, path, reason: record['kept'].append({'what': what, 'path': str(path), 'reason': reason})
     if keep_state:
@@ -3473,6 +3495,7 @@ def main(argv=None):
     p.add_argument('run', type=Path)
     p.add_argument('--keep-state', action='store_true',
                    help='keep work/ and the state snapshots for debugging (only when asked); a later down prunes them')
+    p.add_argument('--force', action='store_true', help='Down even while this run’s runner is active')
     for name in ('check', 'up'):
         p = sub.add_parser(name)
         p.add_argument('run', type=Path)
@@ -3541,7 +3564,25 @@ def _dispatch(args):
     elif args.mode == 'report':
         return cmd_report(args.run.resolve())
     elif args.mode == 'down':
-        cmd_down(args.run.resolve(), args.keep_state)
+        run = args.run.resolve()
+        try:
+            runners = active_runners(run)
+        except Exception as error:
+            print(f'down: could not look for an active runner ({error}); going on')
+            runners = []
+        if runners and not args.force:
+            pids = ', '.join(str(pid) for pid in runners)
+            label = 'pid' if len(runners) == 1 else 'pids'
+            raise SystemExit(f"down refused: this run's runner is still active ({label} {pids}). "
+                             "Down would end its bridge capture and Eden in the middle of a row. "
+                             f'End the runner first (write {run / "out" / "STOP"}, or `eden_test.py stop`), '
+                             'or pass --force.')
+        if runners:
+            for pid in runners:
+                print(f'down --force: runner pid {pid} is still active; its rows will fail')
+            cmd_down(run, args.keep_state, forced_over_runner=runners)
+        else:
+            cmd_down(run, args.keep_state)
     elif args.mode == 'pace':
         return cmd_pace(args.run.resolve())
     elif args.mode == 'all':

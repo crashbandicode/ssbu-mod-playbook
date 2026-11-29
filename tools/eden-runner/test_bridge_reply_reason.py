@@ -90,6 +90,20 @@ class ReplyReasonTests(unittest.TestCase):
         with patch.object(host_os, 'argv_has', side_effect=OSError('lookup failed')):
             self.assertIn('capture state unknown', self.timeout())
 
+    def test_a_reused_pid_is_not_reported_as_the_capture(self):
+        (self.folder / 'capture.json').write_text(json.dumps({'pid': 123456}))
+        with patch.object(host_os, 'argv_has', return_value=False):
+            self.assertIn("pid 123456 is not this run's capture", self.timeout())
+
+    def test_fakes_without_a_spool_path_still_report_the_answer(self):
+        self.assertIn('sent; 2 bridge lines arrived, none a providers fence',
+                      self.timeout(lines='one\ntwo\n', returned_path=False))
+
+    def test_multiple_fences_are_counted_in_the_answer(self):
+        line = '[Bridge] req providers result=ok count=2 boot=0x0000000000000001\n'
+        self.assertIn('answered (3 fenced replies), but no usable state',
+                      self.timeout(taken=True, lines=line * 3))
+
     def test_no_reply_helper(self):
         no_reply = getattr(native_picker_io, 'no_reply', lambda *_: False)
         self.assertTrue(no_reply(RuntimeError('no fenced bridge reply for state ssbu.ui'), 'state ssbu.ui'))

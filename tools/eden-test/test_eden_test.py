@@ -3686,6 +3686,32 @@ class EdenTestTests(unittest.TestCase):
             child.stdout.close()
         self.assertNotIn(child.pid, find(run))
 
+    def test_active_runner_matches_only_the_run_command_and_exact_out_argument(self):
+        run = self.dir / 'run'
+        out = str((run / 'out').resolve())
+        commands = [
+            (101, ['python', '/copy/runner.py', 'run', 'rows.json', '--out', out]),
+            (102, ['python', '/copy/runner.py', 'run', 'rows.json', '--out', out + '-other']),
+            (103, ['python', '/copy/other-runner.py', 'run', '--out', out]),
+            (104, ['python', '/copy/runner.py', 'up-check', '--out', out]),
+            (105, ['python', '/copy/runner.py', 'run', '--output', out]),
+            (os.getpid(), ['python', '/copy/runner.py', 'run', '--out', out]),
+        ]
+        with mock.patch.object(eden_test.host_os, 'process_commands', return_value=commands):
+            self.assertEqual(eden_test.active_runners(run), [101])
+
+    def test_windows_active_runner_command_strings(self):
+        run = self.dir / 'run'
+        out = str((run / 'out').resolve())
+        commands = [
+            (101, f'python "C:/copy/runner.py" run rows.json --out "{out}"'),
+            (102, f'python "C:/copy/runner.py" up-check rows.json --out "{out}"'),
+            (103, 'python "C:/copy/runner.py" run rows.json --out "C:/other/out"'),
+        ]
+        with mock.patch.object(eden_test.host_os, 'WINDOWS', True), \
+             mock.patch.object(eden_test.host_os, 'process_commands', return_value=commands):
+            self.assertEqual(eden_test.active_runners(run), [101])
+
     def test_down_pending_release_returns_zero_and_reports_retry_unit(self):
         for unit in ('eden-settle-deadbeef.service', None):
             with self.subTest(unit=unit):
@@ -5413,6 +5439,20 @@ class WindowsControllerTests(unittest.TestCase):
                 self.assertEqual(command[-8:], ['/usr/bin/python3', '-I', '-B',
                     '/home/intpa/eden-runs/_eden-test/stage/demo/tools/eden-test/eden_test.py',
                     'run', '/home/intpa/eden-runs/demo', '--rows', 'r1'])
+
+    def test_remote_down_forwards_force_and_keep_state(self):
+        for host in ('ally', 'xps'):
+            args = types.SimpleNamespace(host=host, label='demo', ssh='target', remote_mode='down',
+                                         remote_args=['--keep-state', '--force'])
+            with mock.patch.object(eden_test, '_go_sh', return_value=7) as sh, \
+                 mock.patch.object(eden_test, '_relay_run', return_value=8) as relay:
+                self.assertEqual(eden_test.cmd_remote(args), 8 if host == 'ally' else 7)
+            if host == 'ally':
+                self.assertIn('down C:/home/intpa/eden-runs/demo --keep-state --force',
+                              self.decode(relay.call_args.args[0]))
+            else:
+                self.assertEqual(sh.call_args.args[0][-4:],
+                                 ['down', '/home/intpa/eden-runs/demo', '--keep-state', '--force'])
 
 
 class WindowsHostTests(unittest.TestCase):

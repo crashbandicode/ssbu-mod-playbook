@@ -141,6 +141,7 @@ Rows continue after a failure; a row whose recovery fails is FAILED without runn
 Rerun one row: `eden_test.py run /home/intpa/eden-runs/my-run --rows r02a`.
 Refresh the report: `eden_test.py report /home/intpa/eden-runs/my-run`.
 Down: `eden_test.py down /home/intpa/eden-runs/my-run` (also printed in the report).
+Down refuses while this run's runner is active; end it first or pass `--force` (also for safety watchers).
 A clean Down removes the run's `work/`, state snapshots, its stage copy `_eden-test/stage/<label>/` and the raw
 recordings its own row receipts bind to a verified published clip. It keeps `out/`, the pruned `state/` and
 anything another run may need, and lists what it kept, with the reason, in `out/down-cleanup.json` and the
