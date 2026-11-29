@@ -400,3 +400,15 @@ waited through one. There was no film row. Why earlier reads became inactive rem
 unestablished; the raw observations are in the lane's files.
 
 2026-11-28, Ally second Eden slot (proposal): after the GPU's memory went from 5 GB to 2 GB, one pinned Eden (`fps-ally-mem-3`) used 7.67 GiB working set and 5.24 GiB private, leaving 9.4 GiB available and 18.0 GiB committed of 24.95 GiB; `WindowsHost.max_eden` is 2 under the unchanged 9 GiB second-instance floor. Host tests only; no two-Eden run yet.
+
+2026-11-28, film: on the Ally's 120 Hz panel a 60 frames/s test pattern stored 54.9 frames/s with 43–57 distinct frames/s at 60 Hz, versus 60.0 stored and 58–60 distinct frames/s in three 120 Hz new-frame/CFR-60 runs; Windows capture now uses the panel rate and CFR. Host tests only; the fix has no runtime acceptance.
+
+2026-11-28, film foreground: Ally `fps-ally-gate-smoke2` passed a 10 s take showing another program throughout (600 frames, one distinct); the take now brings Eden forward and records window coverage. Host tests only.
+
+2026-11-28, film coverage: Ally `fps-ally-film-1` reported Eden foreground while always-on-top Armoury Crate SE covered the film for all 10 s; the take now refuses overlapping windows above Eden. Host tests only.
+
+2026-11-28, film monitor coverage: Ally `fps-ally-win-3` measured Eden's full-screen window as the work area ([0, 0, 1920, 1044] of 1920x1080, maximised frameless); the take now refuses a window that does not cover its monitor. Host tests only.
+
+2026-11-28, film end check: Ally `fps-ally-gate-b1` passed the opening window checks and filmed the taskbar strip for 10 s; in `fps-ally-gate-b3` a repeated front step brought the taskbar back over Eden. The front step now leaves a front, uncovered window alone and the take checks the window again when the recording ends. Host tests only.
+
+2026-11-28, film cover exception: with any overlap counting, RustDesk's helper window (class `Tao Thread Event Target`, 22×22, layered and click-through, no layered attributes, screen pixels unchanged) would refuse every Ally take; it was above Eden during the clean `fps-ally-gate-b3` take. It alone is skipped, by class and process name, and listed in the receipt. Host tests only.

@@ -1,12 +1,14 @@
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -36,12 +38,32 @@ class FilmTests(unittest.TestCase):
                 film.capture_command('ffmpeg', 'a.mkv', 3, display=value, windows=False)
 
     def test_capture_command_windows(self):
-        self.assertEqual(film.capture_command('ffmpeg', 'a.mkv', 3, 60, None, True),
+        self.assertEqual(film.capture_command('ffmpeg', 'a.mkv', 3, 60, None, True, refresh_hz=120),
                          ['ffmpeg', '-hide_banner', '-loglevel', 'warning', '-y', '-f', 'lavfi', '-i',
-                          'ddagrab=framerate=60:draw_mouse=0,hwdownload,format=bgra', '-t', '3',
-                          '-an', '-c:v', 'mjpeg', '-q:v', '3', '-pix_fmt', 'yuvj420p', 'a.mkv'])
+                          'ddagrab=framerate=120:dup_frames=0:draw_mouse=0,hwdownload,format=bgra',
+                          '-t', '3', '-an', '-fps_mode', 'cfr', '-r', '60',
+                          '-c:v', 'mjpeg', '-q:v', '3', '-pix_fmt', 'yuvj420p', 'a.mkv'])
         with self.assertRaises(ValueError):
-            film.capture_command('ffmpeg', 'a.mkv', 3, display=':1', windows=True)
+            film.capture_command('ffmpeg', 'a.mkv', 3, display=':1', windows=True, refresh_hz=120)
+
+    def test_capture_command_windows_panel_rates(self):
+        for refresh, capture in ((48, 60), (60, 60), (144, 144)):
+            with self.subTest(refresh=refresh):
+                command = film.capture_command('ffmpeg', 'a.mkv', 3, windows=True, refresh_hz=refresh)
+                self.assertIn(f'ddagrab=framerate={capture}:dup_frames=0:draw_mouse=0,hwdownload,format=bgra',
+                              command)
+                self.assertEqual(command[command.index('-an') + 1:command.index('-c:v')],
+                                 ['-fps_mode', 'cfr', '-r', '60'])
+
+    def test_capture_command_windows_requires_integer_refresh(self):
+        for refresh in (None, 0, -1, 60.0, '120', True):
+            with self.subTest(refresh=refresh), \
+                    self.assertRaisesRegex(ValueError, '^Windows capture needs the display refresh rate$'):
+                film.capture_command('ffmpeg', 'a.mkv', 3, windows=True, refresh_hz=refresh)
+
+    def test_capture_command_linux_ignores_refresh(self):
+        expected = film.capture_command('ffmpeg', 'a.mkv', 3, 60, ':23', False)
+        self.assertEqual(film.capture_command('ffmpeg', 'a.mkv', 3, 60, ':23', False, refresh_hz=144), expected)
 
     def test_probe_parses_framemd5(self):
         path = self.root / 'film.mkv'
@@ -92,7 +114,7 @@ class FilmTests(unittest.TestCase):
         row.mkdir(parents=True)
         state = self.root / 'state' / 'run-offline'
         state.mkdir(parents=True)
-        (state / 'run.json').write_text(json.dumps({'owned_pids': [{'pid': 123}]}))
+        (state / 'run.json').write_text(json.dumps({'owned_pids': [{'pid': 42, 'start': '1234'}]}))
         (self.root / 'config.json').write_text(json.dumps({'instances': [{'key': 'offline', 'display': ':123'}]}))
         return SimpleNamespace(row_dir=row, on='offline', runner=SimpleNamespace(out=out), check_stop=lambda: None)
 
@@ -121,14 +143,18 @@ while time.monotonic() < end:
         fake = self.fake_ffmpeg()
         probe = {'duration': '0.300000', 'width': 1920, 'height': 1080}
         with mock.patch.dict(os.environ, {'EDEN_FFMPEG': str(fake)}), \
+                mock.patch.object(host_os, 'window_front', create=True) as front, \
                 mock.patch.object(film, 'film_probe', return_value=probe):
             with film.take(ctx, 'clip', 0.3, before=0, after=0) as cue:
                 cue('one')
                 cue('two')
+        front.assert_not_called()
         receipt = json.loads((ctx.row_dir / 'clip-take.json').read_text())
         self.assertEqual(set(receipt), {'display', 'size', 'fps', 'source', 'cues_after_first_bytes',
                                        'capture_status', 'cap_s', 'backend', 'host_os', 'recorder',
-                                       'film_probe', 'length_vs_cap'})
+                                       'film_probe', 'length_vs_cap', 'capture_hz', 'window', 'window_end'})
+        self.assertIsNone(receipt['capture_hz'])
+        self.assertIsNone(receipt['window'])
         self.assertEqual((receipt['display'], receipt['size'], receipt['fps'], receipt['capture_status']),
                          (':123', [1920, 1080], 60, 0))
         self.assertEqual([c['label'] for c in receipt['cues_after_first_bytes']], ['one', 'two'])
@@ -195,6 +221,7 @@ while time.monotonic() < end:
             thread.join()
             return xml
         with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'display_refresh_hz', return_value=120, create=True) as refresh, \
                 mock.patch.object(host_os, 'interactive_task_start', side_effect=start), \
                 mock.patch.object(host_os, 'interactive_task_running'), \
                 mock.patch.object(host_os, 'interactive_task_end') as end, \
@@ -202,6 +229,13 @@ while time.monotonic() < end:
             recorder = film.Recorder(output, 3, ffmpeg='ffmpeg')
             recorder.start()
             status = recorder.finish(5)
+        refresh.assert_called_once_with()
+        self.assertEqual(recorder.refresh_hz, 120)
+        self.assertEqual(recorder.capture_hz, 120)
+        spec = json.loads(recorder.spec.read_text())
+        self.assertEqual(spec['capture_hz'], 120)
+        self.assertIn('ddagrab=framerate=120:dup_frames=0:draw_mouse=0,hwdownload,format=bgra',
+                      spec['command'])
         name, argv, cwd, limit = calls[0]
         self.assertRegex(name, r'^EdenFilm-[0-9a-f]{12}$')
         self.assertEqual(Path(argv[0]).name, 'pythonw.exe')
@@ -220,11 +254,215 @@ while time.monotonic() < end:
                 Path(spec['command'][-1]).write_bytes(b'movie')
                 Path(spec['status']).write_text('{"returncode": 0}')
         with chdir(self.root), mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'display_refresh_hz', return_value=120, create=True), \
                 mock.patch.object(host_os, 'interactive_task_start', side_effect=start), \
                 mock.patch.object(host_os, 'interactive_task_end'):
             rec = film.Recorder('takes/clip.mkv', 3, ffmpeg='ffmpeg')
             rec.start()
             self.assertEqual(rec.finish(1)['returncode'], 0)
+
+    def test_windows_recorder_refuses_unknown_refresh(self):
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'display_refresh_hz', side_effect=OSError('no refresh'), create=True):
+            with self.assertRaisesRegex(OSError, 'no refresh'):
+                film.Recorder(self.root / 'film.mkv', 3, ffmpeg='ffmpeg')
+
+    def test_take_receipt_includes_windows_capture_rate(self):
+        ctx = self.context()
+        recorder = mock.Mock()
+        recorder.backend = 'ddagrab'
+        recorder.capture_hz = 120
+        recorder.finish.return_value = {'returncode': 0}
+        probe = {'duration': '3', 'width': 1920, 'height': 1080}
+        window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': True,
+                  'rect': [0, 0, 1920, 1080], 'monitor': [0, 0, 1920, 1080], 'covered_by': []}
+        window_end = {**window, 'activated': False}
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid', return_value=42, create=True) as eden_pid, \
+                mock.patch.object(host_os, 'window_front', return_value=window, create=True) as front, \
+                mock.patch.object(host_os, 'window_state', return_value=window_end) as end, \
+                mock.patch.object(film, 'Recorder', return_value=recorder), \
+                mock.patch.object(film, 'film_probe', return_value=probe), \
+                mock.patch.object(film.time, 'sleep'):
+            with film.take(ctx, 'clip', 3, before=0, after=0):
+                pass
+        receipt = json.loads((ctx.row_dir / 'clip-take.json').read_text())
+        self.assertEqual((receipt['host_os'], receipt['backend'], receipt['capture_hz']),
+                         ('windows', 'ddagrab', 120))
+        self.assertEqual(receipt['window'], window)
+        self.assertEqual(receipt['window_end'], window_end)
+        eden_pid.assert_called_once_with([{'pid': 42, 'start': '1234'}])
+        front.assert_called_once_with(42, ctx.row_dir)
+        end.assert_called_once_with(42, ctx.row_dir)
+        recorder.start.assert_called_once_with()
+
+    def test_take_never_fronts_a_foreign_eden(self):
+        ctx = self.context()
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, '_run', return_value='[{"pid":123,"start":"1234"}]'), \
+                mock.patch.object(host_os, 'window_front') as front, \
+                mock.patch.object(film, 'Recorder') as recorder:
+            with self.assertRaisesRegex(RuntimeError, 'does not own'):
+                with film.take(ctx, 'foreign', 3):
+                    self.fail('foreign Eden accepted')
+            front.assert_not_called()
+            recorder.return_value.start.assert_not_called()
+
+    def test_take_checks_the_window_when_recording_ends(self):
+        ctx = self.context()
+        good = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': True,
+                'rect': [0, 0, 1920, 1080], 'monitor': [0, 0, 1920, 1080], 'covered_by': []}
+        covered = {'title': 'Armoury Crate SE', 'class': 'ApplicationFrameWindow'}
+        cases = (
+            (OSError('boom'), 'film: the window check after the take failed: boom'),
+            ({**good, 'foreground': False, 'foreground_title': 'Armoury Crate SE'},
+             'film: the Eden window was no longer in front when the take ended: Armoury Crate SE is'),
+            ({**good, 'covers_monitor': False, 'rect': [0, 0, 1920, 1044]},
+             'film: the Eden window [0, 0, 1920, 1044] no longer covered its monitor [0, 0, 1920, 1080] '
+             'when the take ended'),
+            ({key: value for key, value in good.items() if key != 'covered_by'},
+             'film: the window check after the take did not report what covers Eden'),
+            ({**good, 'covered_by': [covered]},
+             'film: another window was drawn over Eden when the take ended: Armoury Crate SE '
+             '(ApplicationFrameWindow)'),
+        )
+        for index, (window_end, message) in enumerate(cases):
+            with self.subTest(window_end=window_end):
+                recorder = mock.Mock(backend='ddagrab', capture_hz=120)
+                recorder.finish.return_value = {'returncode': 0}
+                result = {'side_effect': window_end} if isinstance(window_end, OSError) else {'return_value': window_end}
+                with mock.patch.object(host_os, 'WINDOWS', True), \
+                        mock.patch.object(host_os, 'eden_pid', return_value=42), \
+                        mock.patch.object(host_os, 'window_front', return_value=good), \
+                        mock.patch.object(host_os, 'window_state', **result) as end, \
+                        mock.patch.object(film, 'Recorder', return_value=recorder), \
+                        mock.patch.object(film, 'film_probe', return_value={'duration': '3'}), \
+                        mock.patch.object(film.time, 'sleep'):
+                    with self.assertRaisesRegex(RuntimeError, '^' + re.escape(message) + '$'):
+                        with film.take(ctx, f'clip-{index}', 3, before=0, after=0):
+                            pass
+                recorder.finish.assert_called_once()
+                end.assert_called_once_with(42, ctx.row_dir)
+                receipt = json.loads((ctx.row_dir / f'clip-{index}-take.json').read_text())
+                self.assertEqual(receipt['window_end'], None if isinstance(window_end, OSError) else window_end)
+                if isinstance(window_end, OSError):
+                    self.assertEqual(receipt['window_end_error'], 'boom')
+                else:
+                    self.assertNotIn('window_end_error', receipt)
+
+    def test_take_body_exception_wins_over_bad_end_window(self):
+        ctx = self.context()
+        good = {'foreground': True, 'covers_monitor': True, 'covered_by': []}
+        bad = {**good, 'foreground': False, 'foreground_title': 'other'}
+        recorder = mock.Mock(backend='ddagrab', capture_hz=120)
+        recorder.finish.return_value = {'returncode': 0}
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid', return_value=42), \
+                mock.patch.object(host_os, 'window_front', return_value=good), \
+                mock.patch.object(host_os, 'window_state', return_value=bad) as end, \
+                mock.patch.object(film, 'Recorder', return_value=recorder), \
+                mock.patch.object(film, 'film_probe', return_value={'duration': '3'}), \
+                mock.patch.object(film.time, 'sleep'):
+            with self.assertRaisesRegex(ValueError, '^body$'):
+                with film.take(ctx, 'clip', 3, before=0, after=0):
+                    raise ValueError('body')
+        recorder.finish.assert_called_once()
+        end.assert_called_once_with(42, ctx.row_dir)
+        self.assertEqual(json.loads((ctx.row_dir / 'clip-take.json').read_text())['window_end'], bad)
+
+    def test_take_linux_receipt_has_no_end_window(self):
+        ctx = self.context()
+        recorder = mock.Mock(backend='x11grab', capture_hz=None)
+        recorder.finish.return_value = {'returncode': 0}
+        with mock.patch.object(host_os, 'WINDOWS', False), \
+                mock.patch.object(host_os, 'window_state') as end, \
+                mock.patch.object(film, 'Recorder', return_value=recorder), \
+                mock.patch.object(film, 'film_probe', return_value={'duration': '3'}), \
+                mock.patch.object(film.time, 'sleep'):
+            with film.take(ctx, 'clip', 3, before=0, after=0):
+                pass
+        end.assert_not_called()
+        self.assertIsNone(json.loads((ctx.row_dir / 'clip-take.json').read_text())['window_end'])
+
+    def test_take_refuses_when_eden_is_not_foreground(self):
+        ctx = self.context()
+        window = {'foreground': False, 'foreground_title': 'Armoury Crate SE', 'covers_monitor': False}
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid', return_value=42, create=True), \
+                mock.patch.object(host_os, 'window_front', return_value=window, create=True), \
+                mock.patch.object(film, 'Recorder') as recorder:
+            with self.assertRaisesRegex(RuntimeError,
+                                        '^film: the Eden window is not in front: Armoury Crate SE is$'):
+                with film.take(ctx, 'clip', 3, before=0, after=0):
+                    pass
+        recorder.return_value.start.assert_not_called()
+
+    def test_take_refuses_when_eden_does_not_cover_the_monitor(self):
+        ctx = self.context()
+        window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': False,
+                  'rect': [0, 0, 1920, 1044], 'monitor': [0, 0, 1920, 1080], 'covered_by': []}
+        recorder = mock.Mock()
+        recorder.backend = 'ddagrab'
+        recorder.capture_hz = 120
+        recorder.finish.return_value = {'returncode': 0}
+        probe = {'duration': '3', 'width': 1920, 'height': 1080}
+        with mock.patch.object(host_os, 'WINDOWS', True), \
+                mock.patch.object(host_os, 'eden_pid', return_value=42), \
+                mock.patch.object(host_os, 'window_front', return_value=window), \
+                mock.patch.object(film, 'Recorder', return_value=recorder), \
+                mock.patch.object(film, 'film_probe', return_value=probe), \
+                mock.patch.object(film.time, 'sleep'):
+            with self.assertRaisesRegex(
+                    RuntimeError, r'^film: the Eden window \[0, 0, 1920, 1044\] '
+                                  r'does not cover its monitor \[0, 0, 1920, 1080\]$'):
+                with film.take(ctx, 'clip', 3, before=0, after=0):
+                    pass
+            recorder.start.assert_not_called()
+            for value in ('missing', None, 1, 'true'):
+                with self.subTest(covers_monitor=value):
+                    window.pop('covers_monitor', None)
+                    if value != 'missing':
+                        window['covers_monitor'] = value
+                    with self.assertRaisesRegex(
+                            RuntimeError, '^film: the window check did not report whether Eden covers its monitor$'):
+                        with film.take(ctx, 'clip', 3, before=0, after=0):
+                            pass
+                    recorder.start.assert_not_called()
+
+    def test_take_refuses_a_covering_window_or_missing_check(self):
+        ctx = self.context()
+        for covered, message in (
+                ([{'title': 'Armoury Crate SE', 'class': 'ApplicationFrameWindow',
+                   'pid': 45, 'rect': [0, 0, 1280, 720], 'topmost': True}],
+                 'film: another window is drawn over Eden: Armoury Crate SE \\(ApplicationFrameWindow\\)'),
+                (None, 'film: the window check did not report what covers Eden')):
+            with self.subTest(covered=covered):
+                window = {'foreground': True, 'foreground_title': 'Eden', 'covers_monitor': True}
+                if covered is not None:
+                    window['covered_by'] = covered
+                with mock.patch.object(host_os, 'WINDOWS', True), \
+                        mock.patch.object(host_os, 'eden_pid', return_value=42), \
+                        mock.patch.object(host_os, 'window_front', return_value=window), \
+                        mock.patch.object(film, 'Recorder') as recorder:
+                    with self.assertRaisesRegex(RuntimeError, '^' + message + '$'):
+                        with film.take(ctx, 'clip', 3, before=0, after=0):
+                            pass
+                recorder.return_value.start.assert_not_called()
+
+    def test_smoke_output_includes_capture_rate(self):
+        for capture in (None, 120):
+            with self.subTest(capture=capture):
+                recorder = mock.Mock()
+                recorder.backend = 'ddagrab' if capture else 'x11grab'
+                recorder.capture_hz = capture
+                recorder.finish.return_value = {'returncode': 0}
+                probe = {'width': 1920, 'height': 1080}
+                output = io.StringIO()
+                with mock.patch.object(film, 'Recorder', return_value=recorder), \
+                        mock.patch.object(film, 'film_probe', return_value=probe), \
+                        redirect_stdout(output):
+                    self.assertEqual(film.main(['smoke', '--out', str(self.root)]), 0)
+                self.assertEqual(json.loads(output.getvalue())['capture_hz'], capture)
 
     def test_fullscreen_hook(self):
         class Ctx:

@@ -35,19 +35,24 @@ def ffmpeg_path():
                        f'{candidates[2]}, {candidates[3]}')
 
 
-def capture_command(ffmpeg, output, seconds, fps=60, display=None, windows=None):
+def capture_command(ffmpeg, output, seconds, fps=60, display=None, windows=None, refresh_hz=None):
     windows = host_os.WINDOWS if windows is None else windows
     prefix = [str(ffmpeg), '-hide_banner', '-loglevel', 'warning', '-y']
     if windows:
         if display is not None:
             raise ValueError('Windows capture does not use a display')
-        source = ['-f', 'lavfi', '-i', f'ddagrab=framerate={fps}:draw_mouse=0,hwdownload,format=bgra']
+        if type(refresh_hz) is not int or refresh_hz < 1:
+            raise ValueError('Windows capture needs the display refresh rate')
+        rate = max(fps, refresh_hz)
+        source = ['-f', 'lavfi', '-i',
+                  f'ddagrab=framerate={rate}:dup_frames=0:draw_mouse=0,hwdownload,format=bgra']
     else:
         if not isinstance(display, str) or not re.fullmatch(r':\d+', display):
             raise ValueError('Linux capture requires a display :N')
         source = ['-f', 'x11grab', '-framerate', str(fps), '-video_size', '1920x1080', '-draw_mouse', '0',
                   '-i', f'{display}+0,0']
-    return [*prefix, *source, '-t', str(seconds), '-an', '-c:v', 'mjpeg', '-q:v', '3',
+    pacing = ['-fps_mode', 'cfr', '-r', str(fps)] if windows else []
+    return [*prefix, *source, '-t', str(seconds), '-an', *pacing, '-c:v', 'mjpeg', '-q:v', '3',
             '-pix_fmt', 'yuvj420p', str(output)]
 
 
@@ -109,6 +114,8 @@ class Recorder:
         self.seconds = seconds
         self.fps = fps
         self.display = display
+        self.refresh_hz = host_os.display_refresh_hz() if host_os.WINDOWS else None
+        self.capture_hz = max(fps, self.refresh_hz) if self.refresh_hz is not None else None
         self.ffmpeg = str(ffmpeg or ffmpeg_path())
         self.backend = 'ddagrab' if host_os.WINDOWS else 'x11grab'
         self.spec = self.output.with_suffix('.spec.json')
@@ -129,11 +136,13 @@ class Recorder:
         return 'returncode' not in self._status() and (self.process is None or self.process.poll() is None)
 
     def start(self):
-        command = capture_command(self.ffmpeg, self.output, self.seconds, self.fps, self.display)
+        command = capture_command(self.ffmpeg, self.output, self.seconds, self.fps, self.display,
+                                  refresh_hz=self.refresh_hz)
         for path in (self.status, self.stop, self.output):
             path.unlink(missing_ok=True)
         self.spec.write_text(json.dumps({'command': command, 'log': str(self.log), 'status': str(self.status),
-                                         'stop': str(self.stop)}) + '\n', encoding='utf-8')
+                                         'stop': str(self.stop), 'capture_hz': self.capture_hz}) + '\n',
+                             encoding='utf-8')
         if host_os.WINDOWS:
             self.task = 'EdenFilm-' + uuid.uuid4().hex[:12]
             self.task_xml = self.output.parent / f'{self.task}.task.xml'
@@ -251,6 +260,22 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
             raise RuntimeError('capture requires the instance display in config.json')
     output = Path(ctx.row_dir) / f'{name}-1080p-capture.mkv'
     recorder = Recorder(output, cap, fps, display)
+    window = None
+    if host_os.WINDOWS:
+        pid = host_os.eden_pid(journal['owned_pids'])
+        window = host_os.window_front(pid, output.parent)
+        if window.get('foreground') is not True:
+            raise RuntimeError(f"film: the Eden window is not in front: {window.get('foreground_title')} is")
+        if window.get('covers_monitor') is not True:
+            if not isinstance(window.get('covers_monitor'), bool):
+                raise RuntimeError('film: the window check did not report whether Eden covers its monitor')
+            raise RuntimeError(f"film: the Eden window {window.get('rect')} "
+                               f"does not cover its monitor {window.get('monitor')}")
+        if not isinstance(window.get('covered_by'), list):
+            raise RuntimeError('film: the window check did not report what covers Eden')
+        if window['covered_by']:
+            covering = window['covered_by'][0]
+            raise RuntimeError(f"film: another window is drawn over Eden: {covering['title']} ({covering['class']})")
     recorder.start()
     origin = time.monotonic()
     cues = []
@@ -269,6 +294,13 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         if stop_after_body and not ended_early:
             recorder.stop_early()
         status = recorder.finish(15 if stop_after_body else cap + 12)
+        window_end = None
+        window_end_error = None
+        if host_os.WINDOWS:
+            try:
+                window_end = host_os.window_state(pid, output.parent)
+            except OSError as exc:
+                window_end_error = str(exc)
         try:
             probe = film_probe(output)
             error = None
@@ -277,8 +309,11 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         receipt = {'display': display, 'size': list(FILM_SIZE), 'fps': fps, 'source': str(output),
                    'cues_after_first_bytes': cues, 'capture_status': status['returncode'], 'cap_s': cap,
                    'backend': recorder.backend, 'host_os': 'windows' if host_os.WINDOWS else 'linux',
+                   'capture_hz': recorder.capture_hz, 'window': window, 'window_end': window_end,
                    'recorder': status, 'film_probe': probe,
                    'length_vs_cap': round(float(probe['duration']) / cap, 4) if probe else None}
+        if window_end_error is not None:
+            receipt['window_end_error'] = window_end_error
         if error is not None:
             receipt['film_probe_error'] = error
         routes._save(ctx, f'{name}-take', receipt)
@@ -286,6 +321,24 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
             raise RuntimeError(f'1080p capture ended before the rehearsal body: {output}')
         if status['returncode']:
             raise RuntimeError(f"1080p capture failed: {output.with_suffix('.log')}")
+        if host_os.WINDOWS and completed:
+            if window_end is None:
+                raise RuntimeError(f'film: the window check after the take failed: {window_end_error}')
+            if window_end.get('foreground') is not True:
+                raise RuntimeError(
+                    f"film: the Eden window was no longer in front when the take ended: "
+                    f"{window_end.get('foreground_title')} is")
+            if window_end.get('covers_monitor') is not True:
+                raise RuntimeError(
+                    f"film: the Eden window {window_end.get('rect')} no longer covered its monitor "
+                    f"{window_end.get('monitor')} when the take ended")
+            if not isinstance(window_end.get('covered_by'), list):
+                raise RuntimeError('film: the window check after the take did not report what covers Eden')
+            if window_end['covered_by']:
+                covering = window_end['covered_by'][0]
+                raise RuntimeError(
+                    f"film: another window was drawn over Eden when the take ended: "
+                    f"{covering['title']} ({covering['class']})")
 
 
 def fullscreen(ctx):
@@ -340,7 +393,8 @@ def main(argv=None):
     recorder.start()
     status = recorder.finish(args.seconds + 12)
     result = film_probe(recorder.output)
-    print(json.dumps({'backend': recorder.backend, 'status': status, 'film_probe': result}))
+    print(json.dumps({'backend': recorder.backend, 'capture_hz': recorder.capture_hz,
+                      'status': status, 'film_probe': result}))
     return 0 if status['returncode'] == 0 and (result['width'], result['height']) == FILM_SIZE else 1
 
 
