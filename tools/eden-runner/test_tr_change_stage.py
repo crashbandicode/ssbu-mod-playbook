@@ -343,25 +343,24 @@ class ChangeStageTests(unittest.TestCase):
             finally:
                 self.assertEqual(io.actions, [], 'an input was sent')
 
-    def test_reach_training_refuses_unidentified_before_first_phase(self):
+    def test_reach_training_starts_first_phase_for_unidentified_stage(self):
         io = StageSelectReplay()
         def start_phase(*args, **kwargs):
-            io.send('main-menu-down')
+            io.actions.append('main-menu-down')
+            raise AssertionError('first phase reached')
         state = recorded.native(1, screen='main_menu', focus='main_menu',
                                 **{'screen.context': 'training', 'focus.source': 'native'})
         with patch.object(routes, 'BridgePickerIO', return_value=io), \
              patch.object(routes.native_picker, 'wait_sample', return_value=state), \
              patch.object(routes, 'back_to_main', side_effect=start_phase), \
              patch.object(routes, 'main_to_stage', side_effect=start_phase):
-            try:
-                with self.assertRaisesRegex(RuntimeError, 'tr_change_stage'):
-                    routes.reach_training(self.ctx, 'Mario', stage='Pokémon Stadium 2', cap=1)
-            finally:
-                self.assertEqual(io.actions, [], 'an input was sent')
+            with self.assertRaisesRegex(AssertionError, 'first phase reached'):
+                routes.reach_training(self.ctx, 'Mario', stage='Pokémon Stadium 2', cap=1)
+            self.assertEqual(io.actions, ['main-menu-down'])
 
-    def test_pick_stage_hw_refuses_unidentified_before_switch_check(self):
+    def test_pick_stage_hw_checks_switch_for_unidentified_stage(self):
         with patch.object(routes, '_need_switch', side_effect=AssertionError('input path reached')):
-            with self.assertRaisesRegex(RuntimeError, 'tr_change_stage'):
+            with self.assertRaisesRegex(AssertionError, 'input path reached'):
                 routes.pick_stage_hw(self.ctx, 'Pokémon Stadium 2')
 
 
