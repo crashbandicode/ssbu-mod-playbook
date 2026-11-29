@@ -22,6 +22,7 @@ import host_os
 
 FILM_SIZE = (1920, 1080)
 NATIVE_START_S = 10
+FULLSCREEN_SETTLE_S = 3.0
 
 
 def ffmpeg_path():
@@ -314,8 +315,9 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
     if backend != 'desktop':
         recorder_status = ctx.call('recording.status', {})
         native = isinstance(recorder_status, dict) and 'format' in recorder_status
-        if backend == 'native' and not native:
-            raise RuntimeError('film: this Eden has no native MP4 recorder')
+        if not native:
+            raise RuntimeError('film: this Eden has no native MP4 recorder; '
+                               'for desktop capture pass "backend": "desktop"')
     display = None
     if not host_os.WINDOWS:
         config = json.loads((run / 'config.json').read_text())
@@ -425,7 +427,9 @@ def fullscreen(ctx):
         ctx.call('ui.trigger', {'target': 'action_Fullscreen'})
     if not read():
         raise RuntimeError('fullscreen did not stay on')
-    return {'fullscreen': True, 'was': was}
+    if not was:
+        time.sleep(FULLSCREEN_SETTLE_S)
+    return {'fullscreen': True, 'was': was, 'settled_s': 0 if was else FULLSCREEN_SETTLE_S}
 
 
 def record(ctx, name, seconds, play=None, backend=None):

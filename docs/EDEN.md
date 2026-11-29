@@ -105,7 +105,7 @@ The same commands, rows and receipts run on the Surface, the Yoga, the XPS
 | Listener owner (bridge) | `ss -ltnp` | `netstat -ano -p TCP`, matched against the Job's `eden.exe` | `host_os.tcp_listeners`; `routes._bridge_on_owned_listener` |
 | Detached capture | `start_new_session` | `DETACHED_PROCESS`, new process group, break away from the SSH job | `host_os.detached` |
 | File locks | `flock` | `msvcrt.locking` | `portable_lock.py` |
-| Film capture | Eden native recorder over the control endpoint; ffmpeg `x11grab` fallback | Eden native recorder over the control endpoint; ffmpeg `ddagrab` fallback | `film.py` |
+| Film capture | Eden native recorder over the control endpoint; ffmpeg `x11grab` only when a take asks for it | Eden native recorder over the control endpoint; ffmpeg `ddagrab` only when a take asks for it | `film.py` |
 | Child Python | `python3 -B -I` | `python.exe -B -X utf8` (no `-I`: Pillow is in the user site) | `eden_test._python`, `host_os.python_flags` |
 | Runs root | `/home/intpa/eden-runs` | `C:/home/intpa/eden-runs` | `host_os.RUNS_ROOT` |
 | Staging from the controller | rsync | one tarball over scp, unpacked with `tar.exe` | `eden_test._go_remote_with_mux` |

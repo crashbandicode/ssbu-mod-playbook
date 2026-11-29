@@ -53,17 +53,22 @@ One tool with two backends: `tools/eden-runner/film.py`. In a hook use
 `with film.take(ctx, name, cap) as cue:`: `ctx` is the row context, `name`
 names the take and `cap` is its time cap in seconds. Optional arguments are
 `before=0.8`, `after=1.5`, `stop_after_body=False`, `fps=60` and
-`on_started=None`, plus `backend=None`, `"native"` or `"desktop"`.
-The native backend is the default when the run's Eden has it (release 3,
+`on_started=None`, plus `backend=None`, `"native"` or `"desktop"`. `None`
+and `"native"` both select the native backend.
+The native backend requires the run's Eden to have it (release 3,
 `native-mp4-2026.11.29`, and later). It records Eden's own game picture as
 H.264 in `<name>-1080p-capture.mp4`; other windows, the taskbar and another
 Eden cannot get into the film, and two Edens on one host can each record
 their own take. Run `film:fullscreen` first: a windowed Eden can enlarge
 its picture, and the take checks the first picture and the final status,
 refusing with `film: Eden drew the game at <source_width>x<source_height>, under the 1920x1080 film: an enlarged copy`.
-The `"desktop"` backend selects desktop capture explicitly; an Eden without
-the native recorder also uses it, unless the take asks for `"native"`, which
-then refuses. It writes `<name>-1080p-capture.mkv` and
+When the step has to switch to full screen it then waits 3 s
+(`FULLSCREEN_SETTLE_S`) before returning, and its receipt records `settled_s`.
+Desktop capture runs only when a take asks for it with `"backend": "desktop"`.
+On an Eden without the native recorder any other take refuses with
+`film: this Eden has no native MP4 recorder; for desktop capture pass "backend": "desktop"`:
+since 2026-11-29 every host pins release 3, so such an Eden is a wrong pin or
+a candidate. The desktop backend writes `<name>-1080p-capture.mkv` and
 `<name>-1080p-capture.log`.
 
 Both backends write `<name>-take.json` with the same keys.
@@ -98,10 +103,10 @@ The film lanes' published-clip numbers (2026-11-27) are at least 55 distinct
 frames in each gameplay second and a file length equal to the take length.
 The tool reports; it does not gate.
 
-### Desktop fallback
+### Desktop capture
 
-Only the desktop backend uses the window checks below and has the
-one-desktop-recorder-at-a-time limit.
+Only a take with `"backend": "desktop"` uses desktop capture; the window
+checks below and the limit of one desktop recorder at a time apply to it alone.
 
 ffmpeg is found in order at `$EDEN_FFMPEG`, on `PATH`,
 `~/eden-runs/_eden-test/ffmpeg`, then on Windows
@@ -165,8 +170,10 @@ the game alone.
 | | | 2 | 600 | 60 in every second |
 
 Take 1 started straight after the full-screen switch; take 2 had full screen
-already on. The refusal of an enlarged picture, the desktop fallback on this
-version, the XPS and the Surface were not flown. See
+already on. Take 1 lost five frames in its first three seconds on both hosts;
+the 3 s wait after the switch was added afterwards and has not been flown.
+The refusal of an enlarged picture, desktop capture on this version, the refusal
+on an older Eden, the XPS and the Surface were not flown. See
 [tools/PROVENANCE.md](../tools/PROVENANCE.md).
 
 ## GIFs for image previews
