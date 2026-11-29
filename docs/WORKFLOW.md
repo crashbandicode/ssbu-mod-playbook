@@ -353,12 +353,13 @@ the work itself.
    - a worker **quiet for 12 minutes without updating its report**.
 
    Anything else needs no action.
-8. **Hosts take turns.** At most two Eden boots on the Surface, Yoga or XPS, and one on the Ally (the lifecycle enforces it). The ledger admits a second claim only when the open one is the lifecycle's own (`host=<h> lifecycle=<token> Eden lifecycle admitted`, each run with its own profile copy); a manual or foreign claim still blocks (operator 2026-11-04). Compiles may run beside Eden when the host has headroom (operator 2026-11-10: "if there's headroom it should be
+8. **Hosts take turns.** At most two Eden boots on every host (the lifecycle enforces it). On the Ally the second slot is a proposal measured only for memory admission so far (one Eden leaves 9.4 GiB available and 18.0 GiB committed of a 24.95 GiB commit limit; a second Eden adds about 9.7 GiB of commit, so Windows has to grow the page file); two Edens side by side have not run yet. The ledger admits a second claim only when the open one is the lifecycle's own (`host=<h> lifecycle=<token> Eden lifecycle admitted`, each run with its own profile copy); a manual or foreign claim still blocks (operator 2026-11-04). Compiles may run beside Eden when the host has headroom (operator 2026-11-10: "if there's headroom it should be
    allowed"):
    - **Build at low priority.** On an Eden host, run every cargo call under `nice -n 19` with two jobs
      (`CARGO_BUILD_JOBS=2`), so the emulator keeps the CPU.
    - **What the lifecycle admits.** While compilers run, it admits an `Up` only when every compiler process runs at
-     nice 10 or higher, and MemAvailable covers the instance floor (10 GiB for the first instance, 9 GiB for a second)
+     nice 10 or higher, and MemAvailable covers the instance floor (10 GiB for the first instance, 9 GiB for a second;
+     on the Ally a configured floor can raise but not lower the second-instance minimum)
      plus a compile reserve.
      - The reserve's default is 4 GiB, measured from a two-job TrainingRooms build and test on the Surface (peak 2.43 GiB); set `compile_reserve_bytes` in the config to change it.
      - An un-niced compiler still refuses the `Up`. A Windows host reports no nice value, so any compiler there refuses

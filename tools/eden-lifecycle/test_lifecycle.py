@@ -1167,6 +1167,14 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(life.Refused, 'MemAvailable below 9 GiB'):
             self.controller().admission()
 
+    def test_linux_second_eden_still_accepts_a_lower_memory_override(self):
+        Path(self.config['state_dir']).mkdir(parents=True, exist_ok=True)
+        self.host.max_eden = 2
+        self.host.foreign = [{'pid': 501, 'name': 'eden'}]
+        self.host.available = 8 * life.GIB
+        self.config['memory_floor_bytes'] = 8 * life.GIB
+        self.assertEqual(self.controller().admission()['max_eden'], 2)
+
     def test_pair_up_counts_its_first_instance_and_admits_the_second_at_9_5_gib(self):
         self.pair()
         self.host.available = 12 * life.GIB
@@ -4857,6 +4865,10 @@ class FakeWindowsHost(FakeHost):
         return 'OFFLINE-TEST-HOST'
 
 
+class AllyAdmissionHost(FakeWindowsHost, life.WindowsHost):
+    pass
+
+
 class WindowsTests(unittest.TestCase):
     controller = LifecycleTests.controller
     state = LifecycleTests.state
@@ -4882,6 +4894,99 @@ class WindowsTests(unittest.TestCase):
         item['app'] = {'path': str(app), 'sha256': life.digest(app)}
         item.pop('display')
         self.host = FakeWindowsHost(self.order)
+
+    def test_ally_windows_host_admits_two_eden_instances(self):
+        self.assertEqual(life.WindowsHost.max_eden, 2)
+
+    def test_ally_default_host_reports_two_slots_in_admission(self):
+        Path(self.config['state_dir']).mkdir(parents=True, exist_ok=True)
+        c = life.Lifecycle(self.config, ledger=self.ledger)
+        self.assertIsInstance(c.host, life.WindowsHost)
+        with patch.object(c.host, 'resources', side_effect=self.host.resources):
+            self.assertEqual(c.admission()['max_eden'], 2)
+
+    def test_ally_second_eden_up_refuses_below_the_memory_floor(self):
+        self.host.max_eden = life.WindowsHost.max_eden
+        self.host.foreign = [{'pid': 501, 'name': 'eden.exe'}]
+        self.host.available = life.MIN_MEMORY_SECOND - 1
+        with self.assertRaisesRegex(life.Refused, 'MemAvailable below 9 GiB'):
+            self.controller().up()
+        self.assertFalse(self.ledger.claimed)
+        self.assertNotIn('launch-a', self.order)
+
+    def test_ally_second_eden_admitted_at_floor_but_third_refused(self):
+        Path(self.config['state_dir']).mkdir(parents=True, exist_ok=True)
+        self.host.max_eden = life.WindowsHost.max_eden
+        self.host.available = life.MIN_MEMORY_SECOND
+        self.host.foreign = [{'pid': 501, 'name': 'eden.exe'}]
+        self.assertEqual(self.controller().admission()['max_eden'], 2)
+        self.host.foreign.append({'pid': 502, 'name': 'eden.exe'})
+        with self.assertRaisesRegex(life.Refused, r'2 Eden instance\(s\) already active on host \(limit 2\)'):
+            self.controller().admission()
+
+    def test_ally_low_override_refused_before_claim(self):
+        self.host = AllyAdmissionHost(self.order)
+        self.host.foreign = [{'pid': 501, 'name': 'eden.exe'}]
+        self.host.available = 8 * life.GIB
+        self.config['memory_floor_bytes'] = 8 * life.GIB
+        c = self.controller()
+        message = (f'MemAvailable {8 * life.GIB} is below the second-instance minimum {life.MIN_MEMORY_SECOND}; '
+                   f'the configured floor {8 * life.GIB} cannot lower it on this host')
+        with self.assertRaisesRegex(life.Refused, '^' + re.escape(message) + '$'):
+            c.up()
+        self.assertFalse(self.ledger.claimed)
+        self.assertNotIn('launch-a', self.order)
+        value = self.host.resources(Path(self.config['work_root']))
+        value['max_eden'] = self.host.max_eden
+        _problems, _lines, checks = c.resource_report(value)
+        memory = next(check for check in checks if check['name'] == 'memory')
+        self.assertEqual(memory['floor'], life.MIN_MEMORY_SECOND)
+        self.assertEqual(memory['configured_floor'], 8 * life.GIB)
+
+    def test_ally_low_override_admits_at_second_instance_minimum(self):
+        Path(self.config['state_dir']).mkdir(parents=True, exist_ok=True)
+        self.host = AllyAdmissionHost(self.order)
+        self.host.foreign = [{'pid': 501, 'name': 'eden.exe'}]
+        self.host.available = life.MIN_MEMORY_SECOND
+        self.config['memory_floor_bytes'] = 8 * life.GIB
+        self.assertEqual(self.controller().admission()['max_eden'], 2)
+
+    def test_ally_larger_override_keeps_its_existing_floor(self):
+        self.host = AllyAdmissionHost(self.order)
+        self.host.foreign = [{'pid': 501, 'name': 'eden.exe'}]
+        self.host.available = int(9.5 * life.GIB)
+        self.config['memory_floor_bytes'] = 10 * life.GIB
+        message = f'MemAvailable {self.host.available} is below the per-instance floor {10 * life.GIB}'
+        with self.assertRaisesRegex(life.Refused, '^' + re.escape(message) + '$'):
+            self.controller().up()
+        self.assertFalse(self.ledger.claimed)
+        self.assertNotIn('launch-a', self.order)
+
+    def test_ally_pair_low_override_refused_before_second_launch(self):
+        self.host = AllyAdmissionHost(self.order)
+        self.host.available = 12 * life.GIB
+        self.config['memory_floor_bytes'] = 8 * life.GIB
+        self.config['pair_authorized'] = True
+        fixture = Path(self.config['instances'][0]['source']) / life.CONFIG
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_text('[Network]\nlan_online=false\n')
+        second = deepcopy(self.config['instances'][0])
+        second['key'] = 'b'
+        self.config['instances'].append(second)
+        resources = self.host.resources
+
+        def available_at_launch(path, owned=()):
+            if owned:
+                self.host.available = 8 * life.GIB
+            return resources(path, owned)
+
+        self.host.resources = available_at_launch
+        message = (f'MemAvailable {8 * life.GIB} is below the second-instance minimum {life.MIN_MEMORY_SECOND}; '
+                   f'the configured floor {8 * life.GIB} cannot lower it on this host')
+        with self.assertRaisesRegex(life.Refused, '^' + re.escape(message) + '$'):
+            self.controller().up()
+        self.assertIn('launch-a', self.order)
+        self.assertNotIn('launch-b', self.order)
 
     def test_ally_pending_release_does_not_start_a_settle_unit(self):
         c = self.controller()

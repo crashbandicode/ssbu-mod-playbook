@@ -10,7 +10,7 @@
 - **Ally (Windows):** one no-input proof passed at 21:27–21:29Z: up, game loaded,
   down through the Job fallback, restore, separate verify and release (below).
   Graceful `game.stop`, pairs, native error 1312 and transport loss aren't
-  qualified there yet. Since 2026-11-04 the Ally admits one Eden, so a pair can't run there.
+  qualified there yet. Since 2026-11-28 a second Ally slot is proposed; a pair has not run there.
   On 2026-11-27–28 UTC `xplat-ally-3` through `xplat-ally-9` ran through
   `eden_test.py go --host ally`: relay claim and release, Up, input through
   the named pipe, Down through the Job fallback, restore, separate verify and
@@ -141,8 +141,9 @@ the display as well as the pins. `up` repeats the pin, game, update, commit
 and display checks before it creates a journal or a claim, then the existing
 admission checks memory, disk, compilers and claims, and again before each
 launch. The later check counts instances this run already launched, because
-`resources()` omits their units from the foreign list: the 9 GiB floor applies
-when any Eden is already running, and the slot limit is foreign plus owned.
+`resources()` omits their units from the foreign list: the default floor is 9 GiB
+when any Eden is already running; on the Ally a configured floor can raise but not
+lower that minimum. The slot limit is foreign plus owned.
 Preflight still counts foreign Edens only. It checks every
 `path`+`sha256` pin, each instance's game base and source profile, an optional
 `expected_game_version` against `game_updates` or an instance `updates` list,
@@ -317,7 +318,7 @@ the guest game gives up ("Unable to join"; `ldn2c-vanilla-yoga-1` failed,
 `ldn2c-eblan-yoga-1` joined with it off, 2026-11-18). Pin a Qt fixture with
 `lan_online=false`, or declare `lan_online_pair:true` for a pair that really
 tests LAN Online. Both
-guests count against the host's slot limit (two Edens on the Surface, Yoga and XPS; one on the Ally, so no pair there). Other owners' Eden instances count against the
+guests count against the host's slot limit (two Edens per host; the Ally's second slot is proposed and a pair has not run there). Other owners' Eden instances count against the
 host's slot limit; their compilers refuse Up unless the headroom rule below admits it. Open claims are
 strictly blocking unless they are other runs' lifecycle claims on this host (`host=<h> lifecycle=<token> Eden
 lifecycle admitted`), fewer than the host's limit, or the optional policy below applies.
@@ -613,7 +614,7 @@ snapshot and unchanged source inventory, and append only its own release.
 Retain console/control logs, Job/task/firewall receipts and authoritative ledger
 readback; compare the actually deployed source/binary hashes with the tested
 candidate. Native 1312 handling and transport-loss recovery need their
-own later qualification (a pair can't run on the Ally: its limit is one Eden); offline tests are not permission to run these now.
+own later qualification (the proposed Ally second slot has not been run); offline tests are not permission to run these now.
 
 ## Tests and open gaps
 

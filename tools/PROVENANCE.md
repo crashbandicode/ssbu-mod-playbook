@@ -398,3 +398,5 @@ boot, bridge, training-route and toggle. Crouch read and stored `[0, 1]` → `[1
 `[1, 0]` → `[0, 1]`; neither `tr_set` received an inactive `ssbu.ui` reply, so neither
 waited through one. There was no film row. Why earlier reads became inactive remains
 unestablished; the raw observations are in the lane's files.
+
+2026-11-28, Ally second Eden slot (proposal): after the GPU's memory went from 5 GB to 2 GB, one pinned Eden (`fps-ally-mem-3`) used 7.67 GiB working set and 5.24 GiB private, leaving 9.4 GiB available and 18.0 GiB committed of 24.95 GiB; `WindowsHost.max_eden` is 2 under the unchanged 9 GiB second-instance floor. Host tests only; no two-Eden run yet.
