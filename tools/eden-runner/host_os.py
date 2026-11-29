@@ -118,8 +118,8 @@ def process_commands(proc=Path('/proc')):
             continue
         try:
             command = (entry / 'cmdline').read_bytes()
-        except (FileNotFoundError, ProcessLookupError):
-            continue
+        except OSError:
+            continue  # gone meanwhile, or not ours to read: one such process must not hide the others
         result.append((int(entry.name), [os.fsdecode(part) for part in command.split(b'\0') if part]))
     return result
 
