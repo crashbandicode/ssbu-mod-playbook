@@ -256,6 +256,20 @@ class StageKindTests(unittest.TestCase):
             self.pick(io, 'Battlefield')
         self.assertEqual(io.actions, [])
 
+    def test_pick_starts_from_a_panel_without_a_typed_name(self):
+        io = StageSelectReplay(start=41)
+        result = self.pick(io, 'Pokémon Stadium 2')
+        self.assertEqual(io.actions, ['tap-a1'])
+        self.assertEqual((result['tile'], result['stage_kind']), ('41', KINDS[41]))
+        io = StageSelectReplay(start=41)
+        result = self.pick(io, 'Fourside')
+        self.assertEqual(io.actions, ['tile-up', 'tap-a1'])
+        self.assertEqual((result['tile'], result['stage_kind']), ('30', KINDS[30]))
+        io = StageSelectReplay(start=41, wrong_pre_a=True)
+        with self.assertRaisesRegex(RuntimeError, 'stage tile 41'):
+            self.pick(io, 'Pokémon Stadium 2')
+        self.assertEqual(io.actions, [])
+
     def test_stage_entry_accepts_an_unnamed_panel_with_a_valid_kind(self):
         io = StageSelectReplay(start=41)
         selected = recorded.native(1, screen='stage_select', focus='stage_select')
