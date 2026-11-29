@@ -77,7 +77,7 @@ class ReplyReasonTests(unittest.TestCase):
         self.assertIn('no capture.json beside the bridge log', self.timeout())
 
     def test_request_taken_and_nothing_written(self):
-        self.assertIn('sent; the bridge wrote nothing in 0.2 s', self.timeout(taken=True))
+        self.assertIn('taken from the spool; no bridge log lines observed in 0.2 s', self.timeout(taken=True))
         self.assertFalse(self.spool.exists())
 
     def test_file_transport_can_take_a_request_without_sending_it(self):
@@ -101,7 +101,7 @@ class ReplyReasonTests(unittest.TestCase):
 
     def test_lines_without_a_fence(self):
         message = self.timeout(taken=True, lines='one\ntwo\nthree\n')
-        self.assertIn('sent; 3 bridge lines arrived, none a providers fence', message)
+        self.assertIn('3 bridge log lines arrived, none a providers fence', message)
 
     def test_answered_but_unusable(self):
         lines = ('[Bridge] req providers result=ok count=2 boot=0x0000000000000001\n'
@@ -138,7 +138,7 @@ class ReplyReasonTests(unittest.TestCase):
             self.assertIn('capture state unknown', self.timeout())
 
     def test_fakes_without_a_spool_path_still_report_the_answer(self):
-        self.assertIn('sent; 2 bridge lines arrived, none a providers fence',
+        self.assertIn('2 bridge log lines arrived, none a providers fence',
                       self.timeout(lines='one\ntwo\n', returned_path=False))
 
     def test_multiple_fences_are_counted_in_the_answer(self):

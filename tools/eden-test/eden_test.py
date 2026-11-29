@@ -3283,22 +3283,58 @@ def _path_bytes(path):
     return path.lstat().st_size if path.is_symlink() or not path.is_dir() else _target_size(path)[1]
 
 
+def _runner_output(pid, command):
+    path_type = PureWindowsPath if host_os.WINDOWS else Path
+    if host_os.WINDOWS:
+        # Win32_Process gives one string. The launcher's paths can be quoted and contain spaces.
+        try:
+            command = [arg.removeprefix('"').removesuffix('"') for arg in shlex.split(command, posix=False)]
+        except ValueError:
+            return None
+    if not command or not re.fullmatch(r'(?:pythonw?(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?',
+                                       path_type(command[0]).name, re.I):
+        return None
+    args = iter(command[1:])
+    for arg in args:
+        if arg in ('-X', '-W'):
+            next(args, None)
+        elif arg in ('-c', '-m'):
+            return None
+        elif not arg.startswith('-'):
+            break
+    else:
+        return None
+    if path_type(arg).name != 'runner.py' or next(args, None) != 'run':
+        return None
+    manifest = next(args, None)
+    if manifest is None:
+        return None
+    output = path_type(manifest).parent / 'out'
+    for arg in args:
+        if arg == '--out' or arg.startswith('--out='):
+            value = next(args, None) if arg == '--out' else arg[6:]
+            if not value:
+                return None
+            output = path_type(value)
+    if host_os.WINDOWS:
+        return output
+    if not output.is_absolute():
+        output = Path('/proc', str(pid), 'cwd').readlink() / output
+    return output.resolve()
+
+
 def active_runners(run):
-    target = str((run / 'out').resolve())
+    target = (run / 'out').resolve()
+    if host_os.WINDOWS:
+        target = PureWindowsPath(target)
     found = []
     for pid, command in host_os.process_commands():
-        if pid == os.getpid():
-            continue
-        if host_os.WINDOWS:
-            text = command.replace('\\', '/').lower()
-            matches = 'runner.py' in text and ' run ' in text and target.replace('\\', '/').lower() in text
-        else:
-            matches = (any(Path(arg).name == 'runner.py' for arg in command) and 'run' in command
-                       and any(arg == '--out' and index + 1 < len(command)
-                               and Path(command[index + 1]).resolve() == Path(target)
-                               for index, arg in enumerate(command)))
-        if matches:
-            found.append(pid)
+        if pid != os.getpid():
+            try:
+                if _runner_output(pid, command) == target:
+                    found.append(pid)
+            except (OSError, RuntimeError):
+                continue  # gone, unreadable cwd or a bad link; keep checking the other processes
     return sorted(found)
 
 

@@ -68,9 +68,10 @@ def _reply_reason(asked, spool, folder, lines, fences, elapsed):
                     state = f"no bridge capture is running (pid {pid} is not this run's capture)"
         return f'the request was never taken from the spool; {state}'
     if not lines:
-        return f'sent; the bridge wrote nothing in {elapsed:.1f} s'
+        prefix = 'taken from the spool; ' if spool is not None else ''
+        return f'{prefix}no bridge log lines observed in {elapsed:.1f} s'
     if not fences:
-        return f'sent; {lines} bridge lines arrived, none a providers fence'
+        return f'{lines} bridge log lines arrived, none a providers fence'
     noun = 'reply' if fences == 1 else 'replies'
     return f'answered ({fences} fenced {noun}), but no usable state'
 
@@ -153,7 +154,7 @@ class BridgePickerIO:
             return True
         return False
 
-    def _request(self, requests, cap, consume, *, until=None, connection=None):
+    def _request(self, requests, cap, consume, *, until=None, connection=None, stale_replies=0):
         if self.routes.macro_gate.abandoned():
             raise closed_loop.DispatchRejected('bridge requalification was abandoned')
         # Discard observations logged before this command, but keep connection
@@ -201,6 +202,9 @@ class BridgePickerIO:
                                    time.monotonic() - started if started is not None else 0)
         except Exception:
             reason = 'capture state unknown'
+        if stale_replies:
+            noun = 'reply' if stale_replies == 1 else 'replies'
+            reason = f'{stale_replies} fenced stale_toggle {noun}; retry: {reason}'
         raise RuntimeError(f'no fenced bridge reply for {requests[-1]}: {reason}')
 
     def arm(self, provider, cap):
@@ -309,11 +313,14 @@ class BridgePickerIO:
             return self._record(self._request(requests, cap, consume))
 
         until = time.monotonic() + cap
+        stale_replies = 0
         while True:
             connection = None if retry_epoch is None else retry_epoch[1]
-            answer = self._request(requests, cap, consume, until=until, connection=connection)
+            answer = self._request(requests, cap, consume, until=until, connection=connection,
+                                   stale_replies=stale_replies)
             if answer is not STALE_UI:
                 return self._record(answer)
+            stale_replies += 1
             time.sleep(min(STALE_UI_RETRY_S, max(0, until - time.monotonic())))
             self.ctx.check_stop()
             awaiting_retry = False
