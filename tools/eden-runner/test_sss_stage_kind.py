@@ -213,6 +213,27 @@ class StageKindTests(unittest.TestCase):
                 routes.confirm_pick(self.ctx, 'Pokémon Stadium 2')
         self.assertEqual(io.actions, ['tile-down'] * 3 + ['tile-right'] * 8)
 
+    def test_default_training_pick_never_confirms_a_mismatched_kind(self):
+        for hardware in (False, True):
+            with self.subTest(hardware=hardware):
+                io = StageSelectReplay(start=1, wrong_pre_a=True)
+                with patch.object(routes, 'BridgePickerIO', return_value=io), patch.object(routes, '_need_switch'):
+                    if hardware:
+                        routes.pick_stage_hw(self.ctx, 'Battlefield')
+                    with self.assertRaisesRegex(RuntimeError, 'stage tile 1: published kind'):
+                        if hardware:
+                            routes.confirm_pick(self.ctx, 'Battlefield')
+                        else:
+                            routes.pick_stage(self.ctx, 'Battlefield')
+                self.assertEqual(io.actions, [])
+
+    def test_default_training_pick_walks_the_pinned_layout(self):
+        io = StageSelectReplay()
+        with patch.object(routes, 'BridgePickerIO', return_value=io):
+            result = routes.pick_stage(self.ctx, 'Pokémon Stadium 2')
+        self.assertEqual((result['tile'], result['stage_kind']), ('41', KINDS[41]))
+        self.assertEqual(io.actions, ['tile-down'] * 3 + ['tile-right'] * 8 + ['tap-a1'])
+
     def test_invalid_kind_on_pre_a_read_is_refused(self):
         for value in ('unknown', '0x690004154b5c439', '690004154b5c4392', '0x690004154b5c439z'):
             with self.subTest(value=value):
