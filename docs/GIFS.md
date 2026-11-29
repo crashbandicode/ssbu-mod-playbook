@@ -148,8 +148,26 @@ near the start of the take, based on the last request's host/guest clock alignme
 that speed sample covers the preceding 10 seconds, not just the take.
 
 Linux `x11grab` is host tests only; no boot has filmed through it yet. The
-film lanes' own GStreamer capture remains what was flown. The native backend
-is host-tested; record its first real takes in [tools/PROVENANCE.md](../tools/PROVENANCE.md).
+film lanes' own GStreamer capture remains what was flown.
+
+### Native takes flown (2026-11-29)
+
+On the pinned Eden release 3, one boot on each host ran `film:fullscreen` and
+`film:record` (10 s, macro `take-p1-ground-jump`) twice. Every take was
+1920x1080 from a 1920x1080 picture with no dropped frame, and stills show
+the game alone.
+
+| Run | Encoder Eden chose | Take | Frames | Distinct frames per second |
+| --- | --- | --- | ---: | --- |
+| Yoga `film-native-yoga-1` | `avcodec:h264_vaapi (hardware)` | 1 | 595 | 60, 56, 59, then 60 |
+| | | 2 | 600 | 60 in every second |
+| Ally `film-native-ally-1` | `mf:AMDh264Encoder (hardware)` | 1 | 595 | 59, 57, 58, then 60 |
+| | | 2 | 600 | 60 in every second |
+
+Take 1 started straight after the full-screen switch; take 2 had full screen
+already on. The refusal of an enlarged picture, the desktop fallback on this
+version, the XPS and the Surface were not flown. See
+[tools/PROVENANCE.md](../tools/PROVENANCE.md).
 
 ## GIFs for image previews
 
