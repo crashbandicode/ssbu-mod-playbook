@@ -1323,8 +1323,9 @@ class BridgeFramingTests(unittest.TestCase):
 
     def test_stale_ui_retries_share_the_absolute_deadline(self):
         def check(bridge, clock):
-            with self.assertRaisesRegex(RuntimeError, 'no fenced bridge reply for state ssbu.ui'):
+            with self.assertRaisesRegex(RuntimeError, '3 fenced stale_toggle replies') as failure:
                 bridge.read('ssbu.ui', .24)
+            self.assertIn('retry: not asked', str(failure.exception))
             self.assertAlmostEqual(clock.monotonic(), .24)
 
         self.assertEqual(self.replay_ui_exchange(

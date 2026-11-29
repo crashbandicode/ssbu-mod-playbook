@@ -48,6 +48,7 @@ from pathlib import Path, PureWindowsPath
 import closed_loop
 import macro_gate
 import native_picker
+import native_picker_io
 import host_os
 import portable_lock
 import state_gate
@@ -3985,7 +3986,7 @@ def _active_ui(io, until, what):
         try:
             sample = io.read(native_picker.UI, remaining)
         except RuntimeError as error:
-            if (last is None or str(error) != 'no fenced bridge reply for state ssbu.ui'
+            if (last is None or not native_picker_io.no_reply(error, 'state ssbu.ui')
                     or time.monotonic() < until):
                 raise
             timeout = error
@@ -5437,7 +5438,7 @@ def _tr_idle(ctx, cap, metrics):
                                       for key in ('notice.header', 'open', 'game.running')))
             except RuntimeError as error:
                 io.finish()
-                if str(error) == 'no fenced bridge reply for state tr.menu':
+                if native_picker_io.no_reply(error, 'state tr.menu'):
                     raise RuntimeError(f'tr_idle: expected the wizard page to change after B; saw {last!r}') from error
                 raise
             if after is None:
@@ -6018,7 +6019,7 @@ def _wizard_pulse(io, menu, game, macro, until, pulse_cap):
         try:
             return io.read('tr.menu', cap)
         except RuntimeError as error:
-            if str(error) != 'no fenced bridge reply for state tr.menu':
+            if not native_picker_io.no_reply(error, 'state tr.menu'):
                 raise
             io.finish()
             return None

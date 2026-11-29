@@ -3617,6 +3617,137 @@ class EdenTestTests(unittest.TestCase):
         self.assertEqual(eden_test.prune_summary(run, {'prune': failed}),
                          "FAILED: OSError('busy'); the run's files are in out/post-run-*/")
 
+    def test_down_refuses_while_this_runs_runner_is_active(self):
+        run = self.up_run()
+        pid = 765432
+        processes = [(pid, ['/usr/bin/python3', '/other/copy/runner.py', 'run', 'rows.json', '--out',
+                             str((run / 'out').resolve())])]
+        with mock.patch.object(eden_test.host_os, 'process_commands', return_value=processes, create=True), \
+             mock.patch.object(eden_test, 'restore_up_config', wraps=eden_test.restore_up_config) as restore, \
+             mock.patch.object(eden_test, 'stop_captures', wraps=eden_test.stop_captures) as captures, \
+             mock.patch.object(eden_test, 'lifecycle', wraps=eden_test.lifecycle) as lifecycle:
+            with self.assertRaises(SystemExit) as error:
+                eden_test.main(['down', str(run)])
+        self.assertIn(str(pid), str(error.exception))
+        self.assertIn('--force', str(error.exception))
+        self.assertIn(str(run / 'out' / 'STOP'), str(error.exception))
+        restore.assert_not_called()
+        captures.assert_not_called()
+        lifecycle.assert_not_called()
+
+    def test_down_force_goes_on_and_records_the_runner(self):
+        run = self.up_run()
+        pid = 765432
+        processes = [(pid, ['/usr/bin/python3', '/other/copy/runner.py', 'run', 'rows.json', '--out',
+                             str((run / 'out').resolve())])]
+        output = io.StringIO()
+        with mock.patch.object(eden_test.host_os, 'process_commands', return_value=processes, create=True), \
+             mock.patch.object(eden_test, 'lifecycle', wraps=eden_test.lifecycle) as lifecycle, redirect_stdout(output):
+            self.assertEqual(eden_test.main(['down', str(run), '--keep-state', '--force']), 0)
+        self.assertIn(f'down --force: runner pid {pid} is still active; its rows will fail', output.getvalue())
+        self.assertTrue(lifecycle.called)
+        self.assertEqual(self.cleanup(run)['forced_over_runner'], [pid])
+
+    def test_down_ignores_other_runners(self):
+        run = self.up_run()
+        processes = [
+            (765432, ['/usr/bin/python3', '/copy/runner.py', 'run', 'rows.json', '--out', str(run / 'other')]),
+            (765433, ['/usr/bin/python3', '/copy/runner.py', 'up-check', 'rows.json', '--out', str(run / 'out')]),
+        ]
+        with mock.patch.object(eden_test.host_os, 'process_commands', return_value=processes, create=True) as listing:
+            self.assertEqual(eden_test.main(['down', str(run), '--keep-state']), 0)
+        listing.assert_called_once()
+        self.assertTrue((run / 'out' / 'down-cleanup.json').exists())
+
+    def test_down_goes_on_when_processes_cannot_be_read(self):
+        run = self.up_run()
+        output = io.StringIO()
+        with mock.patch.object(eden_test.host_os, 'process_commands', side_effect=OSError('unreadable'), create=True), \
+             mock.patch.object(eden_test, 'lifecycle', wraps=eden_test.lifecycle) as lifecycle, redirect_stdout(output):
+            self.assertEqual(eden_test.main(['down', str(run), '--keep-state']), 0)
+        self.assertIn('down: could not look for an active runner (unreadable); going on', output.getvalue())
+        self.assertTrue(lifecycle.called)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux process command line')
+    def test_active_runner_is_found_among_real_processes(self):
+        runner = self.dir / 'child' / 'runner.py'
+        runner.parent.mkdir()
+        runner.write_text('import sys\nprint("ready", flush=True)\nsys.stdin.read()\n')
+        run = self.dir / 'child-run'
+        child = subprocess.Popen([sys.executable, str(runner), 'run', 'rows.json', '--out', str(run / 'out')],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'ready')
+            find = getattr(eden_test, 'active_runners', lambda _run: [])
+            self.assertIn(child.pid, find(run))
+        finally:
+            child.stdin.close()
+            child.wait(timeout=5)
+            child.stdout.close()
+        self.assertNotIn(child.pid, find(run))
+
+    def test_active_runner_matches_only_the_run_command_and_exact_out_argument(self):
+        run = self.dir / 'run'
+        out = str((run / 'out').resolve())
+        commands = [
+            (101, ['python', '/copy/runner.py', 'run', 'rows.json', '--out', out]),
+            (102, ['python', '/copy/runner.py', 'run', 'rows.json', '--out', out + '-other']),
+            (103, ['python', '/copy/other-runner.py', 'run', '--out', out]),
+            (104, ['python', '/copy/runner.py', 'up-check', '--out', out]),
+            (105, ['python', '/copy/runner.py', 'run', '--output', out]),
+            (os.getpid(), ['python', '/copy/runner.py', 'run', '--out', out]),
+        ]
+        with mock.patch.object(eden_test.host_os, 'process_commands', return_value=commands):
+            self.assertEqual(eden_test.active_runners(run), [101])
+
+    def test_windows_active_runner_command_strings(self):
+        run = self.dir / 'run'
+        out = str((run / 'out').resolve())
+        commands = [
+            (101, f'python "C:/copy/runner.py" run rows.json --out "{out}"'),
+            (102, f'python "C:/copy/runner.py" up-check rows.json --out "{out}"'),
+            (103, 'python "C:/copy/runner.py" run rows.json --out "C:/other/out"'),
+        ]
+        with mock.patch.object(eden_test.host_os, 'WINDOWS', True), \
+             mock.patch.object(eden_test.host_os, 'process_commands', return_value=commands):
+            self.assertEqual(eden_test.active_runners(run), [101])
+
+    def test_windows_peer_mentioning_dead_run_is_not_its_runner(self):
+        run = self.dir / 'dead run'
+        out = str(run / 'out')
+        peer = str(self.dir / 'peer' / 'out')
+        commands = [
+            (101, ['python.exe', '-B', '-X', 'utf8', 'C:\\play book\\runner.py', 'run', 'rows', '--out', out]),
+            (102, ['python.exe', 'C:\\play book\\runner.py', 'run', 'rows', '--out', out + '-other']),
+            (103, ['python.exe', 'C:\\play book\\runner.py', 'run', out + '/rows.json', '--out', peer]),
+            (104, ['python.exe', 'C:\\test\\other-runner.py', 'run', 'rows', '--out', out]),
+            (105, ['python.exe', 'C:\\test\\monitor.py', 'runner.py', 'run', 'rows', '--out', out]),
+        ]
+        with mock.patch.object(eden_test.host_os, 'WINDOWS', True), mock.patch.object(
+                eden_test.host_os, 'process_commands',
+                return_value=[(pid, subprocess.list2cmdline(args)) for pid, args in commands]):
+            self.assertEqual(eden_test.active_runners(run), [101])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'reads child argv and cwd from /proc')
+    def test_down_matches_relative_out_in_the_runners_cwd_not_downs(self):
+        run = self.dir / 'current'
+        peer = self.dir / 'peer'
+        run.mkdir()
+        peer.mkdir()
+        runner = self.dir / 'runner.py'
+        runner.write_text('import sys\nprint("ready", flush=True)\nsys.stdin.read()\n')
+        child = subprocess.Popen([sys.executable, str(runner), 'run', 'rows.json', '--out', 'out'],
+                                 cwd=peer, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'ready')
+            with chdir(run):
+                self.assertEqual((child.pid in eden_test.active_runners(run),
+                                  child.pid in eden_test.active_runners(peer)), (False, True))
+        finally:
+            child.stdin.close()
+            child.wait(timeout=5)
+            child.stdout.close()
+
     def test_down_pending_release_returns_zero_and_reports_retry_unit(self):
         for unit in ('eden-settle-deadbeef.service', None):
             with self.subTest(unit=unit):
@@ -5344,6 +5475,20 @@ class WindowsControllerTests(unittest.TestCase):
                 self.assertEqual(command[-8:], ['/usr/bin/python3', '-I', '-B',
                     '/home/intpa/eden-runs/_eden-test/stage/demo/tools/eden-test/eden_test.py',
                     'run', '/home/intpa/eden-runs/demo', '--rows', 'r1'])
+
+    def test_remote_down_forwards_force_and_keep_state(self):
+        for host in ('ally', 'xps'):
+            args = types.SimpleNamespace(host=host, label='demo', ssh='target', remote_mode='down',
+                                         remote_args=['--keep-state', '--force'])
+            with mock.patch.object(eden_test, '_go_sh', return_value=7) as sh, \
+                 mock.patch.object(eden_test, '_relay_run', return_value=8) as relay:
+                self.assertEqual(eden_test.cmd_remote(args), 8 if host == 'ally' else 7)
+            if host == 'ally':
+                self.assertIn('down C:/home/intpa/eden-runs/demo --keep-state --force',
+                              self.decode(relay.call_args.args[0]))
+            else:
+                self.assertEqual(sh.call_args.args[0][-4:],
+                                 ['down', '/home/intpa/eden-runs/demo', '--keep-state', '--force'])
 
 
 class WindowsHostTests(unittest.TestCase):

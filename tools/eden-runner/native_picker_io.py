@@ -1,11 +1,14 @@
 """Runner adapter for the native picker, using the shared state block parser."""
 
 from dataclasses import dataclass
+import json
+from pathlib import Path
 import re
 import threading
 import time
 
 import closed_loop
+import host_os
 import native_picker
 import state_gate
 
@@ -24,6 +27,53 @@ SINCE_END = re.compile(
 )
 STAGE_CHANGE = re.compile(r'\[Bridge\] stage id=(-?\d+)' + EVENT_CLOCK.pattern)
 RING_LOSS = re.compile(r'\[Bridge\] lost lines=')
+
+
+def no_reply(error, request):
+    prefix = f'no fenced bridge reply for {request}'
+    text = str(error)
+    return text == prefix or text.startswith(prefix + ':')
+
+
+def _reply_reason(asked, spool, folder, lines, fences, elapsed):
+    if not asked:
+        return 'not asked, the deadline had already passed'
+    taken = True
+    if spool is not None:
+        try:
+            Path(spool).stat()
+        except FileNotFoundError:
+            pass
+        else:
+            taken = False
+    if not taken:
+        capture = folder / 'capture.json'
+        try:
+            raw = capture.read_text()
+        except FileNotFoundError:
+            state = 'no capture.json beside the bridge log'
+        else:
+            pid = json.loads(raw)['pid']
+            if type(pid) is not int or pid <= 0:
+                raise ValueError('invalid capture pid')
+            if host_os.WINDOWS:
+                state = f'capture pid {pid} not checked on this host'
+            else:
+                active = host_os.argv_has(pid, 'capture-bridge', str(folder))
+                if active is None:
+                    state = f'no bridge capture is running (pid {pid} has ended)'
+                elif active:
+                    state = f'the capture (pid {pid}) is running'
+                else:
+                    state = f"no bridge capture is running (pid {pid} is not this run's capture)"
+        return f'the request was never taken from the spool; {state}'
+    if not lines:
+        prefix = 'taken from the spool; ' if spool is not None else ''
+        return f'{prefix}no bridge log lines observed in {elapsed:.1f} s'
+    if not fences:
+        return f'{lines} bridge log lines arrived, none a providers fence'
+    noun = 'reply' if fences == 1 else 'replies'
+    return f'answered ({fences} fenced {noun}), but no usable state'
 
 
 @dataclass
@@ -104,7 +154,7 @@ class BridgePickerIO:
             return True
         return False
 
-    def _request(self, requests, cap, consume, *, until=None, connection=None):
+    def _request(self, requests, cap, consume, *, until=None, connection=None, stale_replies=0):
         if self.routes.macro_gate.abandoned():
             raise closed_loop.DispatchRejected('bridge requalification was abandoned')
         # Discard observations logged before this command, but keep connection
@@ -118,8 +168,11 @@ class BridgePickerIO:
             raise RuntimeError('bridge connection or replay continuity changed during native UI read')
         if until is None:
             until = time.monotonic() + cap
+        asked, spool, started, count, fences = False, None, None, 0, 0
         if time.monotonic() < until:
-            self.routes.bridge_v2(self.ctx, *requests)
+            started = time.monotonic()
+            spool = self.routes.bridge_v2(self.ctx, *requests)
+            asked = True
             if self.routes.macro_gate.abandoned():
                 raise closed_loop.DispatchRejected('bridge requalification was abandoned')
             self.request_count += len(requests)
@@ -130,6 +183,8 @@ class BridgePickerIO:
             self.ctx.check_stop()
             answer = None
             lines = self._receive()
+            count += len(lines)
+            fences += sum(bool(PROVIDERS_FENCE.search(line)) for line in lines)
             if self.routes.macro_gate.abandoned():
                 raise closed_loop.DispatchRejected('bridge requalification was abandoned')
             for line in lines:
@@ -142,7 +197,15 @@ class BridgePickerIO:
             if answer is not None:
                 return answer
             time.sleep(min(.05, max(0, until - time.monotonic())))
-        raise RuntimeError(f'no fenced bridge reply for {requests[-1]}')
+        try:
+            reason = _reply_reason(asked, spool, self.cursor.path.parent, count, fences,
+                                   time.monotonic() - started if started is not None else 0)
+        except Exception:
+            reason = 'capture state unknown'
+        if stale_replies:
+            noun = 'reply' if stale_replies == 1 else 'replies'
+            reason = f'{stale_replies} fenced stale_toggle {noun}; retry: {reason}'
+        raise RuntimeError(f'no fenced bridge reply for {requests[-1]}: {reason}')
 
     def arm(self, provider, cap):
         watch = re.compile(
@@ -250,11 +313,14 @@ class BridgePickerIO:
             return self._record(self._request(requests, cap, consume))
 
         until = time.monotonic() + cap
+        stale_replies = 0
         while True:
             connection = None if retry_epoch is None else retry_epoch[1]
-            answer = self._request(requests, cap, consume, until=until, connection=connection)
+            answer = self._request(requests, cap, consume, until=until, connection=connection,
+                                   stale_replies=stale_replies)
             if answer is not STALE_UI:
                 return self._record(answer)
+            stale_replies += 1
             time.sleep(min(STALE_UI_RETRY_S, max(0, until - time.monotonic())))
             self.ctx.check_stop()
             awaiting_retry = False

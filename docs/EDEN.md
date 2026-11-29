@@ -462,6 +462,9 @@ clock, and a batch of ten pays that ten times.
 
 ## Down
 
+`eden_test.py down` refuses while this run's runner is active; end the runner first or use `--force` when it must
+be stopped anyway. Safety watchers that Down during a row must pass `--force`; forced runner PIDs are recorded.
+
 ```text
 pwsh -File tools/eden-solo/solo.ps1 -Action Down -Label e19
 ```

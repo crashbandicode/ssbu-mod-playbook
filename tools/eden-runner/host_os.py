@@ -109,6 +109,21 @@ def windows_processes(run=subprocess.run):
         raise OSError(f'cannot read Windows processes: {exc}') from exc
 
 
+def process_commands(proc=Path('/proc')):
+    if WINDOWS:
+        return [(item['pid'], item['command'] or '') for item in windows_processes()]
+    result = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            command = (entry / 'cmdline').read_bytes()
+        except OSError:
+            continue  # gone meanwhile, or not ours to read: one such process must not hide the others
+        result.append((int(entry.name), [os.fsdecode(part) for part in command.split(b'\0') if part]))
+    return result
+
+
 def display_refresh_hz(run=subprocess.run):
     if not WINDOWS:
         raise OSError('cannot read the display refresh rate: not a Windows host')
