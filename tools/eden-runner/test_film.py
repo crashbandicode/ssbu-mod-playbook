@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import chdir, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -514,7 +514,7 @@ while time.monotonic() < end:
                 with mock.patch.object(film, 'Recorder', return_value=recorder), \
                         mock.patch.object(film, 'film_probe', return_value=probe), \
                         redirect_stdout(output):
-                    self.assertEqual(film.main(['smoke', '--out', str(self.root)]), 0)
+                    self.assertEqual(film.main(['smoke', '--backend', 'desktop', '--out', str(self.root)]), 0)
                 self.assertEqual(json.loads(output.getvalue())['capture_hz'], capture)
 
     def test_fullscreen_hook(self):
@@ -575,6 +575,44 @@ class NativeFilmTests(unittest.TestCase):
 
     def methods(self, eden, method):
         return [params for name, params in eden.calls if name == method]
+
+    def test_smoke_without_desktop_opt_in_never_opens_recorder(self):
+        with mock.patch.object(film, 'Recorder', side_effect=AssertionError('desktop capture opened')) as desktop, \
+                redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                film.main(['smoke', '--out', str(self.root)])
+            desktop.assert_not_called()
+
+    def test_wrong_aspect_refused_before_legacy_take_body(self):
+        # At 21:9 Eden derives an even output height of 822 from the requested width.
+        ctx, eden = self.eden_context(source=(1920, 822))
+        ctx.call = lambda method, params: {**eden.call(method, params), 'height': 822}
+        with self.assertRaisesRegex(RuntimeError, '1920x1080'):
+            with film.take(ctx, 'clip', 3, before=0, after=0):
+                self.fail('non-1080p take entered the row body')
+        self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
+
+    def test_stop_marker_after_start_releases_native_recorder(self):
+        ctx, eden = self.eden_context()
+        live = object.__new__(runner.Runner)
+        live.out = ctx.runner.out
+        live.pace = {'first_row_done': True}
+        live._gate_context = threading.local()
+        live.log = lambda record: None
+
+        def request(method, params):
+            result = eden.call(method, params)
+            if method == 'recording.start':
+                (live.out / 'STOP').write_text('operator stop')
+            return {'ok': True, 'result': result}
+
+        live.clients = {ctx.on: SimpleNamespace(request=request)}
+        ctx.call = lambda method, params: live.call(ctx.on, method, params)
+        with self.assertRaisesRegex(runner.StopRun, 'operator stop'):
+            with film.take(ctx, 'clip', 3, before=0, after=0):
+                self.fail('body entered after STOP')
+        self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
+        self.assertNotEqual(eden.state, 'recording')
 
     def test_native_default_flow_and_receipt(self):
         ctx, eden = self.eden_context(zero_polls=2)
