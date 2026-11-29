@@ -2795,7 +2795,8 @@ class StageTransitionTests(unittest.TestCase):
                     io, 'sss', routes._native_target(routes.stage_entry('Battlefield'), 'normal'),
                     routes._tile_topology.return_value, expected_context='training')
                 routes._finish_native_pick.assert_called_once_with(
-                    ctx, io, 'sss', hover.return_value, routes.stage_entry('Battlefield'), 'css.training', cap)
+                    ctx, io, 'sss', hover.return_value, routes.stage_entry('Battlefield'), 'css.training', cap,
+                    topology=routes._tile_topology.return_value)
                 routes.gate.assert_not_called()
 
 

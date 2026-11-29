@@ -1,7 +1,7 @@
 """Checked CSS/SSS moves for hardware and Eden bridge routes."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 import time
 
@@ -53,6 +53,8 @@ class Topology:
     layout: str
     neighbors: dict
     targets: dict
+    kinds: dict = field(default_factory=dict)
+    named: frozenset = frozenset()
 
     def step(self, current, goal):
         search = deque([(current, None)])
@@ -68,6 +70,27 @@ class Topology:
                     visited.add(dest)
                     search.append((dest, first or (direction, dest)))
         raise RuntimeError(f'no validated tile path from {current} to {goal}')
+
+
+def tile_identity(state, topology, tile, expected):
+    if topology is None or not topology.kinds or state.values.get('screen') != 'sss':
+        if Target.read(state) != expected:
+            raise RuntimeError('tile identity disagrees with the qualified topology')
+        return
+    published = state.values.get('stage.kind')
+    pinned = topology.kinds.get(tile)
+    if pinned is None or published is not None and (
+        not re.fullmatch(r'0x[0-9a-fA-F]{16}', published) or published.lower() != pinned
+    ):
+        raise RuntimeError(f'stage tile {tile}: published kind {published!r}, pinned kind {pinned!r}')
+    if published is None or tile in topology.named:
+        try:
+            matches = Target.read(state) == expected
+        except RuntimeError:
+            matches = False
+        if not matches:
+            raise RuntimeError(f'stage tile {tile}: typed identity disagrees; '
+                               f'published kind {published!r}, pinned kind {pinned!r}')
 
 
 def number(state, key):
@@ -277,7 +300,8 @@ def wait_stage_tile(io, selected, until):
             context(state, 'sss')
             token_held(state, 'sss')
             settled(state)
-            Target.read(state)
+            if not re.fullmatch(r'0x[0-9a-fA-F]{16}', state.values.get('stage.kind', '')):
+                Target.read(state)
             return state
         previous = state
     raise RuntimeError('tile.cursor: no qualified Training Stage Select observation before the route deadline')
@@ -309,7 +333,8 @@ def baseline(io, screen, tile=None, previous_ui=None, cap=4, *, expected_context
     return fresh, ui
 
 
-def move(io, screen, before, ui, at, direction, dest, expected_tile, cap, *, expected_context=None):
+def move(io, screen, before, ui, at, direction, dest, expected_tile, cap, *, expected_context=None,
+         topology=None):
     until = time.monotonic() + cap
     io.send('tile-' + direction, until=until)
     prior_ack = number(before, 'ack')
@@ -339,7 +364,11 @@ def move(io, screen, before, ui, at, direction, dest, expected_tile, cap, *, exp
             if settled(latest, after_step=True) != dest:
                 raise RuntimeError('settled tile coordinate disagrees with the outstanding step')
             continue
-        if settled(latest, after_step=True) != dest or Target.read(latest) != expected_tile:
+        if settled(latest, after_step=True) != dest:
+            raise RuntimeError('settled tile identity disagrees with the qualified topology')
+        if screen == 'sss' and topology is not None and topology.kinds:
+            tile_identity(latest, topology, dest, expected_tile)
+        elif Target.read(latest) != expected_tile:
             raise RuntimeError('settled tile identity disagrees with the qualified topology')
         after_ui = wait_sample(io, UI, until, ui, in_flight=True)
         native_input_owner(after_ui, screen, ui, expected_context=expected_context)
@@ -353,13 +382,14 @@ def move(io, screen, before, ui, at, direction, dest, expected_tile, cap, *, exp
 def hover(io, screen, target, topology=None, cap=4, *, expected_context=None):
     current, ui = baseline(io, screen, cap=cap, expected_context=expected_context)
     at = settled(current)
+    stage_kinds = screen == 'sss' and topology is not None and bool(topology.kinds)
     if target is None:
         if at == 'none':
             raise RuntimeError('selecting the current tile requires actual settled native hover')
         return current, ui, Target.read(current)
     if topology is not None and topology.layout != current.values['layout']:
         raise RuntimeError('active layout has no validated topology for this target')
-    if at != 'none' and Target.read(current) == target:
+    if not stage_kinds and at != 'none' and Target.read(current) == target:
         return current, ui, Target.read(current)
     if topology is None:
         raise RuntimeError('active layout has no validated topology for this target')
@@ -367,27 +397,41 @@ def hover(io, screen, target, topology=None, cap=4, *, expected_context=None):
     if len(matches) != 1:
         raise RuntimeError('target identity is absent or ambiguous in the active layout')
     goal = matches[0]
-    if at != 'none' and topology.targets.get(at) != Target.read(current):
-        raise RuntimeError('current tile identity disagrees with the qualified topology')
+    if stage_kinds and 'stage.kind' not in current.values and goal not in topology.named:
+        raise RuntimeError(f'this tile cursor does not publish stage.kind: stage tile {goal} cannot be identified '
+                           'on the stage select; use a tile cursor that publishes it, or routes:tr_change_stage')
+    if at != 'none':
+        if stage_kinds:
+            tile_identity(current, topology, at, topology.targets.get(at))
+        elif topology.targets.get(at) != Target.read(current):
+            raise RuntimeError('current tile identity disagrees with the qualified topology')
     while at != goal:
         direction, dest = topology.step(at, goal)
         current, ui = baseline(io, screen, current, ui, cap, expected_context=expected_context)
-        if at != 'none' and topology.targets[at] != Target.read(current):
-            raise RuntimeError('tile identity changed before input')
+        if at != 'none':
+            if stage_kinds:
+                tile_identity(current, topology, at, topology.targets[at])
+            elif topology.targets[at] != Target.read(current):
+                raise RuntimeError('tile identity changed before input')
         current, ui = move(io, screen, current, ui, at, direction, dest, topology.targets[dest], cap,
-                           expected_context=expected_context)
+                           expected_context=expected_context, topology=topology)
         at = dest
     return current, ui, target
 
 
-def confirm(io, screen, prepared, *, next_screen='css.training', cap=4, transition_cap=60, expected_context=None):
+def confirm(io, screen, prepared, *, next_screen='css.training', cap=4, transition_cap=60, expected_context=None,
+            topology=None):
     previous, prior_ui, target = prepared
     if screen == 'sss' and next_screen == 'css.training':
         expected_context = 'training'
     before, ui = baseline(io, screen, previous, prior_ui, cap, expected_context=expected_context)
-    if Target.read(before) != target:
-        raise RuntimeError('pre-A native target identity changed')
     at = settled(before)
+    if screen == 'sss' and topology is not None and topology.kinds:
+        if topology.layout != before.values['layout'] or topology.targets.get(at) != target:
+            raise RuntimeError('pre-A native target identity changed')
+        tile_identity(before, topology, at, target)
+    elif Target.read(before) != target:
+        raise RuntimeError('pre-A native target identity changed')
     io.log({'tile_confirm_before': at, 'kind': target.kind, 'name': target.name, 'form': target.form,
             'ack': number(before, 'ack'), 'applied': number(before, 'applied'),
             'seat': before.values['seat'], 'boot': before.block['boot'], 'rev': before.block['rev']})
@@ -452,6 +496,8 @@ def confirm(io, screen, prepared, *, next_screen='css.training', cap=4, transiti
                 raise RuntimeError(f'after stage confirmation, unexpected native screen {values.get("screen")!r}')
         result = {'screen': next_screen}
     result.update({'tile': at, 'kind': target.kind, 'name': target.name, 'form': target.form})
+    if screen == 'sss':
+        result['stage_kind'] = before.values.get('stage.kind')
     io.log({'tile_confirm_after': result, 'boot': after.block['boot'], 'rev': after.block['rev']})
     io.finish()
     return result
@@ -460,7 +506,8 @@ def confirm(io, screen, prepared, *, next_screen='css.training', cap=4, transiti
 def pick(io, screen, target, *, topology=None, next_screen='css.training', cap=4, transition_cap=60,
          expected_context=None):
     return confirm(io, screen, hover(io, screen, target, topology, cap, expected_context=expected_context),
-                   next_screen=next_screen, cap=cap, transition_cap=transition_cap, expected_context=expected_context)
+                   next_screen=next_screen, cap=cap, transition_cap=transition_cap, expected_context=expected_context,
+                   topology=topology if target is not None else None)
 
 
 def acquire_local_token(io, target, topology, cap=4, *, expected_context=None):

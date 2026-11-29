@@ -90,7 +90,7 @@ The data the blocks use is in `tools/eden-runner/library/routes/`:
 | `wait_lines` `{lines: [[source, regex]]}` | any | each boot line is present, for example TrainingRooms' `result=installed`. Use it instead of a fixed post-load sleep. A source may be `sdmc:<path>` |
 | `to_main` | qualified Title opening, Title prompt, How to Play skip prompt, or Main | a fresh bridge observation of native Main Menu top-tab focus |
 | `main_to_stage` | anywhere `to_main` handles | Training's stage select (`stage` gate) |
-| `pick_stage` `{stage, allow_derived, topology}` | stage select | one of Training, Battlefield, Small Battlefield, Big Battlefield or Final Destination: its tile settled (`at` equals `to`), A pressed, the character select (`css` gate). Another stage is refused before any input (use `tr_change_stage`). `allow_derived` is accepted and has no effect |
+| `pick_stage` `{stage, allow_derived, topology}` | stage select | any stage in the table with a tile cursor that publishes `stage.kind`: every step and the A are gated on the pinned kind, then the character select (`css` gate). With the older cursor only Training, Battlefield, Small Battlefield, Big Battlefield and Final Destination are identified; others are refused before any input (use `tr_change_stage`). `allow_derived` is accepted and has no effect. Kind gate not flown yet (2026-11-29) |
 | `pick_fighters` `{p1, cpu, take_back}` | character select | P1 placed; when `cpu` is supplied, the CPU coin is placed too. `take_back` defaults to false for P1-only callers |
 | `pick_cpu` `{fighter, topology, form}` | Training character select, P1 placed | the CPU coin placed on the target; P1's original medal unchanged |
 | `enter_training` `{cap, stage_ids, fighters}` | both placed | Training and the verified stage; fresh roster entries 0 and 1, checked against remembered or supplied fighters where known |
@@ -515,7 +515,8 @@ instance differs, and every input is a macro (no manual presses).
     `neighbors` (tile-to-direction-to-tile mappings) and `targets` (tile keys
     mapped to exact `kind`, `name` and `form`). Use decimal string tile keys
     and `none` as a source only for a verified position below the grid.
-    A pick on the correct settled tile needs no movement map.
+    Training stage picks default to the pinned `sss-training` topology, even when the hand
+    is already on the target: the fresh pre-A read still has to match that tile's kind.
   - Hardware and paired Eden release qualification remain open. See
     [Native UI state and tile cursor providers](/home/intpa/ssbu-hw-bridge/docs/NATIVE-UI-STATE.md)
     for the rollout gates.
@@ -730,7 +731,8 @@ Training input owner).
 
 `routes:tr_change_stage(stage, cap=120)` loads a stage through TrainingRooms' Change Stage row.
 
-- **Use:** for a stage the stage select cannot identify, reach Training on Final Destination, then call this block.
+- **Use:** with an older tile cursor, reach Training on Final Destination for a stage it cannot identify, then call
+  this block. Also use it for TrainingRooms tests already in Training.
 - **Gate:** each press needs one handled ACK and the predicted `editor.sel` cell. A press is never repeated if the
   menu's source changed without its ACK, so a closed menu never gets a second A.
 - **Proof:** the bridge's fenced stage event, the written settings' `direct_stage` and `direct_form`, and the closed
