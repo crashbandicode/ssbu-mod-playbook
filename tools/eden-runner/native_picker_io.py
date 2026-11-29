@@ -38,12 +38,22 @@ def no_reply(error, request):
 def _reply_reason(asked, spool, folder, lines, fences, elapsed):
     if not asked:
         return 'not asked, the deadline had already passed'
-    if spool is not None and Path(spool).exists():
+    taken = True
+    if spool is not None:
+        try:
+            Path(spool).stat()
+        except FileNotFoundError:
+            pass
+        else:
+            taken = False
+    if not taken:
         capture = folder / 'capture.json'
-        if not capture.is_file():
+        try:
+            raw = capture.read_text()
+        except FileNotFoundError:
             state = 'no capture.json beside the bridge log'
         else:
-            pid = json.loads(capture.read_text())['pid']
+            pid = json.loads(raw)['pid']
             if type(pid) is not int or pid <= 0:
                 raise ValueError('invalid capture pid')
             active = host_os.argv_has(pid, 'capture-bridge', str(folder))

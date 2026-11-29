@@ -95,6 +95,17 @@ class ReplyReasonTests(unittest.TestCase):
         with patch.object(host_os, 'argv_has', return_value=False):
             self.assertIn("pid 123456 is not this run's capture", self.timeout())
 
+    def test_inaccessible_spool_reports_unknown_not_an_answered_request(self):
+        original = Path.stat
+
+        def stat(path, *args, **kwargs):
+            if path == self.spool:
+                raise PermissionError('spool cannot be inspected')
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, 'stat', autospec=True, side_effect=stat):
+            self.assertIn('capture state unknown', self.timeout())
+
     def test_fakes_without_a_spool_path_still_report_the_answer(self):
         self.assertIn('sent; 2 bridge lines arrived, none a providers fence',
                       self.timeout(lines='one\ntwo\n', returned_path=False))
