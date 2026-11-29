@@ -3712,6 +3712,42 @@ class EdenTestTests(unittest.TestCase):
              mock.patch.object(eden_test.host_os, 'process_commands', return_value=commands):
             self.assertEqual(eden_test.active_runners(run), [101])
 
+    def test_windows_peer_mentioning_dead_run_is_not_its_runner(self):
+        run = self.dir / 'dead run'
+        out = str(run / 'out')
+        peer = str(self.dir / 'peer' / 'out')
+        commands = [
+            (101, ['python.exe', '-B', '-X', 'utf8', 'C:\\play book\\runner.py', 'run', 'rows', '--out', out]),
+            (102, ['python.exe', 'C:\\play book\\runner.py', 'run', 'rows', '--out', out + '-other']),
+            (103, ['python.exe', 'C:\\play book\\runner.py', 'run', out + '/rows.json', '--out', peer]),
+            (104, ['python.exe', 'C:\\test\\other-runner.py', 'run', 'rows', '--out', out]),
+            (105, ['python.exe', 'C:\\test\\monitor.py', 'runner.py', 'run', 'rows', '--out', out]),
+        ]
+        with mock.patch.object(eden_test.host_os, 'WINDOWS', True), mock.patch.object(
+                eden_test.host_os, 'process_commands',
+                return_value=[(pid, subprocess.list2cmdline(args)) for pid, args in commands]):
+            self.assertEqual(eden_test.active_runners(run), [101])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'reads child argv and cwd from /proc')
+    def test_down_matches_relative_out_in_the_runners_cwd_not_downs(self):
+        run = self.dir / 'current'
+        peer = self.dir / 'peer'
+        run.mkdir()
+        peer.mkdir()
+        runner = self.dir / 'runner.py'
+        runner.write_text('import sys\nprint("ready", flush=True)\nsys.stdin.read()\n')
+        child = subprocess.Popen([sys.executable, str(runner), 'run', 'rows.json', '--out', 'out'],
+                                 cwd=peer, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'ready')
+            with chdir(run):
+                self.assertEqual((child.pid in eden_test.active_runners(run),
+                                  child.pid in eden_test.active_runners(peer)), (False, True))
+        finally:
+            child.stdin.close()
+            child.wait(timeout=5)
+            child.stdout.close()
+
     def test_down_pending_release_returns_zero_and_reports_retry_unit(self):
         for unit in ('eden-settle-deadbeef.service', None):
             with self.subTest(unit=unit):

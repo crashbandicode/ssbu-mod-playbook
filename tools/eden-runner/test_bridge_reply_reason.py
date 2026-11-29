@@ -11,6 +11,7 @@ import fake_clock
 import host_os
 import native_picker_io
 import routes
+import switch_hw
 import test_native_picker as recorded
 
 
@@ -78,6 +79,25 @@ class ReplyReasonTests(unittest.TestCase):
     def test_request_taken_and_nothing_written(self):
         self.assertIn('sent; the bridge wrote nothing in 0.2 s', self.timeout(taken=True))
         self.assertFalse(self.spool.exists())
+
+    def test_file_transport_can_take_a_request_without_sending_it(self):
+        sd = self.folder / 'sd'
+        sd.mkdir()
+        pending = sd / 'requests.txt'
+        pending.write_bytes(b'previous batch\n')
+
+        def queue_and_poll(_ctx, *requests):
+            path = switch_hw.bridge_v2(self.folder, *requests)
+            switch_hw.capture_bridge_file(self.folder, sd, self.folder / 'console.log',
+                                          stop=iter([False, True]).__next__, poll_s=0)
+            self.assertFalse(path.exists())
+            self.assertEqual(pending.read_bytes(), b'previous batch\n')
+            self.assertEqual((self.folder / 'bridge.requests.jsonl').read_bytes(), b'')
+            return path
+
+        with patch.object(routes, 'bridge_v2', side_effect=queue_and_poll):
+            with self.assertRaisesRegex(RuntimeError, 'taken from the spool; no bridge log lines observed'):
+                self.bridge.read('ssbu.ui', .2)
 
     def test_lines_without_a_fence(self):
         message = self.timeout(taken=True, lines='one\ntwo\nthree\n')
