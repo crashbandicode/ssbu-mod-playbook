@@ -5,6 +5,41 @@ build slot before it was written down. Read it before you write runner rows, mac
 [ROUTES](ROUTES.md) blocks (2026-11-16) build in the boot, menu, stage, fighter, chord, fixture and log-reading rules
 below; call them instead of writing those steps again.
 
+## Test economy (operator rules, 2026-11-29)
+
+These rules govern how much is tested and how fast. They apply to every lane, brief and release. Each one comes from a
+night when rc.17's final check took about 7.5 hours, while the Eden time itself was about 10 minutes per run.
+
+1. **Missing blocks a release; unproven does not.** The operator: "I never said unproven blocks the release."
+   - An implemented, host-tested item whose live proof is held up by the harness ships. The notes say "checked by host
+     tests, not yet seen in Eden".
+   - It is never parked as an operator decision.
+2. **The skip rule.** The operator: "don't be wasteful about testing. If one codepath has been tested functionally and
+   looks [fine] it doesn't need to be tested again."
+   - A code path with a functional Eden PASS on a build whose diff doesn't touch it or its dependencies is CARRIED. Cite
+     its run id.
+   - Different inputs down the same path are not new coverage.
+   - Fly only new branches (bounds, empty, a state reset) or code changed since its last PASS.
+   - Post your trimmed row list, with the reason for each row, before claiming a slot.
+3. **One copy of a check.** Never fly the same check on two hosts at once. Free slots get different work.
+4. **The final check is one smoke boot of the changed rows.** The operator does the full hardware test.
+5. **Fly a build the moment it exists.** The remaining gate steps run beside the flight; the ship needs both green.
+6. **A failed row is triaged in the boot as PRODUCT or ROUTE.**
+   - Re-run it in place once. Never Down and reclaim for a rerun.
+   - A ROUTE failure never starts a new rebuild cycle. After one bounded retry, carry it and say so.
+7. **Setup stays off the critical path.** The operator: "why does setting stuff up take so much time", and "each run
+   shouldn't take an hour".
+   - Use the canonical runner as-is: no private launchers, base files or overlay layers. Two launches in a row that
+     fail on bookkeeping mean switching to the canonical runner, not patching your own.
+   - The build and the card lineup are inputs. A row or packet test never asserts a specific build id; the hash goes in
+     the receipt.
+   - Prepare the next packet in idle time (while Eden runs or while you wait for a slot), never in series after a slot
+     frees.
+   - Up → Training takes about 2–3 min. Every RESULT reports its Up, title, Training, rows-done and Down timestamps.
+8. **Slots stay busy.** The operator: "We have 8 slots why did things take 30 minutes?"
+   - Filming and other lanes never wait for a release.
+   - The coordinator watches the real slot map and places work on any slot idle for 10 minutes.
+
 ## Verify, don't recall
 
 - **A log line you assert must exist in the source.** Before a row waits on a log line, grep the plugin's source for
