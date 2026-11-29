@@ -317,11 +317,11 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         if backend == 'native' and not native:
             raise RuntimeError('film: this Eden has no native MP4 recorder')
     display = None
-    if native or not host_os.WINDOWS:
+    if not host_os.WINDOWS:
         config = json.loads((run / 'config.json').read_text())
         instance = next((item for item in config.get('instances', []) if item.get('key') == ctx.on), None)
         display = instance.get('display') if instance is not None else None
-        if not display and not native and not host_os.WINDOWS:
+        if not display and not native:
             raise RuntimeError('capture requires the instance display in config.json')
     output = Path(ctx.row_dir) / f'{name}-1080p-capture.{"mp4" if native else "mkv"}'
     recorder = NativeRecorder(ctx, output, cap, fps) if native else Recorder(output, cap, fps, display)

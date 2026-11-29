@@ -62,7 +62,8 @@ their own take. Run `film:fullscreen` first: a windowed Eden can enlarge
 its picture, and the take checks the first picture and the final status,
 refusing with `film: Eden drew the game at <source_width>x<source_height>, under the 1920x1080 film: an enlarged copy`.
 The `"desktop"` backend selects desktop capture explicitly; an Eden without
-the native recorder also uses it. It writes `<name>-1080p-capture.mkv` and
+the native recorder also uses it, unless the take asks for `"native"`, which
+then refuses. It writes `<name>-1080p-capture.mkv` and
 `<name>-1080p-capture.log`.
 
 Both backends write `<name>-take.json` with the same keys.
