@@ -231,10 +231,16 @@ def _readonly_target(root):
 
 def _remove_target_tree(root):
     root = Path(root)
+    # os.walk(followlinks=False) can still enter Windows directory junctions.
+    is_junction = getattr(Path, 'is_junction', lambda _: False)
+    if is_junction(root):
+        raise ValueError(f'junction in target directory: {root}')
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f'not an owned target directory: {root}')
     for directory, names, files in os.walk(root, topdown=True, followlinks=False):
         path = Path(directory)
+        if any(is_junction(path / name) for name in names):
+            raise ValueError(f'junction in target directory: {path}')
         path.chmod(path.stat().st_mode | 0o700)
         names[:] = [name for name in names if not (path / name).is_symlink()]
         for name in files:
