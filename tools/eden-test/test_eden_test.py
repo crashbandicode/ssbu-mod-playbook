@@ -5318,6 +5318,45 @@ class LaneControllerTests(unittest.TestCase):
         packed = re.search(r"\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)", script)
         return gzip.decompress(base64.b64decode(packed.group(1))).decode('utf-8') if packed else script
 
+    def pending_prune_commands(self):
+        args = types.SimpleNamespace(host='xps', label='current', ssh='peer')
+        kind = {**eden_test._remote_kind('xps'), 'root': str(self.root)}
+        result = subprocess.CompletedProcess([], 0, '{"eden_running": false, "pending": []}\n', '')
+        with mock.patch.object(eden_test.subprocess, 'run', return_value=result) as query:
+            _REAL_PENDING_PRUNE_QUERY(args, kind, 'peer')
+        item = {'label': 'older', 'token': 'b' * 32}
+        with mock.patch.object(eden_test, '_relay_run', return_value=0) as apply:
+            eden_test._run_pending_prune(args, kind, 'peer', item)
+        return query.call_args.args[0], apply.call_args.args[0]
+
+    def test_pending_prune_linux_commands_encode_query_and_apply_sources(self):
+        query, apply = self.pending_prune_commands()
+        expected = 'import base64,sys;exec(base64.b64decode(sys.argv.pop()))'
+        for command, kind in ((query, 'query'), (apply, 'apply')):
+            with self.subTest(kind=kind):
+                argv = shlex.split(command[-1])
+                self.assertEqual(argv[:4], ['/usr/bin/python3', '-I', '-B', '-c'])
+                self.assertEqual(argv[4], expected)
+                self.assertNotRegex(argv[4], r"""['"$`*?\[\]\\]""")
+                for argument in argv[5:]:
+                    self.assertNotRegex(argument, r"""['"\n]""")
+                source = base64.b64decode(argv[-1], validate=True).decode('utf-8')
+                if kind == 'query':
+                    self.assertEqual(argv[5:-1], [str(self.root)])
+                    self.assertEqual(source, eden_test._PENDING_PRUNE_SCRIPT)
+                else:
+                    self.assertEqual(argv[5:-1], [str(self.root), 'xps', 'older', 'b' * 32])
+                    self.assertIn('pending_prune.apply(eden_test, Path(sys.argv[1]), *sys.argv[2:])', source)
+
+    def test_pending_prune_query_survives_two_shell_evaluations(self):
+        command, _ = self.pending_prune_commands()
+        result = subprocess.run(['/bin/sh', '-c', f'/bin/sh -c "{command[-1]}"'],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data['pending'], [])
+        self.assertEqual(json.loads((self.root / '_eden-test/pending-prune.json').read_text()), data)
+
     def test_pending_prune_host_script_finds_only_clean_retained_runs(self):
         def make_run(label, utc, *, copies=True, skipped=None, journal=None):
             run = self.root / label
