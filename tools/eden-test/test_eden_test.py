@@ -5473,9 +5473,12 @@ class LaneControllerTests(unittest.TestCase):
         self.assertIn("--exclude='state/snapshot-*/*.nca'", script)
         self.assertIn("--exclude='state/post-run-*/*.nca'", script)
         self.assertLess(script.index('Get-FileHash'), script.index('tar.exe -czf'))
-        self.assertLess(script.index("Join-Path $run 'collect-omitted.json'"), script.index('$files='))
+        self.assertLess(script.index("Join-Path $root 'collect-omitted.json'"), script.index('$files='))
         self.assertIn('$root=(Resolve-Path -LiteralPath $run).Path', script)
-        self.assertIn("$_.FullName.Substring($root.Length+1).Replace('\\','/')", script)
+        self.assertIn("$p.Substring($root.Length+1).Replace('\\','/')", script)
+        for fragment in ("kind='program'", "'eden.exe'", "'source-identity.json'", "kind='release'", "kind='cache'"):
+            self.assertIn(fragment, script)
+        self.assertIn('@ex @files; exit $LASTEXITCODE', script)
         self.assertIn("'config.json','lifecycle-*.log'", script)
         calls.clear()
         with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
@@ -5487,6 +5490,7 @@ class LaneControllerTests(unittest.TestCase):
             self.assertNotIn('--exclude=' + repr(pattern), script)
         self.assertIn("--exclude='state/snapshot-*/*.nca'", script)
         self.assertIn("--exclude='state/post-run-*/*.nca'", script)
+        self.assertIn('@ex @files; exit $LASTEXITCODE', script)
         bad = self.root / 'bad.tar.gz'
         with tarfile.open(bad, 'w:gz') as tar:
             item = tarfile.TarInfo('../escape')
@@ -5498,6 +5502,11 @@ class LaneControllerTests(unittest.TestCase):
             eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'win', '--to', str(output)])
 
     def test_collect_linux_lists_first_and_excludes_only_snapshot_images(self):
+        expected_excludes = ('--exclude=/snapshot-*/**.nca', '--exclude=/post-run-*/**.nca',
+                             '--exclude=/snapshot-*/user/firmware/', '--exclude=/post-run-*/user/firmware/',
+                             '--exclude=/snapshot-*/user/cache/shader/', '--exclude=/post-run-*/user/cache/shader/',
+                             '--exclude=/snapshot-*/xdg-cache/', '--exclude=/post-run-*/xdg-cache/')
+        self.assertEqual(eden_test._OMIT_RSYNC_EXCLUDES, expected_excludes)
         for films in (False, True):
             with self.subTest(films=films):
                 label = 'linux-films' if films else 'linux-basic'
@@ -5515,8 +5524,8 @@ class LaneControllerTests(unittest.TestCase):
                 transfers = commands[1:]
                 for command in transfers:
                     state = command[-2] == 'peer:' + run + '/state/'
-                    self.assertEqual(all(option in command for option in eden_test._OMIT_RSYNC_EXCLUDES), state)
-                    self.assertEqual(any(option in command for option in eden_test._OMIT_RSYNC_EXCLUDES), state)
+                    self.assertEqual([option for option in command if option in expected_excludes],
+                                     list(expected_excludes) if state else [])
                 self.assertTrue(any(c[-2] == 'peer:' + run + '/collect-omitted.json' for c in transfers))
 
     def test_collect_linux_refuses_if_omitted_listing_fails(self):
@@ -5528,11 +5537,20 @@ class LaneControllerTests(unittest.TestCase):
         self.assertEqual(sh.call_count, 1)
 
     def test_collect_omitted_lister_and_rsync_preserve_other_files(self):
-        files = {'state/snapshot-a/user/nand/user/Contents/registered/00/big.nca': b'big image',
-                 'state/post-run-a/user/nand/x.nca': b'other image',
-                 'state/snapshot-a/user/save.bin': b'save',
-                 'state/run-a/keep.nca': b'keep',
+        files = {'state/snapshot-offline/user/nand/user/Contents/registered/00/big.nca': b'big image',
+                 'state/post-run-offline/user/nand/x.nca': b'other image',
+                 'state/snapshot-offline/user/firmware/Firmware.zip': b'firmware',
+                 'state/snapshot-offline/user/cache/shader/t/vulkan.bin': b'shader',
+                 'state/snapshot-offline/xdg-cache/nvidia/x.bin': b'driver',
+                 'state/snapshot-offline/user/cache/launched.json': b'launched',
+                 'state/snapshot-offline/user/config/qt-config.ini': b'config',
+                 'state/snapshot-offline/user/log/eden_log.txt': b'log',
+                 'state/snapshot-offline/user/sdmc/ultimate/TrainingRooms/settings.json': b'settings',
+                 'state/snapshot-offline/user/nand/user/save/0/save.bin': b'save',
+                 'state/run-offline/keep.nca': b'keep',
                  'out/z.nca': b'out'}
+        app = {'path': '/opt/eden.AppImage', 'sha256': 'a' * 64}
+        (self.run / 'config.json').write_text(json.dumps({'instances': [{'key': 'offline', 'app': app}]}))
         for name, data in files.items():
             path = self.run / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -5540,28 +5558,46 @@ class LaneControllerTests(unittest.TestCase):
         subprocess.run(['/usr/bin/python3', '-I', '-c', eden_test._OMITTED_SCRIPT, str(self.run)],
                        check=True, capture_output=True, timeout=10)
         listed = json.loads((self.run / 'collect-omitted.json').read_text())
-        wanted = sorted(name for name in files if name.startswith(('state/snapshot-', 'state/post-run-'))
-                        and name.endswith('.nca'))
-        self.assertEqual(listed, [{'path': name, 'size': len(files[name]),
-                                  'sha256': hashlib.sha256(files[name]).hexdigest()} for name in wanted])
+        images = ['state/snapshot-offline/user/nand/user/Contents/registered/00/big.nca',
+                  'state/post-run-offline/user/nand/x.nca',
+                  'state/snapshot-offline/user/firmware/Firmware.zip']
+        caches = {'state/snapshot-offline/user/cache/shader': b'shader',
+                  'state/snapshot-offline/xdg-cache': b'driver'}
+        expected = [{'kind': 'image', 'path': name, 'size': len(files[name]),
+                     'sha256': hashlib.sha256(files[name]).hexdigest()} for name in images]
+        expected += [{'kind': 'cache', 'path': name, 'files': 1, 'size': len(data)}
+                     for name, data in caches.items()]
+        expected.append({'kind': 'release', 'instance': 'offline', **app})
+        self.assertCountEqual(listed, expected)
         if not Path('/usr/bin/rsync').is_file():
             self.skipTest('/usr/bin/rsync is unavailable')
         dest = self.root / 'copied/state'
         subprocess.run(['/usr/bin/rsync', '-a', '--mkpath', *eden_test._OMIT_RSYNC_EXCLUDES,
                         str(self.run / 'state') + '/', str(dest) + '/'],
                        check=True, capture_output=True, timeout=10)
-        self.assertEqual((dest / 'snapshot-a/user/save.bin').read_bytes(), b'save')
-        self.assertEqual((dest / 'run-a/keep.nca').read_bytes(), b'keep')
-        for name in wanted:
+        for name in ('state/snapshot-offline/user/cache/launched.json',
+                     'state/snapshot-offline/user/config/qt-config.ini',
+                     'state/snapshot-offline/user/log/eden_log.txt',
+                     'state/snapshot-offline/user/sdmc/ultimate/TrainingRooms/settings.json',
+                     'state/snapshot-offline/user/nand/user/save/0/save.bin',
+                     'state/run-offline/keep.nca'):
+            self.assertEqual((self.root / 'copied' / name).read_bytes(), files[name])
+        for name in images + list(caches):
             self.assertFalse((self.root / 'copied' / name).exists())
+        for name in images:
             (self.run / name).unlink()
+        for name in caches:
+            shutil.rmtree(self.run / name)
+        (self.run / 'config.json').unlink()
         subprocess.run(['/usr/bin/python3', '-I', '-c', eden_test._OMITTED_SCRIPT, str(self.run)],
                        check=True, capture_output=True, timeout=10)
         self.assertEqual(json.loads((self.run / 'collect-omitted.json').read_text()), [])
 
     def test_collect_reports_omitted_images_from_windows_archive(self):
-        entries = [{'path': 'state/snapshot-a/a.nca', 'size': 1_000_000_000, 'sha256': 'a' * 64},
-                   {'path': 'state/post-run-a/b.nca', 'size': 20, 'sha256': 'b' * 64}]
+        entries = [{'kind': 'image', 'path': 'state/snapshot-a/a.nca', 'size': 2_000_000_000, 'sha256': 'a' * 64},
+                   {'kind': 'cache', 'path': 'state/snapshot-a/xdg-cache', 'files': 2, 'size': 500_000_000},
+                   {'kind': 'program', 'path': 'state/snapshot-a', 'files': 3, 'size': 250_000_000},
+                   {'kind': 'release', 'instance': 'offline', 'path': 'eden.exe', 'sha256': 'b' * 64}]
         def remote(command):
             if command[0] == 'scp':
                 data = json.dumps(entries).encode()
@@ -5574,7 +5610,8 @@ class LaneControllerTests(unittest.TestCase):
         with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(output):
             self.assertEqual(eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'win',
                                              '--to', str(self.root / 'dest')]), 0)
-        self.assertIn('collect: left out 2 game image(s), 1.00 GB; listed in '
+        self.assertIn('collect: left out 1 game or firmware image(s) (2.00 GB), '
+                      'Eden program files (0.25 GB) and caches (0.50 GB); listed in '
                       + str(self.root / 'dest/win/collect-omitted.json'), output.getvalue())
 
     def test_extract_collect_reads_the_archive_once_in_streaming_mode(self):
