@@ -3532,8 +3532,10 @@ def _is_eden_process(name, exe, argv):
 
 
 def _process_reason(paths, proc=Path('/proc')):
-    """Why a live process of this user, other than this Down and its ancestors, keeps one of `paths`:
-    it names or uses one, or cannot be safely inspected. None when no process keeps them."""
+    """Why a live process of this user, other than this Down and its ancestors, keeps one of `paths`: it names one in
+    its command line, sits in one, or has a file open in one; or it cannot be inspected and is not a process the
+    kernel hides that is no Eden (the rule of remote-gate.ps1 -Action Done, narrowed to Eden executables
+    2026-11-30). None when no process keeps them."""
     if host_os.WINDOWS:
         processes = host_os.windows_processes()
         parents = {p['pid']: p['ppid'] for p in processes}
@@ -3634,7 +3636,7 @@ def _process_reason(paths, proc=Path('/proc')):
 
 
 class _DownGuard:
-    """What must stay after a Down because another run may need it."""
+    """What must stay after a Down because another run may need it. Anything that cannot be read keeps everything."""
 
     def __init__(self, run, runs, claims, own_token=None, proc=Path('/proc')):
         self.run, self.runs, self.proc, self.blocked, self.files, self.keep = run, runs, proc, None, [], []
