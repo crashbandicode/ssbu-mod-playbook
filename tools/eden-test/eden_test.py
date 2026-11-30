@@ -2879,23 +2879,44 @@ _COLLECT_OMITTED = 'collect-omitted.json'
 _COLLECT_NAMES = ('config.json', 'lifecycle-*.log', 'runner.log', 'dry-run.log', 'RESULTS.md', 'REPORT.md',
                   'timing.json', 'go-result.json', 'harvest.json', 'out/', 'state/', _COLLECT_OMITTED)
 _FILM_EXCLUDES = ('*.mkv', '*-1080p-capture.mp4', '*.capture.gif')
-_OMIT_RSYNC_EXCLUDES = ('--exclude=/snapshot-*/**.nca', '--exclude=/post-run-*/**.nca')
+_OMIT_RSYNC_EXCLUDES = ('--exclude=/snapshot-*/**.nca', '--exclude=/post-run-*/**.nca',
+                        '--exclude=/snapshot-*/user/firmware/', '--exclude=/post-run-*/user/firmware/',
+                        '--exclude=/snapshot-*/user/cache/shader/', '--exclude=/post-run-*/user/cache/shader/',
+                        '--exclude=/snapshot-*/xdg-cache/', '--exclude=/post-run-*/xdg-cache/')
 _OMIT_TAR_EXCLUDES = ('state/snapshot-*/*.nca', 'state/post-run-*/*.nca')
 _OMITTED_SCRIPT = '''import hashlib, json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
-state = root / "state"
-files = sorted((p for pattern in ("snapshot-*", "post-run-*") for folder in state.glob(pattern)
-                if folder.is_dir() for p in folder.rglob("*.nca") if p.is_file()),
-               key=lambda p: p.relative_to(root).as_posix())
-entries = []
-for path in files:
+def rel(path):
+    return path.relative_to(root).as_posix()
+def tree(folder):
+    files = [p for p in folder.rglob("*") if p.is_file() and not p.is_symlink()]
+    return len(files), sum(p.stat().st_size for p in files)
+def sha(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-    entries.append({"path": path.relative_to(root).as_posix(), "size": path.stat().st_size,
-                    "sha256": digest.hexdigest()})
+    return digest.hexdigest()
+entries = []
+folders = sorted(f for pattern in ("snapshot-*", "post-run-*") for f in (root / "state").glob(pattern) if f.is_dir())
+for folder in folders:
+    images = {p for p in folder.rglob("*.nca") if p.is_file()}
+    firmware = folder / "user" / "firmware"
+    if firmware.is_dir():
+        images |= {p for p in firmware.rglob("*") if p.is_file()}
+    for path in sorted(images):
+        entries.append({"kind": "image", "path": rel(path), "size": path.stat().st_size, "sha256": sha(path)})
+    for cache in (folder / "user" / "cache" / "shader", folder / "xdg-cache"):
+        if cache.is_dir():
+            count, size = tree(cache)
+            entries.append({"kind": "cache", "path": rel(cache), "files": count, "size": size})
+try:
+    for item in json.loads((root / "config.json").read_text(encoding="utf-8"))["instances"]:
+        entries.append({"kind": "release", "instance": item["key"], "path": item["app"]["path"],
+                        "sha256": item["app"]["sha256"]})
+except (OSError, ValueError, KeyError, TypeError):
+    pass
 (root / "collect-omitted.json").write_text(json.dumps(entries), encoding="utf-8")
 '''
 
@@ -2954,18 +2975,39 @@ def cmd_collect(args):
             run_literal = "'" + run.replace("'", "''") + "'"
             script = (f"$ErrorActionPreference='Stop'; $run={run_literal}; "
                       "$root=(Resolve-Path -LiteralPath $run).Path; "
-                      "$state=Join-Path $run 'state'; $omit=@(Get-ChildItem -LiteralPath $state -Directory "
-                      "-ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'snapshot-*' -or "
-                      "$_.Name -like 'post-run-*' } | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName "
-                      "-Recurse -File -Filter '*.nca' } | Sort-Object FullName | ForEach-Object { [ordered]@{ "
-                      "path=$_.FullName.Substring($root.Length+1).Replace('\\','/'); size=$_.Length; "
-                      "sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower() } }); "
-                      "ConvertTo-Json -InputObject $omit -Compress | Set-Content -LiteralPath "
-                      "(Join-Path $run 'collect-omitted.json') -Encoding utf8; "
+                      "$state=Join-Path $root 'state'; $omit=@(); $ex=@(); "
+                      "function Rel($p) { $p.Substring($root.Length+1).Replace('\\','/') }; "
+                      "function Tree($p) { $f=@(Get-ChildItem -LiteralPath $p -Recurse -File -Force); "
+                      "@{ files=$f.Count; size=[long](($f | Measure-Object Length -Sum).Sum) } }; "
+                      "foreach ($s in @(Get-ChildItem -LiteralPath $state -Directory -ErrorAction SilentlyContinue "
+                      "| Where-Object { $_.Name -like 'snapshot-*' -or $_.Name -like 'post-run-*' } "
+                      "| Sort-Object Name)) { "
+                      "$images=@(Get-ChildItem -LiteralPath $s.FullName -Recurse -File -Force -Filter '*.nca'); "
+                      "$fw=Join-Path $s.FullName 'user\\firmware'; "
+                      "if (Test-Path -LiteralPath $fw) { $images+=@(Get-ChildItem -LiteralPath $fw -Recurse -File "
+                      "-Force | Where-Object Extension -ne '.nca'); $ex+='--exclude='+(Rel $fw) }; "
+                      "foreach ($i in ($images | Sort-Object FullName)) { $omit+=[ordered]@{ kind='image'; "
+                      "path=(Rel $i.FullName); size=$i.Length; "
+                      "sha256=(Get-FileHash -LiteralPath $i.FullName -Algorithm SHA256).Hash.ToLower() } }; "
+                      "foreach ($c in @((Join-Path $s.FullName 'user\\cache\\shader'), "
+                      "(Join-Path $s.FullName 'xdg-cache'))) { "
+                      "if (Test-Path -LiteralPath $c) { $t=Tree $c; $omit+=[ordered]@{ kind='cache'; "
+                      "path=(Rel $c); files=$t.files; size=$t.size }; $ex+='--exclude='+(Rel $c) } }; "
+                      "if (Test-Path -LiteralPath (Join-Path $s.FullName 'eden.exe')) { $count=0; $bytes=[long]0; "
+                      "foreach ($p in @(Get-ChildItem -LiteralPath $s.FullName -Force | Where-Object { "
+                      "$_.Name -ne 'user' -and $_.Name -ne 'source-identity.json' })) { "
+                      "if ($p.PSIsContainer) { $t=Tree $p.FullName; $count+=$t.files; $bytes+=$t.size } "
+                      "else { $count+=1; $bytes+=$p.Length }; $ex+='--exclude='+(Rel $p.FullName) }; "
+                      "$omit+=[ordered]@{ kind='program'; path=(Rel $s.FullName); files=$count; size=$bytes } } }; "
+                      "try { foreach ($item in (Get-Content -LiteralPath (Join-Path $root 'config.json') -Raw "
+                      "| ConvertFrom-Json).instances) { $omit+=[ordered]@{ kind='release'; instance=$item.key; "
+                      "path=$item.app.path; sha256=$item.app.sha256 } } } catch {}; "
+                      "ConvertTo-Json -InputObject $omit -Compress -Depth 4 | Set-Content -LiteralPath "
+                      "(Join-Path $root 'collect-omitted.json') -Encoding utf8; "
                       f'$names=@({names}); '
                       '$files=@(foreach($n in $names) { Get-ChildItem -LiteralPath $run -Filter $n '
                       '-ErrorAction SilentlyContinue | ForEach-Object { $_.Name } }); '
-                      f'& tar.exe -czf {_pwsh_arg(archive)} -C $run{excludes} @files; exit $LASTEXITCODE')
+                      f'& tar.exe -czf {_pwsh_arg(archive)} -C $run{excludes} @ex @files; exit $LASTEXITCODE')
             with _big_temp(args.host, args.label, 'collect') as temp:
                 try:
                     if code := _go_sh(_windows_ssh(host, mux, script)):
@@ -2986,9 +3028,12 @@ def cmd_collect(args):
     omitted = dest / _COLLECT_OMITTED
     if omitted.is_file():
         entries = json.loads(omitted.read_text(encoding='utf-8'))
-        if entries:
-            size = sum(entry['size'] for entry in entries) / 10 ** 9
-            print(f'collect: left out {len(entries)} game image(s), {size:.2f} GB; listed in {omitted}')
+        groups = {kind: [entry for entry in entries if entry['kind'] == kind] for kind in ('image', 'program', 'cache')}
+        if any(groups.values()):
+            sizes = {kind: sum(entry['size'] for entry in group) / 10 ** 9 for kind, group in groups.items()}
+            print(f"collect: left out {len(groups['image'])} game or firmware image(s) ({sizes['image']:.2f} GB), "
+                  f"Eden program files ({sizes['program']:.2f} GB) and caches ({sizes['cache']:.2f} GB); "
+                  f'listed in {omitted}')
     return 0
 
 
