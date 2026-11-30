@@ -5566,6 +5566,65 @@ class LaneControllerTests(unittest.TestCase):
                             '--to', str(self.root / 'dest')])
         self.assertEqual(sh.call_count, 1)
 
+    def test_collect_protects_key_payload_and_native_receipts_at_transfer(self):
+        if not all(Path(p).is_file() for p in ('/usr/bin/pwsh', '/usr/bin/rsync', '/usr/bin/tar')):
+            self.skipTest('requires pwsh, rsync and tar for local transfers')
+        source = self.run / 'sample'
+        def write(rel, data):
+            path = source / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            return path
+        name = 'user/keys/mock.txt'
+        marker = b'synthetic-private-value'
+        digest = hashlib.sha256(marker).hexdigest()
+        write('state/snapshot-offline/' + name, marker)
+        write('out/take[1]/' + name, marker)
+        write('out/take1/user/keysmith/log.txt', b'keep')
+        keep = 'user/config/qt-config.ini'
+        write('state/snapshot-offline/' + keep, b'config')
+        original = eden_test._lifecycle_module.inventory(source / 'state/snapshot-offline')
+        for path, rows in [('state/offline-snapshot.json', original), ('out/post-run-offline.json', {
+            'post_run': 'local', 'copied': [{'path': name, 'size': len(marker), 'sha256': digest},
+                                          {'path': keep, 'size': 6, 'sha256': original[keep]['sha256']}],
+            'listed': [], 'gone': [], 'known_content': 0})]:
+            write(path, json.dumps(rows).encode())
+        for host in ('xps', 'ally'):
+            dest = self.root / host
+            transferred = []
+            def local(command):
+                if command[0] == 'rsync':
+                    return subprocess.run([s.removeprefix('peer:') for s in command], capture_output=True).returncode
+                if command[0] == 'scp':
+                    archive = source / 'collect.tar.gz'
+                    with tarfile.open(archive) as tar:
+                        transferred.extend(m.name for m in tar if m.isfile())
+                    shutil.copyfile(archive, command[-1])
+                    return 0
+                if host == 'xps':
+                    return subprocess.run(shlex.split(' '.join(command[command.index('peer')+1:])),
+                                          capture_output=True).returncode
+                script = base64.b64decode(command[-1].split()[-1]).decode('utf-16le')
+                # Drive the real PS wrapper; provide tar.exe and the host's Python as local test adapters.
+                prefix = 'function tar.exe { & /usr/bin/tar @args }; '
+                return subprocess.run(['/usr/bin/pwsh', '-NoLogo', '-NoProfile', '-NonInteractive',
+                                       '-Command', prefix + script], capture_output=True).returncode
+            kind = {'root': str(self.run), 'windows': host == 'ally', 'python': ['/usr/bin/python3', '-B']}
+            with mock.patch.object(eden_test, '_remote_kind', return_value=kind), \
+                    mock.patch.object(eden_test, '_go_sh', side_effect=local), redirect_stdout(io.StringIO()):
+                eden_test.main(['collect', '--host', host, '--ssh', 'peer', '--label', 'sample', '--to', str(dest),
+                                '--films'])
+            root = dest / 'sample'
+            with self.subTest(host=host, boundary='payload'):
+                self.assertNotIn('out/take[1]/' + name, transferred)
+                self.assertFalse((root / 'out/take[1]' / name).exists())
+                self.assertEqual((root / 'out/take1/user/keysmith/log.txt').read_bytes(), b'keep')
+            for rel in ('state/offline-snapshot.json', 'out/post-run-offline.json'):
+                with self.subTest(host=host, receipt=rel):
+                    self.assertNotIn(digest, (root / rel).read_text())
+                    self.assertIn(original[keep]['sha256'], (root / rel).read_text())
+                    self.assertIn(digest, (source / rel).read_text(), 'original receipt is used for restore')
+
     def test_collect_omitted_lister_and_rsync_preserve_other_files(self):
         files = {'state/snapshot-offline/user/nand/user/Contents/registered/00/big.nca': b'big image',
                  'state/post-run-offline/user/nand/x.nca': b'other image',
