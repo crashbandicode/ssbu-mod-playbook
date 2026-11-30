@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for eden_test.py: fake lifecycle/runner/harvest scripts, temp run folders, no Eden."""
 import base64
+import gzip
 import hashlib
 import importlib.util
 import inspect
@@ -5303,6 +5304,12 @@ class LaneControllerTests(unittest.TestCase):
         self.runs_patch.start()
         self.addCleanup(self.runs_patch.stop)
 
+    @staticmethod
+    def decode_collect_script(command):
+        script = base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+        packed = re.search(r"\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)", script)
+        return gzip.decompress(base64.b64decode(packed.group(1))).decode('utf-8') if packed else script
+
     def test_fly_down_only_after_successful_up(self):
         counts = {'PASS': 1, 'FAIL': 0, 'NOT RUN': 0}
         for run_result, down, expected in ((0, False, 0), (0, True, 0), (3, True, 3),
@@ -5465,7 +5472,7 @@ class LaneControllerTests(unittest.TestCase):
         self.assertEqual(list(self.big_temp.glob('eden-collect-*')), [])
         self.assertEqual((output / 'win/config.json').read_bytes(), b'config')
         self.assertEqual([c[0] for c in calls], ['ssh', 'scp', 'ssh'])
-        script = base64.b64decode(calls[0][-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+        script = self.decode_collect_script(calls[0])
         self.assertIn("$run='C:/home/intpa/eden-runs/win';", script)
         self.assertIn("--exclude='*.mkv'", script)
         self.assertIn("--exclude='*.capture.gif'", script)
@@ -5478,6 +5485,7 @@ class LaneControllerTests(unittest.TestCase):
         self.assertIn("$p.Substring($root.Length+1).Replace('\\','/')", script)
         for fragment in ("kind='program'", "'eden.exe'", "'source-identity.json'", "kind='release'", "kind='cache'"):
             self.assertIn(fragment, script)
+        self.assertEqual(script.count("-notmatch '\\\\user\\\\keys\\\\'"), 3)
         self.assertLess(script.index("-notmatch '\\\\user\\\\keys\\\\'"), script.index('Get-FileHash'))
         key_block = script[script.index("foreach ($base in @($state, (Join-Path $root 'out')))"):
                            script.index("try { foreach ($item")]
@@ -5485,19 +5493,31 @@ class LaneControllerTests(unittest.TestCase):
                          "$ex+='--exclude='+(Rel $k.FullName)"):
             self.assertIn(fragment, key_block)
         self.assertNotIn('Get-FileHash', key_block)
+        if Path('/usr/bin/pwsh').is_file():
+            encoded = base64.b64encode(script.encode('utf-8')).decode('ascii')
+            parse = ("$null=[scriptblock]::Create([Text.Encoding]::UTF8.GetString("
+                     f"[Convert]::FromBase64String('{encoded}')))")
+            result = subprocess.run(['/usr/bin/pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', parse],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('@ex @files; exit $LASTEXITCODE', script)
         self.assertIn("'config.json','lifecycle-*.log'", script)
         calls.clear()
         with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
             self.assertEqual(eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'films',
                                              '--to', str(output), '--films']), 0)
-        script = base64.b64decode(calls[0][-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+        script = self.decode_collect_script(calls[0])
         self.assertIn("$run='C:/home/intpa/eden-runs/films';", script)
         for pattern in ('*.mkv', '*.capture.gif', '*-1080p-capture.mp4'):
             self.assertNotIn('--exclude=' + repr(pattern), script)
         self.assertIn("--exclude='state/snapshot-*/*.nca'", script)
         self.assertIn("--exclude='state/post-run-*/*.nca'", script)
         self.assertIn('@ex @files; exit $LASTEXITCODE', script)
+        calls.clear()
+        with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
+            self.assertEqual(eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'a' * 64,
+                                             '--to', str(output)]), 0)
+        self.assertLessEqual(len(calls[0][-1]), 7800)
         bad = self.root / 'bad.tar.gz'
         with tarfile.open(bad, 'w:gz') as tar:
             item = tarfile.TarInfo('../escape')
@@ -5663,6 +5683,19 @@ class LaneControllerTests(unittest.TestCase):
                       'Eden program files (0.00 GB), caches (0.00 GB) and 1 console key folder(s); listed in '
                       + str(self.root / 'dest/keys-only/collect-omitted.json'), output.getvalue())
 
+    def test_collect_windows_compressed_wrapper_runs_script_and_propagates_failure(self):
+        if not Path('/usr/bin/pwsh').is_file():
+            self.skipTest('/usr/bin/pwsh is unavailable')
+        for script, expected in (("Write-Output 'fixture ✓'; exit 0", 0),
+                                 ("throw 'synthetic error'", 1)):
+            with self.subTest(expected=expected):
+                wrapper = eden_test._windows_collect_script(script)
+                result = subprocess.run(['/usr/bin/pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+                                         wrapper], capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, expected)
+                if expected == 0:
+                    self.assertEqual(result.stdout.strip(), 'fixture ✓')
+
     def test_extract_collect_reads_the_archive_once_in_streaming_mode(self):
         archive = self.root / 'two-files.tar.gz'
         dest = self.root / 'extract'
@@ -5722,7 +5755,7 @@ with mock.patch.object(e, 'SshMux', t.FakeMux), mock.patch.object(e, '_go_sh', s
                         shutil.copyfile(remote_file, command[-1])
                         return int(fail == 'transfer')
                     else:
-                        script = base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+                        script = self.decode_collect_script(command)
                         if 'tar.exe -czf' in script:
                             with tarfile.open(remote_file, 'w:gz') as tar:
                                 member = tarfile.TarInfo('first')

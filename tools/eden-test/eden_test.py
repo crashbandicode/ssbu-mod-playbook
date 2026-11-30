@@ -31,6 +31,7 @@ import base64
 import copy
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import errno
+import gzip
 import hashlib
 import heapq
 import importlib.util
@@ -2883,14 +2884,18 @@ _OMIT_RSYNC_EXCLUDES = ('--exclude=/snapshot-*/**.nca', '--exclude=/post-run-*/*
                         '--exclude=/snapshot-*/user/firmware/', '--exclude=/post-run-*/user/firmware/',
                         '--exclude=/snapshot-*/user/cache/shader/', '--exclude=/post-run-*/user/cache/shader/',
                         '--exclude=/snapshot-*/xdg-cache/', '--exclude=/post-run-*/xdg-cache/')
+_KEYS_RSYNC_EXCLUDE = '--exclude=user/keys/'
 _OMIT_TAR_EXCLUDES = ('state/snapshot-*/*.nca', 'state/post-run-*/*.nca')
 _OMITTED_SCRIPT = '''import hashlib, json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 def rel(path):
     return path.relative_to(root).as_posix()
+def in_keys(path):
+    parts = path.relative_to(root).parts[:-1]
+    return any(a == "user" and b == "keys" for a, b in zip(parts, parts[1:]))
 def tree(folder):
-    files = [p for p in folder.rglob("*") if p.is_file() and not p.is_symlink()]
+    files = [p for p in folder.rglob("*") if p.is_file() and not p.is_symlink() and not in_keys(p)]
     return len(files), sum(p.stat().st_size for p in files)
 def sha(path):
     digest = hashlib.sha256()
@@ -2901,16 +2906,21 @@ def sha(path):
 entries = []
 folders = sorted(f for pattern in ("snapshot-*", "post-run-*") for f in (root / "state").glob(pattern) if f.is_dir())
 for folder in folders:
-    images = {p for p in folder.rglob("*.nca") if p.is_file()}
+    images = {p for p in folder.rglob("*.nca") if p.is_file() and not in_keys(p)}
     firmware = folder / "user" / "firmware"
     if firmware.is_dir():
-        images |= {p for p in firmware.rglob("*") if p.is_file()}
+        images |= {p for p in firmware.rglob("*") if p.is_file() and not in_keys(p)}
     for path in sorted(images):
         entries.append({"kind": "image", "path": rel(path), "size": path.stat().st_size, "sha256": sha(path)})
     for cache in (folder / "user" / "cache" / "shader", folder / "xdg-cache"):
         if cache.is_dir():
             count, size = tree(cache)
             entries.append({"kind": "cache", "path": rel(cache), "files": count, "size": size})
+for base in (root / "state", root / "out"):
+    if base.is_dir():
+        for keys in sorted(p for p in base.rglob("keys") if p.is_dir() and p.parent.name == "user"):
+            names = sorted(p.relative_to(keys).as_posix() for p in keys.rglob("*") if p.is_file())
+            entries.append({"kind": "keys", "path": rel(keys), "files": len(names), "names": names})
 try:
     for item in json.loads((root / "config.json").read_text(encoding="utf-8"))["instances"]:
         entries.append({"kind": "release", "instance": item["key"], "path": item["app"]["path"],
@@ -2945,6 +2955,15 @@ def _remove_windows_archive(host, mux, archive):
         raise SystemExit(f'remote archive removal failed ({code}): {archive}')
 
 
+def _windows_collect_script(script):
+    packed = base64.b64encode(gzip.compress(script.encode('utf-8'), mtime=0)).decode('ascii')
+    return ("$ErrorActionPreference='Stop'; "
+            f"$stream=[IO.MemoryStream]::new([Convert]::FromBase64String('{packed}')); "
+            "$gzip=[IO.Compression.GzipStream]::new($stream,[IO.Compression.CompressionMode]::Decompress); "
+            "$reader=[IO.StreamReader]::new($gzip,[Text.Encoding]::UTF8); "
+            "Invoke-Expression ($reader.ReadToEnd())")
+
+
 def cmd_collect(args):
     host, context = _remote_mux(args)
     kind = _remote_kind(args.host)
@@ -2964,7 +2983,9 @@ def cmd_collect(args):
                 target = str(dest / name) if name.endswith('/') else str(dest) + '/'
                 transfer = ['rsync', '-e', shlex.join(['ssh', *mux.rider_args]), '-a', '--mkpath',
                             '--ignore-missing-args', *excludes,
-                            *(_OMIT_RSYNC_EXCLUDES if name == 'state/' else ()), f'{host}:{run}/{name}', target]
+                            *(_OMIT_RSYNC_EXCLUDES if name == 'state/' else ()),
+                            *([_KEYS_RSYNC_EXCLUDE] if name in ('state/', 'out/') else []),
+                            f'{host}:{run}/{name}', target]
                 if code := _go_sh(transfer):
                     raise SystemExit(f'collect failed ({code}): {name}')
         else:
@@ -2977,15 +2998,19 @@ def cmd_collect(args):
                       "$root=(Resolve-Path -LiteralPath $run).Path; "
                       "$state=Join-Path $root 'state'; $omit=@(); $ex=@(); "
                       "function Rel($p) { $p.Substring($root.Length+1).Replace('\\','/') }; "
-                      "function Tree($p) { $f=@(Get-ChildItem -LiteralPath $p -Recurse -File -Force); "
+                      "function Tree($p) { $f=@(Get-ChildItem -LiteralPath $p -Recurse -File -Force "
+                      "| Where-Object { $_.FullName -notmatch '\\\\user\\\\keys\\\\' }); "
                       "@{ files=$f.Count; size=[long](($f | Measure-Object Length -Sum).Sum) } }; "
                       "foreach ($s in @(Get-ChildItem -LiteralPath $state -Directory -ErrorAction SilentlyContinue "
                       "| Where-Object { $_.Name -like 'snapshot-*' -or $_.Name -like 'post-run-*' } "
                       "| Sort-Object Name)) { "
-                      "$images=@(Get-ChildItem -LiteralPath $s.FullName -Recurse -File -Force -Filter '*.nca'); "
+                      "$images=@(Get-ChildItem -LiteralPath $s.FullName -Recurse -File -Force -Filter '*.nca' "
+                      "| Where-Object { $_.FullName -notmatch '\\\\user\\\\keys\\\\' }); "
                       "$fw=Join-Path $s.FullName 'user\\firmware'; "
                       "if (Test-Path -LiteralPath $fw) { $images+=@(Get-ChildItem -LiteralPath $fw -Recurse -File "
-                      "-Force | Where-Object Extension -ne '.nca'); $ex+='--exclude='+(Rel $fw) }; "
+                      "-Force | Where-Object Extension -ne '.nca' "
+                      "| Where-Object { $_.FullName -notmatch '\\\\user\\\\keys\\\\' }); "
+                      "$ex+='--exclude='+(Rel $fw) }; "
                       "foreach ($i in ($images | Sort-Object FullName)) { $omit+=[ordered]@{ kind='image'; "
                       "path=(Rel $i.FullName); size=$i.Length; "
                       "sha256=(Get-FileHash -LiteralPath $i.FullName -Algorithm SHA256).Hash.ToLower() } }; "
@@ -2999,6 +3024,13 @@ def cmd_collect(args):
                       "if ($p.PSIsContainer) { $t=Tree $p.FullName; $count+=$t.files; $bytes+=$t.size } "
                       "else { $count+=1; $bytes+=$p.Length }; $ex+='--exclude='+(Rel $p.FullName) }; "
                       "$omit+=[ordered]@{ kind='program'; path=(Rel $s.FullName); files=$count; size=$bytes } } }; "
+                      "foreach ($base in @($state, (Join-Path $root 'out'))) { if (Test-Path -LiteralPath $base) { "
+                      "foreach ($k in @(Get-ChildItem -LiteralPath $base -Recurse -Directory -Force -Filter 'keys' "
+                      "| Where-Object { $_.Parent.Name -eq 'user' } | Sort-Object FullName)) { "
+                      "$names=@(Get-ChildItem -LiteralPath $k.FullName -Recurse -File -Force "
+                      "| ForEach-Object { $_.FullName.Substring($k.FullName.Length+1).Replace('\\','/') } "
+                      "| Sort-Object); $omit+=[ordered]@{ kind='keys'; path=(Rel $k.FullName); files=$names.Count; "
+                      "names=$names }; $ex+='--exclude='+(Rel $k.FullName) } } }; "
                       "try { foreach ($item in (Get-Content -LiteralPath (Join-Path $root 'config.json') -Raw "
                       "| ConvertFrom-Json).instances) { $omit+=[ordered]@{ kind='release'; instance=$item.key; "
                       "path=$item.app.path; sha256=$item.app.sha256 } } } catch {}; "
@@ -3010,7 +3042,7 @@ def cmd_collect(args):
                       f'& tar.exe -czf {_pwsh_arg(archive)} -C $run{excludes} @ex @files; exit $LASTEXITCODE')
             with _big_temp(args.host, args.label, 'collect') as temp:
                 try:
-                    if code := _go_sh(_windows_ssh(host, mux, script)):
+                    if code := _go_sh(_windows_ssh(host, mux, _windows_collect_script(script))):
                         raise SystemExit(f'collect archive failed ({code})')
                     local = Path(temp) / 'collect.tar.gz'
                     if code := _go_sh(['scp', *mux.rider_args, f'{host}:{archive}', str(local)]):
@@ -3028,11 +3060,14 @@ def cmd_collect(args):
     omitted = dest / _COLLECT_OMITTED
     if omitted.is_file():
         entries = json.loads(omitted.read_text(encoding='utf-8'))
-        groups = {kind: [entry for entry in entries if entry['kind'] == kind] for kind in ('image', 'program', 'cache')}
+        groups = {kind: [entry for entry in entries if entry['kind'] == kind]
+                  for kind in ('image', 'program', 'cache', 'keys')}
         if any(groups.values()):
-            sizes = {kind: sum(entry['size'] for entry in group) / 10 ** 9 for kind, group in groups.items()}
+            sizes = {kind: sum(entry['size'] for entry in groups[kind]) / 10 ** 9
+                     for kind in ('image', 'program', 'cache')}
             print(f"collect: left out {len(groups['image'])} game or firmware image(s) ({sizes['image']:.2f} GB), "
-                  f"Eden program files ({sizes['program']:.2f} GB) and caches ({sizes['cache']:.2f} GB); "
+                  f"Eden program files ({sizes['program']:.2f} GB), caches ({sizes['cache']:.2f} GB) and "
+                  f"{len(groups['keys'])} console key folder(s); "
                   f'listed in {omitted}')
     return 0
 
