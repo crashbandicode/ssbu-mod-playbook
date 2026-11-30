@@ -4705,6 +4705,14 @@ class DownProcessTests(unittest.TestCase):
             return listdir(path)
         return mock.patch.object(os, 'listdir', side_effect=read)
 
+    def hidden_links(self, folder):
+        readlink = os.readlink
+        def read(path):
+            if path in (folder / 'cwd', folder / 'exe'):
+                raise PermissionError('hidden link')
+            return readlink(path)
+        return mock.patch.object(os, 'readlink', side_effect=read)
+
     def test_readable_processes_elsewhere_keep_nothing(self):
         self.process(101)
         self.process(102, state='Z (zombie)', cmdline='', cwd=None, exe=None, fds=())
@@ -4816,6 +4824,50 @@ class DownProcessTests(unittest.TestCase):
                         self.assertEqual(self.reason(), f'process 135 ({name}) cannot be inspected')
                 finally:
                     shutil.rmtree(folder)
+
+    def test_kernel_hidden_known_daemons_with_matching_argv_keep_nothing(self):
+        for name, argv in (
+                ('ssh-agent', '/usr/bin/ssh-agent\0-D\0'),
+                ('sshd-session', 'sshd-session: intpa@notty\0'),
+                ('(sd-pam)', '(sd-pam)\0'),
+                ('gpg-agent', '/usr/bin/gpg-agent\0'),
+                ('gvfsd-admin', '/usr/libexec/gvfsd-admin\0'),
+                ('sftp-server', '/usr/lib/openssh/sftp-server\0')):
+            with self.subTest(name=name):
+                folder = self.process(138, name=name, cmdline=argv)
+                try:
+                    with mock.patch.object(eden_test, '_fd_owner', return_value=0), \
+                            self.hidden_links(folder), self.inaccessible_fds(folder, PermissionError('hidden fd')):
+                        self.assertIsNone(self.reason())
+                finally:
+                    shutil.rmtree(folder)
+
+    def test_hidden_daemon_exception_requires_matching_safe_identity_and_fd_owner(self):
+        cases = (
+            ('mystery', 'mystery\0', 0, PermissionError('hidden fd')),
+            ('AppRun', 'AppRun\0', 0, PermissionError('hidden fd')),
+            ('ssh-agent', '/usr/bin/ssh-agent\0', 1000, PermissionError('hidden fd')),
+            ('ssh-agent', '/opt/other/tool\0', 0, PermissionError('hidden fd')),
+            ('ssh-agent', '/usr/bin/ssh-agent\0/home/x/Eden.AppImage\0', 0, PermissionError('hidden fd')),
+            ('ssh-agent', None, 0, PermissionError('hidden fd')),
+            ('ssh-agent', '', 0, PermissionError('hidden fd')),
+            ('ssh-agent', '/usr/bin/ssh-agent\0', 0, OSError('fd inspection failed')),
+        )
+        for name, argv, owner, error in cases:
+            with self.subTest(name=name, argv=argv, owner=owner, error=type(error).__name__):
+                folder = self.process(139, name=name, cmdline=argv)
+                try:
+                    with mock.patch.object(eden_test, '_fd_owner', return_value=owner), \
+                            self.hidden_links(folder), self.inaccessible_fds(folder, error):
+                        self.assertEqual(self.reason(), f'process 139 ({name}) cannot be inspected')
+                finally:
+                    shutil.rmtree(folder)
+
+    def test_hidden_daemon_still_keeps_a_path_in_its_command_line(self):
+        folder = self.process(140, name='ssh-agent', cmdline=f'/usr/bin/ssh-agent\0{self.path}/save\0')
+        with mock.patch.object(eden_test, '_fd_owner', return_value=0), \
+                self.hidden_links(folder), self.inaccessible_fds(folder, PermissionError('hidden fd')):
+            self.assertIn('process 140 (ssh-agent) uses', self.reason())
 
     def test_hidden_emulator_alias_and_wrapped_launch_keep_the_copy(self):
         for name, exe, argv in (('yuzu', '/opt/bin/yuzu', 'yuzu\0'),
