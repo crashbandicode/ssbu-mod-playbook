@@ -1273,9 +1273,7 @@ class BridgeOnTests(unittest.TestCase):
         with self.assertRaisesRegex(routes.BridgeOnChordHoldError, 'no toggle within 6 s'):
             self.invoke(port=6980)
         last_release = [stamp for state, _, stamp in times if state == 'release'][-1]
-        gap = round(self.seconds * 1_000_000_000) - last_release
-        self.assertGreaterEqual(gap, 300_000_000)
-        self.assertGreaterEqual(gap, round(routes._BRIDGE_CHORD_RELEASE_S * 1_000_000_000))
+        self.assertEqual(round(self.seconds * 1_000_000_000), last_release)
         self.assertEqual(len([1 for method, args in self.calls
                               if method == 'input.button' and args['state'] == 'press']), 4)
         self.assertIsNone(json.loads((self.row / 'chord-hold-1.json').read_text())['event'])
@@ -1306,6 +1304,55 @@ class BridgeOnTests(unittest.TestCase):
         self.assertGreaterEqual(gap, 300_000_000)
         self.assertGreaterEqual(routes._BRIDGE_CHORD_RELEASE_S, 0.3)
         self.assertGreaterEqual(gap, round(routes._BRIDGE_CHORD_RELEASE_S * 1_000_000_000))
+
+    def test_bridge_gap_charges_only_the_next_press_for_missing_neutral_time(self):
+        self.toggle_enabled = False
+        times = self.record_button_times()
+        with patch('time.monotonic_ns', side_effect=lambda: round(self.seconds * 1e9)), \
+             patch('time.sleep', side_effect=self.sleep):
+            for idle, owed in ((0, 0), (.125, .175), (.5, 0)):
+                self.seconds += idle
+                start, count = round(self.seconds * 1e9), len(times)
+                with self.assertRaisesRegex(routes.BridgeOnChordHoldError, 'no toggle within 6 s'):
+                    routes._bridge_on_chord(self.ctx)
+                self.assertEqual(times[count][2] - start, round(owed * 1e9))
+                self.assertEqual(round(self.seconds * 1e9), times[-1][2])
+
+    def test_bridge_gap_after_cleanup_reset_and_across_row_contexts(self):
+        self.toggle_enabled = False
+        resets, presses = [], []
+        def rpc(method, args=None):
+            if method == 'input.reset':
+                resets.append(round(self.seconds * 1e9))
+            elif args['state'] == 'press':
+                presses.append(round(self.seconds * 1e9))
+            elif not resets:
+                raise RuntimeError('release RPC failed')
+        self.ctx.call = rpc
+        with patch('time.monotonic_ns', side_effect=lambda: round(self.seconds * 1e9)), \
+             patch('time.sleep', side_effect=self.sleep):
+            with self.assertRaisesRegex(RuntimeError, 'release RPC failed'):
+                routes._bridge_on_chord(self.ctx)
+            other = copy.copy(self.ctx)
+            other.instance = dict(self.instance)
+            other.instance['control_log'] = str(self.root / 'peer-control.jsonl')
+            def stop_peer(method, args=None):
+                if method == 'input.button':
+                    self.assertEqual(round(self.seconds * 1e9), resets[0], 'a different Eden must not wait')
+                    raise RuntimeError('peer probe finished')
+            other.call = stop_peer
+            with self.assertRaisesRegex(RuntimeError, 'peer probe finished'):
+                routes._bridge_on_chord(other)
+            # A new hook context sees only the original instance paths, not Python-only state.
+            self.seconds += .05
+            retry = copy.copy(self.ctx)
+            retry.instance = dict(self.instance)
+            retry.runner = SimpleNamespace(instances={'offline': retry.instance})
+            retry.row_dir = str(self.root / 'retry')
+            Path(retry.row_dir).mkdir()
+            with self.assertRaises(routes.BridgeOnChordHoldError):
+                routes._bridge_on_chord(retry)
+            self.assertEqual(presses[4] - resets[0], 300_000_000)
 
     def test_bridge_on_stub_on_reads_the_title_only_from_the_latest_connection(self):
         self.configure_stub()
