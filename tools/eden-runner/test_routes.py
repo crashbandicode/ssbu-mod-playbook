@@ -3184,6 +3184,81 @@ class SwitchHwTests(unittest.TestCase):
                 worker.join(timeout=3)
             self.assertFalse(worker.is_alive())
 
+    def test_file_capture_accepts_long_first_lines(self):
+        import switch_hw
+        with tempfile.TemporaryDirectory(prefix='bridge-file-', dir=os.environ.get('EDEN_TEST_TEST_SCRATCH')) as tmp:
+            root = Path(tmp)
+            for length in (511, 512, 600):
+                with self.subTest(length=length):
+                    run, sd = root / f'run-{length}', root / f'sd-{length}'
+                    sd.mkdir()
+                    data = b'x' * length + b'\nsecond line\nthird line\n'
+                    (sd / 'stream.log').write_bytes(data)
+                    switch_hw.capture_bridge_file(run, sd, root / f'console-{length}.log',
+                                                  stop=iter((False, True)).__next__, poll_s=0)
+                    self.assertEqual((run / 'bridge.log').read_bytes(), data)
+
+    def _capture_with_torn_stream(self, root, initial, replacement, intermediate=None):
+        import switch_hw
+        run, sd = root / 'run', root / 'sd'
+        sd.mkdir()
+        stream = sd / 'stream.log'
+        stream.write_bytes(initial)
+        original_open = Path.open
+        state = {'opens': 0, 'first': None}
+
+        class SwapAfterRead:
+            def __init__(self, file):
+                self.file = file
+
+            def __enter__(self):
+                self.file.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.file.__exit__(*args)
+
+            def __getattr__(self, name):
+                return getattr(self.file, name)
+
+            def readline(self, *args):
+                line = self.file.readline(*args)
+                if state['first'] is None:
+                    state['first'] = line
+                    stream.write_bytes(replacement)
+                return line
+
+        def open_file(path, *args, **kwargs):
+            is_read = path == stream and args and args[0] == 'rb'
+            if is_read:
+                state['opens'] += 1
+                if state['opens'] == 2 and intermediate is not None:
+                    stream.write_bytes(intermediate)
+            file = original_open(path, *args, **kwargs)
+            return SwapAfterRead(file) if is_read and state['opens'] == 2 else file
+
+        with mock.patch.object(Path, 'open', new=open_file):
+            switch_hw.capture_bridge_file(run, sd, root / 'console.log',
+                                          stop=iter((False, False, False, True)).__next__, poll_s=0)
+        self.assertEqual(state['opens'], 3)
+        self.assertEqual(state['first'], (intermediate or initial).splitlines(keepends=True)[0])
+        return (run / 'bridge.log').read_bytes()
+
+    def test_file_capture_discards_a_rewrite_during_the_read(self):
+        with tempfile.TemporaryDirectory(prefix='bridge-file-', dir=os.environ.get('EDEN_TEST_TEST_SCRATCH')) as tmp:
+            old = b'old-header\nold-line\n'
+            new = b'new-header\nnew-content-' + b'x' * 100 + b'\nnew-end\n'
+            self.assertGreater(len(new), len(old))
+            self.assertEqual(self._capture_with_torn_stream(Path(tmp), old, new), old + new)
+
+    def test_file_capture_torn_read_preserves_a_pending_partial_line(self):
+        with tempfile.TemporaryDirectory(prefix='bridge-file-', dir=os.environ.get('EDEN_TEST_TEST_SCRATCH')) as tmp:
+            initial = b'old-header\npending'
+            replacement = b'old-header\npending-complete\n'
+            intermediate = b'new-header\nuncommitted-data\n'
+            self.assertEqual(self._capture_with_torn_stream(Path(tmp), initial, replacement, intermediate),
+                             b'old-header\npending-complete\n')
+
     def test_wait_scene_asks_fresh_and_waits_for_the_class(self):
         import threading
         import switch_hw
