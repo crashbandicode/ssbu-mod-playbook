@@ -60,6 +60,44 @@ import threading
 
 sys.dont_write_bytecode = True
 GIB = 1024 ** 3
+NO_HTTPS_SOURCE = '''/* Lane runner-xplat, temporary (2026-11-30): refuse outbound TCP connections to port 443 for the process tree that
+ * preloads this library. Used for one Eden run only (LD_PRELOAD in that run's unit); nothing system-wide changes.
+ * Listening sockets, accepted connections, unix sockets, UDP and every other port are untouched. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
+static int blocked(int fd, const struct sockaddr *addr, socklen_t len) {
+    unsigned short port;
+    int type = 0;
+    socklen_t size = sizeof type;
+    if (!addr)
+        return 0;
+    if (addr->sa_family == AF_INET && len >= (socklen_t)sizeof(struct sockaddr_in))
+        port = ((const struct sockaddr_in *)addr)->sin_port;
+    else if (addr->sa_family == AF_INET6 && len >= (socklen_t)sizeof(struct sockaddr_in6))
+        port = ((const struct sockaddr_in6 *)addr)->sin6_port;
+    else
+        return 0;
+    if (port != htons(443))
+        return 0;
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0)
+        return 1;
+    return type == SOCK_STREAM;
+}
+
+int connect(int fd, const struct sockaddr *addr, socklen_t len) {
+    static int (*real)(int, const struct sockaddr *, socklen_t);
+    if (!real)
+        real = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
+    if (blocked(fd, addr, len)) {
+        errno = ECONNREFUSED;
+        return -1;
+    }
+    return real(fd, addr, len);
+}'''
 # Same filter as tools/eden-solo/gv.py launch. "log_filter" in the config overrides it.
 DEFAULT_LOG_FILTER = '*:Warning Frontend:Info Service.Sockets:Info Network:Info'
 MIN_MEMORY = 10 * GIB
@@ -1103,6 +1141,11 @@ class Host:
                'XDG_CACHE_HOME': str(profile / 'xdg-cache'),
                # Without a filter Eden logs at Debug: lr-04 wrote 1 GB of console in 6 minutes (2026-11-03).
                'EDEN_LOG_FILTER': config.get('log_filter', DEFAULT_LOG_FILTER)}
+        if config.get('block_https') is True:
+            source, library = run / 'no_https.c', run / 'no_https.so'
+            source.write_text(NO_HTTPS_SOURCE, encoding='utf-8')
+            self.run(['/usr/bin/cc', '-shared', '-fPIC', '-O2', '-o', str(library), str(source), '-ldl'])
+            env['LD_PRELOAD'] = str(library)
         # Eden needs a sanitized environment: no inherited LAN/runtime/seed overrides.
         command = ['/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin',
                    'HOME=' + str(Path.home()), 'XDG_RUNTIME_DIR=' + os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')]
@@ -1131,7 +1174,38 @@ class Host:
                 and info.get('FinalKillSignal') == '9', 'Actual cgroup limits/stop policy differ')
         identities = self.owned(item)
         require(identities, 'No owned Eden PID recorded')
+        if config.get('block_https') is True:
+            deadline = self.clock() + 15
+            while True:
+                pid = self.preload_loaded(item, library)
+                if pid is not None:
+                    break
+                require(self.clock() < deadline, 'HTTPS block library is not loaded in Eden')
+                self.sleep(min(.1, max(0, deadline - self.clock())))
+            save(run / 'https-block.json', {'method': 'ld_preload', 'library': str(library),
+                 'library_sha256': digest(library), 'source_sha256': digest(source), 'pid': pid, 'utc': stamp()})
         return identities
+
+    def preload_loaded(self, item, library):
+        for identity in self.owned(item):
+            pid = identity['pid']
+            try:
+                if self.identity(pid) != identity or Path(os.readlink(f'/proc/{pid}/exe')).name.casefold() != 'eden':
+                    continue
+                mappings = Path(f'/proc/{pid}/maps').read_text().splitlines()
+                if any(line.split(maxsplit=5)[-1] == str(library) for line in mappings) and self.identity(pid) == identity:
+                    return pid
+            except (OSError, ProcessLookupError):
+                continue
+        return None
+
+    def remove_https_block(self, item):
+        run = Path(item['run'])
+        library = run / 'no_https.so'
+        removed = library.exists()
+        if removed:
+            library.unlink()
+        save(run / 'https-block-removed.json', {'method': 'ld_preload', 'library_removed': removed, 'utc': stamp()})
 
     def socket_ready(self, item):
         """A leftover socket file is not readiness. The deadline retries until status answers."""
@@ -1423,6 +1497,28 @@ class WindowsHost(Host):
                    if config.get('allow_inbound_block') is True else "throw 'Explicit inbound Block policy required'; ") +
                   "}; @{program=$exe;rules=@($rules.Name);created=$created;utc=[DateTimeOffset]::UtcNow.ToString('o')}|ConvertTo-Json -Compress")
         save(run / 'firewall.json', json.loads(self.ps(script)))
+        if config.get('block_https') is True:
+            name = rule + '-no-https'
+            script = ("$ErrorActionPreference='Stop'; $exe=" + self.quote(exe) + '; $name=' + self.quote(name) + '; '
+                      "$old=@(Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue); "
+                      "if($old.Count){$old | Remove-NetFirewallRule}; "
+                      "New-NetFirewallRule -Name $name -DisplayName $name "
+                      "-Description 'Temporary: outbound HTTPS blocked for one test Eden (ARCropolis update offer). Removed at Down.' "
+                      "-Direction Outbound -Action Block -Protocol TCP -RemotePort 443 -Program $exe -Profile Any -Enabled True | Out-Null; "
+                      "$rule=Get-NetFirewallRule -Name $name; "
+                      "$app=$rule | Get-NetFirewallApplicationFilter; $port=$rule | Get-NetFirewallPortFilter; "
+                      "if($rule.Enabled -ne 'True' -or $rule.Direction -ne 'Outbound' -or $rule.Action -ne 'Block' "
+                      "-or $app.Program -ine $exe -or $port.Protocol -ne 'TCP' -or $port.RemotePort -ne '443') "
+                      "{throw 'HTTPS block firewall read-back differs'}; "
+                      "@{method='windows_firewall';name=$rule.Name;program=$app.Program;direction=[string]$rule.Direction;"
+                      "action=[string]$rule.Action;protocol=[string]$port.Protocol;remote_port=[string]$port.RemotePort;"
+                      "utc=[DateTimeOffset]::UtcNow.ToString('o')}|ConvertTo-Json -Compress")
+            receipt = json.loads(self.ps(script))
+            require(receipt.get('name') == name and str(receipt.get('program', '')).casefold() == str(exe).casefold()
+                    and receipt.get('direction') == 'Outbound' and receipt.get('action') == 'Block'
+                    and receipt.get('protocol') == 'TCP' and str(receipt.get('remote_port')) == '443',
+                    'HTTPS block firewall read-back differs')
+            save(run / 'https-block.json', receipt)
         backend = run / 'lifecycle-backend.py'
         backend.write_text(standalone_source(), encoding='utf-8')
         save(run / 'launch.json', {'config': config, 'item': item})
@@ -1456,6 +1552,18 @@ class WindowsHost(Host):
                     return launch['owned_pids']
             self.sleep(.2)
         raise Refused('Windows task did not publish a bounded launcher receipt')
+
+    def remove_https_block(self, item):
+        name = self.task_name(item) + '-no-https'
+        script = ("$ErrorActionPreference='Stop'; $name=" + self.quote(name) + '; '
+                  "$rules=@(Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue); "
+                  "$removed=($rules.Count -gt 0); if($removed){$rules | Remove-NetFirewallRule}; "
+                  "$left=@(Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue).Count; "
+                  "@{method='windows_firewall';name=$name;removed=$removed;left=$left;"
+                  "utc=[DateTimeOffset]::UtcNow.ToString('o')}|ConvertTo-Json -Compress")
+        receipt = json.loads(self.ps(script))
+        save(Path(item['run']) / 'https-block-removed.json', receipt)
+        require(receipt.get('name') == name and receipt.get('left') == 0, 'HTTPS block firewall rule remains')
 
     def socket_ready(self, item):
         try:
@@ -3050,6 +3158,8 @@ class Lifecycle:
                     result = self.host.force_stop(item, self.c.get('force_cap', 30))
                     self.record('forced-stop', result)
                     require(not self.host.owned(item), 'Owned leftover process; no restore/release')
+                    if self.c.get('block_https') is True:
+                        self.host.remove_https_block(item)
                     run = Path(item['run'])
                     if run.is_dir():
                         try:

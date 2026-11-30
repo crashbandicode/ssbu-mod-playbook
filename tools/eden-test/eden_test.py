@@ -886,6 +886,9 @@ def go_new(args):
         raise SystemExit(f'{run} exists; pick a new label')
     config.update(label=args.label, owner=args.owner, ports_root=str(RUNS),
                   state_dir=str(run / 'state'), work_root=str(run / 'work'), defer_load=True)
+    config.pop('block_https', None)
+    if getattr(args, 'block_https', False):
+        config['block_https'] = True
     for key in ('rows', 'runner', 'authorization'):
         config.pop(key, None)
     trace_run = any('trace' in item for item in config['instances']) or bool(args.elf)
@@ -2534,6 +2537,8 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
         remote.append('--prepare')
     if getattr(args, 'down', False):
         remote.append('--down')
+    if getattr(args, 'block_https', False):
+        remote.append('--block-https')
     for key, value in getattr(args, 'eden_setting', None) or []:
         remote.extend(('--eden-setting', f'{key}={value}'))
     for commit in sorted(staged_commits):
@@ -3494,6 +3499,7 @@ def main(argv=None):
     p.add_argument('--prepare', action='store_true')
     p.add_argument('--down', action='store_true')
     p.add_argument('--eden-setting', action='append', type=_eden_setting, default=[])
+    p.add_argument('--block-https', action='store_true')
     p.add_argument('--detach', action='store_true')
     p.add_argument('--go-log', help=argparse.SUPPRESS)
     p = sub.add_parser('remote', help='run a follow-up command on a remote host')

@@ -2311,6 +2311,20 @@ print(json.dumps(c.down()))
         self.assertEqual((receipt['method'], receipt['library_removed']), ('ld_preload', True))
         self.assertTrue(c.down(keep_state=True)['already_down'])
 
+    def test_linux_preload_readback_only_accepts_exact_library_in_owned_eden(self):
+        host = life.Host()
+        identities = [{'pid': 101, 'start': '1', 'boot': 'b'}, {'pid': 102, 'start': '2', 'boot': 'b'}]
+        host.owned = lambda _item: identities
+        host.identity = lambda pid: next(identity for identity in identities if identity['pid'] == pid)
+        library = self.base / 'no_https.so'
+        mapping = f'1234-5678 r-xp 0000 00:00 1 {library}'
+        with patch.object(os, 'readlink', side_effect=lambda path: '/app/wrapper' if '/101/' in path else '/app/eden'), \
+                patch.object(Path, 'read_text', return_value=mapping):
+            self.assertEqual(host.preload_loaded({}, library), 102)
+        with patch.object(os, 'readlink', return_value='/app/eden'), \
+                patch.object(Path, 'read_text', return_value=mapping + '.other'):
+            self.assertIsNone(host.preload_loaded({}, library))
+
     @unittest.skipUnless(Path('/usr/bin/cc').is_file(), '/usr/bin/cc is unavailable')
     def test_https_shim_really_blocks_443_but_not_local_listener(self):
         with tempfile.TemporaryDirectory() as folder:
