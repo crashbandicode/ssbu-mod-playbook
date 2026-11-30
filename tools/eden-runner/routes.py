@@ -4135,6 +4135,7 @@ def _current_settings(ctx, cap):
 _BRIDGE_ON_TITLE_MOVIE_READ = 0x1865104
 _BRIDGE_ON_TITLE_LAYOUT = "[[x19+0xe0]+0x80]"
 _BRIDGE_ON_TITLE_CONTEXT = "x19+0xc4"
+_BRIDGE_CHORD_RELEASE_S = 0.3  # the bridge samples the pad about every 100 ms and needs to see the chord released
 
 
 def _bridge_on_capture(row, expression):
@@ -4246,6 +4247,7 @@ def _bridge_on_chord(ctx):
         for button in buttons:
             ctx.call("input.button", {"button": button, "state": "release",
                                       "duration_ms": 3200, "lease_ms": 1000})
+        time.sleep(_BRIDGE_CHORD_RELEASE_S)
     except BaseException:
         try:
             ctx.call("input.reset", {})
