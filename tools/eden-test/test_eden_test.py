@@ -4067,6 +4067,18 @@ class EdenTestTests(unittest.TestCase):
         (stage / 'base.probe.json').write_text('{}')  # a file a lane put there by hand
         return stage
 
+    def test_down_prunes_an_orphaned_collect_archive_but_not_collected_evidence(self):
+        self.pruning_lifecycle()
+        run = self.up_run()
+        archive = run / 'collect.tar.gz'
+        archive.write_bytes(b'unfinished remote archive')
+        evidence = run / 'out/saved.tar.gz'
+        evidence.parent.mkdir(exist_ok=True)
+        evidence.write_bytes(b'keep')
+        eden_test.main(['down', str(run)])
+        self.assertFalse(archive.exists())
+        self.assertEqual(evidence.read_bytes(), b'keep')
+
     def test_down_removes_work_and_the_stage_copy_and_keeps_out_and_state(self):
         self.pruning_lifecycle()
         run = self.up_run()
@@ -5491,6 +5503,71 @@ class LaneControllerTests(unittest.TestCase):
         self.assertEqual((dest / 'one').read_bytes(), b'first')
         self.assertEqual((dest / 'nested/two').read_bytes(), b'second')
 
+    def test_down_recovers_only_the_interrupted_collect(self):
+        # Leave a real transfer workspace behind without running Python finalizers.
+        script = """import os, sys
+from pathlib import Path
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+import test_eden_test as t
+e = t.eden_test
+e.BIG_TEMP, e.RUNS, output = map(Path, sys.argv[2:5])
+def transfer(command):
+    if command[0] == 'scp':
+        Path(command[-1]).write_bytes(b'partial')
+        print(command[-1], flush=True)
+        os._exit(17)
+    return 0
+with mock.patch.object(e, 'SshMux', t.FakeMux), mock.patch.object(e, '_go_sh', side_effect=transfer):
+    e.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', sys.argv[5], '--to', str(output)])
+"""
+        def interrupt(label):
+            proc = subprocess.run([sys.executable, '-B', '-I', '-c', script, str(Path(__file__).parent),
+                                   str(self.big_temp), str(self.root), str(self.root / 'dest'), label],
+                                  capture_output=True, text=True, timeout=10)
+            self.assertEqual(proc.returncode, 17, proc.stderr)
+            archive = Path(proc.stdout.strip())
+            self.assertTrue(archive.is_relative_to(self.big_temp))
+            self.assertEqual(archive.read_bytes(), b'partial')
+            return archive
+        mine, peer = interrupt('owner'), interrupt('owner-2')
+        with mock.patch.object(eden_test, '_relay_run', return_value=0):
+            eden_test.main(['remote', '--host', 'ally', '--ssh', 'peer', '--label', 'owner', 'down'])
+        self.assertFalse(mine.parent.exists())
+        self.assertTrue(peer.is_file())
+
+    def test_collect_failure_cleans_the_remote_archive_and_partial_output(self):
+        for fail in ('build', 'extract', 'remove'):
+            with self.subTest(fail=fail):
+                remote_file = self.root / (fail + '.tar.gz')
+                dest = self.root / 'dest' / fail
+                def remote(command):
+                    if command[0] == 'scp':
+                        shutil.copyfile(remote_file, command[-1])
+                    else:
+                        script = base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+                        if 'tar.exe -czf' in script:
+                            with tarfile.open(remote_file, 'w:gz') as tar:
+                                member = tarfile.TarInfo('first')
+                                member.size = 1
+                                tar.addfile(member, io.BytesIO(b'x'))
+                                if fail == 'extract':
+                                    tar.addfile(tarfile.TarInfo('../invalid'))
+                            return int(fail == 'build')
+                        if fail == 'remove':
+                            return 1
+                        remote_file.unlink()
+                    return 0
+                with mock.patch.object(eden_test, '_go_sh', side_effect=remote), \
+                        self.assertRaises((ValueError, SystemExit)):
+                    eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', fail,
+                                    '--to', str(dest.parent)])
+                if fail != 'remove':
+                    self.assertFalse(remote_file.exists())
+                if fail == 'extract':
+                    self.assertFalse(dest.exists(), 'an incomplete collect must not prevent retry')
+                self.assertEqual(list(self.big_temp.rglob('*.gz')), [])
+
 
 class WindowsControllerTests(unittest.TestCase):
     def setUp(self):
@@ -5522,6 +5599,27 @@ class WindowsControllerTests(unittest.TestCase):
 
     def decode(self, command):
         return base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+
+    def test_failed_windows_stage_removes_partially_sent_tarball(self):
+        for failure in ('transfer', 'unpack'):
+            with self.subTest(failure=failure):
+                remote_file = self.dir / ('remote-' + failure + '.gz')
+                def transfer(command):
+                    if command[0] == 'scp':
+                        shutil.copyfile(command[-2], remote_file)
+                        return int(failure == 'transfer')
+                    script = self.decode(command)
+                    if 'tar.exe -xzf' in script:
+                        return 1
+                    if 'Remove-Item' in script:
+                        remote_file.unlink(missing_ok=True)
+                    return 0
+                with mock.patch.object(eden_test, 'PLAYBOOK', self.dir), \
+                        mock.patch.object(eden_test, '_go_sh', side_effect=transfer), \
+                        self.assertRaisesRegex(SystemExit, 'go staging failed'):
+                    eden_test._go_remote_with_mux(self.args, None, 'ally-machine', self.mux, [])
+                self.assertFalse(remote_file.exists())
+                self.assertEqual(list(self.big_temp.rglob('*.gz')), [])
 
     def test_sent_go_creates_staging_archive_under_big_temp(self):
         self.args.prepare = True
