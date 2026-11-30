@@ -482,11 +482,20 @@ def capture_bridge_file(run, sd_dir, console, stop=None, poll_s=0.05):
                     with stream.open('rb') as f:
                         first = f.readline(512)
                         size = os.fstat(f.fileno()).st_size
-                        if first.endswith(b'\n'):
-                            if first != first_line or size < offset:
-                                offset, pending, first_line = 0, b'', first
-                            f.seek(offset)
-                            data = f.read(size - offset)
+                        if first.endswith(b'\n') or len(first) == 512:
+                            reset = first != first_line or size < offset
+                            start = 0 if reset else offset
+                            f.seek(start)
+                            data = f.read(size - start)
+                            # Drop buffered read-ahead before rechecking the identity.
+                            f.seek(0, os.SEEK_END)
+                            f.seek(0)
+                            if f.readline(512) != first:
+                                data = b''
+                            else:
+                                if reset:
+                                    offset, pending = 0, b''
+                                first_line = first
                         else:
                             data = b''
                 except FileNotFoundError:
