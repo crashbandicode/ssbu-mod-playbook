@@ -3444,6 +3444,7 @@ def restore_up_config(run):
 
 CLEANUP_RECEIPT = 'down-cleanup.json'
 _PATH_NAME_CHAR = r'[A-Za-z0-9._+-]'
+_HIDDEN_PROCESSES = ('sshd-session', 'ssh-agent', '(sd-pam)', 'gpg-agent', 'gvfsd-admin', 'sftp-server')
 _USER_MANAGERS = ('systemd', '/usr/lib/systemd/systemd', '/lib/systemd/systemd')
 
 
@@ -3630,8 +3631,9 @@ def _process_reason(paths, proc=Path('/proc')):
         if manager:
             managers.append(entry.name)
         elif not (zombie and argv is not None):
-            # A root-owned fd directory explains denied descriptors, not a missing executable or cwd.
-            if not (fd_owner == 0 and states['cwd'] == states['exe'] == 'read'
+            daemon = (name in _HIDDEN_PROCESSES and argv and argv[0]
+                      and (os.path.basename(argv[0]) == name or argv[0].startswith(name)))
+            if not (fd_owner == 0 and (states['cwd'] == states['exe'] == 'read' or daemon)
                     and name and argv and argv[0] and 'unknown' not in fd_states
                     and not _is_eden_process(name, exe, argv)):
                 return f'process {entry.name} ({name}) cannot be inspected'
