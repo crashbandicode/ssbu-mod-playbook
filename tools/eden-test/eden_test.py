@@ -493,7 +493,7 @@ def default_card_lineup():
     return folder
 
 
-def eden_arc_user(source):
+def eden_arc_user(source, files=()):
     relative = Path('nand/system/save/8000000000000010/su/avators/profiles.dat')
     roots = (Path(source) / 'user', Path(source))
     root = next((candidate for candidate in roots if (candidate / relative).is_file()), None)
@@ -501,7 +501,9 @@ def eden_arc_user(source):
         raise SystemExit(f'cannot tell which console user this Eden profile boots as: {roots[0] / relative}')
     profiles = root / relative
     index = 0
-    qt = root / 'config/qt-config.ini'
+    # Lifecycle installs file pins after cloning the profile, in list order.
+    qt = next((Path(pin['path']) for pin in reversed(files)
+               if Path(pin['to']) == Path(_lifecycle_module.CONFIG)), root / 'config/qt-config.ini')
     try:
         if qt.is_file():
             for line in qt.read_text(encoding='utf-8').splitlines():
@@ -1044,7 +1046,7 @@ def go_new(args):
                                                  'to': 'user/sdmc/' + asset['path'],
                                                  'sha256': asset['sha256']})
         if lineup and lineup['assets']:
-            user = eden_arc_user(item['source'])
+            user = eden_arc_user(item['source'], item['files'])
             extra = eden_arc_pins(lineup['assets'], user, inputs / 'card-lineup')
             item.setdefault('files', []).extend(extra)
             missing = eden_arc_missing(lineup['assets'], item['files'], user)
@@ -1399,7 +1401,7 @@ def cmd_up(run, skip_setup_plan=False, allow_volatile_pins=False):
             ('user/sdmc/ultimate/mods/', 'user/sdmc/ultimate/arcropolis/'))}
         item_expected = dict(expected)
         if card_assets:
-            user = eden_arc_user(item['source'])
+            user = eden_arc_user(item['source'], item.get('files', []))
             extra = eden_arc_pins(card_assets, user, manifest.parent)
             item_expected.update({pin['to']: pin['sha256'] for pin in extra})
             if any(pin['to'] not in assets for pin in extra):
@@ -2711,6 +2713,9 @@ def cmd_remote(args):
     run = f'{kind["root"]}/{args.label}'
     command = [*kind['python'], f'{stage}/tools/eden-test/eden_test.py', args.remote_mode, run, *args.remote_args]
     can_start = args.remote_mode in ('up', 'fly')
+    if can_start:
+        # An old staged CLI must refuse at argument parsing rather than start without the account check.
+        command.append('--require-arc-user-pins')
     if can_start and not kind['windows']:
         command = ['env', 'EDEN_TEST_RELAY=1', *command]
     options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes') if kind['windows'] else ()
@@ -3619,6 +3624,7 @@ def main(argv=None):
     p.add_argument('remote_args', nargs=argparse.REMAINDER)
     p = sub.add_parser('fly', help='Up, run and report an existing staged run')
     p.add_argument('run', type=Path)
+    p.add_argument('--require-arc-user-pins', action='store_true', help=argparse.SUPPRESS)
     p.add_argument('--down', action='store_true')
     p.add_argument('--token', help=argparse.SUPPRESS)
     p = sub.add_parser('peek')
@@ -3648,6 +3654,8 @@ def main(argv=None):
     for name in ('check', 'up'):
         p = sub.add_parser(name)
         p.add_argument('run', type=Path)
+        if name == 'up':
+            p.add_argument('--require-arc-user-pins', action='store_true', help=argparse.SUPPRESS)
         p.add_argument('--skip-setup-plan', action='store_true',
                        help='re-running rows whose starting states are already recorded (no "setup" list yet)')
         p.add_argument('--allow-volatile-pins', action='store_true',
