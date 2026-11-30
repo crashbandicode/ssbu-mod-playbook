@@ -1205,6 +1205,10 @@ class HostInterfaceTests(unittest.TestCase):
 class EdenTestTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix='eden-test-test-'))
+        self.big_temp = self.dir / 'big-temp'
+        big_temp = mock.patch.object(eden_test, 'BIG_TEMP', self.big_temp, create=True)
+        big_temp.start()
+        self.addCleanup(big_temp.stop)
         for name, body in (('lifecycle.py', FAKE_LIFECYCLE), ('runner.py', FAKE_RUNNER), ('harvest.py', FAKE_HARVEST)):
             (self.dir / name).write_text(body)
         self.saved = (eden_test.LIFECYCLE, eden_test.RUNNER, eden_test.HARVEST, eden_test.RUNS)
@@ -3576,7 +3580,7 @@ class EdenTestTests(unittest.TestCase):
         def mux(host, **kwargs):
             return life.SshMux(host, run=run, popen=popen, **kwargs)
         captured = io.StringIO()
-        with tempfile.TemporaryDirectory(prefix='es-', dir='/tmp') as runtime, \
+        with chdir(tempfile.gettempdir()), tempfile.TemporaryDirectory(prefix='es-', dir='.') as runtime, \
                 mock.patch.dict(os.environ, {'XDG_RUNTIME_DIR': runtime}), \
                 mock.patch.object(eden_test, '_go_route', return_value='fake-host'), \
                 mock.patch.object(eden_test, '_go_remote_base', return_value=None), \
@@ -5277,6 +5281,10 @@ class LaneControllerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        self.big_temp = self.root / 'big-temp'
+        big_temp = mock.patch.object(eden_test, 'BIG_TEMP', self.big_temp, create=True)
+        big_temp.start()
+        self.addCleanup(big_temp.stop)
         self.run = self.root / 'run'
         self.run.mkdir()
         self.runs_patch = mock.patch.object(eden_test, 'RUNS', self.root)
@@ -5417,19 +5425,32 @@ class LaneControllerTests(unittest.TestCase):
         self.assertTrue(all('--exclude=*.mkv' in c.args[0] and '--exclude=*.capture.gif' in c.args[0]
                             and '--exclude=*-1080p-capture.mp4' in c.args[0]
                             for c in sh.call_args_list))
-        calls = []
+        calls, local_archives, cleanup_observations, explicit_unlinks = [], [], [], []
         def remote(command):
             calls.append(command)
             if command[0] == 'scp':
+                local_archives.append(Path(command[-1]))
                 with tarfile.open(command[-1], 'w:gz') as tar:
                     data = b'config'
                     info = tarfile.TarInfo('config.json')
                     info.size = len(data)
                     tar.addfile(info, io.BytesIO(data))
+            elif local_archives:
+                cleanup_observations.append(local_archives[-1].exists())
             return 0
-        with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
+        original_unlink = Path.unlink
+        def unlink(path, *args, **kwargs):
+            if path.name == 'collect.tar.gz':
+                explicit_unlinks.append(path)
+            return original_unlink(path, *args, **kwargs)
+        with mock.patch.object(eden_test, '_go_sh', side_effect=remote), \
+                mock.patch.object(Path, 'unlink', autospec=True, side_effect=unlink), redirect_stdout(io.StringIO()):
             self.assertEqual(eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'win',
                                              '--to', str(output)]), 0)
+        self.assertTrue(local_archives[0].is_relative_to(self.big_temp))
+        self.assertEqual(explicit_unlinks, local_archives)
+        self.assertEqual(cleanup_observations, [False])
+        self.assertEqual(list(self.big_temp.glob('eden-collect-*')), [])
         self.assertEqual((output / 'win/config.json').read_bytes(), b'config')
         self.assertEqual([c[0] for c in calls], ['ssh', 'scp', 'ssh'])
         script = base64.b64decode(calls[0][-1].rsplit(' ', 1)[-1]).decode('utf-16le')
@@ -5455,12 +5476,31 @@ class LaneControllerTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'destination already exists'):
             eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'win', '--to', str(output)])
 
+    def test_extract_collect_reads_the_archive_once_in_streaming_mode(self):
+        archive = self.root / 'two-files.tar.gz'
+        dest = self.root / 'extract'
+        dest.mkdir()
+        with tarfile.open(archive, 'w:gz') as tar:
+            for name, data in (('one', b'first'), ('nested/two', b'second')):
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+        with mock.patch.object(eden_test.tarfile, 'open', wraps=tarfile.open) as opened:
+            eden_test._extract_collect(archive, dest)
+        opened.assert_called_once_with(archive, 'r|gz')
+        self.assertEqual((dest / 'one').read_bytes(), b'first')
+        self.assertEqual((dest / 'nested/two').read_bytes(), b'second')
+
 
 class WindowsControllerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
+        self.big_temp = self.dir / 'big-temp'
+        big_temp = mock.patch.object(eden_test, 'BIG_TEMP', self.big_temp, create=True)
+        big_temp.start()
+        self.addCleanup(big_temp.stop)
         self.tools = self.dir / 'tools'
         self.tools.mkdir()
         (self.tools / 'tool.py').write_text('tool')
@@ -5482,6 +5522,20 @@ class WindowsControllerTests(unittest.TestCase):
 
     def decode(self, command):
         return base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+
+    def test_sent_go_creates_staging_archive_under_big_temp(self):
+        self.args.prepare = True
+        with mock.patch.object(eden_test, 'PLAYBOOK', self.dir), \
+                mock.patch.object(eden_test, '_stage_tar', wraps=eden_test._stage_tar) as stage, \
+                mock.patch.object(eden_test, '_go_sh', return_value=0), \
+                mock.patch.object(eden_test, '_relay_run', return_value=0), \
+                mock.patch.object(eden_test._lifecycle_module, 'ssh_master_dead', return_value=False), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(eden_test._go_remote_with_mux(self.args, None, 'ally-machine', self.mux, []), 0)
+        archive = Path(stage.call_args.args[2])
+        self.assertEqual(archive.name, 'stage.tar.gz')
+        self.assertTrue(archive.is_relative_to(self.big_temp))
+        self.assertFalse(archive.parent.exists())
 
     def test_sent_go_forwards_https_block_only_when_requested(self):
         self.args.prepare = True
