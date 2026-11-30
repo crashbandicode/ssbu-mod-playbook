@@ -2289,7 +2289,7 @@ def eden_running():
                 try:
                     if (process / "exe").readlink().name == "eden":
                         return True
-                except FileNotFoundError:
+                except OSError:
                     pass
         return False
     except (OSError, subprocess.SubprocessError, csv.Error, UnicodeError):
