@@ -21,7 +21,7 @@ import tempfile
 import types
 import unittest
 import zlib
-from contextlib import chdir, redirect_stderr, redirect_stdout
+from contextlib import chdir, nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path, PureWindowsPath
 from unittest import mock
 
@@ -4848,6 +4848,8 @@ class DownProcessTests(unittest.TestCase):
             ('AppRun', 'AppRun\0', 0, PermissionError('hidden fd')),
             ('ssh-agent', '/usr/bin/ssh-agent\0', 1000, PermissionError('hidden fd')),
             ('ssh-agent', '/opt/other/tool\0', 0, PermissionError('hidden fd')),
+            ('ssh-agent', 'ssh-agent-helper\0', 0, PermissionError('hidden fd')),
+            ('sshd-session', 'sshd-session-worker\0', 0, PermissionError('hidden fd')),
             ('ssh-agent', '/usr/bin/ssh-agent\0/home/x/Eden.AppImage\0', 0, PermissionError('hidden fd')),
             ('ssh-agent', None, 0, PermissionError('hidden fd')),
             ('ssh-agent', '', 0, PermissionError('hidden fd')),
@@ -4860,6 +4862,19 @@ class DownProcessTests(unittest.TestCase):
                     with mock.patch.object(eden_test, '_fd_owner', return_value=owner), \
                             self.hidden_links(folder), self.inaccessible_fds(folder, error):
                         self.assertEqual(self.reason(), f'process 139 ({name}) cannot be inspected')
+                finally:
+                    shutil.rmtree(folder)
+
+    def test_hidden_daemon_exception_requires_denied_identity_links_and_fds(self):
+        for denied_links, denied_fds in ((False, True), (True, False)):
+            with self.subTest(denied_links=denied_links, denied_fds=denied_fds):
+                folder = self.process(141, name='gpg-agent', cmdline='/usr/bin/gpg-agent\0',
+                                      cwd=None, exe=None, fds=(str(self.path / 'save'),) if denied_fds else ())
+                try:
+                    with mock.patch.object(eden_test, '_fd_owner', return_value=0), \
+                            (self.hidden_links(folder) if denied_links else nullcontext()), \
+                            (self.inaccessible_fds(folder, PermissionError()) if denied_fds else nullcontext()):
+                        self.assertEqual(self.reason(), 'process 141 (gpg-agent) cannot be inspected')
                 finally:
                     shutil.rmtree(folder)
 
