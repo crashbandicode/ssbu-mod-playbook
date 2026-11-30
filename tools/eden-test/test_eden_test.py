@@ -7,15 +7,18 @@ import inspect
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import types
 import unittest
+import zlib
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path, PureWindowsPath
 from unittest import mock
@@ -57,6 +60,9 @@ TRACE_REQUIRED = (
     "--trace-point <module!symbol> (the lifecycle needs 1..256 trace points); the two the drill "
     "blocks use are libtraining_rooms.nro!edge_juggle_attempt and libtraining_rooms.nro!planner_chose"
 )
+EDEN_ARC_USER = '8298340041038286963/15409111322425562713'
+CARD_ARC_USER = '1153084287635486072/18143727924675426483'
+ARC_FILES = ('presets', 'workspace', 'workspace_list', 'version', 'logging_level')
 
 # ib-practice-publisher/combined-yoga-main-1/rows/rows.json:932-966, cb-boot-and-bridge.
 REVIEWER_BOOT_STEPS = [
@@ -1214,13 +1220,20 @@ class EdenTestTests(unittest.TestCase):
         app.write_bytes(b'eden')
         nro = self.dir / 'plugin.nro'
         nro.write_bytes(b'nro')
+        self.profile_source = self.dir / 'source-profile'
+        profiles = self.profile_source / 'user/nand/system/save/8000000000000010/su/avators/profiles.dat'
+        profiles.parent.mkdir(parents=True)
+        data = bytearray(0x10 + 8 * 0xC8)
+        data[0x10:0x20] = bytes.fromhex('73d07c034da029735916a0551b29d8d5')
+        struct.pack_into('<QQ', data, 0x10 + 0xC8, 123, 456)
+        profiles.write_bytes(data)
         self.previous = self.dir / 'prev-config.json'
         self.previous.write_text(json.dumps({
             'owner': 'OpenCode x/y', 'label': 'lr-13', 'host': 'yoga', 'state_dir': '/old/state', 'work_root': '/old/work',
             'card_lineup': empty_asset_receipt(self.dir),
             'network_interface': 'test0',
             'runner': {'path': '/old/runner.py', 'sha256': '0' * 64},
-            'instances': [{'key': 'a', 'app': {'path': str(app), 'sha256': sha(app)},
+            'instances': [{'key': 'a', 'source': str(self.profile_source), 'app': {'path': str(app), 'sha256': sha(app)},
                            'plugins': [{'path': str(nro), 'sha256': sha(nro)}], 'game': '/games/x.xci'}]}))
         self.rows = self.dir / 'rows-src'
         self.rows.mkdir()
@@ -1311,11 +1324,14 @@ class EdenTestTests(unittest.TestCase):
             f'{sha(folder / name)}  {name}\n' for name in sorted(plugins)))
         return folder
 
-    def make_full_lineup(self, stamp, plugins, mods, arc_configs, arc_resources=None):
+    def make_full_lineup(self, stamp, plugins, mods, arc_configs, arc_resources=None, *, add_presets=True):
         root = self.lineups / stamp
         self.make_lineup(root / 'plugins', plugins)
         (root / 'ultimate/mods').mkdir(parents=True)
         (root / 'ultimate/arcropolis').mkdir(parents=True)
+        if add_presets and (mods or arc_configs or arc_resources) and not any(
+                re.fullmatch(r'config/[^/]+/[^/]+/presets', name) for name in arc_configs):
+            arc_configs = {**arc_configs, f'config/{EDEN_ARC_USER}/presets': b'[]'}
         payload = {}
         for base, files in ((root / 'ultimate/mods', mods),
                             (root / 'ultimate/arcropolis', arc_configs),
@@ -1338,6 +1354,111 @@ class EdenTestTests(unittest.TestCase):
              mock.patch.object(eden_test, 'cmd_run', return_value=0), redirect_stdout(output):
             result = eden_test.main(args)
         return result, output.getvalue(), up
+
+    def arc_user_card(self):
+        hashes = lambda name: (len(('sd:/ultimate/mods/' + name).encode()) << 32) | zlib.crc32(
+            ('sd:/ultimate/mods/' + name).encode())
+        files = {f'config/{CARD_ARC_USER}/{name}': (json.dumps([hashes('first'), hashes('second')]).encode()
+                  if name == 'presets' else name.encode()) for name in (*ARC_FILES, 'mod_cache')}
+        return self.make_full_lineup('20261231-2359Z', {'one.nro': b'one'},
+                                     {'first/file': b'a', 'second/file': b'b'}, files)
+
+    def test_eden_arc_user_from_profiles(self):
+        self.assertEqual(eden_test.eden_arc_user(self.profile_source), EDEN_ARC_USER)
+        qt = self.profile_source / 'user/config/qt-config.ini'
+        qt.parent.mkdir(parents=True)
+        qt.write_text('[General]\ncurrent_user=1\n')
+        self.assertEqual(eden_test.eden_arc_user(self.profile_source), '123/456')
+        windows = self.dir / 'windows-user'
+        shutil.copytree(self.profile_source / 'user', windows)
+        self.assertEqual(eden_test.eden_arc_user(windows), '123/456')
+        with self.assertRaisesRegex(SystemExit, 'cannot tell which console user.*profiles.dat'):
+            eden_test.eden_arc_user(self.dir / 'missing')
+        profiles = windows / 'nand/system/save/8000000000000010/su/avators/profiles.dat'
+        profiles.write_bytes(b'bad')
+        with self.assertRaisesRegex(SystemExit, 'cannot tell which console user.*profiles.dat'):
+            eden_test.eden_arc_user(windows)
+        profiles.write_bytes(bytes(0x10 + 2 * 0xC8))
+        with self.assertRaisesRegex(SystemExit, 'cannot tell which console user.*profiles.dat'):
+            eden_test.eden_arc_user(windows)
+
+    def test_eden_arc_missing_only_checks_enabled_lineup_folders(self):
+        def hash40(name):
+            data = ('sd:/ultimate/mods/' + name).encode()
+            return (len(data) << 32) | zlib.crc32(data)
+        card = self.dir / 'card-presets'
+        eden = self.dir / 'eden-presets'
+        card.write_text(json.dumps([hash40('first'), hash40('second'), hash40('not-in-lineup')]))
+        eden.write_text(json.dumps([hash40('first')]))
+        card_to = f'user/sdmc/ultimate/arcropolis/config/{CARD_ARC_USER}/presets'
+        eden_to = f'user/sdmc/ultimate/arcropolis/config/{EDEN_ARC_USER}/presets'
+        assets = [{'path': f'ultimate/arcropolis/config/{CARD_ARC_USER}/presets', 'sha256': sha(card), 'size': card.stat().st_size},
+                  {'path': 'ultimate/mods/first/file', 'sha256': '0' * 64, 'size': 1},
+                  {'path': 'ultimate/mods/second/file', 'sha256': '1' * 64, 'size': 1}]
+        pins = [{'to': card_to, 'path': str(card)}, {'to': eden_to, 'path': str(eden)}]
+        self.assertEqual(eden_test.eden_arc_missing(assets, pins, EDEN_ARC_USER), ['second'])
+        self.assertEqual(eden_test.eden_arc_missing(assets, pins, CARD_ARC_USER), [])
+        eden.write_text('not JSON')
+        self.assertEqual(eden_test.eden_arc_missing(assets, pins, EDEN_ARC_USER), ['first', 'second'])
+
+    def test_go_stages_card_arc_config_for_eden_user(self):
+        card = self.arc_user_card()
+        before = eden_test.read_card_lineup(card)
+        manifest = (card / 'CARD-SHA256SUMS.txt').read_bytes()
+        result, _, _ = self.run_go_without_up(self.go_args(label='arc-user', lineup=True) +
+                                               ['--card-lineup', str(card)])
+        self.assertEqual(result, 0)
+        run = eden_test.RUNS / 'arc-user'
+        config = json.loads((run / 'config.json').read_text())
+        pins = {pin['to']: pin for pin in config['instances'][0]['files']}
+        for name in ARC_FILES:
+            target = f'user/sdmc/ultimate/arcropolis/config/{EDEN_ARC_USER}/{name}'
+            source = run / f'inputs/card-lineup/ultimate/arcropolis/config/{CARD_ARC_USER}/{name}'
+            self.assertEqual(pins[target], {'path': str(source), 'to': target, 'sha256': sha(source)})
+        self.assertNotIn(f'user/sdmc/ultimate/arcropolis/config/{EDEN_ARC_USER}/mod_cache', pins)
+        receipt = config['card_lineup']
+        for key in ('stamp', 'asset_sums_sha256', 'mods_files', 'arcropolis_config_files'):
+            self.assertEqual(receipt[key], before[key])
+        self.assertEqual(receipt['eden_arc_user']['a'],
+                         {'user': EDEN_ARC_USER, 'card_user': CARD_ARC_USER, 'files': list(ARC_FILES)})
+        self.assertEqual((card / 'CARD-SHA256SUMS.txt').read_bytes(), manifest)
+
+    def test_go_refuses_card_without_an_arc_user(self):
+        card = self.make_full_lineup('20261231-2359Z', {'one.nro': b'one'},
+                                     {'first/file': b'a'}, {}, add_presets=False)
+        with self.assertRaisesRegex(SystemExit, 'expected exactly one ARCropolis user with presets, found 0'):
+            self.run_go_without_up(self.go_args(label='no-card-user', lineup=True) + ['--card-lineup', str(card)])
+
+    def test_up_rechecks_eden_arc_pins_and_presets(self):
+        card = self.arc_user_card()
+        self.run_go_without_up(self.go_args(label='arc-up', lineup=True) + ['--card-lineup', str(card)])
+        run = eden_test.RUNS / 'arc-up'
+        config = json.loads((run / 'config.json').read_text())
+        target = f'user/sdmc/ultimate/arcropolis/config/{EDEN_ARC_USER}/presets'
+        pin = next((pin for pin in config['instances'][0]['files'] if pin['to'] == target), None)
+        self.assertIsNotNone(pin, 'the Eden user needs a presets pin')
+        with mock.patch.object(eden_test, 'check_run', return_value=[]), \
+                mock.patch.object(eden_test, 'sh', return_value=0), \
+                mock.patch.object(eden_test, 'lifecycle', return_value=0) as lifecycle:
+            eden_test.cmd_up(run)
+            lifecycle.assert_called_once()
+            lifecycle.reset_mock()
+            original = json.loads(json.dumps(config))
+            config['instances'][0]['files'] = [p for p in config['instances'][0]['files'] if p['to'] != target]
+            (run / 'config.json').write_text(json.dumps(config))
+            with self.assertRaisesRegex(SystemExit, 'create.*go'):
+                eden_test.cmd_up(run)
+            lifecycle.assert_not_called()
+            config = original
+            pin = next(p for p in config['instances'][0]['files'] if p['to'] == target)
+            altered = run / 'short-presets'
+            data = 'sd:/ultimate/mods/first'.encode()
+            altered.write_text(json.dumps([(len(data) << 32) | zlib.crc32(data)]))
+            pin.update(path=str(altered), sha256=sha(altered))
+            (run / 'config.json').write_text(json.dumps(config))
+            with self.assertRaisesRegex(SystemExit, 'second'):
+                eden_test.cmd_up(run)
+            lifecycle.assert_not_called()
 
     def test_go_eden_settings_and_invalid_inputs(self):
         result, _, _ = self.run_go_without_up(self.go_args() +
@@ -1477,12 +1598,13 @@ class EdenTestTests(unittest.TestCase):
         self.assertEqual(receipt['stamp'], '20261231-2359Z')
         self.assertEqual(receipt['dir'], str(newest.resolve()))
         self.assertEqual(receipt['mods_files'], 2)
-        self.assertEqual(receipt['arcropolis_config_files'], 2)
+        self.assertEqual(receipt['arcropolis_config_files'], 3)
         self.assertEqual(receipt['arcropolis_resource_files'], 0)
         self.assertEqual(receipt['asset_bytes'], sum(p.stat().st_size for p in
                          [newest / 'ultimate/mods/same/mod.pak', newest / 'ultimate/mods/other/mod.pak',
                           newest / 'ultimate/arcropolis/config.toml',
-                          newest / 'ultimate/arcropolis/nested/extra.toml']))
+                          newest / 'ultimate/arcropolis/nested/extra.toml',
+                          newest / f'ultimate/arcropolis/config/{EDEN_ARC_USER}/presets']))
         self.assertEqual(receipt['payload_bytes'], receipt['asset_bytes'] + 3)
         self.assertNotIn('profile_copy_bytes', receipt, 'Up has not staged any profiles yet')
         file_pins = one['instances'][0]['files']
@@ -1490,7 +1612,8 @@ class EdenTestTests(unittest.TestCase):
         self.assertEqual(set(targets), {
             'user/sdmc/ultimate/mods/same/mod.pak', 'user/sdmc/ultimate/mods/other/mod.pak',
             'user/sdmc/ultimate/arcropolis/config.toml',
-            'user/sdmc/ultimate/arcropolis/nested/extra.toml'})
+            'user/sdmc/ultimate/arcropolis/nested/extra.toml',
+            f'user/sdmc/ultimate/arcropolis/config/{EDEN_ARC_USER}/presets'})
         for rel, source in ((Path('ultimate/mods/same/mod.pak'), newest / 'ultimate/mods/same/mod.pak'),
                             (Path('ultimate/arcropolis/config.toml'), newest / 'ultimate/arcropolis/config.toml')):
             staged = eden_test.RUNS / 'full-one/inputs/card-lineup' / rel
