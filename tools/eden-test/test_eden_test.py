@@ -1429,6 +1429,36 @@ class EdenTestTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'expected exactly one ARCropolis user with presets, found 0'):
             self.run_go_without_up(self.go_args(label='no-card-user', lineup=True) + ['--card-lineup', str(card)])
 
+    def test_go_and_up_use_the_pinned_qt_account(self):
+        card = self.arc_user_card()
+        qt = self.dir / 'boot.ini'
+        qt.write_text('[System]\ncurrent_user=1\n[Data Storage]\nnand_directory=n\nsdmc_directory=s\n')
+        base = json.loads(self.previous.read_text())
+        base['instances'][0]['files'] = [{'path': str(qt), 'to': 'user/config/qt-config.ini', 'sha256': sha(qt)}]
+        self.previous.write_text(json.dumps(base))
+        self.run_go_without_up(self.go_args(label='effective', lineup=True) + ['--card-lineup', str(card)])
+        run = eden_test.RUNS / 'effective'
+        config = json.loads((run / 'config.json').read_text())
+        with self.subTest('go'):
+            self.assertEqual(config['card_lineup']['eden_arc_user']['a']['user'], '123/456')
+        with mock.patch.object(eden_test, 'sh', return_value=0), mock.patch.object(eden_test, 'lifecycle', return_value=0) as up:
+            eden_test.cmd_up(run)
+            up.assert_called_once()
+            up.reset_mock()
+            for pin in config['instances'][0]['files']:
+                pin['to'] = pin['to'].replace('config/123/456/', f'config/{EDEN_ARC_USER}/')
+            (run / 'config.json').write_text(json.dumps(config))
+            with self.assertRaisesRegex(SystemExit, 'create the run again with go'):
+                eden_test.cmd_up(run)
+            up.assert_not_called()
+
+    def test_remote_start_requires_an_arc_aware_staged_runner(self):
+        # The pre-change staged CLI accepts only its original Up/fly options.
+        for mode in ('up', 'fly'):
+            with self.subTest(mode=mode), mock.patch.object(eden_test, '_relay_run', return_value=0) as relay:
+                eden_test.main(['remote', '--host', 'xps', '--label', 'delayed', '--ssh', 'test-host', mode])
+                self.assertIn('--require-arc-user-pins', relay.call_args.args[0])
+
     def test_up_rechecks_eden_arc_pins_and_presets(self):
         card = self.arc_user_card()
         self.run_go_without_up(self.go_args(label='arc-up', lineup=True) + ['--card-lineup', str(card)])
