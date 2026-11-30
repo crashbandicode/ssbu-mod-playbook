@@ -3522,10 +3522,10 @@ def _fd_owner(entry):
 
 
 def _is_eden_process(name, exe, argv):
-    names = (name, os.path.basename(exe) if exe else '', os.path.basename(argv[0]) if argv else '')
-    for candidate in names:
-        candidate = candidate.casefold().removesuffix(' (deleted)')
-        if candidate in ('eden', 'eden-cli', 'eden-room') or (
+    # AppRun can still be the emulator. A wrapper's argv[0] need not name the image it launched.
+    for value in (name, exe or '', *(argv or ())):
+        candidate = os.path.basename(value).casefold().removesuffix(' (deleted)')
+        if candidate in _lifecycle_module.EDEN_INSTANCE_NAMES or candidate in ('eden-cli', 'eden-room', 'apprun') or (
                 candidate.startswith('eden') and candidate.endswith('.appimage')):
             return True
     return False
@@ -3604,8 +3604,10 @@ def _process_reason(paths, proc=Path('/proc')):
                     fd_states.add('absent')
                 except OSError:
                     fd_states.add('unknown')
-        except OSError:
+        except PermissionError:
             fd_states.add('unlisted')
+        except OSError:
+            fd_states.add('unknown')
         try:
             raw = (entry / 'cmdline').read_bytes().decode('utf-8', errors='surrogateescape')
             argv = (raw[:-1] if raw.endswith('\0') else raw).split('\0')
@@ -3627,8 +3629,12 @@ def _process_reason(paths, proc=Path('/proc')):
                    and parent == '1' and states['cwd'] == states['exe'] == 'hidden' and fd_states == {'hidden'})
         if manager:
             managers.append(entry.name)
-        elif argv is None or not (zombie or (fd_owner == 0 and not _is_eden_process(name, exe, argv))):
-            return f'process {entry.name} ({name}) cannot be inspected'
+        elif not (zombie and argv is not None):
+            # A root-owned fd directory explains denied descriptors, not a missing executable or cwd.
+            if not (fd_owner == 0 and states['cwd'] == states['exe'] == 'read'
+                    and name and argv and argv[0] and 'unknown' not in fd_states
+                    and not _is_eden_process(name, exe, argv)):
+                return f'process {entry.name} ({name}) cannot be inspected'
     for manager in managers:
         if manager in foreign_children:
             return f'a child of the service manager {manager} belongs to another user and cannot be inspected'
