@@ -3444,7 +3444,6 @@ def restore_up_config(run):
 
 CLEANUP_RECEIPT = 'down-cleanup.json'
 _PATH_NAME_CHAR = r'[A-Za-z0-9._+-]'
-_HIDDEN_PROCESSES = ('sshd-session', 'ssh-agent', '(sd-pam)')
 _USER_MANAGERS = ('systemd', '/usr/lib/systemd/systemd', '/lib/systemd/systemd')
 
 
@@ -3515,10 +3514,26 @@ def _pinning_files(run, runs):
                 yield from (other / name for name in sorted(os.listdir(other)) if name.endswith('.json'))
 
 
+def _fd_owner(entry):
+    try:
+        return (entry / 'fd').stat().st_uid
+    except OSError:
+        return -1
+
+
+def _is_eden_process(name, exe, argv):
+    names = (name, os.path.basename(exe) if exe else '', os.path.basename(argv[0]) if argv else '')
+    for candidate in names:
+        candidate = candidate.casefold().removesuffix(' (deleted)')
+        if candidate in ('eden', 'eden-cli', 'eden-room') or (
+                candidate.startswith('eden') and candidate.endswith('.appimage')):
+            return True
+    return False
+
+
 def _process_reason(paths, proc=Path('/proc')):
-    """Why a live process of this user, other than this Down and its ancestors, keeps one of `paths`: it names one in
-    its command line, sits in one, or has a file open in one; or it cannot be inspected and is not one of the
-    processes the kernel hides (the rule of remote-gate.ps1 -Action Done). None when no process keeps them."""
+    """Why a live process of this user, other than this Down and its ancestors, keeps one of `paths`:
+    it names or uses one, or cannot be safely inspected. None when no process keeps them."""
     if host_os.WINDOWS:
         processes = host_os.windows_processes()
         parents = {p['pid']: p['ppid'] for p in processes}
@@ -3562,10 +3577,12 @@ def _process_reason(paths, proc=Path('/proc')):
         if not mine:
             foreign_children.add(parent)
             continue
-        states, targets = {}, []
+        states, targets, exe = {}, [], None
         for link in ('cwd', 'exe'):
             try:
                 targets.append(os.readlink(entry / link))
+                if link == 'exe':
+                    exe = targets[-1]
                 states[link] = 'read'
             except PermissionError:
                 states[link] = 'hidden'
@@ -3602,16 +3619,13 @@ def _process_reason(paths, proc=Path('/proc')):
         if states['cwd'] == states['exe'] == 'read' and fd_states <= {'read', 'absent'} and argv is not None:
             continue
         zombie = re.search(r'^State:\s+Z', status, re.M) is not None
-        try:
-            fd_owner = (entry / 'fd').stat().st_uid
-        except OSError:
-            fd_owner = -1
+        fd_owner = _fd_owner(entry)
         manager = (name == 'systemd' and argv is not None and len(argv) in (2, 3) and argv[0] in _USER_MANAGERS
                    and argv[1] == '--user' and (len(argv) == 2 or re.fullmatch(r'--deserialize=[0-9]+', argv[2]))
                    and parent == '1' and states['cwd'] == states['exe'] == 'hidden' and fd_states == {'hidden'})
         if manager:
             managers.append(entry.name)
-        elif argv is None or not (zombie or (name in _HIDDEN_PROCESSES and fd_owner == 0)):
+        elif argv is None or not (zombie or (fd_owner == 0 and not _is_eden_process(name, exe, argv))):
             return f'process {entry.name} ({name}) cannot be inspected'
     for manager in managers:
         if manager in foreign_children:
@@ -3620,7 +3634,7 @@ def _process_reason(paths, proc=Path('/proc')):
 
 
 class _DownGuard:
-    """What must stay after a Down because another run may need it. Anything that cannot be read keeps everything."""
+    """What must stay after a Down because another run may need it."""
 
     def __init__(self, run, runs, claims, own_token=None, proc=Path('/proc')):
         self.run, self.runs, self.proc, self.blocked, self.files, self.keep = run, runs, proc, None, [], []
