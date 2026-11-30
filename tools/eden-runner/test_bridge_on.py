@@ -122,6 +122,16 @@ class BridgeOnTests(unittest.TestCase):
     def now_ns(self):
         return 1795382723341752108 + int(self.seconds * 1_000_000_000)
 
+    def record_button_times(self):
+        times = []
+        call = self.ctx.call
+        def record(name, args=None):
+            if name == 'input.button':
+                times.append((args['state'], args['button'], round(self.seconds * 1_000_000_000)))
+            return call(name, args)
+        self.ctx.call = record
+        return times
+
     def sleep(self, amount):
         self.seconds += amount
         if self.sleep_hook is not None:
@@ -1259,12 +1269,43 @@ class BridgeOnTests(unittest.TestCase):
     def test_bridge_on_stub_on_no_toggle_stops_without_a_retry(self):
         self.configure_stub()
         self.toggle_enabled = False
+        times = self.record_button_times()
         with self.assertRaisesRegex(routes.BridgeOnChordHoldError, 'no toggle within 6 s'):
             self.invoke(port=6980)
+        last_release = [stamp for state, _, stamp in times if state == 'release'][-1]
+        gap = round(self.seconds * 1_000_000_000) - last_release
+        self.assertGreaterEqual(gap, 300_000_000)
+        self.assertGreaterEqual(gap, round(routes._BRIDGE_CHORD_RELEASE_S * 1_000_000_000))
         self.assertEqual(len([1 for method, args in self.calls
                               if method == 'input.button' and args['state'] == 'press']), 4)
         self.assertIsNone(json.loads((self.row / 'chord-hold-1.json').read_text())['event'])
         self.assertEqual(self.popen, [])
+
+    def test_bridge_chords_are_released_before_the_next_press(self):
+        self.toggle_enabled = False
+        times = self.record_button_times()
+        emitted = set()
+        def toggle(_amount):
+            presses = [stamp for state, _, stamp in times if state == 'press']
+            chord = len(presses) // 4
+            if chord and chord not in emitted and self.seconds - presses[-4] / 1_000_000_000 >= 3.1:
+                with self.events.open('a') as stream:
+                    stream.write(ON + '\n')
+                emitted.add(chord)
+        self.sleep_hook = toggle
+        with patch('time.monotonic_ns', side_effect=lambda: int(self.seconds * 1_000_000_000)), \
+             patch('time.time', side_effect=lambda: self.now_ns() / 1_000_000_000), \
+             patch('time.sleep', side_effect=self.sleep):
+            first = routes._bridge_on_chord(self.ctx)
+            second = routes._bridge_on_chord(self.ctx)
+        self.assertIsNotNone(first['event'])
+        self.assertIsNotNone(second['event'])
+        self.assertEqual(len(times), 16)
+        self.assertEqual((times[7][0], times[8][0]), ('release', 'press'))
+        gap = times[8][2] - times[7][2]
+        self.assertGreaterEqual(gap, 300_000_000)
+        self.assertGreaterEqual(routes._BRIDGE_CHORD_RELEASE_S, 0.3)
+        self.assertGreaterEqual(gap, round(routes._BRIDGE_CHORD_RELEASE_S * 1_000_000_000))
 
     def test_bridge_on_stub_on_reads_the_title_only_from_the_latest_connection(self):
         self.configure_stub()
