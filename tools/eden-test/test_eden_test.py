@@ -1353,6 +1353,20 @@ class EdenTestTests(unittest.TestCase):
                     eden_test.main(self.go_args(label='invalid') + ['--eden-setting', value])
                 new.assert_not_called()
 
+    def test_go_block_https_is_per_run_and_opt_in(self):
+        for label, enabled in (('with-block', True), ('without-block', False)):
+            with self.subTest(enabled=enabled):
+                args = self.go_args(label=label)
+                if enabled:
+                    args.append('--block-https')
+                result, _, _ = self.run_go_without_up(args)
+                self.assertEqual(result, 0)
+                config = json.loads((eden_test.RUNS / label / 'config.json').read_text())
+                if enabled:
+                    self.assertIs(config['block_https'], True)
+                else:
+                    self.assertNotIn('block_https', config)
+
     def test_go_prepare_runs_checks_without_up(self):
         for label, problems, dry, preflight, expected in (
                 ('prepared', [], 0, 0, 0), ('bad-check', ['bad pin'], 0, 0, 1),
@@ -5306,6 +5320,20 @@ class WindowsControllerTests(unittest.TestCase):
 
     def decode(self, command):
         return base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+
+    def test_sent_go_forwards_https_block_only_when_requested(self):
+        self.args.prepare = True
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self.args.block_https = enabled
+                with mock.patch.object(eden_test, 'PLAYBOOK', self.dir), \
+                        mock.patch.object(eden_test, '_go_sh', return_value=0), \
+                        mock.patch.object(eden_test, '_relay_run', return_value=0) as relay, \
+                        mock.patch.object(eden_test._lifecycle_module, 'ssh_master_dead', return_value=False), \
+                        redirect_stdout(io.StringIO()):
+                    self.assertEqual(eden_test._go_remote_with_mux(self.args, None, 'ally-machine',
+                                                                   self.mux, [], self.dir), 0)
+                self.assertEqual('--block-https' in self.decode(relay.call_args.args[0]), enabled)
 
     def test_windows_remote_command_and_length(self):
         python = r'C:\Program Files\Python312\python.exe'

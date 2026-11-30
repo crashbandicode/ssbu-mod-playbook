@@ -2246,6 +2246,94 @@ print(json.dumps(c.down()))
                     with self.assertRaisesRegex(life.Refused, 'stop policy'):
                         host.launch(c.state['instances'][0], self.config)
 
+    def test_linux_https_block_launch_and_missing_preload(self):
+        c = self.controller()
+        c.up()
+        original = c.state['instances'][0]
+        for enabled, found in ((False, True), (True, True), (True, False)):
+            with self.subTest(enabled=enabled, found=found):
+                item = {**original, 'run': str(self.base / f'run-{enabled}-{found}')}
+                run = Path(item['run'])
+                commands, now = [], [0]
+                host = life.Host()
+                def execute(argv, cap=30):
+                    commands.append(argv)
+                    if argv[0] == '/usr/bin/cc':
+                        Path(argv[5]).write_bytes(b'fixture library')
+                    return ''
+                host.run = execute
+                host.unit = lambda _: {'ActiveState': 'active', 'MemoryMax': str(8 * life.GIB),
+                    'MemorySwapMax': '0', 'TasksMax': '256', 'KillMode': 'mixed',
+                    'KillSignal': '15', 'FinalKillSignal': '9'}
+                host.owned = lambda _: [{'pid': 999, 'start': 'fake', 'boot': 'fake'}]
+                host.preload_loaded = lambda _item, _library: 999 if found else None
+                host.clock = lambda: now[0]
+                host.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+                config = {**self.config, **({'block_https': True} if enabled else {})}
+                exists = Path.exists
+                with patch.object(Path, 'exists', lambda path: True if str(path).startswith('/tmp/.X11-unix/X') else exists(path)), \
+                        patch.object(Path, 'is_symlink', return_value=False):
+                    if enabled and not found:
+                        with self.assertRaisesRegex(life.Refused, 'HTTPS block library is not loaded in Eden'):
+                            host.launch(item, config)
+                    else:
+                        host.launch(item, config)
+                if enabled:
+                    library, source = run / 'no_https.so', run / 'no_https.c'
+                    self.assertEqual(commands[0], ['/usr/bin/cc', '-shared', '-fPIC', '-O2', '-o',
+                                                   str(library), str(source), '-ldl'])
+                    self.assertEqual(source.read_bytes(), life.NO_HTTPS_SOURCE.encode('utf-8'))
+                    self.assertEqual(life.digest(source), 'afce74c37b06aae4b93276a9cb5e5458ca78d4d7ce864331d9f049a3bc7faa56')
+                    self.assertIn('LD_PRELOAD=' + str(library), commands[1])
+                    if found:
+                        receipt = json.loads((run / 'https-block.json').read_text())
+                        self.assertEqual((receipt['method'], receipt['pid'], receipt['library']),
+                                         ('ld_preload', 999, str(library)))
+                        self.assertEqual(receipt['library_sha256'], life.digest(library))
+                        self.assertEqual(receipt['source_sha256'], life.digest(source))
+                    else:
+                        self.assertFalse((run / 'https-block.json').exists())
+                else:
+                    self.assertEqual(len(commands), 1)
+                    self.assertFalse(any(str(x).startswith('LD_PRELOAD=') for x in commands[0]))
+                    self.assertFalse((run / 'https-block.json').exists())
+
+    def test_linux_https_block_removed_at_down(self):
+        self.config['block_https'] = True
+        self.host.remove_https_block = lambda item: life.Host.remove_https_block(self.host, item)
+        c = self.controller()
+        c.up()
+        run = Path(c.state['instances'][0]['run'])
+        (run / 'no_https.so').write_bytes(b'fixture library')
+        c.down(keep_state=True)
+        self.assertFalse((run / 'no_https.so').exists())
+        receipt = json.loads((run / 'https-block-removed.json').read_text())
+        self.assertEqual((receipt['method'], receipt['library_removed']), ('ld_preload', True))
+        self.assertTrue(c.down(keep_state=True)['already_down'])
+
+    @unittest.skipUnless(Path('/usr/bin/cc').is_file(), '/usr/bin/cc is unavailable')
+    def test_https_shim_really_blocks_443_but_not_local_listener(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, library = Path(folder) / 'no_https.c', Path(folder) / 'no_https.so'
+            source.write_text(life.NO_HTTPS_SOURCE, encoding='utf-8')
+            subprocess.run(['/usr/bin/cc', '-shared', '-fPIC', '-O2', '-o', str(library),
+                            str(source), '-ldl'], check=True, capture_output=True, timeout=30)
+            program = '''import socket, time
+listener = socket.socket()
+listener.bind(("127.0.0.1", 0))
+listener.listen()
+socket.create_connection(listener.getsockname(), timeout=1).close()
+started = time.monotonic()
+try:
+    socket.create_connection(("192.0.2.1", 443), timeout=1)
+except ConnectionRefusedError:
+    assert time.monotonic() - started < 1
+else:
+    raise AssertionError("HTTPS connection was not refused")
+'''
+            subprocess.run(['/usr/bin/python3', '-I', '-c', program], check=True, capture_output=True,
+                           timeout=5, env={**os.environ, 'LD_PRELOAD': str(library)})
+
     def test_preflight_accepts_own_reservation_without_consuming_it(self):
         reservation = (f"{life.stamp()} CLAIMED: {self.config['owner']} host=surface "
                        "lifecycle=0ade00000000000000000000000000ed "
@@ -4897,6 +4985,81 @@ class WindowsTests(unittest.TestCase):
 
     def test_ally_windows_host_admits_two_eden_instances(self):
         self.assertEqual(life.WindowsHost.max_eden, 2)
+
+    def test_windows_https_rule_is_opt_in_and_removed_at_down(self):
+        self.config['block_https'] = True
+        c = self.controller()
+        c.up()
+        item = c.state['instances'][0]
+        run = Path(item['run'])
+        life.save(run / 'launcher.json', {'session': 1, 'limits': {'JobMemoryLimit': 8 * life.GIB,
+            'KillOnJobClose': True, 'ActiveProcessLimit': 256}, 'owned_pids': [{'pid': 123, 'start': 'fake'}]})
+        host = life.WindowsHost(self.config, job_api=object())
+        host.run = lambda argv, cap=30: ''
+        scripts = []
+        name = host.task_name(item) + '-no-https'
+        exe = str(Path(item['profile']) / 'eden.exe')
+        def powershell(script, **_kwargs):
+            scripts.append(script)
+            if 'WindowsIdentity' in script:
+                return 'S-1-5-21-1-2-3-1001'
+            if 'Remove-NetFirewallRule' in script and '-RemotePort 443' not in script:
+                return json.dumps({'method': 'windows_firewall', 'name': name, 'removed': True, 'left': 0, 'utc': 'now'})
+            if '-RemotePort 443' in script:
+                return json.dumps({'method': 'windows_firewall', 'name': name, 'program': exe,
+                    'direction': 'Outbound', 'action': 'Block', 'protocol': 'TCP', 'remote_port': '443', 'utc': 'now'})
+            return '{}'
+        host.ps = powershell
+        host.launch(item, {**self.config, 'block_https': False})
+        self.assertFalse(any('-RemotePort 443' in script for script in scripts))
+        self.assertFalse((run / 'https-block.json').exists())
+        scripts.clear()
+        host.launch(item, self.config)
+        outbound = next(script for script in scripts if '-RemotePort 443' in script)
+        for text in (name, exe, '-Direction Outbound', '-Action Block', '-Protocol TCP',
+                     'Get-NetFirewallApplicationFilter', 'Get-NetFirewallPortFilter'):
+            self.assertIn(text, outbound)
+        receipt = json.loads((run / 'https-block.json').read_text())
+        self.assertEqual((receipt['method'], receipt['name'], receipt['program']), ('windows_firewall', name, exe))
+        self.host.remove_https_block = host.remove_https_block
+        c.down(keep_state=True)
+        self.assertTrue(any('Remove-NetFirewallRule' in script and name in script for script in scripts))
+        removed = json.loads((run / 'https-block-removed.json').read_text())
+        self.assertEqual((removed['name'], removed['removed'], removed['left']), (name, True, 0))
+        self.assertTrue(c.down(keep_state=True)['already_down'])
+
+    def test_windows_https_bad_readback_refuses_before_task(self):
+        c = self.controller()
+        c.up()
+        item = c.state['instances'][0]
+        host = life.WindowsHost(self.config, job_api=object())
+        commands = []
+        host.run = lambda argv, cap=30: commands.append(argv)
+        def powershell(script, **_kwargs):
+            if '-RemotePort 443' in script:
+                return json.dumps({'method': 'windows_firewall', 'name': host.task_name(item) + '-no-https',
+                    'program': str(Path(item['profile']) / 'eden.exe'), 'direction': 'Outbound',
+                    'action': 'Block', 'protocol': 'TCP', 'remote_port': '80', 'utc': 'now'})
+            return '{}'
+        host.ps = powershell
+        with self.assertRaisesRegex(life.Refused, 'HTTPS'):
+            host.launch(item, {**self.config, 'block_https': True})
+        self.assertEqual(commands, [])
+
+    def test_windows_https_rule_left_after_down_retains_claim(self):
+        self.config['block_https'] = True
+        c = self.controller()
+        c.up()
+        item = c.state['instances'][0]
+        host = life.WindowsHost(self.config, job_api=object())
+        host.ps = lambda *_args, **_kwargs: json.dumps({'method': 'windows_firewall',
+            'name': host.task_name(item) + '-no-https', 'removed': False, 'left': 1, 'utc': 'now'})
+        self.host.remove_https_block = host.remove_https_block
+        with self.assertRaisesRegex(life.Refused, 'Cleanup incomplete'):
+            c.down(keep_state=True)
+        self.assertFalse(self.ledger.released)
+        removed = json.loads((Path(item['run']) / 'https-block-removed.json').read_text())
+        self.assertEqual(removed['left'], 1)
 
     def test_ally_default_host_reports_two_slots_in_admission(self):
         Path(self.config['state_dir']).mkdir(parents=True, exist_ok=True)
