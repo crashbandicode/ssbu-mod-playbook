@@ -5658,8 +5658,14 @@ class LaneControllerTests(unittest.TestCase):
                     with mock.patch.object(eden_test, 'active_runners', return_value=[]), \
                             mock.patch.object(eden_test, '_cleanup_claims', return_value=[]), \
                             mock.patch.object(eden_test, '_process_reason', return_value=None), \
-                            mock.patch.object(pending_prune, 'eden_running', return_value=False):
+                            mock.patch.object(pending_prune, 'eden_running', return_value=False), \
+                            mock.patch.object(eden_test, '_owned_target_directory',
+                                              wraps=eden_test._owned_target_directory) as owned, \
+                            mock.patch.object(eden_test, '_remove_target_tree',
+                                              wraps=eden_test._remove_target_tree) as remove:
                         pending_prune.apply(eden_test, root, 'xps', label, token)
+                    owned.assert_called_once_with(root, ('_eden-test', 'stage', label))
+                    remove.assert_called_once_with(stage)
                     self.assertFalse(stage.exists())
                     receipt = json.loads((out / 'down-cleanup.json').read_text())
                     self.assertEqual(receipt['kept'], [])

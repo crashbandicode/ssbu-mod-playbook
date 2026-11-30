@@ -163,11 +163,15 @@ def apply(e, root, host, label, token):
         for path, name in extras:
             guard([path])
             if path.exists():
+                if path != archive:
+                    path = e._owned_target_directory(root, ('_eden-test', 'stage', label))
+                    if path is None:
+                        continue
                 size = e._path_bytes(path)
                 if path == archive:
                     path.unlink()
                 else:
-                    life.remove_tree(path, [])
+                    e._remove_target_tree(path)
                 if path.exists():
                     raise ValueError(f'still held: {name}')
                 record['removed'].append({'what': name, 'path': str(path), 'bytes': size})
