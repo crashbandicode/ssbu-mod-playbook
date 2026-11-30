@@ -80,8 +80,8 @@ The data the blocks use is in `tools/eden-runner/library/routes/`:
 
 | Block | Starts on | Guarantees on exit |
 | --- | --- | --- |
-| `host_network` `{interface, lan_online, ldn_mitm}` | frontend, no game | selects and reads back a non-loopback host interface and LAN settings, with airplane mode off; `configure_boot` saves them. With `lan_online` it also pins the bridge's file-transport marker on the instance's SD card |
-| `frontend_room` `{role, port, nickname, room_name, ip, members, cap}` | frontend, with or without a loaded game | hosts or joins an Eden frontend room and verifies the connected member count |
+| `host_network` `{interface, lan_online, ldn_mitm, room}` | frontend, no game | selects and reads back a non-loopback host interface and LAN settings, with airplane mode off; `configure_boot` saves them. Pins the bridge file-transport marker for LAN Online or room runs; `room` defaults to detection from the plan |
+| `frontend_room` `{role, port, nickname, room_name, ip, members, cap}` | frontend, with or without a loaded game | hosts or joins an Eden frontend room and verifies the connected member count; pins the file marker before game load, records room membership and warns if a running bridge uses the socket |
 | `wireless_room_list` `{ready_cap}` | Main Menu or Local Wireless room list | reads before each dashboard press and reaches a positively ready room list; stops before ZR when the bridge does not publish `dashboard` |
 | `wireless_room` `{ready_cap, unpublished_create}` | Main Menu, the room list, the Create form, Stage Select, CSS or the waiting room (Local Wireless) | native `ldn.waiting` as host; uses the same read-before-press dashboard steps, stops before ZR without `dashboard`, and otherwise resends a lost input at most 3 times or stops on a named step |
 | `bridge_alive` `{cap}` | bridge running | proves the bridge answers after room connection: advancing `ssbu.ui` and two fenced `tr.menu` replies, whose revisions may be equal |
@@ -247,8 +247,10 @@ its events log reads `[Bridge] listen failed … call=listen errno=22`. The brid
 - **`bridge_on` reads `core.lan_online`.** When it is true it needs no port, refuses before any input if the marker
   is missing, waits for `[Bridge] transport=file` in the bridge's own events log, asks `ss` nothing (there is no
   listener), and starts `switch_hw.py capture-bridge <run> --bridge-files <sd folder>`.
-- **The marker with LAN Online off is refused before any input.** The bridge selects its file transport by the
-  marker alone, so it would never listen for the socket this call then drives.
+- **The marker selects file transport even with LAN Online off.** A room run pins it before the game is loaded.
+  A listener opened inside a room is a room proxy socket; switching the bridge OFF then ON re-opens its stream file.
+  A chord that would turn a socket bridge off in a recorded room is refused before any button is pressed.
+  The room case is host-tested only, not flown.
 - **One capture per instance:** the folder is `out/bridge-run-<instance>`, so two Edens of one run each have their
   own `bridge.log`. The socket transport keeps `out/bridge-run`. Down stops every `out/bridge-run*` capture.
 - The receipt and `capture.json` name the `transport` (`file` or `socket`); `capture.port` is null for files.

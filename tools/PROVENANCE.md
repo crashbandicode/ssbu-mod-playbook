@@ -1,5 +1,10 @@
 # Tool provenance
 
+2026-11-30, runner-xplat: room runs select the bridge's file transport, guard against switching off a socket
+bridge in a room, and resume capture after the stream reopens. Eden's `bsd.cpp` creates a `ProxySocket` while
+the room member is connected (11-13 fork tree); bridge `6a172c0` `src/runtime.rs` `bind`/`park` and
+`src/model.rs` `FILE_TRANSPORT` define the listener and marker behavior. Host tests only; no runtime acceptance.
+
 2026-11-29: `library/routes/tables.json` `ui_kind` values come from ssbu-tile-cursor
 `src/layouts/sss.bin` at `c60d158`, SHA-256
 `9892b3a32e5c0164f051d3a11e06a317561d4edd9dad7b0f28255fc08fb7897e`.

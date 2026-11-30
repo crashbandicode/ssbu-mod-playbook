@@ -464,7 +464,8 @@ def capture_bridge_file(run, sd_dir, console, stop=None, poll_s=0.05):
     with lock, (run / 'bridge.log').open('ab') as blog, Path(console).open('ab') as clog, \
             (run / 'bridge.requests.jsonl').open('a') as sent:
         mirror = BridgeMirror(run, [blog, clog])
-        queue, offset, pending = [b'backup', b'file settings.json'], 0, b''
+        queue, offset, pending, first_line = [b'backup', b'file settings.json'], 0, b'', None
+        link = {'boot': None, 'cursor': 0, 'connects': 0}
         while not (stop and stop()):
             queue += mirror.wanted + spool_requests(spool)
             mirror.wanted.clear()
@@ -477,17 +478,33 @@ def capture_bridge_file(run, sd_dir, console, stop=None, poll_s=0.05):
                 sent.flush()
                 queue = []
             if stream.exists():
-                size = stream.stat().st_size
-                if size < offset:  # a new boot truncated it
-                    offset, pending = 0, b''
-                if size > offset:
+                try:
                     with stream.open('rb') as f:
-                        f.seek(offset)
-                        data = f.read(size - offset)
+                        first = f.readline(512)
+                        size = os.fstat(f.fileno()).st_size
+                        if first.endswith(b'\n'):
+                            if first != first_line or size < offset:
+                                offset, pending, first_line = 0, b'', first
+                            f.seek(offset)
+                            data = f.read(size - offset)
+                        else:
+                            data = b''
+                except FileNotFoundError:
+                    data = b''
+                if data:
                     offset += len(data)
                     lines = (pending + data).split(b'\n')
                     pending = lines.pop()
                     for raw in lines:
+                        if HELLO_BOOT.search(raw):
+                            link['connects'] += 1
+                        note = link_line(link, raw)
+                        if note:
+                            blog.write(note + b'\n')
+                            blog.flush()
+                            queue.extend(link.pop('resume').splitlines())
+                            if link['connects'] > 1:
+                                queue.extend([b'backup', b'file settings.json'])
                         try:
                             mirror.line(raw)
                         except (OSError, ValueError) as error:

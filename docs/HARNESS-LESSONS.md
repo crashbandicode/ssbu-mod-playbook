@@ -80,6 +80,8 @@ night when rc.17's final check took about 7.5 hours, while the Eden time itself 
 
 ## Two-PC local-wireless rooms
 
+- A run that hosts or joins a room uses the bridge's file transport; a private hook that hosts the room passes
+  `"room": true` to `routes:host_network`.
 - **Connect the guest's frontend to the room BEFORE `game.load`.** A game loaded first never enters proxy mode
   ("ProxyPacket received, but not in Proxy mode!"), and its join fails.
 - **On a multi-homed host, the room address is the host's default-route source address.** UDP replies leave from that

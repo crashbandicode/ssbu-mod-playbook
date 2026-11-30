@@ -921,7 +921,41 @@ def _setting(ctx, key, value):
 BRIDGE_FILE_TRANSPORT = 'ultimate/ssbu-hw-bridge/file-transport'
 
 
-def host_network(ctx, interface=None, lan_online=False, ldn_mitm=False):
+def _room_plan(plan):
+    def contains(steps):
+        return any(step.get('run') in ('routes:frontend_room', 'routes:wireless_room', 'routes:wireless_room_list')
+                   or contains(step.get('steps', [])) or contains(step.get('recover', []))
+                   for step in steps if isinstance(step, dict))
+    return any(contains(row.get('steps', [])) for row in plan.get('rows', []) if isinstance(row, dict))
+
+
+def _pin_bridge_file_transport(ctx):
+    profile = (getattr(ctx, 'instance', None) or {}).get('profile')
+    if profile:
+        marker = Path(profile) / 'user' / 'sdmc' / BRIDGE_FILE_TRANSPORT
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        return marker
+    return None
+
+
+def _routes_out(ctx):
+    return Path(getattr(ctx.runner, 'out', Path(ctx.row_dir).parent))
+
+
+def _bridge_capture_transport(ctx):
+    captures = []
+    for path in _routes_out(ctx).glob('bridge-run*/capture.json'):
+        try:
+            capture = json.loads(path.read_text())
+            if capture.get('instance') == ctx.on:
+                captures.append((path.stat().st_mtime_ns, str(path), capture.get('transport')))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return max(captures)[2] if captures else None
+
+
+def host_network(ctx, interface=None, lan_online=False, ldn_mitm=False, room=None):
     if (ctx.call('status') or {}).get('running'):
         raise RuntimeError('host_network runs before game.load: core.network_interface is not changeable at run time')
     if not interface:
@@ -951,16 +985,14 @@ def host_network(ctx, interface=None, lan_online=False, ldn_mitm=False):
         readback['core.airplane_mode'] = 'absent'
     else:
         readback['core.airplane_mode'] = _setting(ctx, 'core.airplane_mode', False)
+    room = _room_plan(getattr(ctx.runner, 'plan', {}) or {}) if room is None else room
     receipt = {'block': 'host_network', 'interface': interface,
-               'lan_online': lan_online, 'ldn_mitm': ldn_mitm, 'readback': readback}
-    profile = (getattr(ctx, 'instance', None) or {}).get('profile')
-    if lan_online and profile:
-        # Eden refuses every guest listen() under LAN Online, so the bridge is reached through its file transport,
-        # which it selects only when this marker is on the SD card at toggle-on (bridge_on).
-        marker = Path(profile) / 'user' / 'sdmc' / BRIDGE_FILE_TRANSPORT
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-        receipt['bridge_file_transport'] = str(marker)
+               'lan_online': lan_online, 'ldn_mitm': ldn_mitm, 'room': room, 'readback': readback}
+    if lan_online or room:
+        receipt['bridge_transport_reason'] = 'lan_online' if lan_online else 'room'
+        marker = _pin_bridge_file_transport(ctx)
+        if marker:
+            receipt['bridge_file_transport'] = str(marker)
     return _save(ctx, 'routes-host-network', receipt)
 
 
@@ -1269,12 +1301,25 @@ def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip
     _frontend_name('nickname', nickname)
     if role == 'host' and room_name is not None:
         _frontend_name('room_name', room_name)
+    marker = _pin_bridge_file_transport(ctx) if not game_running else None
     room_file = Path(ctx.runner.out) / 'frontend-room.json'
     saved = json.loads(room_file.read_text()) if room_file.is_file() else {}
     expected_name = room_name if room_name is not None else saved.get('room_name')
     _frontend_confirmable_room_name(expected_name)
     requested_name = room_name
     requested_port = port
+
+    def finish(result):
+        if marker:
+            result['bridge_file_transport'] = str(marker)
+        if game_running and _bridge_capture_transport(ctx) == 'socket':
+            result['bridge'] = ('socket transport: the bridge cannot be switched off and on in this room; '
+                                'boot with host_network room=true')
+        path = Path(ctx.runner.out) / 'routes-room.json'
+        rooms = json.loads(path.read_text()) if path.is_file() else {}
+        rooms[ctx.on] = {'role': role, 'utc': datetime.now(timezone.utc).isoformat()}
+        _write_room_handoff(path, rooms)
+        return _save(ctx, 'routes-frontend-room', result)
 
     def saved_join_port():
         saved_port = saved.get('port')
@@ -1387,7 +1432,7 @@ def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip
             'confirmed_running_game': None, 'room_matched': True, 'port_verified': verified}
         if role == 'host':
             result.update(bound_ports=bound_ports, port_marked_edited=None)
-        return _save(ctx, 'routes-frontend-room', result)
+        return finish(result)
 
     tree = ctx.call('ui.tree', {}) or []
     confirmation = {'game_running': game_running, 'text': None}
@@ -1533,7 +1578,7 @@ def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip
               'room_matched': True if room_name is not None else None}
     if role == 'host':
         result.update(bound_ports=bound_ports, port_verified=port_verified, port_marked_edited=port_marked_edited)
-    return _save(ctx, 'routes-frontend-room', result)
+    return finish(result)
 
 
 def _wireless_read(ctx, io, provider, cap, screens, *, on_sample=None):
@@ -4251,6 +4296,15 @@ def _bridge_chord_inputs(ctx):
 
 
 def _bridge_on_chord(ctx):
+    room_file = _routes_out(ctx) / 'routes-room.json'
+    rooms = json.loads(room_file.read_text()) if room_file.is_file() else {}
+    if ctx.on in rooms and _bridge_capture_transport(ctx) == 'socket':
+        latest = next((line for line in reversed(_bridge_on_events(ctx)) if '[Bridge] toggle phase=' in line), '')
+        if re.search(r'\[Bridge\] toggle phase=on(?:\s|$)', latest):
+            raise BridgeOnChordHoldError(
+                'the bridge is on its socket transport inside a room: switching it off would lose it for the rest '
+                'of the boot (Eden routes a new listener through the room). Boot with host_network room=true so the '
+                'bridge uses its file transport. Nothing was pressed.')
     buttons = ("lstick", "rstick", "zl", "zr")
     press_wall = None
     event = None
@@ -4903,22 +4957,17 @@ def bridge_on(ctx, port=None, cap=60):
         marker = instance_path(ctx, 'sdmc:' + BRIDGE_FILE_TRANSPORT)
     except KeyError:
         marker = None
-    if str((ctx.call('settings.get', {'key': 'core.lan_online'}) or {}).get('value')).lower() == 'true':
+    lan_online = str((ctx.call('settings.get', {'key': 'core.lan_online'}) or {}).get('value')).lower() == 'true'
+    if lan_online:
         if marker is None or not marker.is_file():
             raise RuntimeError('bridge_on: LAN Online is on (core.lan_online true), and Eden refuses every guest '
                                'listen() there, so the bridge is reachable only through its file transport. The '
                                f'marker {BRIDGE_FILE_TRANSPORT} is not on this instance\'s SD card: pin it before '
                                'game.load (host_network with lan_online does it, or a config "files" entry) and '
                                'boot again. Nothing was pressed.')
+    if marker is not None and marker.is_file():
         files = marker.parent
         port = None
-    elif marker is not None and marker.is_file():
-        # The bridge selects its file transport by the marker alone, so it would never listen for this call.
-        raise RuntimeError(f'bridge_on: the marker {BRIDGE_FILE_TRANSPORT} is on this instance\'s SD card, so the '
-                           'bridge selects its file transport when it is turned on, but LAN Online is off '
-                           '(core.lan_online false) and this call drives the socket. Boot without the marker, or '
-                           'with LAN Online set before game.load (host_network with lan_online), so both agree. '
-                           'Nothing was pressed.')
     elif ctx.instance.get('bridge_port'):
         port = ctx.instance['bridge_port']
     elif port is None:
@@ -4941,7 +4990,7 @@ def bridge_on(ctx, port=None, cap=60):
             break
         time.sleep(0.05)
     if listening is None and files is not None:
-        raise RuntimeError('bridge_on: LAN Online is on and the file-transport marker is pinned, but this Eden\'s '
+        raise RuntimeError('bridge_on: the file-transport marker is pinned, but this Eden\'s '
                            'bridge did not select its file transport; expected "[Bridge] transport=file" in its own '
                            f'events log, saw: {last_listen or "no transport line"}. No capture was started.')
     if listening is None and last_listen and re.search(r'\bcall=listen errno=22\b', last_listen):
