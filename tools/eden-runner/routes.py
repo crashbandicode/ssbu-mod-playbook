@@ -42,6 +42,7 @@ import threading
 import time
 import unicodedata
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 
@@ -4211,14 +4212,52 @@ class BridgeOnChordHoldError(RuntimeError):
     pass
 
 
+@contextmanager
+def _bridge_chord_inputs(ctx):
+    # New row contexts and retry processes can drive the same Eden. Keep its last
+    # acknowledged release with its control journal, not in a process-wide timer.
+    path = instance_path(ctx, 'control_log').with_suffix('.chord-clock')
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), 'r+b', buffering=0) as clock:
+        portable_lock.lock_exclusive(clock, blocking=False)
+
+        def record(stamp):
+            clock.seek(0)
+            clock.write(stamp.to_bytes(8, 'little', signed=True))
+            clock.truncate()
+
+        raw = clock.read()
+        if raw:
+            released = int.from_bytes(raw, 'little', signed=True)
+            if len(raw) != 8 or released < 0:
+                # Interrupted hold or unacknowledged cleanup: get neutral before pressing again.
+                ctx.call('input.reset', {})
+                released = time.monotonic_ns()
+                record(released)
+            elapsed = max(0, time.monotonic_ns() - released)
+            remaining = round(_BRIDGE_CHORD_RELEASE_S * 1_000_000_000) - elapsed
+            if remaining > 0:
+                time.sleep(remaining / 1_000_000_000)
+        record(-1)
+        try:
+            yield
+        except BaseException:
+            try:
+                ctx.call('input.reset', {})
+                record(time.monotonic_ns())
+            except Exception:
+                pass
+            raise
+        record(time.monotonic_ns())
+
+
 def _bridge_on_chord(ctx):
     buttons = ("lstick", "rstick", "zl", "zr")
-    snapshot_ns = time.monotonic_ns()
-    before = _bridge_on_events(ctx)
     press_wall = None
     event = None
     first_event_seen_s = None
-    try:
+    with _bridge_chord_inputs(ctx):
+        snapshot_ns = time.monotonic_ns()
+        before = _bridge_on_events(ctx)
         for button in buttons:
             ctx.call("input.button", {"button": button, "state": "press",
                                       "duration_ms": 10000, "lease_ms": 10000})
@@ -4247,13 +4286,6 @@ def _bridge_on_chord(ctx):
         for button in buttons:
             ctx.call("input.button", {"button": button, "state": "release",
                                       "duration_ms": 3200, "lease_ms": 1000})
-        time.sleep(_BRIDGE_CHORD_RELEASE_S)
-    except BaseException:
-        try:
-            ctx.call("input.reset", {})
-        except Exception:
-            pass
-        raise
     last_no_event_s = last_no_event_ns / 1_000_000_000
     suffix = 1
     while (Path(ctx.row_dir) / f"chord-hold-{suffix}.json").exists():
