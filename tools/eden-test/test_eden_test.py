@@ -5605,6 +5605,74 @@ class LaneControllerTests(unittest.TestCase):
         self.assertEqual((out/'row/raw.capture.gif').read_bytes(), b'original capture')
         self.assertEqual((peer/'keep').read_bytes(), b'peer')
 
+    def test_executor_removes_readonly_stage_and_resumes_after_profile_prune(self):
+        life = eden_test._lifecycle_module
+        for retry in (False, True):
+            with self.subTest(retry=retry), tempfile.TemporaryDirectory(
+                    prefix='prune-stage-', dir=os.environ.get('EDEN_TEST_TEST_SCRATCH')) as directory:
+                root = Path(directory)
+                label = 'released-lane'
+                run = root / label
+                state, out = run / 'state', run / 'out'
+                profile = run / 'work/profiles/profile-a'
+                snap, post = state / 'snapshot-a', state / 'post-run-a'
+                stage = root / '_eden-test/stage' / label
+                nested = stage / 'target'
+                for path in (state, out, nested):
+                    path.mkdir(parents=True)
+                if not retry:
+                    for path in (profile, snap, post):
+                        path.mkdir(parents=True)
+                    (post / 'save.log').write_bytes(b'lane data')
+                files = (stage / 'tool', nested / 'payload')
+                for path in files:
+                    path.write_bytes(b'fake data')
+                    path.chmod(0o444)
+                nested.chmod(0o555)
+                stage.chmod(0o555)
+                try:
+                    pin = {'path': str(root / 'fixture'), 'sha256': 'a' * 64}
+                    token = 'b' * 32
+                    item = {'key': 'a', 'source': str(root / 'source'), 'game': str(root / 'game'),
+                            'app': pin, 'plugins': [{**pin, 'path': str(root / 'fixture.nro')}], 'display': ':101'}
+                    cfg = {'label': label, 'host': 'xps', 'hostname': socket.gethostname(), 'owner': 'Codex rv/test',
+                           'work_root': str(run / 'work'), 'state_dir': str(state), 'ledger': str(root / 'ledger'),
+                           'runner': pin, 'rows': pin, 'instances': [item]}
+                    unit = 'eden-life-' + token + '-a'
+                    journal = {'phase': 'down', 'claimed': True, 'released': True, 'token': token,
+                               'config': cfg, 'owner': cfg['owner'], 'instances': [{
+                                   **item, 'profile': str(profile), 'snapshot': str(snap),
+                                   'run': str(state / 'run-a'), 'socket': str(state / 'run-a/control.sock'),
+                                   'unit': unit + '.service',
+                                   'display_units': [unit + '-display.service', unit + '-display-x.service']}]}
+                    if retry:
+                        journal['prune'] = {'done': '2026-01-01T00:00:00Z'}
+                    record = {'label': label, 'utc': '2026-01-01T00:00:00Z', 'removed': [],
+                              'kept': [{'what': name} for name in ('work/', 'state/snapshot-a/',
+                                                                   'state/post-run-a/', 'stage copy')]}
+                    if retry:
+                        record['deferred_in_progress'] = True
+                    life.save(state / 'lifecycle.json', journal)
+                    life.save(state / 'a-snapshot.json', {})
+                    life.save(out / 'down-cleanup.json', record)
+                    with mock.patch.object(eden_test, 'active_runners', return_value=[]), \
+                            mock.patch.object(eden_test, '_cleanup_claims', return_value=[]), \
+                            mock.patch.object(eden_test, '_process_reason', return_value=None), \
+                            mock.patch.object(pending_prune, 'eden_running', return_value=False):
+                        pending_prune.apply(eden_test, root, 'xps', label, token)
+                    self.assertFalse(stage.exists())
+                    receipt = json.loads((out / 'down-cleanup.json').read_text())
+                    self.assertEqual(receipt['kept'], [])
+                    self.assertNotIn('deferred_in_progress', receipt)
+                finally:
+                    if stage.exists():
+                        stage.chmod(0o755)
+                    if nested.exists():
+                        nested.chmod(0o755)
+                    for path in files:
+                        if path.exists():
+                            path.chmod(0o644)
+
     def test_pending_prunes_limit_and_validate_labels(self):
         args = types.SimpleNamespace(host='xps', label='current', ssh='peer')
         pending = [{'label': '../escape', 'kept': ['work/']}, {'label': 'current', 'kept': ['work/']}]
