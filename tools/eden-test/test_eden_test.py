@@ -5436,6 +5436,7 @@ class LaneControllerTests(unittest.TestCase):
                                          'C:/home/intpa/eden-runs/demo/out/STOP | Out-Null')
 
     def test_collect_linux_and_windows_and_reject_escape(self):
+        self.enterContext(mock.patch.object(eden_test, '_receipt_transfer', return_value=0))
         output = self.root / 'dest'
         with mock.patch.object(eden_test, '_go_sh', return_value=0) as sh, redirect_stdout(io.StringIO()):
             self.assertEqual(eden_test.main(['collect', '--host', 'xps', '--ssh', 'peer', '--label', 'linux',
@@ -5477,8 +5478,8 @@ class LaneControllerTests(unittest.TestCase):
         self.assertIn("--exclude='*.mkv'", script)
         self.assertIn("--exclude='*.capture.gif'", script)
         self.assertIn("--exclude='*-1080p-capture.mp4'", script)
-        self.assertIn("--exclude='state/snapshot-*/*.nca'", script)
-        self.assertIn("--exclude='state/post-run-*/*.nca'", script)
+        self.assertIn("--exclude='state/snapshot-*/*.[nN][cC][aA]'", script)
+        self.assertIn("--exclude='state/post-run-*/*.[nN][cC][aA]'", script)
         self.assertLess(script.index('Get-FileHash'), script.index('tar.exe -czf'))
         self.assertLess(script.index("Join-Path $root 'collect-omitted.json'"), script.index('$files='))
         self.assertIn('$root=(Resolve-Path -LiteralPath $run).Path', script)
@@ -5489,8 +5490,7 @@ class LaneControllerTests(unittest.TestCase):
         self.assertLess(script.index("-notmatch '\\\\user\\\\keys\\\\'"), script.index('Get-FileHash'))
         key_block = script[script.index("foreach ($base in @($state, (Join-Path $root 'out')))"):
                            script.index("try { foreach ($item")]
-        for fragment in ("-Filter 'keys'", "$_.Parent.Name -eq 'user'", "kind='keys'", '$names.Count',
-                         "$ex+='--exclude='+(Rel $k.FullName)"):
+        for fragment in ("-Filter 'keys'", "$_.Parent.Name -eq 'user'", "kind='keys'", '$names.Count'):
             self.assertIn(fragment, key_block)
         self.assertNotIn('Get-FileHash', key_block)
         if Path('/usr/bin/pwsh').is_file():
@@ -5500,7 +5500,7 @@ class LaneControllerTests(unittest.TestCase):
             result = subprocess.run(['/usr/bin/pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', parse],
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('@ex @files; exit $LASTEXITCODE', script)
+        self.assertIn('@ex -T -; exit $LASTEXITCODE', script)
         self.assertIn("'config.json','lifecycle-*.log'", script)
         calls.clear()
         with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
@@ -5510,9 +5510,9 @@ class LaneControllerTests(unittest.TestCase):
         self.assertIn("$run='C:/home/intpa/eden-runs/films';", script)
         for pattern in ('*.mkv', '*.capture.gif', '*-1080p-capture.mp4'):
             self.assertNotIn('--exclude=' + repr(pattern), script)
-        self.assertIn("--exclude='state/snapshot-*/*.nca'", script)
-        self.assertIn("--exclude='state/post-run-*/*.nca'", script)
-        self.assertIn('@ex @files; exit $LASTEXITCODE', script)
+        self.assertIn("--exclude='state/snapshot-*/*.[nN][cC][aA]'", script)
+        self.assertIn("--exclude='state/post-run-*/*.[nN][cC][aA]'", script)
+        self.assertIn('@ex -T -; exit $LASTEXITCODE', script)
         calls.clear()
         with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
             self.assertEqual(eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'a' * 64,
@@ -5529,6 +5529,7 @@ class LaneControllerTests(unittest.TestCase):
             eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'win', '--to', str(output)])
 
     def test_collect_linux_lists_first_and_excludes_only_snapshot_images(self):
+        self.enterContext(mock.patch.object(eden_test, '_receipt_transfer', return_value=0))
         expected_excludes = ('--exclude=/snapshot-*/**.nca', '--exclude=/post-run-*/**.nca',
                              '--exclude=/snapshot-*/user/firmware/', '--exclude=/post-run-*/user/firmware/',
                              '--exclude=/snapshot-*/user/cache/shader/', '--exclude=/post-run-*/user/cache/shader/',
@@ -5581,6 +5582,8 @@ class LaneControllerTests(unittest.TestCase):
         write('state/snapshot-offline/' + name, marker)
         write('out/take[1]/' + name, marker)
         write('out/take1/user/keysmith/log.txt', b'keep')
+        plain = b'{"copied":[], "listed":[]}\n'
+        write('out/post-run-spare.json', plain)
         keep = 'user/config/qt-config.ini'
         write('state/snapshot-offline/' + keep, b'config')
         original = eden_test._lifecycle_module.inventory(source / 'state/snapshot-offline')
@@ -5606,11 +5609,17 @@ class LaneControllerTests(unittest.TestCase):
                                           capture_output=True).returncode
                 script = base64.b64decode(command[-1].split()[-1]).decode('utf-16le')
                 # Drive the real PS wrapper; provide tar.exe and the host's Python as local test adapters.
-                prefix = 'function tar.exe { & /usr/bin/tar @args }; '
+                prefix = 'Set-Alias tar.exe /usr/bin/tar; '
                 return subprocess.run(['/usr/bin/pwsh', '-NoLogo', '-NoProfile', '-NonInteractive',
                                        '-Command', prefix + script], capture_output=True).returncode
             kind = {'root': str(self.run), 'windows': host == 'ally', 'python': ['/usr/bin/python3', '-B']}
+            def receipts(command, output):
+                argv = (['/usr/bin/pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+                         command[-1].split()[-1]] if host == 'ally' else
+                        shlex.split(' '.join(command[command.index('peer')+1:])))
+                return subprocess.run(argv, stdout=output, timeout=15).returncode
             with mock.patch.object(eden_test, '_remote_kind', return_value=kind), \
+                    mock.patch.object(eden_test, '_receipt_transfer', side_effect=receipts), \
                     mock.patch.object(eden_test, '_go_sh', side_effect=local), redirect_stdout(io.StringIO()):
                 eden_test.main(['collect', '--host', host, '--ssh', 'peer', '--label', 'sample', '--to', str(dest),
                                 '--films'])
@@ -5619,6 +5628,7 @@ class LaneControllerTests(unittest.TestCase):
                 self.assertNotIn('out/take[1]/' + name, transferred)
                 self.assertFalse((root / 'out/take[1]' / name).exists())
                 self.assertEqual((root / 'out/take1/user/keysmith/log.txt').read_bytes(), b'keep')
+                self.assertEqual((root / 'out/post-run-spare.json').read_bytes(), plain)
             for rel in ('state/offline-snapshot.json', 'out/post-run-offline.json'):
                 with self.subTest(host=host, receipt=rel):
                     self.assertNotIn(digest, (root / rel).read_text())
@@ -5713,6 +5723,7 @@ class LaneControllerTests(unittest.TestCase):
         self.assertEqual(json.loads((self.run / 'collect-omitted.json').read_text()), [])
 
     def test_collect_reports_omitted_images_from_windows_archive(self):
+        self.enterContext(mock.patch.object(eden_test, '_receipt_transfer', return_value=0))
         entries = [{'kind': 'image', 'path': 'state/snapshot-a/a.nca', 'size': 2_000_000_000, 'sha256': 'a' * 64},
                    {'kind': 'cache', 'path': 'state/snapshot-a/xdg-cache', 'files': 2, 'size': 500_000_000},
                    {'kind': 'program', 'path': 'state/snapshot-a', 'files': 3, 'size': 250_000_000},

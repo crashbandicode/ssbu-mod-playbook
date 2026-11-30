@@ -2885,7 +2885,37 @@ _OMIT_RSYNC_EXCLUDES = ('--exclude=/snapshot-*/**.nca', '--exclude=/post-run-*/*
                         '--exclude=/snapshot-*/user/cache/shader/', '--exclude=/post-run-*/user/cache/shader/',
                         '--exclude=/snapshot-*/xdg-cache/', '--exclude=/post-run-*/xdg-cache/')
 _KEYS_RSYNC_EXCLUDE = '--exclude=user/keys/'
-_OMIT_TAR_EXCLUDES = ('state/snapshot-*/*.nca', 'state/post-run-*/*.nca')
+_OMIT_TAR_EXCLUDES = ('state/snapshot-*/*.[nN][cC][aA]', 'state/post-run-*/*.[nN][cC][aA]',
+                      '[uU][sS][eE][rR]/[kK][eE][yY][sS]')
+_RECEIPTS = (('state', '*-snapshot.json'), ('out', 'post-run-*.json'),
+             ('state/evidence', 'post-run-*.json'))
+_RECEIPT_SCRIPT = r'''import base64, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+def private(path):
+    parts = path.replace("\\", "/").casefold().split("/")
+    return any(a == "user" and b == "keys" for a, b in zip(parts, parts[1:]))
+for folder, pattern in json.loads(sys.argv[2]):
+    for p in sorted((root / folder).glob(pattern)):
+        if not p.is_file():
+            continue
+        raw = p.read_bytes()
+        data = json.loads(raw)
+        changed = False
+        if folder == "state" and isinstance(data, dict):
+            filtered = {k: v for k, v in data.items() if not private(k)}
+            changed = len(filtered) != len(data)
+            data = filtered
+        elif isinstance(data, dict):
+            for key in ("copied", "listed"):
+                if key in data:
+                    rows = data[key]
+                    data[key] = [r for r in rows if not private(r["path"])]
+                    changed |= len(rows) != len(data[key])
+        if changed:
+            raw = (json.dumps(data, indent=2) + "\n").encode()
+        print(json.dumps([p.relative_to(root).as_posix(), base64.b64encode(raw).decode("ascii")]))
+'''
 _OMITTED_SCRIPT = '''import hashlib, json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
@@ -2964,6 +2994,38 @@ def _windows_collect_script(script):
             "Invoke-Expression ($reader.ReadToEnd())")
 
 
+def _collect_receipt_command(kind, run, host, mux):
+    encoded = base64.b64encode(_RECEIPT_SCRIPT.encode()).decode('ascii')
+    argv = [*kind['python'], '-c', 'import base64,sys;exec(base64.b64decode(sys.argv.pop()))',
+            run, json.dumps(_RECEIPTS, separators=(',', ':')), encoded]
+    if kind['windows']:
+        script = '& ' + ' '.join(_pwsh_arg(a) for a in argv) + '; exit $LASTEXITCODE'
+        return _windows_ssh(host, mux, _windows_collect_script(script))
+    return _remote_command(host, mux, argv, False)
+
+
+def _receipt_transfer(command, output):
+    return subprocess.run(command, stdout=output, timeout=120).returncode
+
+
+def _collect_receipts(kind, run, host, mux, dest):
+    # Never transfer the originals: restore uses the full inventories on the executor.
+    command = _collect_receipt_command(kind, run, host, mux)
+    with tempfile.TemporaryFile(dir=dest.parent) as output:
+        if code := _receipt_transfer(command, output):
+            raise SystemExit(f'collect: reading filtered lifecycle receipts failed ({code})')
+        output.seek(0)
+        for line in output:
+            name, data = json.loads(line)
+            folder, _, leaf = name.rpartition('/')
+            if (not leaf or '\\' in leaf or ':' in leaf or not any(
+                    folder == base and Path(leaf).match(pattern) for base, pattern in _RECEIPTS)):
+                raise ValueError(f'invalid lifecycle receipt: {name}')
+            parent = _owned_target_directory(dest, folder.split('/'), create=True)
+            with (parent / leaf).open('xb') as stream:
+                stream.write(base64.b64decode(data, validate=True))
+
+
 def cmd_collect(args):
     host, context = _remote_mux(args)
     kind = _remote_kind(args.host)
@@ -2981,8 +3043,11 @@ def cmd_collect(args):
             excludes = [] if args.films else [f'--exclude={pattern}' for pattern in _FILM_EXCLUDES]
             for name in _COLLECT_NAMES:
                 target = str(dest / name) if name.endswith('/') else str(dest) + '/'
+                receipts = [f'--exclude=/{(folder + "/")[len(name):]}{pattern}{suffix}'
+                            for folder, pattern in _RECEIPTS if (folder + '/').startswith(name)
+                            for suffix in ('', '.next')]
                 transfer = ['rsync', '-e', shlex.join(['ssh', *mux.rider_args]), '-a', '--mkpath',
-                            '--ignore-missing-args', *excludes,
+                            '--ignore-missing-args', *excludes, *receipts,
                             *(_OMIT_RSYNC_EXCLUDES if name == 'state/' else ()),
                             *([_KEYS_RSYNC_EXCLUDE] if name in ('state/', 'out/') else []),
                             f'{host}:{run}/{name}', target]
@@ -2998,6 +3063,7 @@ def cmd_collect(args):
                       "$root=(Resolve-Path -LiteralPath $run).Path; "
                       "$state=Join-Path $root 'state'; $omit=@(); $ex=@(); "
                       "function Rel($p) { $p.Substring($root.Length+1).Replace('\\','/') }; "
+                      "function Ex($p) { '--exclude='+(Rel $p).Replace('[','[[]') }; "
                       "function Tree($p) { $f=@(Get-ChildItem -LiteralPath $p -Recurse -File -Force "
                       "| Where-Object { $_.FullName -notmatch '\\\\user\\\\keys\\\\' }); "
                       "@{ files=$f.Count; size=[long](($f | Measure-Object Length -Sum).Sum) } }; "
@@ -3010,19 +3076,19 @@ def cmd_collect(args):
                       "if (Test-Path -LiteralPath $fw) { $images+=@(Get-ChildItem -LiteralPath $fw -Recurse -File "
                       "-Force | Where-Object Extension -ne '.nca' "
                       "| Where-Object { $_.FullName -notmatch '\\\\user\\\\keys\\\\' }); "
-                      "$ex+='--exclude='+(Rel $fw) }; "
+                      "$ex+=Ex $fw }; "
                       "foreach ($i in ($images | Sort-Object FullName)) { $omit+=[ordered]@{ kind='image'; "
                       "path=(Rel $i.FullName); size=$i.Length; "
                       "sha256=(Get-FileHash -LiteralPath $i.FullName -Algorithm SHA256).Hash.ToLower() } }; "
                       "foreach ($c in @((Join-Path $s.FullName 'user\\cache\\shader'), "
                       "(Join-Path $s.FullName 'xdg-cache'))) { "
                       "if (Test-Path -LiteralPath $c) { $t=Tree $c; $omit+=[ordered]@{ kind='cache'; "
-                      "path=(Rel $c); files=$t.files; size=$t.size }; $ex+='--exclude='+(Rel $c) } }; "
+                      "path=(Rel $c); files=$t.files; size=$t.size }; $ex+=Ex $c } }; "
                       "if (Test-Path -LiteralPath (Join-Path $s.FullName 'eden.exe')) { $count=0; $bytes=[long]0; "
                       "foreach ($p in @(Get-ChildItem -LiteralPath $s.FullName -Force | Where-Object { "
                       "$_.Name -ne 'user' -and $_.Name -ne 'source-identity.json' })) { "
                       "if ($p.PSIsContainer) { $t=Tree $p.FullName; $count+=$t.files; $bytes+=$t.size } "
-                      "else { $count+=1; $bytes+=$p.Length }; $ex+='--exclude='+(Rel $p.FullName) }; "
+                      "else { $count+=1; $bytes+=$p.Length }; $ex+=Ex $p.FullName }; "
                       "$omit+=[ordered]@{ kind='program'; path=(Rel $s.FullName); files=$count; size=$bytes } } }; "
                       "foreach ($base in @($state, (Join-Path $root 'out'))) { if (Test-Path -LiteralPath $base) { "
                       "foreach ($k in @(Get-ChildItem -LiteralPath $base -Recurse -Directory -Force -Filter 'keys' "
@@ -3030,16 +3096,25 @@ def cmd_collect(args):
                       "$names=@(Get-ChildItem -LiteralPath $k.FullName -Recurse -File -Force "
                       "| ForEach-Object { $_.FullName.Substring($k.FullName.Length+1).Replace('\\','/') } "
                       "| Sort-Object); $omit+=[ordered]@{ kind='keys'; path=(Rel $k.FullName); files=$names.Count; "
-                      "names=$names }; $ex+='--exclude='+(Rel $k.FullName) } } }; "
+                      "names=$names } } } }; "
                       "try { foreach ($item in (Get-Content -LiteralPath (Join-Path $root 'config.json') -Raw "
                       "| ConvertFrom-Json).instances) { $omit+=[ordered]@{ kind='release'; instance=$item.key; "
                       "path=$item.app.path; sha256=$item.app.sha256 } } } catch {}; "
                       "ConvertTo-Json -InputObject $omit -Compress -Depth 4 | Set-Content -LiteralPath "
                       "(Join-Path $root 'collect-omitted.json') -Encoding utf8; "
                       f'$names=@({names}); '
-                      '$files=@(foreach($n in $names) { Get-ChildItem -LiteralPath $run -Filter $n '
-                      '-ErrorAction SilentlyContinue | ForEach-Object { $_.Name } }); '
-                      f'& tar.exe -czf {_pwsh_arg(archive)} -C $run{excludes} @ex @files; exit $LASTEXITCODE')
+                      # Select the receipt directories' immediate children, not wildcard tar excludes:
+                      # a wildcard could also discard unrelated JSON nested in post-run evidence.
+                      "function Inputs($p,$rel) { "
+                      "if ($rel -in 'state','out','state/evidence') { "
+                      "$pattern=if ($rel -eq 'state') {'*-snapshot.json'} else {'post-run-*.json'}; "
+                      "foreach ($child in (Get-ChildItem -LiteralPath $p -Force)) { "
+                      "if (!$child.PSIsContainer -and ($child.Name -like $pattern -or "
+                      "$child.Name -like ($pattern+'.next'))) {continue}; "
+                      "Inputs $child.FullName ($rel+'/'+$child.Name) } } else { $rel } }; "
+                      "$files=@(foreach($n in $names) { Get-ChildItem -LiteralPath $run -Filter $n "
+                      "-ErrorAction SilentlyContinue | ForEach-Object { Inputs $_.FullName $_.Name } }); "
+                      f'$files | & tar.exe -czf {_pwsh_arg(archive)} -C $run{excludes} @ex -T -; exit $LASTEXITCODE')
             with _big_temp(args.host, args.label, 'collect') as temp:
                 try:
                     if code := _go_sh(_windows_ssh(host, mux, _windows_collect_script(script))):
@@ -3056,6 +3131,11 @@ def cmd_collect(args):
                     local.unlink()
                 finally:
                     _remove_windows_archive(host, mux, archive)
+        try:
+            _collect_receipts(kind, run, host, mux, dest)
+        except BaseException:
+            shutil.rmtree(dest)
+            raise
     print(f'Collected: {dest}')
     omitted = dest / _COLLECT_OMITTED
     if omitted.is_file():
