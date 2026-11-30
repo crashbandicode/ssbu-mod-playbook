@@ -1317,7 +1317,8 @@ class BridgeOnTests(unittest.TestCase):
             with self.subTest(inside=inside, transport=transport, phase=phase):
                 rooms.write_text(json.dumps({'offline': {'role': 'join', 'utc': 'now'}} if inside else {}))
                 (capture / 'capture.json').write_text(json.dumps({'instance': 'offline', 'transport': transport}))
-                self.events.write_text(ON + '\n' + (off + '\n' if phase == 'off' else ''))
+                self.events.write_text((TRANSPORT if transport == 'file' else LISTENING) + '\n'
+                                       + ON + '\n' + (off + '\n' if phase == 'off' else ''))
                 self.journal.with_suffix('.chord-clock').unlink(missing_ok=True)
                 self.calls.clear()
                 self.seconds = 0
@@ -1337,6 +1338,25 @@ class BridgeOnTests(unittest.TestCase):
                 else:
                     self.assertIn('no toggle within 6 s', str(error.exception))
                     self.assertEqual(len(buttons), 8)
+
+    def test_room_socket_refuses_before_input_without_a_matching_capture_receipt(self):
+        (self.out / 'routes-room.json').write_text(json.dumps({'offline': {'role': 'host'}}))
+        capture = self.out / 'bridge-run-offline' / 'capture.json'
+        capture.parent.mkdir()
+        self.toggle_enabled = False
+        # The current enable is a socket enable, even if an earlier generation used files.
+        off = '379738766 [Bridge] toggle phase=off gen=2 reason=pad_chord'
+        self.events.write_text('\n'.join((BOOT, TRANSPORT, ON, off, LISTENING, ON.replace('gen=1', 'gen=3'))))
+        for receipt in (None, {'instance': 'offline', 'transport': 'file'}):
+            with self.subTest(receipt=receipt):
+                if receipt is not None:
+                    capture.write_text(json.dumps(receipt))
+                self.calls.clear()
+                with patch('time.monotonic_ns', side_effect=lambda: int(self.seconds * 1_000_000_000)), \
+                     patch('time.sleep', side_effect=self.sleep):
+                    with self.assertRaisesRegex(routes.BridgeOnChordHoldError, 'Nothing was pressed'):
+                        routes._bridge_on_chord(self.ctx)
+                self.assertFalse(any(name.startswith('input.') for name, _ in self.calls))
 
     def test_bridge_gap_charges_only_the_next_press_for_missing_neutral_time(self):
         self.toggle_enabled = False

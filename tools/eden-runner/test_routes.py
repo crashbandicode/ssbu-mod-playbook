@@ -870,6 +870,20 @@ class HostNetworkTests(unittest.TestCase):
         self.assertFalse((profile / 'user/sdmc/ultimate/ssbu-hw-bridge/file-transport').exists())
         self.assertNotIn('bridge_file_transport', result)
 
+    def test_room_in_executable_gif_and_recovery_steps_pins_before_load(self):
+        profile = self.run / 'profile'
+        self.ctx.instance = {'profile': str(profile)}
+        marker = profile / 'user/sdmc' / routes.BRIDGE_FILE_TRANSPORT
+        room = {'run': 'routes:frontend_room', 'args': {'role': 'host'}}
+        gif = {'gif': {'name': 'room', 'preset': 'preview-menu', 'steps': [room]}}
+        for plan in ({'rows': [{'steps': [gif]}]}, {'rows': [{'steps': [], 'recover': [room]}]},
+                     {'rows': [{'steps': []}], 'recover': [room]}):
+            with self.subTest(plan=plan):
+                self.ctx.runner.plan = plan
+                routes.host_network(self.ctx)
+                self.assertTrue(marker.is_file())
+                marker.unlink()
+
     def test_absent_ldn_mitm_is_recorded_but_other_errors_propagate(self):
         self.ldn_error = "settings.get on a: {'ok': False, 'error': {'code': 'unknown_setting'}}"
         result = routes.host_network(self.ctx)
