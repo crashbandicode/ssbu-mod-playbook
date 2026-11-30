@@ -5433,10 +5433,10 @@ class LaneControllerTests(unittest.TestCase):
         with mock.patch.object(eden_test, '_go_sh', return_value=0) as sh, redirect_stdout(io.StringIO()):
             self.assertEqual(eden_test.main(['collect', '--host', 'xps', '--ssh', 'peer', '--label', 'linux',
                                              '--to', str(output)]), 0)
-        self.assertEqual(len(sh.call_args_list), len(eden_test._COLLECT_NAMES))
+        self.assertEqual(len(sh.call_args_list), len(eden_test._COLLECT_NAMES) + 1)
         self.assertTrue(all('--exclude=*.mkv' in c.args[0] and '--exclude=*.capture.gif' in c.args[0]
                             and '--exclude=*-1080p-capture.mp4' in c.args[0]
-                            for c in sh.call_args_list))
+                            for c in sh.call_args_list[1:]))
         calls, local_archives, cleanup_observations, explicit_unlinks = [], [], [], []
         def remote(command):
             calls.append(command)
@@ -5470,6 +5470,11 @@ class LaneControllerTests(unittest.TestCase):
         self.assertIn("--exclude='*.mkv'", script)
         self.assertIn("--exclude='*.capture.gif'", script)
         self.assertIn("--exclude='*-1080p-capture.mp4'", script)
+        self.assertIn("--exclude='state/snapshot-*/*.nca'", script)
+        self.assertIn("--exclude='state/post-run-*/*.nca'", script)
+        self.assertLess(script.index('Get-FileHash'), script.index('tar.exe -czf'))
+        self.assertLess(script.index("Join-Path $run 'collect-omitted.json'"), script.index('$files='))
+        self.assertIn('$root=(Resolve-Path -LiteralPath $run).Path', script)
         self.assertIn("'config.json','lifecycle-*.log'", script)
         calls.clear()
         with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
@@ -5477,7 +5482,10 @@ class LaneControllerTests(unittest.TestCase):
                                              '--to', str(output), '--films']), 0)
         script = base64.b64decode(calls[0][-1].rsplit(' ', 1)[-1]).decode('utf-16le')
         self.assertIn("$run='C:/home/intpa/eden-runs/films';", script)
-        self.assertNotIn('--exclude=', script)
+        for pattern in ('*.mkv', '*.capture.gif', '*-1080p-capture.mp4'):
+            self.assertNotIn('--exclude=' + repr(pattern), script)
+        self.assertIn("--exclude='state/snapshot-*/*.nca'", script)
+        self.assertIn("--exclude='state/post-run-*/*.nca'", script)
         bad = self.root / 'bad.tar.gz'
         with tarfile.open(bad, 'w:gz') as tar:
             item = tarfile.TarInfo('../escape')
@@ -5487,6 +5495,82 @@ class LaneControllerTests(unittest.TestCase):
             eden_test._extract_collect(bad, output / 'win')
         with self.assertRaisesRegex(SystemExit, 'destination already exists'):
             eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'win', '--to', str(output)])
+
+    def test_collect_linux_lists_first_and_excludes_only_snapshot_images(self):
+        for films in (False, True):
+            with self.subTest(films=films):
+                label = 'linux-films' if films else 'linux-basic'
+                with mock.patch.object(eden_test, '_go_sh', return_value=0) as sh, redirect_stdout(io.StringIO()):
+                    self.assertEqual(eden_test.main(['collect', '--host', 'xps', '--ssh', 'peer',
+                                                    '--label', label, '--to', str(self.root / 'dest')] +
+                                                   (['--films'] if films else [])), 0)
+                commands = [c.args[0] for c in sh.call_args_list]
+                run = '/home/intpa/eden-runs/' + label
+                expected = eden_test._remote_command('peer', FakeMux('peer'),
+                    ['/usr/bin/python3', '-I', '-c', eden_test._OMITTED_SCRIPT, run], False)
+                self.assertEqual(commands[0], expected)
+                self.assertEqual(len(commands), 1 + len(eden_test._COLLECT_NAMES))
+                self.assertIn('collect-omitted.json', eden_test._COLLECT_NAMES)
+                transfers = commands[1:]
+                for command in transfers:
+                    state = command[-2] == 'peer:' + run + '/state/'
+                    self.assertEqual(all(option in command for option in eden_test._OMIT_RSYNC_EXCLUDES), state)
+                    self.assertEqual(any(option in command for option in eden_test._OMIT_RSYNC_EXCLUDES), state)
+                self.assertTrue(any(c[-2] == 'peer:' + run + '/collect-omitted.json' for c in transfers))
+
+    def test_collect_linux_refuses_if_omitted_listing_fails(self):
+        with mock.patch.object(eden_test, '_go_sh', return_value=17) as sh, \
+                redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                    SystemExit, r'collect: listing the omitted game images failed \(17\)'):
+            eden_test.main(['collect', '--host', 'xps', '--ssh', 'peer', '--label', 'bad',
+                            '--to', str(self.root / 'dest')])
+        self.assertEqual(sh.call_count, 1)
+
+    def test_collect_omitted_lister_and_rsync_preserve_other_files(self):
+        files = {'state/snapshot-a/user/nand/user/Contents/registered/00/big.nca': b'big image',
+                 'state/post-run-a/user/nand/x.nca': b'other image',
+                 'state/snapshot-a/user/save.bin': b'save',
+                 'state/run-a/keep.nca': b'keep',
+                 'out/z.nca': b'out'}
+        for name, data in files.items():
+            path = self.run / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        subprocess.run(['/usr/bin/python3', '-I', '-c', eden_test._OMITTED_SCRIPT, str(self.run)],
+                       check=True, capture_output=True, timeout=10)
+        listed = json.loads((self.run / 'collect-omitted.json').read_text())
+        wanted = sorted(name for name in files if name.startswith(('state/snapshot-', 'state/post-run-'))
+                        and name.endswith('.nca'))
+        self.assertEqual(listed, [{'path': name, 'size': len(files[name]),
+                                  'sha256': hashlib.sha256(files[name]).hexdigest()} for name in wanted])
+        if not Path('/usr/bin/rsync').is_file():
+            self.skipTest('/usr/bin/rsync is unavailable')
+        dest = self.root / 'copied/state'
+        subprocess.run(['/usr/bin/rsync', '-a', '--mkpath', *eden_test._OMIT_RSYNC_EXCLUDES,
+                        str(self.run / 'state') + '/', str(dest) + '/'],
+                       check=True, capture_output=True, timeout=10)
+        self.assertEqual((dest / 'snapshot-a/user/save.bin').read_bytes(), b'save')
+        self.assertEqual((dest / 'run-a/keep.nca').read_bytes(), b'keep')
+        for name in wanted:
+            self.assertFalse((self.root / 'copied' / name).exists())
+
+    def test_collect_reports_omitted_images_from_windows_archive(self):
+        entries = [{'path': 'state/snapshot-a/a.nca', 'size': 1_000_000_000, 'sha256': 'a' * 64},
+                   {'path': 'state/post-run-a/b.nca', 'size': 20, 'sha256': 'b' * 64}]
+        def remote(command):
+            if command[0] == 'scp':
+                data = json.dumps(entries).encode()
+                with tarfile.open(command[-1], 'w:gz') as tar:
+                    info = tarfile.TarInfo('collect-omitted.json')
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            return 0
+        output = io.StringIO()
+        with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(output):
+            self.assertEqual(eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'win',
+                                             '--to', str(self.root / 'dest')]), 0)
+        self.assertIn('collect: left out 2 game image(s), 1.00 GB; listed in '
+                      + str(self.root / 'dest/win/collect-omitted.json'), output.getvalue())
 
     def test_extract_collect_reads_the_archive_once_in_streaming_mode(self):
         archive = self.root / 'two-files.tar.gz'
