@@ -3632,8 +3632,10 @@ def _process_reason(paths, proc=Path('/proc')):
             managers.append(entry.name)
         elif not (zombie and argv is not None):
             # A root-owned fd directory explains denied descriptors, not a missing executable or cwd.
-            daemon = (name in _HIDDEN_PROCESSES and argv and argv[0]
-                      and (os.path.basename(argv[0]) == name or argv[0].startswith(name)))
+            daemon = (states['cwd'] == states['exe'] == 'hidden' and fd_states & {'hidden', 'unlisted'}
+                      and name in _HIDDEN_PROCESSES and argv and argv[0]
+                      and (os.path.basename(argv[0]) == name
+                           or (name == 'sshd-session' and argv[0].startswith('sshd-session: '))))
             if not (fd_owner == 0 and (states['cwd'] == states['exe'] == 'read' or daemon)
                     and name and argv and argv[0] and 'unknown' not in fd_states
                     and not _is_eden_process(name, exe, argv)):
