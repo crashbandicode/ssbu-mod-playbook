@@ -5342,11 +5342,44 @@ class LaneControllerTests(unittest.TestCase):
         result = subprocess.run(['/usr/bin/python3', '-I', '-c', eden_test._PENDING_PRUNE_SCRIPT, str(self.root)],
                                 capture_output=True, text=True, check=True, timeout=15)
         data = json.loads(result.stdout)
-        self.assertTrue(data['eden_running'] is None or type(data['eden_running']) is bool)
+        self.assertIs(type(data['eden_running']), bool)
         self.assertEqual(data['pending'], [{'label': 'unclaimed', 'kept': ['work/']},
                                           {'label': 'e', 'kept': ['work/']},
                                           {'label': 'a', 'kept': ['work/']}])
         self.assertEqual(json.loads((self.root / '_eden-test/pending-prune.json').read_text()), data)
+
+    @unittest.skipUnless(sys.platform.startswith('linux') and Path('/usr/bin/sleep').is_file(),
+                         'Linux process inspection requires /usr/bin/sleep')
+    def test_pending_prune_host_script_detects_eden_process(self):
+        def query():
+            result = subprocess.run(['/usr/bin/python3', '-I', '-c', eden_test._PENDING_PRUNE_SCRIPT, str(self.root)],
+                                    capture_output=True, text=True, check=True, timeout=15)
+            return json.loads(result.stdout)['eden_running']
+
+        with tempfile.TemporaryDirectory(prefix='eden-proc-', dir=os.environ.get('EDEN_TEST_TEST_SCRATCH')) as directory:
+            executable = Path(directory) / 'eden'
+            binary = Path('/usr/bin/busybox') if Path('/usr/bin/busybox').is_file() else Path('/usr/bin/sleep')
+            shutil.copy2(binary, executable)
+            child = subprocess.Popen(['sleep', '30'], executable=str(executable))
+            try:
+                self.assertIsNone(child.poll())
+                self.assertEqual((Path('/proc') / str(child.pid) / 'exe').readlink(), executable)
+                running = query()
+                self.assertIsNone(child.poll())
+                self.assertIs(running, True)
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+                child.wait(timeout=5)
+        for process in Path('/proc').iterdir():
+            if process.name.isdecimal():
+                try:
+                    if (process / 'exe').readlink().name == 'eden':
+                        break
+                except OSError:
+                    pass
+        else:
+            self.assertIs(query(), False)
 
     def test_pending_prunes_use_separate_down_sessions_and_keep_caller_result(self):
         args = types.SimpleNamespace(host='xps', label='current', ssh='peer',
