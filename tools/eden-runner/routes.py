@@ -925,8 +925,10 @@ def _room_plan(plan):
     def contains(steps):
         return any(step.get('run') in ('routes:frontend_room', 'routes:wireless_room', 'routes:wireless_room_list')
                    or contains(step.get('steps', [])) or contains(step.get('recover', []))
+                   or (isinstance(step.get('gif'), dict) and contains(step['gif'].get('steps') or []))
                    for step in steps if isinstance(step, dict))
-    return any(contains(row.get('steps', [])) for row in plan.get('rows', []) if isinstance(row, dict))
+    return contains(plan.get('recover', [])) or any(contains(row.get('steps', [])) or contains(row.get('recover', []))
+                                                    for row in plan.get('rows', []) if isinstance(row, dict))
 
 
 def _pin_bridge_file_transport(ctx):
@@ -4257,6 +4259,33 @@ class BridgeOnChordHoldError(RuntimeError):
     pass
 
 
+def _check_room_chord(ctx):
+    room_file = _routes_out(ctx) / 'routes-room.json'
+    if not room_file.is_file() or ctx.on not in json.loads(room_file.read_text()):
+        return
+    # The plugin can already be On before a capture starts. Only this instance's
+    # current enable cycle proves its transport; capture.json describes an adapter.
+    phase = transport = None
+    for line in _bridge_on_events(ctx):
+        if 'toggle=off reason=boot_default' in line or '[Bridge] toggle phase=off ' in line:
+            phase, transport = 'off', None
+        elif '[Bridge] toggle phase=on ' in line:
+            phase = 'on'
+        elif '[Bridge] transport=file ' in line:
+            transport = 'file'
+        elif '[Bridge] listen' in line:
+            transport = 'socket'
+    if phase == 'off' or (phase == 'on' and transport == 'file'):
+        return
+    if phase == 'on' and transport == 'socket':
+        raise BridgeOnChordHoldError(
+            'the bridge is on its socket transport inside a room: switching it off would lose it for the rest '
+            'of the boot (Eden routes a new listener through the room). Boot with host_network room=true so the '
+            'bridge uses its file transport. Nothing was pressed.')
+    raise BridgeOnChordHoldError('cannot confirm the bridge is Off or On with file transport inside this room. '
+                                 'Boot with host_network room=true. Nothing was pressed.')
+
+
 @contextmanager
 def _bridge_chord_inputs(ctx):
     # New row contexts and retry processes can drive the same Eden. Keep its last
@@ -4264,6 +4293,7 @@ def _bridge_chord_inputs(ctx):
     path = instance_path(ctx, 'control_log').with_suffix('.chord-clock')
     with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), 'r+b', buffering=0) as clock:
         portable_lock.lock_exclusive(clock, blocking=False)
+        _check_room_chord(ctx)
 
         def record(stamp):
             clock.seek(0)
@@ -4296,15 +4326,6 @@ def _bridge_chord_inputs(ctx):
 
 
 def _bridge_on_chord(ctx):
-    room_file = _routes_out(ctx) / 'routes-room.json'
-    rooms = json.loads(room_file.read_text()) if room_file.is_file() else {}
-    if ctx.on in rooms and _bridge_capture_transport(ctx) == 'socket':
-        latest = next((line for line in reversed(_bridge_on_events(ctx)) if '[Bridge] toggle phase=' in line), '')
-        if re.search(r'\[Bridge\] toggle phase=on(?:\s|$)', latest):
-            raise BridgeOnChordHoldError(
-                'the bridge is on its socket transport inside a room: switching it off would lose it for the rest '
-                'of the boot (Eden routes a new listener through the room). Boot with host_network room=true so the '
-                'bridge uses its file transport. Nothing was pressed.')
     buttons = ("lstick", "rstick", "zl", "zr")
     press_wall = None
     event = None

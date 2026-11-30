@@ -249,8 +249,9 @@ its events log reads `[Bridge] listen failed … call=listen errno=22`. The brid
   listener), and starts `switch_hw.py capture-bridge <run> --bridge-files <sd folder>`.
 - **The marker selects file transport even with LAN Online off.** A room run pins it before the game is loaded.
   A listener opened inside a room is a room proxy socket; switching the bridge OFF then ON re-opens its stream file.
-  A chord that would turn a socket bridge off in a recorded room is refused before any button is pressed.
-  The room case is host-tested only, not flown.
+  In a recorded room the chord checks the instance's bridge events, not the capture receipt. It presses only
+  when the bridge is off or the current enable selected files. Plan detection includes GIF steps and recovery lists.
+  The Yoga proof covered OFF then ON in a hosted frontend room in Training, not a native wireless waiting room.
 - **One capture per instance:** the folder is `out/bridge-run-<instance>`, so two Edens of one run each have their
   own `bridge.log`. The socket transport keeps `out/bridge-run`. Down stops every `out/bridge-run*` capture.
 - The receipt and `capture.json` name the `transport` (`file` or `socket`); `capture.port` is null for files.
