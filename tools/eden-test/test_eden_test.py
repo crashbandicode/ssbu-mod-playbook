@@ -5475,6 +5475,7 @@ class LaneControllerTests(unittest.TestCase):
         self.assertLess(script.index('Get-FileHash'), script.index('tar.exe -czf'))
         self.assertLess(script.index("Join-Path $run 'collect-omitted.json'"), script.index('$files='))
         self.assertIn('$root=(Resolve-Path -LiteralPath $run).Path', script)
+        self.assertIn("$_.FullName.Substring($root.Length+1).Replace('\\','/')", script)
         self.assertIn("'config.json','lifecycle-*.log'", script)
         calls.clear()
         with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(io.StringIO()):
@@ -5553,6 +5554,10 @@ class LaneControllerTests(unittest.TestCase):
         self.assertEqual((dest / 'run-a/keep.nca').read_bytes(), b'keep')
         for name in wanted:
             self.assertFalse((self.root / 'copied' / name).exists())
+            (self.run / name).unlink()
+        subprocess.run(['/usr/bin/python3', '-I', '-c', eden_test._OMITTED_SCRIPT, str(self.run)],
+                       check=True, capture_output=True, timeout=10)
+        self.assertEqual(json.loads((self.run / 'collect-omitted.json').read_text()), [])
 
     def test_collect_reports_omitted_images_from_windows_archive(self):
         entries = [{'path': 'state/snapshot-a/a.nca', 'size': 1_000_000_000, 'sha256': 'a' * 64},

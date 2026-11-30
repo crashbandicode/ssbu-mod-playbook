@@ -2875,9 +2875,29 @@ def cmd_stop(args):
     return 0
 
 
+_COLLECT_OMITTED = 'collect-omitted.json'
 _COLLECT_NAMES = ('config.json', 'lifecycle-*.log', 'runner.log', 'dry-run.log', 'RESULTS.md', 'REPORT.md',
-                  'timing.json', 'go-result.json', 'harvest.json', 'out/', 'state/')
+                  'timing.json', 'go-result.json', 'harvest.json', 'out/', 'state/', _COLLECT_OMITTED)
 _FILM_EXCLUDES = ('*.mkv', '*-1080p-capture.mp4', '*.capture.gif')
+_OMIT_RSYNC_EXCLUDES = ('--exclude=/snapshot-*/**.nca', '--exclude=/post-run-*/**.nca')
+_OMIT_TAR_EXCLUDES = ('state/snapshot-*/*.nca', 'state/post-run-*/*.nca')
+_OMITTED_SCRIPT = '''import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+state = root / "state"
+files = sorted((p for pattern in ("snapshot-*", "post-run-*") for folder in state.glob(pattern)
+                if folder.is_dir() for p in folder.rglob("*.nca") if p.is_file()),
+               key=lambda p: p.relative_to(root).as_posix())
+entries = []
+for path in files:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    entries.append({"path": path.relative_to(root).as_posix(), "size": path.stat().st_size,
+                    "sha256": digest.hexdigest()})
+(root / "collect-omitted.json").write_text(json.dumps(entries), encoding="utf-8")
+'''
 
 
 def _extract_collect(archive, dest):
@@ -2915,19 +2935,34 @@ def cmd_collect(args):
         mux.ensure()
         if not kind['windows']:
             dest.mkdir(parents=True)
+            listing = _remote_command(host, mux, ['/usr/bin/python3', '-I', '-c', _OMITTED_SCRIPT, run], False)
+            if code := _go_sh(listing):
+                raise SystemExit(f'collect: listing the omitted game images failed ({code})')
             excludes = [] if args.films else [f'--exclude={pattern}' for pattern in _FILM_EXCLUDES]
             for name in _COLLECT_NAMES:
                 target = str(dest / name) if name.endswith('/') else str(dest) + '/'
                 transfer = ['rsync', '-e', shlex.join(['ssh', *mux.rider_args]), '-a', '--mkpath',
-                            '--ignore-missing-args', *excludes, f'{host}:{run}/{name}', target]
+                            '--ignore-missing-args', *excludes,
+                            *(_OMIT_RSYNC_EXCLUDES if name == 'state/' else ()), f'{host}:{run}/{name}', target]
                 if code := _go_sh(transfer):
                     raise SystemExit(f'collect failed ({code}): {name}')
         else:
             names = ','.join("'" + name.rstrip('/').replace("'", "''") + "'" for name in _COLLECT_NAMES)
-            excludes = '' if args.films else ' --exclude=' + ' --exclude='.join(_pwsh_arg(p) for p in _FILM_EXCLUDES)
+            patterns = (*_OMIT_TAR_EXCLUDES, *(() if args.films else _FILM_EXCLUDES))
+            excludes = ''.join(' --exclude=' + _pwsh_arg(p) for p in patterns)
             archive = f'{run}/collect.tar.gz'
             run_literal = "'" + run.replace("'", "''") + "'"
-            script = (f'$run={run_literal}; $names=@({names}); '
+            script = (f"$ErrorActionPreference='Stop'; $run={run_literal}; "
+                      "$root=(Resolve-Path -LiteralPath $run).Path; "
+                      "$state=Join-Path $run 'state'; $omit=@(Get-ChildItem -LiteralPath $state -Directory "
+                      "-ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'snapshot-*' -or "
+                      "$_.Name -like 'post-run-*' } | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName "
+                      "-Recurse -File -Filter '*.nca' } | Sort-Object FullName | ForEach-Object { [ordered]@{ "
+                      "path=$_.FullName.Substring($root.Length+1).Replace('\\','/'); size=$_.Length; "
+                      "sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower() } }); "
+                      "ConvertTo-Json -InputObject $omit -Compress | Set-Content -LiteralPath "
+                      "(Join-Path $run 'collect-omitted.json') -Encoding utf8; "
+                      f'$names=@({names}); '
                       '$files=@(foreach($n in $names) { Get-ChildItem -LiteralPath $run -Filter $n '
                       '-ErrorAction SilentlyContinue | ForEach-Object { $_.Name } }); '
                       f'& tar.exe -czf {_pwsh_arg(archive)} -C $run{excludes} @files; exit $LASTEXITCODE')
@@ -2948,6 +2983,12 @@ def cmd_collect(args):
                 finally:
                     _remove_windows_archive(host, mux, archive)
     print(f'Collected: {dest}')
+    omitted = dest / _COLLECT_OMITTED
+    if omitted.is_file():
+        entries = json.loads(omitted.read_text(encoding='utf-8'))
+        if entries:
+            size = sum(entry['size'] for entry in entries) / 10 ** 9
+            print(f'collect: left out {len(entries)} game image(s), {size:.2f} GB; listed in {omitted}')
     return 0
 
 
