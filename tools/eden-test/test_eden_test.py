@@ -31,6 +31,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'eden-runner'))
 import test_routes as runner_tests  # noqa: E402
 import test_setup_calls as setup_tests  # noqa: E402
 
+_REAL_PENDING_PRUNE_QUERY = getattr(eden_test, '_query_pending_prunes', None)
+
 
 class FakeMux:
     def __init__(self, host, **_kwargs):
@@ -55,6 +57,10 @@ def setUpModule():
     mux = mock.patch.object(eden_test, 'SshMux', FakeMux)
     mux.start()
     unittest.addModuleCleanup(mux.stop)
+    query = mock.patch.object(eden_test, '_query_pending_prunes',
+                              return_value={'eden_running': False, 'pending': []}, create=True)
+    query.start()
+    unittest.addModuleCleanup(query.stop)
 
 TRACE_REQUIRED = (
     "this base is a trace run: pass --elf <the build's libtraining_rooms.so> and at least one "
@@ -5309,6 +5315,144 @@ class LaneControllerTests(unittest.TestCase):
         script = base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
         packed = re.search(r"\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)", script)
         return gzip.decompress(base64.b64decode(packed.group(1))).decode('utf-8') if packed else script
+
+    def test_pending_prune_host_script_finds_only_clean_retained_runs(self):
+        def make_run(label, utc, *, copies=True, skipped=None, journal=None):
+            run = self.root / label
+            (run / 'out').mkdir(parents=True)
+            (run / 'state').mkdir()
+            if copies:
+                (run / 'work').mkdir()
+            (run / 'out/down-cleanup.json').write_text(json.dumps({
+                'utc': utc, 'skipped': skipped, 'kept': [{'what': 'work/', 'reason': 'in use'}]}))
+            (run / 'state/lifecycle.json').write_text(json.dumps(
+                journal if journal is not None else {'phase': 'down', 'released': True}))
+        make_run('a', '2026-01-02T00:00:00Z')
+        make_run('e', '2026-01-01T00:00:00Z')
+        make_run('b', '2026-01-01T00:00:00Z', copies=False)
+        make_run('c', '2026-01-01T00:00:00Z', journal={'phase': 'up', 'released': False})
+        make_run('d', '2026-01-01T00:00:00Z', skipped='--keep-state')
+        make_run('_ignored', '2026-01-01T00:00:00Z')
+        make_run('pending', '2026-01-01T00:00:00Z',
+                 journal={'phase': 'down', 'released': True, 'release_pending': True})
+        make_run('failed', '2026-01-01T00:00:00Z',
+                 journal={'phase': 'down', 'released': True, 'cleanup_failures': ['failed']})
+        result = subprocess.run(['/usr/bin/python3', '-I', '-c', eden_test._PENDING_PRUNE_SCRIPT, str(self.root)],
+                                capture_output=True, text=True, check=True, timeout=15)
+        data = json.loads(result.stdout)
+        self.assertTrue(data['eden_running'] is None or type(data['eden_running']) is bool)
+        self.assertEqual(data['pending'], [{'label': 'e', 'kept': ['work/']},
+                                          {'label': 'a', 'kept': ['work/']}])
+        self.assertEqual(json.loads((self.root / '_eden-test/pending-prune.json').read_text()), data)
+
+    def test_pending_prunes_use_separate_down_sessions_and_keep_caller_result(self):
+        args = types.SimpleNamespace(host='xps', label='current', ssh='peer',
+                                     remote_mode='down', remote_args=[])
+        pending = {'eden_running': False, 'pending': [
+            {'label': 'older', 'kept': ['work/']}, {'label': 'current', 'kept': ['work/']},
+            {'label': 'newer', 'kept': ['work/']}]}
+        calls = []
+        def send(command):
+            label = command[-1].rsplit('/', 1)[-1]
+            calls.append(label)
+            if label == 'older':
+                raise SystemExit('synthetic down failure')
+            return 7 if label == 'current' else 0
+        output = io.StringIO()
+        with mock.patch.object(eden_test, '_query_pending_prunes', return_value=pending) as query, \
+                mock.patch.object(eden_test, '_go_sh', side_effect=send), \
+                mock.patch.object(eden_test, '_down_big_temp'), redirect_stdout(output):
+            self.assertEqual(eden_test.cmd_remote(args), 7)
+        self.assertEqual(calls, ['current', 'older', 'newer'])
+        query.assert_called_once()
+        self.assertIn('Pending prune older: Down again failed: synthetic down failure', output.getvalue())
+        self.assertIn('Pending prune newer: done', output.getvalue())
+
+    def test_pending_prunes_refuse_unknown_host_state_and_nested_calls(self):
+        args = types.SimpleNamespace(host='xps', label='current', ssh='peer')
+        kind = eden_test._remote_kind('xps')
+        pending = [{'label': 'older', 'kept': ['work/']}]
+        for result in ({'eden_running': True, 'pending': pending},
+                       {'eden_running': None, 'pending': pending}, ValueError('query failed')):
+            with self.subTest(result=result), \
+                    mock.patch.object(eden_test, '_query_pending_prunes',
+                                      side_effect=result if isinstance(result, Exception) else None,
+                                      return_value=result), \
+                    mock.patch.object(eden_test, 'cmd_remote') as remote, redirect_stdout(io.StringIO()):
+                eden_test._complete_pending_prunes(args, kind, 'peer')
+                remote.assert_not_called()
+        with mock.patch.object(eden_test, '_query_pending_prunes',
+                               return_value={'eden_running': False, 'pending': pending}) as query, \
+                mock.patch.object(eden_test, 'cmd_remote') as remote, redirect_stdout(io.StringIO()):
+            def run(nested):
+                eden_test._complete_pending_prunes(nested, kind, 'peer')
+                return 0
+            remote.side_effect = run
+            eden_test._complete_pending_prunes(args, kind, 'peer')
+            query.assert_called_once()
+            remote.assert_called_once()
+
+    def test_pending_prunes_limit_and_validate_labels(self):
+        args = types.SimpleNamespace(host='xps', label='current', ssh='peer')
+        pending = [{'label': '../escape', 'kept': ['work/']}, {'label': 'current', 'kept': ['work/']}]
+        pending += [{'label': f'run-{i:02}', 'kept': ['work/']} for i in range(12)]
+        with mock.patch.object(eden_test, '_query_pending_prunes',
+                               return_value={'eden_running': False, 'pending': pending}), \
+                mock.patch.object(eden_test, 'cmd_remote', return_value=0) as remote, redirect_stdout(io.StringIO()):
+            eden_test._complete_pending_prunes(args, eden_test._remote_kind('xps'), 'peer')
+        self.assertEqual([call.args[0].label for call in remote.call_args_list],
+                         [f'run-{i:02}' for i in range(10)])
+        for call in remote.call_args_list:
+            self.assertEqual((call.args[0].remote_mode, call.args[0].remote_args), ('down', []))
+
+    def test_remote_pending_prune_hook_order(self):
+        for mode, remote_args, expected in (
+                ('up', [], ['prune', 'command']), ('fly', [], ['prune', 'command']),
+                ('down', [], ['command', 'prune']), ('fly', ['--down'], ['prune', 'command', 'prune'])):
+            with self.subTest(mode=mode, remote_args=remote_args):
+                events = []
+                args = types.SimpleNamespace(host='xps', label='current', ssh='peer',
+                                             remote_mode=mode, remote_args=remote_args)
+                with mock.patch.object(eden_test, '_complete_pending_prunes',
+                                       side_effect=lambda *_: events.append('prune'), create=True), \
+                        mock.patch.object(eden_test, '_go_sh',
+                                          side_effect=lambda *_: events.append('command') or 7), \
+                        mock.patch.object(eden_test, '_relay_run',
+                                          side_effect=lambda *_: events.append('command') or 7), \
+                        mock.patch.object(eden_test, '_down_big_temp'):
+                    self.assertEqual(eden_test.cmd_remote(args), 7)
+                self.assertEqual(events, expected)
+
+    def test_sent_go_pending_prune_hook_order(self):
+        for down, expected in ((False, ['prune', 'go']), (True, ['prune', 'go', 'prune'])):
+            with self.subTest(down=down):
+                events = []
+                args = types.SimpleNamespace(host='xps', label='current', ssh='peer', rows='rows',
+                                             down=down, prepare=False)
+                with mock.patch.object(eden_test, '_complete_pending_prunes',
+                                       side_effect=lambda *_: events.append('prune'), create=True), \
+                        mock.patch.object(eden_test, '_go_remote_base'), \
+                        mock.patch.object(eden_test, '_go_targets', return_value=[]), \
+                        mock.patch.object(eden_test, '_go_remote_with_mux',
+                                          side_effect=lambda *_: events.append('go') or 3), \
+                        mock.patch.object(eden_test, '_down_big_temp'):
+                    self.assertEqual(eden_test._go_remote(args, None), 3)
+                self.assertEqual(events, expected)
+
+    def test_windows_pending_query_uses_encoded_powershell_within_limit(self):
+        self.assertIsNotNone(_REAL_PENDING_PRUNE_QUERY)
+        args = types.SimpleNamespace(host='ally', label='current', ssh='peer')
+        result = subprocess.CompletedProcess([], 0, '{"eden_running": false, "pending": []}\n', '')
+        with mock.patch.object(eden_test.subprocess, 'run', return_value=result) as run:
+            self.assertEqual(_REAL_PENDING_PRUNE_QUERY(args, eden_test._remote_kind('ally'), 'peer'),
+                             {'eden_running': False, 'pending': []})
+        command = run.call_args.args[0]
+        self.assertLessEqual(len(command[-1]), 7800)
+        script = self.decode_collect_script(command)
+        self.assertIn('C:/home/intpa/eden-runs', script)
+        self.assertIn('Python312', script)
+        self.assertIn('-c', script)
+        self.assertIn('pending-prune.json', script)
 
     def test_fly_down_only_after_successful_up(self):
         counts = {'PASS': 1, 'FAIL': 0, 'NOT RUN': 0}
