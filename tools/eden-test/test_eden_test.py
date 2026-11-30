@@ -5428,6 +5428,55 @@ class LaneControllerTests(unittest.TestCase):
             query.assert_called_once()
             remote.assert_called_once()
 
+    def test_deferred_prune_observes_foreign_process_name_when_exe_is_private(self):
+        script = eden_test._PENDING_PRUNE_SCRIPT
+        with mock.patch.object(sys, 'argv', ['probe', str(self.root)]), redirect_stdout(io.StringIO()):
+            scope = {'__name__': '__main__'}
+            exec(script, scope)
+        pid = self.root / '40237'
+        pid.mkdir()
+        (pid / 'comm').write_text('eden\n')
+        with mock.patch.object(Path, 'iterdir', return_value=iter([pid])), \
+                mock.patch.object(Path, 'readlink', side_effect=PermissionError()):
+            self.assertIs(scope['eden_running'](), True)
+
+    def test_deferred_prune_stage_is_still_pending_after_work_is_gone(self):
+        run = self.root / 'released'
+        for folder in (run / 'out', run / 'state', self.root / '_eden-test/stage/released'):
+            folder.mkdir(parents=True)
+        (run / 'out/down-cleanup.json').write_text(json.dumps({
+            'utc': '2026-01-01T00:00:00Z', 'label': run.name, 'kept': [{'what': 'stage copy'}]}))
+        (run / 'state/lifecycle.json').write_text(json.dumps(
+            {'phase': 'down', 'released': True, 'token': 'c' * 32}))
+        reply = subprocess.check_output([sys.executable, '-I', '-c', eden_test._PENDING_PRUNE_SCRIPT,
+                                         str(self.root)], text=True)
+        self.assertEqual([r['label'] for r in json.loads(reply)['pending']], [run.name])
+
+    def test_deferred_prune_never_dispatches_an_ordinary_down_from_discovery(self):
+        args = types.SimpleNamespace(host='xps', label='current', ssh='peer')
+        item = {'label': 'formerly-down', 'kept': ['work/'], 'token': 'c' * 32}
+        with mock.patch.object(eden_test, '_query_pending_prunes', return_value={
+                'eden_running': False, 'pending': [item]}), \
+                mock.patch.object(eden_test, '_run_pending_prune', create=True) as guarded, \
+                mock.patch.object(eden_test, 'cmd_remote') as ordinary, redirect_stdout(io.StringIO()):
+            eden_test._complete_pending_prunes(args, eden_test._remote_kind('xps'), 'peer')
+        ordinary.assert_not_called()
+        guarded.assert_called_once()
+
+    def test_deferred_prune_one_budget_across_both_fly_hooks(self):
+        args = types.SimpleNamespace(host='xps', label='current', ssh='peer',
+                                     remote_mode='fly', remote_args=['--down'])
+        def candidates(*_):
+            return {'eden_running': False, 'pending': [
+                {'label': f'old-{i}', 'kept': ['work/'], 'token': 'a'*32} for i in range(14)]}
+        with mock.patch.object(eden_test, '_query_pending_prunes', side_effect=candidates), \
+                mock.patch.object(eden_test, '_run_pending_prune', create=True) as guarded, \
+                mock.patch.object(eden_test, '_down_big_temp'), \
+                mock.patch.object(eden_test, '_go_sh', return_value=0) as legacy, \
+                mock.patch.object(eden_test, '_relay_run', return_value=0), redirect_stdout(io.StringIO()):
+            eden_test.cmd_remote(args)
+        self.assertEqual(legacy.call_count + guarded.call_count, 10)
+
     def test_pending_prunes_limit_and_validate_labels(self):
         args = types.SimpleNamespace(host='xps', label='current', ssh='peer')
         pending = [{'label': '../escape', 'kept': ['work/']}, {'label': 'current', 'kept': ['work/']}]
