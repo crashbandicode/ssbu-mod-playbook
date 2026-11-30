@@ -4697,6 +4697,14 @@ class DownProcessTests(unittest.TestCase):
     def reason(self):
         return eden_test._process_reason([self.path], self.proc)
 
+    def inaccessible_fds(self, folder, error):
+        listdir = os.listdir
+        def read(path):
+            if path == folder / 'fd':
+                raise error
+            return listdir(path)
+        return mock.patch.object(os, 'listdir', side_effect=read)
+
     def test_readable_processes_elsewhere_keep_nothing(self):
         self.process(101)
         self.process(102, state='Z (zombie)', cmdline='', cwd=None, exe=None, fds=())
@@ -4792,6 +4800,42 @@ class DownProcessTests(unittest.TestCase):
         os.chmod(folder / 'fd', 0)
         with mock.patch.object(eden_test, '_fd_owner', return_value=0, create=True):
             self.assertEqual(self.reason(), 'process 134 (podman-desktop) cannot be inspected')
+
+    def test_hidden_fd_exception_requires_inspectable_identity_and_cwd(self):
+        for name, exe, cwd, cmdline in (
+                ('AppRun', None, '/', 'AppRun\0'),
+                ('worker', None, '/', 'worker\0'),
+                ('worker', '/usr/bin/worker', None, '/usr/bin/worker\0'),
+                ('worker', '/usr/bin/worker', '/', '')):
+            with self.subTest(name=name, exe=exe, cwd=cwd, cmdline=cmdline):
+                folder = self.process(135, name=name, exe=exe, cwd=cwd, cmdline=cmdline,
+                                      fds=(str(self.path / 'profile.bin'),))
+                try:
+                    with mock.patch.object(eden_test, '_fd_owner', return_value=0), \
+                            self.inaccessible_fds(folder, PermissionError('hidden fd')):
+                        self.assertEqual(self.reason(), f'process 135 ({name}) cannot be inspected')
+                finally:
+                    shutil.rmtree(folder)
+
+    def test_hidden_emulator_alias_and_wrapped_launch_keep_the_copy(self):
+        for name, exe, argv in (('yuzu', '/opt/bin/yuzu', 'yuzu\0'),
+                                ('sh', '/bin/sh', 'sh\0/opt/Eden-run.AppImage\0'),
+                                ('AppRun', '/tmp/.mount_Eden123/AppRun', 'AppRun\0')):
+            with self.subTest(name=name):
+                folder = self.process(136, name=name, exe=exe, cwd='/', cmdline=argv,
+                                      fds=(str(self.path / 'profile.bin'),))
+                try:
+                    with mock.patch.object(eden_test, '_fd_owner', return_value=0), \
+                            self.inaccessible_fds(folder, PermissionError('hidden fd')):
+                        self.assertEqual(self.reason(), f'process 136 ({name}) cannot be inspected')
+                finally:
+                    shutil.rmtree(folder)
+
+    def test_fd_io_error_is_not_a_kernel_permission_denial(self):
+        folder = self.process(137, name='worker', exe='/usr/bin/worker', cwd='/')
+        with mock.patch.object(eden_test, '_fd_owner', return_value=0), \
+                self.inaccessible_fds(folder, OSError('fd inspection failed')):
+            self.assertEqual(self.reason(), 'process 137 (worker) cannot be inspected')
 
     def test_eden_process_identification(self):
         cases = (
