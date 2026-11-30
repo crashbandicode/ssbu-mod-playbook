@@ -29,7 +29,7 @@ fix rows.json or a hook, then `run --retry`; `down` when the batch is done.
 import argparse
 import base64
 import copy
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import errno
 import hashlib
 import heapq
@@ -85,10 +85,37 @@ INTERIM_SNAPSHOT = 'plugins-only (awaiting first full snapshot)'
 ARC_USER_FILES = ('presets', 'workspace', 'workspace_list', 'version', 'logging_level')
 
 
-def _big_temp(prefix):
-    """A temporary folder on disk. The system temp folder can be a RAM-backed tmpfs (it is on the Surface)."""
-    BIG_TEMP.mkdir(parents=True, exist_ok=True)
-    return tempfile.TemporaryDirectory(prefix=prefix, dir=BIG_TEMP)
+@contextmanager
+def _big_temp(host, label, purpose, *, cleanup_only=False):
+    """A controller workspace. A killed transfer drops its lock; Down can then reclaim its files."""
+    _target_label(host)
+    _target_label(label)
+    folder = BIG_TEMP / f'{host}.{label}.{purpose}'
+    if cleanup_only and not folder.exists():
+        yield
+        return
+    locks = RUNS / '_eden-test' / 'ssh-diag' / label
+    locks.mkdir(parents=True, exist_ok=True)
+    with (locks / f'{host}.{purpose}.lock').open('a+') as lock, _lifecycle_module.run_lock(lock):
+        if folder.exists():
+            shutil.rmtree(folder)
+        if cleanup_only:
+            yield
+        else:
+            folder.mkdir(mode=0o700, parents=True)
+            try:
+                yield folder
+            finally:
+                shutil.rmtree(folder)
+
+
+def _down_big_temp(args):
+    for purpose in ('stage', 'collect'):
+        try:
+            with _big_temp(args.host, args.label, purpose, cleanup_only=True):
+                pass
+        except BlockingIOError:
+            pass  # A live controller still owns this transfer and will clean it on exit.
 
 
 def sha256(path):
@@ -2499,6 +2526,8 @@ def _go_remote(args, lineup):
     receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
     with SshMux(host, ssh_options=options, windows=args.host in WINDOWS_HOSTS, evidence_dir=receipt_dir,
                 receipt_dir=receipt_dir) as mux:
+        if getattr(args, 'down', False) and not getattr(args, 'prepare', False):
+            _down_big_temp(args)
         return _go_remote_with_mux(args, lineup, host, mux, targets)
 
 
@@ -2511,7 +2540,7 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
             raise SystemExit(str(error)) from error
         targets = _go_targets(args.rows)
     if pack_dir is None:
-        with _big_temp('eden-target-packs-') as directory:
+        with _big_temp(args.host, args.label, 'stage') as directory:
             return _go_remote_with_mux(args, lineup, host, mux, targets, directory)
     mux.receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
     kind = _remote_kind(args.host)
@@ -2552,6 +2581,8 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
         if not windows:
             command[1:1] = ['-e', shlex.join(['ssh', *mux.rider_args])]
         if code := _go_sh(command):
+            if windows and index in (1, 2):
+                _remove_windows_archive(host, mux, f'{stage}/stage.tar.gz')
             diagnosis = _go_diagnosis(mux, ('scp' if command[0] == 'scp' else 'ssh') if windows else 'rsync',
                                       code, 'go staging')
             raise SystemExit(f'go staging failed ({code}): {shlex.join(command)}{_go_suffix(diagnosis)}')
@@ -2725,6 +2756,8 @@ def cmd_remote(args):
         command.append('--require-arc-user-pins')
     if can_start and not kind['windows']:
         command = ['env', 'EDEN_TEST_RELAY=1', *command]
+    if args.remote_mode == 'down' or (args.remote_mode == 'fly' and '--down' in args.remote_args):
+        _down_big_temp(args)
     options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes') if kind['windows'] else ()
     receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
     with SshMux(host, ssh_options=options, windows=kind['windows'], evidence_dir=receipt_dir,
@@ -2864,6 +2897,13 @@ def _extract_collect(archive, dest):
             tar.extract(member, root, filter='data')
 
 
+def _remove_windows_archive(host, mux, archive):
+    path = _pwsh_arg(archive)
+    script = f"$ErrorActionPreference='Stop'; if (Test-Path -LiteralPath {path}) {{Remove-Item -LiteralPath {path}}}"
+    if code := _go_sh(_windows_ssh(host, mux, script)):
+        raise SystemExit(f'remote archive removal failed ({code}): {archive}')
+
+
 def cmd_collect(args):
     host, context = _remote_mux(args)
     kind = _remote_kind(args.host)
@@ -2871,10 +2911,10 @@ def cmd_collect(args):
     dest = Path(args.to) / args.label
     if dest.exists():
         raise SystemExit(f'collect destination already exists: {dest}')
-    dest.mkdir(parents=True)
     with context as mux:
         mux.ensure()
         if not kind['windows']:
+            dest.mkdir(parents=True)
             excludes = [] if args.films else [f'--exclude={pattern}' for pattern in _FILM_EXCLUDES]
             for name in _COLLECT_NAMES:
                 target = str(dest / name) if name.endswith('/') else str(dest) + '/'
@@ -2891,19 +2931,22 @@ def cmd_collect(args):
                       '$files=@(foreach($n in $names) { Get-ChildItem -LiteralPath $run -Filter $n '
                       '-ErrorAction SilentlyContinue | ForEach-Object { $_.Name } }); '
                       f'& tar.exe -czf {_pwsh_arg(archive)} -C $run{excludes} @files; exit $LASTEXITCODE')
-            if code := _go_sh(_windows_ssh(host, mux, script)):
-                raise SystemExit(f'collect archive failed ({code})')
-            try:
-                with _big_temp('eden-collect-') as temp:
+            with _big_temp(args.host, args.label, 'collect') as temp:
+                try:
+                    if code := _go_sh(_windows_ssh(host, mux, script)):
+                        raise SystemExit(f'collect archive failed ({code})')
                     local = Path(temp) / 'collect.tar.gz'
                     if code := _go_sh(['scp', *mux.rider_args, f'{host}:{archive}', str(local)]):
                         raise SystemExit(f'collect transfer failed ({code})')
-                    _extract_collect(local, dest)
+                    dest.mkdir(parents=True)
+                    try:
+                        _extract_collect(local, dest)
+                    except BaseException:
+                        shutil.rmtree(dest)  # Only discard output created by this incomplete extraction.
+                        raise
                     local.unlink()
-            finally:
-                remove = f'Remove-Item -LiteralPath {_pwsh_arg(archive)}'
-                if code := _go_sh(_windows_ssh(host, mux, remove)):
-                    print(f'collect: remote archive removal failed ({code})', file=sys.stderr)
+                finally:
+                    _remove_windows_archive(host, mux, archive)
     print(f'Collected: {dest}')
     return 0
 
@@ -3517,6 +3560,15 @@ def cmd_down(run, keep_state=False, forced_over_runner=None):
                     record['removed'].append({'what': f'{path.relative_to(run)}/', 'path': str(path), 'bytes': size})
         # Nothing more goes unless the lifecycle's own prune ran and finished: a held copy or a failed prune means
         # Down has to run again, from the same folders.
+        archive = run / 'collect.tar.gz'
+        if archive.is_file() and not archive.is_symlink():
+            reason = stop or current_reason(archive)
+            if reason:
+                keep('collect archive', archive, reason)
+            else:
+                size = archive.stat().st_size
+                archive.unlink()
+                record['removed'].append({'what': 'collect archive', 'path': str(archive), 'bytes': size})
         for raw, reason in raw_captures(run):
             reason = stop or reason or current_reason(raw)
             what = f'raw capture {raw.relative_to(run / "out")}'

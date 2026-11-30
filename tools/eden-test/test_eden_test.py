@@ -5531,19 +5531,21 @@ with mock.patch.object(e, 'SshMux', t.FakeMux), mock.patch.object(e, '_go_sh', s
             self.assertEqual(archive.read_bytes(), b'partial')
             return archive
         mine, peer = interrupt('owner'), interrupt('owner-2')
+        self.assertFalse((self.root / 'dest/owner').exists())
         with mock.patch.object(eden_test, '_relay_run', return_value=0):
             eden_test.main(['remote', '--host', 'ally', '--ssh', 'peer', '--label', 'owner', 'down'])
         self.assertFalse(mine.parent.exists())
         self.assertTrue(peer.is_file())
 
     def test_collect_failure_cleans_the_remote_archive_and_partial_output(self):
-        for fail in ('build', 'extract', 'remove'):
+        for fail in ('build', 'transfer', 'extract', 'remove'):
             with self.subTest(fail=fail):
                 remote_file = self.root / (fail + '.tar.gz')
                 dest = self.root / 'dest' / fail
                 def remote(command):
                     if command[0] == 'scp':
                         shutil.copyfile(remote_file, command[-1])
+                        return int(fail == 'transfer')
                     else:
                         script = base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
                         if 'tar.exe -czf' in script:
@@ -5564,7 +5566,7 @@ with mock.patch.object(e, 'SshMux', t.FakeMux), mock.patch.object(e, '_go_sh', s
                                     '--to', str(dest.parent)])
                 if fail != 'remove':
                     self.assertFalse(remote_file.exists())
-                if fail == 'extract':
+                if fail != 'remove':
                     self.assertFalse(dest.exists(), 'an incomplete collect must not prevent retry')
                 self.assertEqual(list(self.big_temp.rglob('*.gz')), [])
 
@@ -5574,6 +5576,7 @@ class WindowsControllerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
+        self.enterContext(mock.patch.object(eden_test, 'RUNS', self.dir / 'runs'))
         self.big_temp = self.dir / 'big-temp'
         big_temp = mock.patch.object(eden_test, 'BIG_TEMP', self.big_temp, create=True)
         big_temp.start()
