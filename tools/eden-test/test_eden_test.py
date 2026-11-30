@@ -3581,7 +3581,7 @@ class EdenTestTests(unittest.TestCase):
             return life.SshMux(host, run=run, popen=popen, **kwargs)
         captured = io.StringIO()
         with chdir(tempfile.gettempdir()), tempfile.TemporaryDirectory(prefix='es-', dir='.') as runtime, \
-                mock.patch.dict(os.environ, {'XDG_RUNTIME_DIR': runtime}), \
+                mock.patch.dict(os.environ, {'XDG_RUNTIME_DIR': Path(runtime).name}), \
                 mock.patch.object(eden_test, '_go_route', return_value='fake-host'), \
                 mock.patch.object(eden_test, '_go_remote_base', return_value=None), \
                 mock.patch.object(eden_test, '_go_targets', return_value=[]), \

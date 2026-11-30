@@ -76,12 +76,19 @@ RUNNER = PLAYBOOK / 'tools/eden-runner/runner.py'
 HARVEST = PLAYBOOK / 'tools/eden-runner/harvest.py'
 RUNS = host_os.RUNS_ROOT
 CARD_LINEUPS = Path('/home/intpa/smash-training-lobby/artifacts/phase23/card-lineup')
+BIG_TEMP = Path.home() / '.cache' / 'eden-test'
 NET_SYSFS = Path('/sys/class/net')
 X11_SOCKET_DIR = Path('/tmp/.X11-unix')
 WINDOWS_HOSTS = ('ally',)
 RELAY_PREFIX = '@@eden-test-relay@@ '
 INTERIM_SNAPSHOT = 'plugins-only (awaiting first full snapshot)'
 ARC_USER_FILES = ('presets', 'workspace', 'workspace_list', 'version', 'logging_level')
+
+
+def _big_temp(prefix):
+    """A temporary folder on disk. The system temp folder can be a RAM-backed tmpfs (it is on the Surface)."""
+    BIG_TEMP.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=BIG_TEMP)
 
 
 def sha256(path):
@@ -2504,7 +2511,7 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
             raise SystemExit(str(error)) from error
         targets = _go_targets(args.rows)
     if pack_dir is None:
-        with tempfile.TemporaryDirectory(prefix='eden-target-packs-') as directory:
+        with _big_temp('eden-target-packs-') as directory:
             return _go_remote_with_mux(args, lineup, host, mux, targets, directory)
     mux.receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
     kind = _remote_kind(args.host)
@@ -2842,8 +2849,8 @@ _FILM_EXCLUDES = ('*.mkv', '*-1080p-capture.mp4', '*.capture.gif')
 
 def _extract_collect(archive, dest):
     root = Path(dest).resolve()
-    with tarfile.open(archive, 'r:gz') as tar:
-        for member in tar.getmembers():
+    with tarfile.open(archive, 'r|gz') as tar:
+        for member in tar:
             name = member.name.replace('\\', '/')
             target = (root / name).resolve()
             if (name.startswith('/') or '..' in name.split('/') or re.match(r'^[A-Za-z]:', name)
@@ -2854,7 +2861,7 @@ def _extract_collect(archive, dest):
                 base = target.parent if member.issym() else root
                 if link.startswith('/') or re.match(r'^[A-Za-z]:', link) or not (base / link).resolve().is_relative_to(root):
                     raise ValueError(f'unsafe collect link: {member.name}')
-        tar.extractall(root, filter='data')
+            tar.extract(member, root, filter='data')
 
 
 def cmd_collect(args):
@@ -2887,11 +2894,12 @@ def cmd_collect(args):
             if code := _go_sh(_windows_ssh(host, mux, script)):
                 raise SystemExit(f'collect archive failed ({code})')
             try:
-                with tempfile.TemporaryDirectory(prefix='eden-collect-') as temp:
+                with _big_temp('eden-collect-') as temp:
                     local = Path(temp) / 'collect.tar.gz'
                     if code := _go_sh(['scp', *mux.rider_args, f'{host}:{archive}', str(local)]):
                         raise SystemExit(f'collect transfer failed ({code})')
                     _extract_collect(local, dest)
+                    local.unlink()
             finally:
                 remove = f'Remove-Item -LiteralPath {_pwsh_arg(archive)}'
                 if code := _go_sh(_windows_ssh(host, mux, remove)):
