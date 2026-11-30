@@ -52,6 +52,7 @@ import tempfile
 import time
 import traceback
 import uuid
+import zlib
 from pathlib import Path, PureWindowsPath
 
 try:
@@ -80,6 +81,7 @@ X11_SOCKET_DIR = Path('/tmp/.X11-unix')
 WINDOWS_HOSTS = ('ally',)
 RELAY_PREFIX = '@@eden-test-relay@@ '
 INTERIM_SNAPSHOT = 'plugins-only (awaiting first full snapshot)'
+ARC_USER_FILES = ('presets', 'workspace', 'workspace_list', 'version', 'logging_level')
 
 
 def sha256(path):
@@ -489,6 +491,80 @@ def default_card_lineup():
         raise SystemExit(f'newest card lineup {stamps[-1]} has no plugins folder (older stamps are not used); '
                          'refresh a complete card lineup or pass --card-lineup <dir>')
     return folder
+
+
+def eden_arc_user(source):
+    relative = Path('nand/system/save/8000000000000010/su/avators/profiles.dat')
+    roots = (Path(source) / 'user', Path(source))
+    root = next((candidate for candidate in roots if (candidate / relative).is_file()), None)
+    if root is None:
+        raise SystemExit(f'cannot tell which console user this Eden profile boots as: {roots[0] / relative}')
+    profiles = root / relative
+    index = 0
+    qt = root / 'config/qt-config.ini'
+    try:
+        if qt.is_file():
+            for line in qt.read_text(encoding='utf-8').splitlines():
+                key, sep, value = line.partition('=')
+                if sep and key.strip() == 'current_user':
+                    if not re.fullmatch(r'\d+', value.strip()):
+                        raise ValueError('invalid current_user')
+                    index = int(value.strip())
+        data = profiles.read_bytes()
+        offset = 0x10 + index * 0xC8
+        if index >= 8 or len(data) < offset + 0xC8:
+            raise ValueError('missing user record')
+        low, high = struct.unpack_from('<QQ', data, offset)
+        if low == 0 and high == 0:
+            raise ValueError('empty user record')
+    except (OSError, UnicodeError, ValueError, struct.error) as error:
+        raise SystemExit(f'cannot tell which console user this Eden profile boots as: {profiles}') from error
+    return f'{low}/{high}'
+
+
+def _card_arc_user(assets):
+    users = set()
+    for asset in assets:
+        match = re.fullmatch(r'ultimate/arcropolis/config/(\d+)/(\d+)/presets', asset['path'])
+        if match:
+            users.add('/'.join(match.groups()))
+    if len(users) != 1:
+        raise SystemExit(f'card lineup: expected exactly one ARCropolis user with presets, found {len(users)}')
+    return next(iter(users))
+
+
+def eden_arc_pins(assets, user, staged_root):
+    card_user = _card_arc_user(assets)
+    if card_user == user:
+        return []
+    by_path = {asset['path']: asset for asset in assets}
+    result = []
+    for name in ARC_USER_FILES:
+        path = f'ultimate/arcropolis/config/{card_user}/{name}'
+        if path in by_path:
+            result.append({'path': str(Path(staged_root) / path),
+                           'to': f'user/sdmc/ultimate/arcropolis/config/{user}/{name}',
+                           'sha256': by_path[path]['sha256']})
+    return result
+
+
+def eden_arc_missing(assets, pins, user):
+    card_user = _card_arc_user(assets)
+    def presets(account):
+        target = f'user/sdmc/ultimate/arcropolis/config/{account}/presets'
+        pin = next((pin for pin in pins if pin.get('to') == target), None)
+        try:
+            value = json.loads(Path(pin['path']).read_text(encoding='utf-8')) if pin else []
+            return {entry for entry in value if type(entry) is int} if isinstance(value, list) else set()
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+            return set()
+    card, eden = presets(card_user), presets(user)
+    folders = {asset['path'].removeprefix('ultimate/mods/').split('/', 1)[0]
+               for asset in assets if asset['path'].startswith('ultimate/mods/')}
+    def hash40(folder):
+        data = ('sd:/ultimate/mods/' + folder).encode('utf-8')
+        return (len(data) << 32) | zlib.crc32(data)
+    return sorted(folder for folder in folders if hash40(folder) in card and hash40(folder) not in eden)
 
 
 def read_card_lineup(folder, *, plugins_only=False):
@@ -967,6 +1043,17 @@ def go_new(args):
             item.setdefault('files', []).append({'path': str(inputs / 'card-lineup' / asset['path']),
                                                  'to': 'user/sdmc/' + asset['path'],
                                                  'sha256': asset['sha256']})
+        if lineup and lineup['assets']:
+            user = eden_arc_user(item['source'])
+            extra = eden_arc_pins(lineup['assets'], user, inputs / 'card-lineup')
+            item.setdefault('files', []).extend(extra)
+            missing = eden_arc_missing(lineup['assets'], item['files'], user)
+            if missing:
+                raise SystemExit(f'instance {item["key"]}: the Eden user {user} would not load these card mod folders: '
+                                 + ', '.join(missing))
+            config['card_lineup'].setdefault('eden_arc_user', {})[item['key']] = {
+                'user': user, 'card_user': _card_arc_user(lineup['assets']),
+                'files': [Path(pin['to']).name for pin in extra]}
         config['staged_plugins'][item['key']] = staged
     swapped = []
     for nro in args.nro:
@@ -1294,21 +1381,37 @@ def cmd_up(run, skip_setup_plan=False, allow_volatile_pins=False):
                 or lineup.get('arcropolis_resource_files', 0) != 0):
             raise SystemExit('Up needs a verified plugins-only interim snapshot with no card assets')
         expected = {}
+        card_assets = []
     else:
         manifest = Path(lineup.get('asset_manifest', ''))
         if (not lineup.get('staged') or not re.fullmatch(r'\d{8}-\d{4}Z', lineup.get('stamp') or '')
                 or not manifest.is_file() or sha256(manifest) != lineup.get('asset_sums_sha256')):
             raise SystemExit('Up needs a verified full card lineup; create a run with go and a full stamp')
         expected = {}
+        card_assets = []
         for line in manifest.read_text(encoding='utf-8').splitlines():
             if line.strip():
                 value, name = re.fullmatch(r'([0-9a-f]{64}) {1,2}\*?(.+)', line).groups()
                 expected['user/sdmc/' + name] = value
+                card_assets.append({'path': name, 'sha256': value})
     for item in config['instances']:
         assets = {pin['to']: pin['sha256'] for pin in item.get('files', []) if pin['to'].startswith(
             ('user/sdmc/ultimate/mods/', 'user/sdmc/ultimate/arcropolis/'))}
-        if assets != expected:
-            raise SystemExit(f'full card asset pins differ from the snapshot for instance {item["key"]}')
+        item_expected = dict(expected)
+        if card_assets:
+            user = eden_arc_user(item['source'])
+            extra = eden_arc_pins(card_assets, user, manifest.parent)
+            item_expected.update({pin['to']: pin['sha256'] for pin in extra})
+            if any(pin['to'] not in assets for pin in extra):
+                raise SystemExit(f'full card asset pins differ from the snapshot for instance {item["key"]}; '
+                                 'create the run again with go')
+            missing = eden_arc_missing(card_assets, item.get('files', []), user)
+            if missing:
+                raise SystemExit(f'instance {item["key"]}: the Eden user {user} would not load these card mod folders: '
+                                 + ', '.join(missing))
+        if assets != item_expected:
+            raise SystemExit(f'full card asset pins differ from the snapshot for instance {item["key"]}; '
+                             'create the run again with go')
     if interim:
         _interim_admission(config['host'], config['label'],
                            remote=lineup.get('controller_staged') or os.environ.get('EDEN_TEST_RELAY') == '1')
@@ -1830,6 +1933,9 @@ def card_lineup_report(config):
                     additions.append(text)
     stamp = f', stamp {lineup["stamp"]}' if lineup.get('stamp') else ''
     interim = f'\n- card_snapshot: {INTERIM_SNAPSHOT}' if lineup.get('card_snapshot') == INTERIM_SNAPSHOT else ''
+    users = lineup.get('eden_arc_user') or {}
+    arc_users = ('; Eden ARCropolis users: ' + ', '.join(
+        f'{key} {value["user"]} (card {value["card_user"]})' for key, value in users.items())) if users else ''
     resource_count = lineup.get('arcropolis_resource_files', 0)
     assets = (f', {lineup["mods_files"]} mod files, '
               f'{lineup["arcropolis_config_files"]} ARCropolis config files and '
@@ -1838,7 +1944,7 @@ def card_lineup_report(config):
               if 'mods_files' in lineup else '; payload size not recorded by this older run')
     return (f'- Card lineup: {lineup["origin"]}{stamp} (SHA256SUMS {lineup["sums_sha256"][:12]}…, '
             f'{lineup["files"]} plugins verified{assets}); replaced by --nro: {", ".join(replacements) or "none"}; '
-            f'added: {", ".join(additions) or "none"}{interim}')
+            f'added: {", ".join(additions) or "none"}{arc_users}{interim}')
 
 
 def row_report(run, row, history):
