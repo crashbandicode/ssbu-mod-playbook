@@ -4721,8 +4721,93 @@ class DownProcessTests(unittest.TestCase):
         self.assertEqual(self.reason(), 'process 120 (worker) cannot be inspected')
         shutil.rmtree(folder)
         folder = self.process(121, name='ssh-agent', cmdline='/usr/bin/ssh-agent\0-D\0', cwd=None, exe=None, fds=())
-        os.chmod(folder / 'fd', 0)  # a listed name, but its fd folder is not root-owned here
+        os.chmod(folder / 'fd', 0)  # its fd folder is not root-owned here
         self.assertEqual(self.reason(), 'process 121 (ssh-agent) cannot be inspected')
+
+    def test_kernel_hidden_non_eden_with_readable_command_keeps_nothing(self):
+        for name, exe in (('podman-desktop', '/app/main/podman-desktop'),
+                          ('gpg-agent', '/usr/bin/gpg-agent')):
+            with self.subTest(name=name):
+                folder = self.process(130, name=name, exe=exe, cwd='/', cmdline=f'{exe}\0--no-sandbox\0')
+                os.chmod(folder / 'fd', 0)
+                try:
+                    with mock.patch.object(eden_test, '_fd_owner', return_value=0, create=True):
+                        self.assertIsNone(self.reason())
+                finally:
+                    os.chmod(folder / 'fd', 0o755)
+                    shutil.rmtree(folder)
+
+    def test_kernel_hidden_process_still_keeps_paths_it_names(self):
+        exe = '/app/main/podman-desktop'
+        for change in ({'cwd': str(self.path / 'inside')},
+                       {'cmdline': f'{exe}\0{self.path}/log\0'},
+                       {'exe': str(self.path / 'program')}):
+            with self.subTest(change=change):
+                fields = {'name': 'podman-desktop', 'exe': exe, 'cwd': '/', 'cmdline': f'{exe}\0'}
+                fields.update(change)
+                folder = self.process(131, **fields)
+                os.chmod(folder / 'fd', 0)
+                try:
+                    with mock.patch.object(eden_test, '_fd_owner', return_value=0, create=True):
+                        self.assertIn('process 131 (podman-desktop) uses', self.reason())
+                finally:
+                    os.chmod(folder / 'fd', 0o755)
+                    shutil.rmtree(folder)
+
+    def test_partly_hidden_process_still_keeps_a_listed_descriptor(self):
+        folder = self.process(132, name='podman-desktop', exe='/app/main/podman-desktop', cwd='/',
+                              cmdline='/app/main/podman-desktop\0',
+                              fds=(str(self.path / 'save'), '/dev/null'))
+        readlink = os.readlink
+        def read(path):
+            if path == folder / 'fd/1':
+                raise PermissionError('synthetic hidden descriptor')
+            return readlink(path)
+        with mock.patch.object(eden_test, '_fd_owner', return_value=0, create=True), \
+                mock.patch.object(eden_test.os, 'readlink', side_effect=read):
+            self.assertIn('process 132 (podman-desktop) uses', self.reason())
+
+    def test_kernel_hidden_eden_still_blocks(self):
+        cases = (
+            ('eden', '/usr/bin/other', '/usr/bin/other\0'),
+            ('AppRun', '/tmp/.mount_EdenAB/usr/bin/eden', '/usr/bin/other\0'),
+            ('AppRun', '/usr/bin/other', '/home/x/Eden-GIF/current/Eden.AppImage\0'),
+            ('AppRun', '/tmp/.mount_x/usr/bin/eden (deleted)', '/usr/bin/other\0'),
+            ('EDEN-CLI', '/usr/bin/other', '/usr/bin/other\0'),
+            ('AppRun', '/usr/bin/Eden-Room (deleted)', '/usr/bin/other\0'),
+        )
+        for name, exe, cmdline in cases:
+            with self.subTest(name=name, exe=exe, cmdline=cmdline):
+                folder = self.process(133, name=name, exe=exe, cwd='/', cmdline=cmdline)
+                os.chmod(folder / 'fd', 0)
+                try:
+                    with mock.patch.object(eden_test, '_fd_owner', return_value=0, create=True):
+                        self.assertEqual(self.reason(), f'process 133 ({name}) cannot be inspected')
+                finally:
+                    os.chmod(folder / 'fd', 0o755)
+                    shutil.rmtree(folder)
+
+    def test_kernel_hidden_unreadable_command_line_still_blocks(self):
+        folder = self.process(134, name='podman-desktop', exe='/app/main/podman-desktop', cwd='/', cmdline=None)
+        os.chmod(folder / 'fd', 0)
+        with mock.patch.object(eden_test, '_fd_owner', return_value=0, create=True):
+            self.assertEqual(self.reason(), 'process 134 (podman-desktop) cannot be inspected')
+
+    def test_eden_process_identification(self):
+        cases = (
+            ('eden', None, [], True),
+            ('EDEN-CLI (deleted)', None, [], True),
+            ('eden-room', None, [], True),
+            ('AppRun', '/tmp/.mount_EdenAB/usr/bin/eden', ['AppRun'], True),
+            ('AppRun', '/usr/bin/other', ['/home/x/Eden-GIF/current/Eden.AppImage'], True),
+            ('AppRun', '/tmp/.mount_x/usr/bin/eden (deleted)', ['AppRun'], True),
+            ('edenctl.py', '/usr/bin/python3', ['python3', '/home/x/eden-runs/run'], False),
+            ('garden', '/usr/bin/garden', ['garden'], False),
+            ('python3', '/usr/bin/python3', ['python3', '/home/x/eden-runs/run'], False),
+        )
+        for name, exe, argv, expected in cases:
+            with self.subTest(name=name, exe=exe, argv=argv):
+                self.assertIs(eden_test._is_eden_process(name, exe, argv), expected)
 
     def test_this_down_and_its_ancestors_are_not_counted(self):
         self.process(os.getpid(), cwd=str(self.path), parent=os.getppid())
