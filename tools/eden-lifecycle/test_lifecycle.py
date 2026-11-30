@@ -2305,11 +2305,32 @@ print(json.dumps(c.down()))
         c.up()
         run = Path(c.state['instances'][0]['run'])
         (run / 'no_https.so').write_bytes(b'fixture library')
+        (run / 'no_https.c').write_text('fixture source')
         c.down(keep_state=True)
         self.assertFalse((run / 'no_https.so').exists())
+        self.assertFalse((run / 'no_https.c').exists())
         receipt = json.loads((run / 'https-block-removed.json').read_text())
         self.assertEqual((receipt['method'], receipt['library_removed']), ('ld_preload', True))
         self.assertTrue(c.down(keep_state=True)['already_down'])
+
+    def test_linux_https_failed_compile_removes_partial_files(self):
+        self.config['block_https'] = True
+        host = life.Host()
+        def fail_compile(argv, cap=30):
+            self.assertEqual(argv[0], '/usr/bin/cc')
+            Path(argv[5]).write_bytes(b'partial output')
+            raise life.Refused('fixture compiler failed')
+        host.run = fail_compile
+        self.host.launch = host.launch
+        self.host.remove_https_block = host.remove_https_block
+        c = self.controller()
+        exists = Path.exists
+        with patch.object(Path, 'exists', lambda p: True if str(p).startswith('/tmp/.X11-unix/X') else exists(p)), \
+                self.assertRaisesRegex(life.Refused, 'fixture compiler failed'):
+            c.up()
+        run = Path(c.state['instances'][0]['run'])
+        self.assertTrue(self.ledger.released)
+        self.assertEqual(list(run.glob('no_https.*')), [])
 
     def test_linux_preload_readback_only_accepts_exact_library_in_owned_eden(self):
         host = life.Host()
@@ -5074,6 +5095,39 @@ class WindowsTests(unittest.TestCase):
         self.assertFalse(self.ledger.released)
         removed = json.loads((Path(item['run']) / 'https-block-removed.json').read_text())
         self.assertEqual(removed['left'], 1)
+
+    def test_windows_https_unreadable_policy_on_rollback_retains_claim_until_verified(self):
+        # Run the actual cleanup script with private PowerShell functions, never with firewall cmdlets.
+        self.config['block_https'] = True
+        c = self.controller()
+        host = life.WindowsHost(self.config, job_api=object())
+        store = self.base / 'rules.txt'
+        broken = self.base / 'query-fails'
+        broken.touch()
+        def fail_launch(item, _config):
+            store.write_text(host.task_name(item) + '-no-https\npeer-rule\n')
+            raise life.Refused('fixture launch failed after rule creation')
+        self.host.launch = fail_launch
+        self.host.remove_https_block = host.remove_https_block
+        def powershell(script):
+            fixture = ("$store=" + host.quote(store) + "; $broken=" + host.quote(broken) + "; "
+                       "function Get-NetFirewallRule { [CmdletBinding()]param([string]$Name); "
+                       "if(Test-Path $broken){Write-Error 'Policy store unreadable'; return}; "
+                       "Get-Content $store | Where-Object {!$Name -or $_ -eq $Name} | "
+                       "ForEach-Object {[pscustomobject]@{Name=$_}} }; "
+                       "function Remove-NetFirewallRule { [CmdletBinding()]param([Parameter(ValueFromPipeline)]$Rule); "
+                       "process { @(Get-Content $store) -ne $Rule.Name | Set-Content $store } }; ")
+            exe = r'C:\Program Files\PowerShell\7\pwsh.exe' if os.name == 'nt' else '/usr/bin/pwsh'
+            return host.run([exe, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', fixture + script])
+        host.ps = powershell
+        with self.assertRaisesRegex(life.Refused, 'Cleanup incomplete'):
+            c.up()
+        self.assertFalse(self.ledger.released)
+        self.assertEqual(len(store.read_text().splitlines()), 2)
+        broken.unlink()
+        self.controller().down(keep_state=True)
+        self.assertEqual(store.read_text().splitlines(), ['peer-rule'])
+        self.assertTrue(self.ledger.released)
 
     def test_ally_default_host_reports_two_slots_in_admission(self):
         Path(self.config['state_dir']).mkdir(parents=True, exist_ok=True)

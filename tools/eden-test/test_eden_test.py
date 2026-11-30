@@ -1354,6 +1354,8 @@ class EdenTestTests(unittest.TestCase):
                 new.assert_not_called()
 
     def test_go_block_https_is_per_run_and_opt_in(self):
+        inherited = dict(json.loads(self.previous.read_text()), block_https=True)
+        self.previous.write_text(json.dumps(inherited))
         for label, enabled in (('with-block', True), ('without-block', False)):
             with self.subTest(enabled=enabled):
                 args = self.go_args(label=label)
@@ -1366,6 +1368,13 @@ class EdenTestTests(unittest.TestCase):
                     self.assertIs(config['block_https'], True)
                 else:
                     self.assertNotIn('block_https', config)
+
+    def test_new_from_blocked_run_drops_https_opt_in(self):
+        self.previous.write_text(json.dumps(dict(json.loads(self.previous.read_text()), block_https=True)))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(eden_test.main(['new', *self.args()]), 0)
+        self.assertNotIn('block_https', json.loads((eden_test.RUNS / 'lr-14/config.json').read_text()))
+        self.assertTrue(json.loads(self.previous.read_text())['block_https'])
 
     def test_go_prepare_runs_checks_without_up(self):
         for label, problems, dry, preflight, expected in (
