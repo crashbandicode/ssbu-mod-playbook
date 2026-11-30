@@ -3444,7 +3444,7 @@ def restore_up_config(run):
 
 CLEANUP_RECEIPT = 'down-cleanup.json'
 _PATH_NAME_CHAR = r'[A-Za-z0-9._+-]'
-_HIDDEN_PROCESSES = ('sshd-session', 'ssh-agent', '(sd-pam)')
+_HIDDEN_PROCESSES = ('sshd-session', 'ssh-agent', '(sd-pam)', 'gpg-agent', 'gvfsd-admin', 'sftp-server')
 _USER_MANAGERS = ('systemd', '/usr/lib/systemd/systemd', '/lib/systemd/systemd')
 
 
@@ -3515,10 +3515,28 @@ def _pinning_files(run, runs):
                 yield from (other / name for name in sorted(os.listdir(other)) if name.endswith('.json'))
 
 
+def _fd_owner(entry):
+    try:
+        return (entry / 'fd').stat().st_uid
+    except OSError:
+        return -1
+
+
+def _is_eden_process(name, exe, argv):
+    # AppRun can still be the emulator. A wrapper's argv[0] need not name the image it launched.
+    for value in (name, exe or '', *(argv or ())):
+        candidate = os.path.basename(value).casefold().removesuffix(' (deleted)')
+        if candidate in _lifecycle_module.EDEN_INSTANCE_NAMES or candidate in ('eden-cli', 'eden-room', 'apprun') or (
+                candidate.startswith('eden') and candidate.endswith('.appimage')):
+            return True
+    return False
+
+
 def _process_reason(paths, proc=Path('/proc')):
     """Why a live process of this user, other than this Down and its ancestors, keeps one of `paths`: it names one in
-    its command line, sits in one, or has a file open in one; or it cannot be inspected and is not one of the
-    processes the kernel hides (the rule of remote-gate.ps1 -Action Done). None when no process keeps them."""
+    its command line, sits in one, or has a file open in one; or it cannot be inspected and is not a process the
+    kernel hides that is no Eden (the rule of remote-gate.ps1 -Action Done, narrowed to Eden executables
+    2026-11-30). None when no process keeps them."""
     if host_os.WINDOWS:
         processes = host_os.windows_processes()
         parents = {p['pid']: p['ppid'] for p in processes}
@@ -3562,10 +3580,12 @@ def _process_reason(paths, proc=Path('/proc')):
         if not mine:
             foreign_children.add(parent)
             continue
-        states, targets = {}, []
+        states, targets, exe = {}, [], None
         for link in ('cwd', 'exe'):
             try:
                 targets.append(os.readlink(entry / link))
+                if link == 'exe':
+                    exe = targets[-1]
                 states[link] = 'read'
             except PermissionError:
                 states[link] = 'hidden'
@@ -3585,8 +3605,10 @@ def _process_reason(paths, proc=Path('/proc')):
                     fd_states.add('absent')
                 except OSError:
                     fd_states.add('unknown')
-        except OSError:
+        except PermissionError:
             fd_states.add('unlisted')
+        except OSError:
+            fd_states.add('unknown')
         try:
             raw = (entry / 'cmdline').read_bytes().decode('utf-8', errors='surrogateescape')
             argv = (raw[:-1] if raw.endswith('\0') else raw).split('\0')
@@ -3602,17 +3624,22 @@ def _process_reason(paths, proc=Path('/proc')):
         if states['cwd'] == states['exe'] == 'read' and fd_states <= {'read', 'absent'} and argv is not None:
             continue
         zombie = re.search(r'^State:\s+Z', status, re.M) is not None
-        try:
-            fd_owner = (entry / 'fd').stat().st_uid
-        except OSError:
-            fd_owner = -1
+        fd_owner = _fd_owner(entry)
         manager = (name == 'systemd' and argv is not None and len(argv) in (2, 3) and argv[0] in _USER_MANAGERS
                    and argv[1] == '--user' and (len(argv) == 2 or re.fullmatch(r'--deserialize=[0-9]+', argv[2]))
                    and parent == '1' and states['cwd'] == states['exe'] == 'hidden' and fd_states == {'hidden'})
         if manager:
             managers.append(entry.name)
-        elif argv is None or not (zombie or (name in _HIDDEN_PROCESSES and fd_owner == 0)):
-            return f'process {entry.name} ({name}) cannot be inspected'
+        elif not (zombie and argv is not None):
+            # A root-owned fd directory explains denied descriptors, not a missing executable or cwd.
+            daemon = (states['cwd'] == states['exe'] == 'hidden' and fd_states & {'hidden', 'unlisted'}
+                      and name in _HIDDEN_PROCESSES and argv and argv[0]
+                      and (os.path.basename(argv[0]) == name
+                           or (name == 'sshd-session' and argv[0].startswith('sshd-session: '))))
+            if not (fd_owner == 0 and (states['cwd'] == states['exe'] == 'read' or daemon)
+                    and name and argv and argv[0] and 'unknown' not in fd_states
+                    and not _is_eden_process(name, exe, argv)):
+                return f'process {entry.name} ({name}) cannot be inspected'
     for manager in managers:
         if manager in foreign_children:
             return f'a child of the service manager {manager} belongs to another user and cannot be inspected'
