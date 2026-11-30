@@ -5478,6 +5478,13 @@ class LaneControllerTests(unittest.TestCase):
         self.assertIn("$p.Substring($root.Length+1).Replace('\\','/')", script)
         for fragment in ("kind='program'", "'eden.exe'", "'source-identity.json'", "kind='release'", "kind='cache'"):
             self.assertIn(fragment, script)
+        self.assertLess(script.index("-notmatch '\\\\user\\\\keys\\\\'"), script.index('Get-FileHash'))
+        key_block = script[script.index("foreach ($base in @($state, (Join-Path $root 'out')))"):
+                           script.index("try { foreach ($item")]
+        for fragment in ("-Filter 'keys'", "$_.Parent.Name -eq 'user'", "kind='keys'", '$names.Count',
+                         "$ex+='--exclude='+(Rel $k.FullName)"):
+            self.assertIn(fragment, key_block)
+        self.assertNotIn('Get-FileHash', key_block)
         self.assertIn('@ex @files; exit $LASTEXITCODE', script)
         self.assertIn("'config.json','lifecycle-*.log'", script)
         calls.clear()
@@ -5507,6 +5514,7 @@ class LaneControllerTests(unittest.TestCase):
                              '--exclude=/snapshot-*/user/cache/shader/', '--exclude=/post-run-*/user/cache/shader/',
                              '--exclude=/snapshot-*/xdg-cache/', '--exclude=/post-run-*/xdg-cache/')
         self.assertEqual(eden_test._OMIT_RSYNC_EXCLUDES, expected_excludes)
+        self.assertEqual(eden_test._KEYS_RSYNC_EXCLUDE, '--exclude=user/keys/')
         for films in (False, True):
             with self.subTest(films=films):
                 label = 'linux-films' if films else 'linux-basic'
@@ -5526,6 +5534,8 @@ class LaneControllerTests(unittest.TestCase):
                     state = command[-2] == 'peer:' + run + '/state/'
                     self.assertEqual([option for option in command if option in expected_excludes],
                                      list(expected_excludes) if state else [])
+                    self.assertEqual(eden_test._KEYS_RSYNC_EXCLUDE in command,
+                                     command[-2] in ('peer:' + run + '/state/', 'peer:' + run + '/out/'))
                 self.assertTrue(any(c[-2] == 'peer:' + run + '/collect-omitted.json' for c in transfers))
 
     def test_collect_linux_refuses_if_omitted_listing_fails(self):
@@ -5547,7 +5557,16 @@ class LaneControllerTests(unittest.TestCase):
                  'state/snapshot-offline/user/log/eden_log.txt': b'log',
                  'state/snapshot-offline/user/sdmc/ultimate/TrainingRooms/settings.json': b'settings',
                  'state/snapshot-offline/user/nand/user/save/0/save.bin': b'save',
+                 'state/snapshot-offline/user/keys/prod.keys': b'fake prod',
+                 'state/snapshot-offline/user/keys/backup/title.keys': b'fake title',
+                 'state/snapshot-offline/user/keys/fake.nca': b'fake image',
+                 'state/snapshot-offline/user/firmware/user/keys/fake.bin': b'fake firmware key',
+                 'state/snapshot-offline/user/cache/shader/user/keys/fake.bin': b'fake shader key',
+                 'state/post-run-offline/user/keys/prod.keys': b'fake post',
+                 'state/run-offline/keys/x.txt': b'decoy state',
                  'state/run-offline/keep.nca': b'keep',
+                 'out/post-run-offline/user/keys/prod.keys': b'fake out',
+                 'out/user/keysmith/y.txt': b'decoy out',
                  'out/z.nca': b'out'}
         app = {'path': '/opt/eden.AppImage', 'sha256': 'a' * 64}
         (self.run / 'config.json').write_text(json.dumps({'instances': [{'key': 'offline', 'app': app}]}))
@@ -5568,24 +5587,45 @@ class LaneControllerTests(unittest.TestCase):
         expected += [{'kind': 'cache', 'path': name, 'files': 1, 'size': len(data)}
                      for name, data in caches.items()]
         expected.append({'kind': 'release', 'instance': 'offline', **app})
+        key_folders = {
+            'state/snapshot-offline/user/keys': ['backup/title.keys', 'fake.nca', 'prod.keys'],
+            'state/snapshot-offline/user/firmware/user/keys': ['fake.bin'],
+            'state/snapshot-offline/user/cache/shader/user/keys': ['fake.bin'],
+            'state/post-run-offline/user/keys': ['prod.keys'],
+            'out/post-run-offline/user/keys': ['prod.keys'],
+        }
+        expected += [{'kind': 'keys', 'path': name, 'files': len(names), 'names': names}
+                     for name, names in key_folders.items()]
         self.assertCountEqual(listed, expected)
+        self.assertTrue(all(set(entry) == {'kind', 'path', 'files', 'names'}
+                            for entry in listed if entry['kind'] == 'keys'))
+        self.assertTrue(all('/user/keys/' not in entry['path']
+                            for entry in listed if entry['kind'] in ('image', 'cache')))
         if not Path('/usr/bin/rsync').is_file():
             self.skipTest('/usr/bin/rsync is unavailable')
         dest = self.root / 'copied/state'
         subprocess.run(['/usr/bin/rsync', '-a', '--mkpath', *eden_test._OMIT_RSYNC_EXCLUDES,
+                        eden_test._KEYS_RSYNC_EXCLUDE,
                         str(self.run / 'state') + '/', str(dest) + '/'],
+                       check=True, capture_output=True, timeout=10)
+        subprocess.run(['/usr/bin/rsync', '-a', '--mkpath', eden_test._KEYS_RSYNC_EXCLUDE,
+                        str(self.run / 'out') + '/', str(self.root / 'copied/out') + '/'],
                        check=True, capture_output=True, timeout=10)
         for name in ('state/snapshot-offline/user/cache/launched.json',
                      'state/snapshot-offline/user/config/qt-config.ini',
                      'state/snapshot-offline/user/log/eden_log.txt',
                      'state/snapshot-offline/user/sdmc/ultimate/TrainingRooms/settings.json',
                      'state/snapshot-offline/user/nand/user/save/0/save.bin',
-                     'state/run-offline/keep.nca'):
+                     'state/run-offline/keep.nca', 'state/run-offline/keys/x.txt',
+                     'out/user/keysmith/y.txt', 'out/z.nca'):
             self.assertEqual((self.root / 'copied' / name).read_bytes(), files[name])
-        for name in images + list(caches):
+        for name in images + list(caches) + list(key_folders):
             self.assertFalse((self.root / 'copied' / name).exists())
         for name in images:
             (self.run / name).unlink()
+        for name in key_folders:
+            if (self.run / name).exists():
+                shutil.rmtree(self.run / name)
         for name in caches:
             shutil.rmtree(self.run / name)
         (self.run / 'config.json').unlink()
@@ -5597,7 +5637,8 @@ class LaneControllerTests(unittest.TestCase):
         entries = [{'kind': 'image', 'path': 'state/snapshot-a/a.nca', 'size': 2_000_000_000, 'sha256': 'a' * 64},
                    {'kind': 'cache', 'path': 'state/snapshot-a/xdg-cache', 'files': 2, 'size': 500_000_000},
                    {'kind': 'program', 'path': 'state/snapshot-a', 'files': 3, 'size': 250_000_000},
-                   {'kind': 'release', 'instance': 'offline', 'path': 'eden.exe', 'sha256': 'b' * 64}]
+                   {'kind': 'release', 'instance': 'offline', 'path': 'eden.exe', 'sha256': 'b' * 64},
+                   {'kind': 'keys', 'path': 'state/snapshot-a/user/keys', 'files': 1, 'names': ['fake.keys']}]
         def remote(command):
             if command[0] == 'scp':
                 data = json.dumps(entries).encode()
@@ -5611,8 +5652,16 @@ class LaneControllerTests(unittest.TestCase):
             self.assertEqual(eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'win',
                                              '--to', str(self.root / 'dest')]), 0)
         self.assertIn('collect: left out 1 game or firmware image(s) (2.00 GB), '
-                      'Eden program files (0.25 GB) and caches (0.50 GB); listed in '
+                      'Eden program files (0.25 GB), caches (0.50 GB) and 1 console key folder(s); listed in '
                       + str(self.root / 'dest/win/collect-omitted.json'), output.getvalue())
+        entries = [entries[-1]]
+        output = io.StringIO()
+        with mock.patch.object(eden_test, '_go_sh', side_effect=remote), redirect_stdout(output):
+            self.assertEqual(eden_test.main(['collect', '--host', 'ally', '--ssh', 'peer', '--label', 'keys-only',
+                                             '--to', str(self.root / 'dest')]), 0)
+        self.assertIn('collect: left out 0 game or firmware image(s) (0.00 GB), '
+                      'Eden program files (0.00 GB), caches (0.00 GB) and 1 console key folder(s); listed in '
+                      + str(self.root / 'dest/keys-only/collect-omitted.json'), output.getvalue())
 
     def test_extract_collect_reads_the_archive_once_in_streaming_mode(self):
         archive = self.root / 'two-files.tar.gz'
