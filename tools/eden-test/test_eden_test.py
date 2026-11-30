@@ -5659,11 +5659,42 @@ class LaneControllerTests(unittest.TestCase):
                              {'eden_running': False, 'pending': []})
         command = run.call_args.args[0]
         self.assertLessEqual(len(command[-1]), 7800)
-        script = self.decode_collect_script(command)
+        script = base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
         self.assertIn('C:/home/intpa/eden-runs', script)
         self.assertIn('Python312', script)
         self.assertIn('-c', script)
-        self.assertIn('pending-prune.json', script)
+        encoded = re.search(r"\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)", script)
+        self.assertIsNotNone(encoded)
+        self.assertIn('$source; exit $LASTEXITCODE', script)
+        self.assertEqual(gzip.decompress(base64.b64decode(encoded.group(1))).decode('utf-8'),
+                         eden_test._PENDING_PRUNE_SCRIPT)
+
+    def test_windows_pending_apply_uses_encoded_powershell_within_limit(self):
+        args = types.SimpleNamespace(host='ally', label='current', ssh='peer')
+        item = {'label': 'older', 'token': 'b' * 32}
+        with mock.patch.object(eden_test, '_relay_run', return_value=0) as apply:
+            self.assertEqual(eden_test._run_pending_prune(args, eden_test._remote_kind('ally'), 'peer', item), 0)
+        command = apply.call_args.args[0]
+        self.assertLessEqual(len(command[-1]), 7800)
+        script = base64.b64decode(command[-1].rsplit(' ', 1)[-1]).decode('utf-16le')
+        self.assertIn('C:/home/intpa/eden-runs ally older ' + 'b' * 32, script)
+        encoded = re.search(r"\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]+)'\)", script)
+        self.assertIsNotNone(encoded)
+        self.assertIn('$source; exit $LASTEXITCODE', script)
+        source = gzip.decompress(base64.b64decode(encoded.group(1))).decode('utf-8')
+        self.assertIn('pending_prune.apply(eden_test, Path(sys.argv[1]), *sys.argv[2:])', source)
+
+    @unittest.skipUnless(Path('/usr/bin/pwsh').is_file(), 'PowerShell is unavailable')
+    def test_windows_source_wrapper_preserves_python_arguments(self):
+        kind = {'python': ['/usr/bin/python3', '-I', '-B']}
+        source = 'import json,sys; print(json.dumps(sys.argv[1:]))'
+        expected = ['root with spaces', 'host', 'label', 'b' * 32]
+        argv = eden_test._python_source_args(kind, source, *expected)
+        script = eden_test._windows_python_source_script(argv)
+        result = subprocess.run(['/usr/bin/pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), expected)
 
     def test_fly_down_only_after_successful_up(self):
         counts = {'PASS': 1, 'FAIL': 0, 'NOT RUN': 0}

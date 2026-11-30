@@ -2270,6 +2270,20 @@ def _remote_command(host, mux, remote, windows):
     return ['ssh', *mux.rider_args, host, *(_pwsh_arg(x) for x in remote)]
 
 
+def _python_source_args(kind, source, *arguments):
+    encoded = base64.b64encode(source.encode('utf-8')).decode('ascii')
+    return [*kind['python'], '-c', 'import base64,sys;exec(base64.b64decode(sys.argv.pop()))', *arguments, encoded]
+
+
+def _windows_python_source_script(argv):
+    packed = base64.b64encode(gzip.compress(base64.b64decode(argv[-1]), mtime=0)).decode('ascii')
+    return (f"$packed=[IO.MemoryStream]::new([Convert]::FromBase64String('{packed}')); "
+            "$inflate=[IO.Compression.GzipStream]::new($packed,[IO.Compression.CompressionMode]::Decompress); "
+            "$buffer=[IO.MemoryStream]::new(); $inflate.CopyTo($buffer); "
+            "$source=[Convert]::ToBase64String($buffer.ToArray()); & "
+            + ' '.join(_pwsh_arg(value) for value in argv[:-1]) + ' $source; exit $LASTEXITCODE')
+
+
 _PENDING_MODULE = Path(__file__).with_name('pending_prune.py')
 _PENDING_PRUNE_SCRIPT = _PENDING_MODULE.read_text(encoding='utf-8').split('\ndef apply(')[0]
 _PENDING_PRUNE_ACTIVE = False
@@ -2281,10 +2295,9 @@ def _query_pending_prunes(args, kind, host):
     with SshMux(host, ssh_options=options, windows=kind['windows'], evidence_dir=receipt_dir,
                 receipt_dir=receipt_dir) as mux:
         mux.ensure()
-        remote = [*kind['python'], '-c', _PENDING_PRUNE_SCRIPT, kind['root']]
+        remote = _python_source_args(kind, _PENDING_PRUNE_SCRIPT, kind['root'])
         if kind['windows']:
-            script = '& ' + ' '.join(_pwsh_arg(value) for value in remote) + '; exit $LASTEXITCODE'
-            command = _windows_ssh(host, mux, _windows_collect_script(script))
+            command = _windows_ssh(host, mux, _windows_python_source_script(remote))
         else:
             command = ['ssh', *mux.rider_args, host, shlex.join(remote)]
         result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
@@ -2320,10 +2333,9 @@ with tempfile.TemporaryDirectory() as scratch:
     logs = RUNS / '_eden-test' / 'ssh-diag' / target.label
     with SshMux(host, ssh_options=options, windows=kind['windows'], evidence_dir=logs, receipt_dir=logs) as mux:
         mux.ensure()
-        argv = [*kind['python'], '-c', bootstrap, kind['root'], args.host, target.label, item['token']]
+        argv = _python_source_args(kind, bootstrap, kind['root'], args.host, target.label, item['token'])
         if kind['windows']:
-            script = '& ' + ' '.join(_pwsh_arg(s) for s in argv) + '; exit $LASTEXITCODE'
-            command = _windows_ssh(host, mux, _windows_collect_script(script))
+            command = _windows_ssh(host, mux, _windows_python_source_script(argv))
         else:
             command = ['ssh', *mux.rider_args, host, shlex.join(argv)]
         return _relay_run(command, host, target, initial_line=json.dumps(source), claims_only=True)
@@ -3117,9 +3129,7 @@ def _windows_collect_script(script):
 
 
 def _collect_receipt_command(kind, run, host, mux):
-    encoded = base64.b64encode(_RECEIPT_SCRIPT.encode()).decode('ascii')
-    argv = [*kind['python'], '-c', 'import base64,sys;exec(base64.b64decode(sys.argv.pop()))',
-            run, json.dumps(_RECEIPTS, separators=(',', ':')), encoded]
+    argv = _python_source_args(kind, _RECEIPT_SCRIPT, run, json.dumps(_RECEIPTS, separators=(',', ':')))
     if kind['windows']:
         script = '& ' + ' '.join(_pwsh_arg(a) for a in argv) + '; exit $LASTEXITCODE'
         return _windows_ssh(host, mux, _windows_collect_script(script))
