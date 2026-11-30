@@ -2270,6 +2270,128 @@ def _remote_command(host, mux, remote, windows):
     return ['ssh', *mux.rider_args, host, *(_pwsh_arg(x) for x in remote)]
 
 
+_PENDING_PRUNE_SCRIPT = '''import csv, io, json, os, subprocess, sys, time
+from pathlib import Path
+root = Path(sys.argv[1])
+def eden_running():
+    try:
+        if os.name == "nt":
+            result = subprocess.run(["tasklist", "/FI", "IMAGENAME eq eden.exe", "/FO", "CSV", "/NH"],
+                                    capture_output=True, text=True, timeout=10, check=True)
+            rows = list(csv.reader(io.StringIO(result.stdout)))
+            if len(rows) == 1 and len(rows[0]) == 1 and rows[0][0].startswith("INFO:"):
+                return False
+            if not rows or any(len(row) < 2 for row in rows):
+                return None
+            return any(row[0].casefold() == "eden.exe" for row in rows)
+        for process in Path("/proc").iterdir():
+            if process.name.isdecimal():
+                try:
+                    if (process / "exe").readlink().name == "eden":
+                        return True
+                except FileNotFoundError:
+                    pass
+        return False
+    except (OSError, subprocess.SubprocessError, csv.Error, UnicodeError):
+        return None
+pending = []
+for run in root.iterdir():
+    if run.name.startswith("_") or run.is_symlink() or not run.is_dir():
+        continue
+    try:
+        record = json.loads((run / "out" / "down-cleanup.json").read_text(encoding="utf-8"))
+        journal = json.loads((run / "state" / "lifecycle.json").read_text(encoding="utf-8"))
+        kept = record.get("kept")
+        utc = record.get("utc")
+        if (record.get("skipped") or not isinstance(kept, list) or not kept or not isinstance(utc, str)
+                or any(not isinstance(item, dict) or not isinstance(item.get("what"), str) for item in kept)):
+            continue
+        if (journal.get("phase") != "down" or journal.get("release_pending")
+                or (not journal.get("released") and journal.get("claimed") is not False)
+                or journal.get("cleanup_failures")):
+            continue
+        if not any(path.exists() for path in (run / "work", *sorted((run / "state").glob("snapshot-*")),
+                                              *sorted((run / "state").glob("post-run-*")))):
+            continue
+        pending.append((utc, run.name, [item["what"] for item in kept]))
+    except (OSError, ValueError, TypeError, AttributeError):
+        continue
+data = {"utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "eden_running": eden_running(),
+        "pending": [{"label": label, "kept": kept} for _, label, kept in sorted(pending)]}
+encoded = json.dumps(data)
+folder = root / "_eden-test"
+folder.mkdir(parents=True, exist_ok=True)
+(folder / "pending-prune.json").write_text(encoded + "\\n", encoding="utf-8")
+print(encoded)
+'''
+_PENDING_PRUNE_ACTIVE = False
+
+
+def _query_pending_prunes(args, kind, host):
+    options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes') if kind['windows'] else ()
+    receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
+    with SshMux(host, ssh_options=options, windows=kind['windows'], evidence_dir=receipt_dir,
+                receipt_dir=receipt_dir) as mux:
+        mux.ensure()
+        remote = [*kind['python'], '-c', _PENDING_PRUNE_SCRIPT, kind['root']]
+        if kind['windows']:
+            script = '& ' + ' '.join(_pwsh_arg(value) for value in remote) + '; exit $LASTEXITCODE'
+            command = _windows_ssh(host, mux, _windows_collect_script(script))
+        else:
+            command = _remote_command(host, mux, remote, False)
+        result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+        if result.returncode:
+            raise ValueError(f'query failed ({result.returncode})')
+        return json.loads(result.stdout)
+
+
+def _complete_pending_prunes(args, kind, host):
+    global _PENDING_PRUNE_ACTIVE
+    if _PENDING_PRUNE_ACTIVE:
+        return
+    try:
+        result = _query_pending_prunes(args, kind, host)
+        running = result['eden_running']
+        if running is True:
+            print(f'Pending prunes on {host}: not attempted: an Eden is up')
+            return
+        if running is not False:
+            print(f'Pending prunes on {host}: not attempted: Eden process state is unknown')
+            return
+        pending = result['pending']
+        if not isinstance(pending, list):
+            raise ValueError('invalid pending list')
+        if not pending:
+            print(f'Pending prunes on {host}: none')
+            return
+        _PENDING_PRUNE_ACTIVE = True
+        attempted = 0
+        try:
+            for item in pending:
+                label = item.get('label') if isinstance(item, dict) else None
+                if label == args.label:
+                    continue
+                if attempted >= 10:
+                    break
+                try:
+                    _target_label(label)
+                    current = copy.copy(args)
+                    current.label, current.remote_mode, current.remote_args = label, 'down', []
+                    attempted += 1
+                    code = cmd_remote(current)
+                    if code:
+                        raise RuntimeError(f'exit {code}')
+                    print(f'Pending prune {label}: done')
+                except (Exception, SystemExit) as error:
+                    print(f'Pending prune {label}: Down again failed: {error}')
+            if not attempted:
+                print(f'Pending prunes on {host}: none')
+        finally:
+            _PENDING_PRUNE_ACTIVE = False
+    except (Exception, SystemExit) as error:
+        print(f'Pending prunes on {host}: not attempted: {error}')
+
+
 def _stage_tar(args, lineup, path):
     with tarfile.open(path, 'w:gz') as archive:
         archive.add(PLAYBOOK / 'tools', arcname='tools')
@@ -2523,13 +2645,19 @@ def _go_remote(args, lineup):
         raise SystemExit(str(error)) from error
     _go_remote_base(args)
     targets = _go_targets(args.rows)
+    kind = _remote_kind(args.host)
+    _complete_pending_prunes(args, kind, host)
     options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes') if args.host in WINDOWS_HOSTS else ()
     receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
-    with SshMux(host, ssh_options=options, windows=args.host in WINDOWS_HOSTS, evidence_dir=receipt_dir,
-                receipt_dir=receipt_dir) as mux:
-        if getattr(args, 'down', False) and not getattr(args, 'prepare', False):
-            _down_big_temp(args)
-        return _go_remote_with_mux(args, lineup, host, mux, targets)
+    try:
+        with SshMux(host, ssh_options=options, windows=args.host in WINDOWS_HOSTS, evidence_dir=receipt_dir,
+                    receipt_dir=receipt_dir) as mux:
+            if getattr(args, 'down', False) and not getattr(args, 'prepare', False):
+                _down_big_temp(args)
+            return _go_remote_with_mux(args, lineup, host, mux, targets)
+    finally:
+        if getattr(args, 'down', False):
+            _complete_pending_prunes(args, kind, host)
 
 
 def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
@@ -2753,6 +2881,7 @@ def cmd_remote(args):
     command = [*kind['python'], f'{stage}/tools/eden-test/eden_test.py', args.remote_mode, run, *args.remote_args]
     can_start = args.remote_mode in ('up', 'fly')
     if can_start:
+        _complete_pending_prunes(args, kind, host)
         # An old staged CLI must refuse at argument parsing rather than start without the account check.
         command.append('--require-arc-user-pins')
     if can_start and not kind['windows']:
@@ -2761,11 +2890,15 @@ def cmd_remote(args):
         _down_big_temp(args)
     options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes') if kind['windows'] else ()
     receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
-    with SshMux(host, ssh_options=options, windows=kind['windows'], evidence_dir=receipt_dir,
-                receipt_dir=receipt_dir) as mux:
-        mux.ensure()
-        remote = _remote_command(host, mux, command, kind['windows'])
-        return _relay_run(remote, host, args) if kind['windows'] or can_start else _go_sh(remote)
+    try:
+        with SshMux(host, ssh_options=options, windows=kind['windows'], evidence_dir=receipt_dir,
+                    receipt_dir=receipt_dir) as mux:
+            mux.ensure()
+            remote = _remote_command(host, mux, command, kind['windows'])
+            return _relay_run(remote, host, args) if kind['windows'] or can_start else _go_sh(remote)
+    finally:
+        if args.remote_mode == 'down' or (args.remote_mode == 'fly' and '--down' in args.remote_args):
+            _complete_pending_prunes(args, kind, host)
 
 
 def _unit(label):

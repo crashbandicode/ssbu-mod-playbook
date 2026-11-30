@@ -5333,6 +5333,8 @@ class LaneControllerTests(unittest.TestCase):
         make_run('c', '2026-01-01T00:00:00Z', journal={'phase': 'up', 'released': False})
         make_run('d', '2026-01-01T00:00:00Z', skipped='--keep-state')
         make_run('_ignored', '2026-01-01T00:00:00Z')
+        make_run('unclaimed', '2025-12-31T00:00:00Z', journal={'phase': 'down', 'claimed': False})
+        make_run('unreleased', '2025-12-31T00:00:00Z', journal={'phase': 'down', 'claimed': True})
         make_run('pending', '2026-01-01T00:00:00Z',
                  journal={'phase': 'down', 'released': True, 'release_pending': True})
         make_run('failed', '2026-01-01T00:00:00Z',
@@ -5341,7 +5343,8 @@ class LaneControllerTests(unittest.TestCase):
                                 capture_output=True, text=True, check=True, timeout=15)
         data = json.loads(result.stdout)
         self.assertTrue(data['eden_running'] is None or type(data['eden_running']) is bool)
-        self.assertEqual(data['pending'], [{'label': 'e', 'kept': ['work/']},
+        self.assertEqual(data['pending'], [{'label': 'unclaimed', 'kept': ['work/']},
+                                          {'label': 'e', 'kept': ['work/']},
                                           {'label': 'a', 'kept': ['work/']}])
         self.assertEqual(json.loads((self.root / '_eden-test/pending-prune.json').read_text()), data)
 
