@@ -4515,6 +4515,21 @@ class EdenTestTests(unittest.TestCase):
         self.assertIn('missing or differs', reasons['raw capture r6/vialink.123.capture.gif'])
         self.assertIn('not a plain file in a plain row folder', reasons['raw capture r7/x.123.capture.gif'])
 
+    def test_target_cleanup_refuses_directory_junctions_before_removing_children(self):
+        stage = self.stage_copy()
+        directory = stage / 'target'
+        directory.mkdir()
+        (directory / 'marker').touch()
+        for junction in (stage, directory):
+            with self.subTest(junction=junction.name), \
+                    mock.patch.object(Path, 'is_junction', lambda p: p == junction, create=True), \
+                    mock.patch.object(eden_test.host_os, 'remove_file') as remove, \
+                    mock.patch.object(shutil, 'rmtree') as finish:
+                with self.assertRaisesRegex(ValueError, 'junction'):
+                    eden_test._remove_target_tree(stage)
+                self.assertNotIn(mock.call(directory / 'marker'), remove.call_args_list)
+                finish.assert_not_called()
+
     def test_down_cleanup_opens_read_only_stage_trees_without_following_links(self):
         self.pruning_lifecycle()
         run = self.up_run()
