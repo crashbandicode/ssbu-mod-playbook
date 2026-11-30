@@ -814,7 +814,7 @@ class HostNetworkTests(unittest.TestCase):
     def test_reads_base_and_sets_and_reads_network_settings_without_saving(self):
         result = routes.host_network(self.ctx)
         self.assertEqual(result, {
-            'block': 'host_network', 'interface': 'wifi0', 'lan_online': False, 'ldn_mitm': False,
+            'block': 'host_network', 'interface': 'wifi0', 'lan_online': False, 'ldn_mitm': False, 'room': False,
             'readback': {'core.network_interface': 'wifi0', 'core.lan_online': False, 'core.ldn_mitm': False,
                          'core.airplane_mode': False}})
         self.assertEqual(json.loads((self.row / 'routes-host-network.json').read_text()), result)
@@ -837,7 +837,31 @@ class HostNetworkTests(unittest.TestCase):
         result = routes.host_network(self.ctx, lan_online=True)
         self.assertTrue(marker.is_file())
         self.assertEqual(result['bridge_file_transport'], str(marker))
+        self.assertEqual(result['bridge_transport_reason'], 'lan_online')
         self.assertEqual(json.loads((self.row / 'routes-host-network.json').read_text()), result)
+
+    def test_room_selection_pins_file_transport_before_load(self):
+        profile = self.run / 'profile'
+        self.ctx.instance = {'profile': str(profile)}
+        marker = profile / 'user/sdmc/ultimate/ssbu-hw-bridge/file-transport'
+        direct = {'rows': [{'steps': [{'run': 'routes:frontend_room'}]}]}
+        nested = {'rows': [{'steps': [{'run': 'outer', 'steps': [
+            {'run': 'inner', 'recover': [{'run': 'routes:wireless_room'}]}]}]}]}
+        listed = {'rows': [{'steps': [{'run': 'routes:wireless_room_list'}]}]}
+        for room, plan, lan, expected, reason in (
+                (True, {}, False, True, 'room'), (None, direct, False, True, 'room'),
+                (None, nested, False, True, 'room'), (None, listed, False, True, 'room'),
+                (None, {'rows': []}, False, False, None), (False, direct, False, False, None),
+                (True, direct, True, True, 'lan_online'), (False, direct, True, False, 'lan_online')):
+            with self.subTest(room=room, plan=plan, lan=lan):
+                marker.unlink(missing_ok=True)
+                self.ctx.runner.plan = plan
+                result = routes.host_network(self.ctx, lan_online=lan, room=room)
+                self.assertEqual(result['room'], expected)
+                self.assertEqual(marker.is_file(), expected or lan)
+                self.assertEqual(result.get('bridge_transport_reason'), reason)
+                if expected or lan:
+                    self.assertEqual(result['bridge_file_transport'], str(marker))
 
     def test_lan_online_off_pins_no_marker(self):
         profile = self.run / 'profile'
@@ -1277,6 +1301,44 @@ class FrontendRoomTests(unittest.TestCase):
         self.assertEqual(json.loads((self.row / 'routes-frontend-room.json').read_text()), receipt)
         self.assertEqual(json.loads((self.out / 'frontend-room.json').read_text()),
                          {'port': 24872, 'port_verified': True, 'room_name': 'TR24872', 'instance': 'a'})
+
+    def test_frontend_host_and_join_pin_marker_and_record_membership(self):
+        self.ctx.instance['profile'] = str(self.run / 'profile-a')
+        existing = {'b': {'role': 'join', 'utc': 'earlier'}}
+        (self.out / 'routes-room.json').write_text(json.dumps(existing))
+        result = routes.frontend_room(self.ctx, port=24872)
+        marker = Path(self.ctx.instance['profile']) / 'user/sdmc/ultimate/ssbu-hw-bridge/file-transport'
+        self.assertTrue(marker.is_file())
+        self.assertEqual(result['bridge_file_transport'], str(marker))
+        rooms = json.loads((self.out / 'routes-room.json').read_text())
+        self.assertEqual(rooms['b'], existing['b'])
+        self.assertEqual(rooms['a']['role'], 'host')
+        self.assertTrue(rooms['a']['utc'])
+        (self.out / 'routes-room.json').write_text('{}')
+        reused = routes.frontend_room(self.ctx, port=24872)
+        self.assertTrue(reused['already_connected'])
+        self.assertEqual(json.loads((self.out / 'routes-room.json').read_text())['a']['role'], 'host')
+
+    def test_frontend_join_before_load_pins_marker_and_records_guest(self):
+        self.ctx.on = 'b'
+        self.ctx.instance = self.runner.instances['b']
+        self.ctx.instance['profile'] = str(self.run / 'profile-b')
+        result = routes.frontend_room(self.ctx, role='join', port=24872, room_name='TRB3Waiting')
+        marker = Path(self.ctx.instance['profile']) / 'user/sdmc/ultimate/ssbu-hw-bridge/file-transport'
+        self.assertTrue(marker.is_file())
+        self.assertEqual(result['bridge_file_transport'], str(marker))
+        self.assertEqual(json.loads((self.out / 'routes-room.json').read_text())['b']['role'], 'join')
+
+    def test_frontend_room_with_live_socket_capture_warns_and_records(self):
+        self.running = True
+        capture = self.out / 'bridge-run-a'
+        capture.mkdir()
+        (capture / 'capture.json').write_text(json.dumps({'instance': 'a', 'transport': 'socket'}))
+        result = routes.frontend_room(self.ctx, port=24872)
+        self.assertEqual(result['bridge'], 'socket transport: the bridge cannot be switched off and on in this room; '
+                                           'boot with host_network room=true')
+        self.assertTrue(result['game_running'])
+        self.assertEqual(json.loads((self.out / 'routes-room.json').read_text())['a']['role'], 'host')
 
     def test_host_marks_port_before_click_and_verifies_own_udp_listener(self):
         self.ctx.instance = {'pid': 111}
@@ -2997,6 +3059,130 @@ class SwitchHwTests(unittest.TestCase):
             lines = (run / 'bridge.log').read_text().splitlines()
             self.assertEqual(lines[0], '[Bridge] hello plugin=ssbu-hw-bridge/0.1.0 frame=0 wall=1')
             self.assertEqual(lines[1], '[Bridge] scene mode=0x04040000 melee=0x20 init=1 ldn=none class=training frame=3 wall=2')
+
+    def test_file_capture_reconnects_and_resends_session_requests(self):
+        import switch_hw
+        with tempfile.TemporaryDirectory(prefix='bridge-file-', dir=os.environ.get('EDEN_TEST_TEST_SCRATCH')) as tmp:
+            run, sd = Path(tmp) / 'run', Path(tmp) / 'sd'
+            sd.mkdir()
+            stream, requests = sd / 'stream.log', sd / 'requests.txt'
+            hello_a = b'[Bridge] hello plugin=bridge boot=0x123 uptime_ms=1 reconnects=0 frame=1'
+            hello_b = b'[Bridge] hello plugin=bridge boot=0x123 uptime_ms=2 reconnects=0 frame=2'
+            event_a = b'[Bridge] event ev=7 frame=1 wall=1'
+            event_b = b'[Bridge] event ev=8 frame=2 wall=2'
+            stream.write_bytes(hello_a + b'\n' + event_a + b'\n' + b'old-padding-' + b'x' * 1000 + b'\n')
+            stop = threading.Event()
+            worker = threading.Thread(target=switch_hw.capture_bridge_file, args=(run, sd, Path(tmp) / 'console.log'),
+                                      kwargs={'stop': stop.is_set, 'poll_s': 0.01})
+            def wait(predicate):
+                for _ in range(300):
+                    if predicate():
+                        return
+                    time.sleep(0.01)
+                self.fail('capture did not reach the expected state')
+            def take():
+                wait(requests.exists)
+                batch = requests.read_bytes().splitlines()
+                requests.unlink()
+                return batch
+            worker.start()
+            try:
+                self.assertEqual(take(), [b'backup', b'file settings.json'])
+                log = run / 'bridge.log'
+                wait(lambda: log.is_file() and b'[Adapter] bridge connected boot=0x123' in log.read_bytes()
+                     and event_a in log.read_bytes())
+                self.assertEqual(take(), [b'events on'])
+                replacement = sd / 'new-stream'
+                replacement.write_bytes(hello_b + b'\n' + event_b + b'\n')
+                self.assertLess(replacement.stat().st_size, stream.stat().st_size)
+                os.replace(replacement, stream)
+                wait(lambda: hello_b in log.read_bytes() and event_b in log.read_bytes())
+                self.assertEqual(take(), [b'events on', b'since 7', b'backup', b'file settings.json'])
+            finally:
+                stop.set()
+                worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+            lines = log.read_bytes().splitlines()
+            self.assertEqual(lines[0:3], [b'[Adapter] bridge connected boot=0x123', hello_a, event_a])
+            pos = lines.index(hello_b)
+            self.assertIn(b'[Adapter] reconnect same_boot=1 boot=0x123 connects=2 cursor=7', lines[pos - 1])
+            self.assertEqual(lines[pos + 1], event_b)
+
+    def test_file_capture_detects_a_replacement_larger_than_the_old_offset(self):
+        import switch_hw
+        with tempfile.TemporaryDirectory(prefix='bridge-file-', dir=os.environ.get('EDEN_TEST_TEST_SCRATCH')) as tmp:
+            run, sd = Path(tmp) / 'run', Path(tmp) / 'sd'
+            sd.mkdir()
+            stream = sd / 'stream.log'
+            hello_a = b'[Bridge] hello plugin=bridge boot=0x123 uptime_ms=1 reconnects=0 frame=1'
+            hello_b = b'[Bridge] hello plugin=bridge boot=0x123 uptime_ms=2 reconnects=0 frame=2'
+            old = hello_a + b'\n[Bridge] old-tail ev=7 frame=1 wall=1\n'
+            new = hello_b + b'\n[Bridge] new-one ev=8 frame=2 wall=2\n' + b'new-padding-' + b'x' * 1500 + b'\n'
+            stream.write_bytes(old)
+            stop = threading.Event()
+            worker = threading.Thread(target=switch_hw.capture_bridge_file, args=(run, sd, Path(tmp) / 'console.log'),
+                                      kwargs={'stop': stop.is_set, 'poll_s': 0.01})
+            def wait(predicate):
+                for _ in range(300):
+                    if predicate():
+                        return
+                    time.sleep(0.01)
+                self.fail('capture did not reach the expected state')
+            worker.start()
+            try:
+                log = run / 'bridge.log'
+                wait(lambda: log.is_file() and b'old-tail' in log.read_bytes())
+                replacement = sd / 'new-stream'
+                replacement.write_bytes(new)
+                self.assertGreater(replacement.stat().st_size, len(old))
+                os.replace(replacement, stream)
+                wait(lambda: b'new-padding-' in log.read_bytes())
+            finally:
+                stop.set()
+                worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+            lines = log.read_bytes().splitlines()
+            self.assertEqual(lines.count(hello_a), 1)
+            self.assertEqual(lines.count(hello_b), 1)
+            self.assertEqual(lines.count(b'[Bridge] old-tail ev=7 frame=1 wall=1'), 1)
+            old_pos, hello_pos = lines.index(b'[Bridge] old-tail ev=7 frame=1 wall=1'), lines.index(hello_b)
+            self.assertGreater(hello_pos, old_pos)
+            self.assertEqual(lines[hello_pos + 1], b'[Bridge] new-one ev=8 frame=2 wall=2')
+            self.assertEqual(lines[hello_pos + 2], b'new-padding-' + b'x' * 1500)
+
+    def test_file_capture_waits_for_a_complete_first_line(self):
+        import switch_hw
+        with tempfile.TemporaryDirectory(prefix='bridge-file-', dir=os.environ.get('EDEN_TEST_TEST_SCRATCH')) as tmp:
+            run, sd = Path(tmp) / 'run', Path(tmp) / 'sd'
+            sd.mkdir()
+            stream = sd / 'stream.log'
+            hello = b'[Bridge] hello plugin=bridge boot=0x123 uptime_ms=1 reconnects=0 frame=1'
+            stream.write_bytes(b'[Bridge] old-partial')
+            stop = threading.Event()
+            worker = threading.Thread(target=switch_hw.capture_bridge_file, args=(run, sd, Path(tmp) / 'console.log'),
+                                      kwargs={'stop': stop.is_set, 'poll_s': 0.01})
+            worker.start()
+            try:
+                for _ in range(300):
+                    if (sd / 'requests.txt').exists():
+                        break
+                    time.sleep(0.01)
+                self.assertTrue((sd / 'requests.txt').exists())
+                time.sleep(0.05)
+                log = run / 'bridge.log'
+                self.assertEqual(log.read_bytes(), b'')
+                replacement = sd / 'new-stream'
+                replacement.write_bytes(hello + b'\n[Bridge] complete\n')
+                os.replace(replacement, stream)
+                for _ in range(300):
+                    if b'[Bridge] complete' in log.read_bytes():
+                        break
+                    time.sleep(0.01)
+                self.assertIn(hello + b'\n', log.read_bytes())
+            finally:
+                stop.set()
+                worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
 
     def test_wait_scene_asks_fresh_and_waits_for_the_class(self):
         import threading

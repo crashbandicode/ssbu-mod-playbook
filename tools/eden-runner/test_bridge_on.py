@@ -1305,6 +1305,39 @@ class BridgeOnTests(unittest.TestCase):
         self.assertGreaterEqual(routes._BRIDGE_CHORD_RELEASE_S, 0.3)
         self.assertGreaterEqual(gap, round(routes._BRIDGE_CHORD_RELEASE_S * 1_000_000_000))
 
+    def test_socket_chord_is_guarded_only_when_on_inside_a_room(self):
+        self.ctx.runner.out = self.out
+        capture = self.out / 'bridge-run'
+        capture.mkdir()
+        rooms = self.out / 'routes-room.json'
+        off = '379738766 [Bridge] toggle phase=off gen=2 reason=pad_chord'
+        for inside, transport, phase, refused in (
+                (True, 'socket', 'on', True), (True, 'socket', 'off', False),
+                (True, 'file', 'on', False), (False, 'socket', 'on', False)):
+            with self.subTest(inside=inside, transport=transport, phase=phase):
+                rooms.write_text(json.dumps({'offline': {'role': 'join', 'utc': 'now'}} if inside else {}))
+                (capture / 'capture.json').write_text(json.dumps({'instance': 'offline', 'transport': transport}))
+                self.events.write_text(ON + '\n' + (off + '\n' if phase == 'off' else ''))
+                self.journal.with_suffix('.chord-clock').unlink(missing_ok=True)
+                self.calls.clear()
+                self.seconds = 0
+                self.toggle_enabled = False
+                with patch('time.monotonic_ns', side_effect=lambda: int(self.seconds * 1_000_000_000)), \
+                     patch('time.time', side_effect=lambda: self.now_ns() / 1_000_000_000), \
+                     patch('time.sleep', side_effect=self.sleep):
+                    with self.assertRaises(routes.BridgeOnChordHoldError) as error:
+                        routes._bridge_on_chord(self.ctx)
+                buttons = [call for call in self.calls if call[0] == 'input.button']
+                if refused:
+                    self.assertEqual(str(error.exception),
+                        'the bridge is on its socket transport inside a room: switching it off would lose it for the '
+                        'rest of the boot (Eden routes a new listener through the room). Boot with host_network '
+                        'room=true so the bridge uses its file transport. Nothing was pressed.')
+                    self.assertEqual(buttons, [])
+                else:
+                    self.assertIn('no toggle within 6 s', str(error.exception))
+                    self.assertEqual(len(buttons), 8)
+
     def test_bridge_gap_charges_only_the_next_press_for_missing_neutral_time(self):
         self.toggle_enabled = False
         times = self.record_button_times()
@@ -1742,20 +1775,25 @@ class BridgeOnTests(unittest.TestCase):
         self.assertEqual(json.loads(prior.read_text()), first)
         self.assertFalse((self.out / 'bridge-run').exists())
 
-    def test_bridge_on_with_the_marker_but_lan_online_off_refuses_before_any_input(self):
-        # The bridge selects its file transport by the marker alone; with LAN Online off this call drives the socket.
-        self.configure_stub()
-        marker = Path(self.instance['profile']) / MARKER
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-        with self.assertRaises(RuntimeError) as error:
-            self.invoke(port=6980)
-        text = str(error.exception)
-        self.assertIn('file-transport', text)
-        self.assertIn('core.lan_online', text)
-        self.assertNotIn('Another process holds the port', text)
-        self.assertFalse(any(name == 'input.button' for name, _ in self.calls))
-        self.assertEqual(self.popen, [])
+    def test_bridge_on_with_the_marker_and_lan_online_off_uses_files(self):
+        marker = self.configure_lan()
+        self.lan_online = False
+        receipt = self.invoke(port=6980)
+        run = self.out / 'bridge-run-offline'
+        self.assertEqual((receipt['transport'], receipt['listening'], receipt['listener']), ('file', TRANSPORT, None))
+        self.assertEqual(self.owner_calls, [])
+        argv, _ = self.popen[0]
+        self.assertIn('--bridge-files', argv)
+        self.assertEqual(argv[argv.index('--bridge-files') + 1], str(marker.parent))
+        self.assertEqual(json.loads((run / 'capture.json').read_text())['transport'], 'file')
+
+    def test_file_transport_wait_does_not_claim_lan_online_is_on(self):
+        self.configure_lan()
+        self.lan_online = False
+        with patch.object(routes, '_bridge_on_stub_enable', return_value={}):
+            with self.assertRaisesRegex(RuntimeError, 'file-transport marker is pinned') as error:
+                self.invoke()
+        self.assertNotIn('LAN Online is on', str(error.exception))
 
     def test_bridge_on_refuses_listening_on_another_port_before_reuse(self):
         other = '382602979 [Bridge] listening port=6978 rebinds=0'
