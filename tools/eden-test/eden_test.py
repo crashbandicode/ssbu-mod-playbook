@@ -401,7 +401,11 @@ def cmd_new(args):
     return _finish_new(run, config, Path(args.rows))
 
 
-def _finish_new(run, config, rows_src):
+def _finish_new(run, config, rows_src, *, block_https=False):
+    if block_https:
+        config['block_https'] = True
+    else:
+        config.pop('block_https', None)
     run.mkdir(parents=True, exist_ok=True)
     # A pinned Qt fixture is applied after lifecycle's source-config rewrite.
     # Derive a new pinned fixture; never change the inherited input in place.
@@ -886,9 +890,6 @@ def go_new(args):
         raise SystemExit(f'{run} exists; pick a new label')
     config.update(label=args.label, owner=args.owner, ports_root=str(RUNS),
                   state_dir=str(run / 'state'), work_root=str(run / 'work'), defer_load=True)
-    config.pop('block_https', None)
-    if getattr(args, 'block_https', False):
-        config['block_https'] = True
     for key in ('rows', 'runner', 'authorization'):
         config.pop(key, None)
     trace_run = any('trace' in item for item in config['instances']) or bool(args.elf)
@@ -1012,7 +1013,7 @@ def go_new(args):
         for pin in port_pins:
             pin.update(path=str(port_path), sha256=digest)
         config['bridge_port'] = 'allocated atomically at lifecycle claim'
-    return _finish_new(run, config, Path(args.rows))
+    return _finish_new(run, config, Path(args.rows), block_https=getattr(args, 'block_https', False))
 
 
 def _python():

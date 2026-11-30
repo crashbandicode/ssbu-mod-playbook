@@ -1205,6 +1205,7 @@ class Host:
         removed = library.exists()
         if removed:
             library.unlink()
+        (run / 'no_https.c').unlink(missing_ok=True)
         save(run / 'https-block-removed.json', {'method': 'ld_preload', 'library_removed': removed, 'utc': stamp()})
 
     def socket_ready(self, item):
@@ -1555,10 +1556,12 @@ class WindowsHost(Host):
 
     def remove_https_block(self, item):
         name = self.task_name(item) + '-no-https'
+        # A named lookup errors on no match. Filter a successful query so a policy read error isn't "gone".
+        query = "Get-NetFirewallRule -ErrorAction Stop | Where-Object {$_.Name -eq $name}"
         script = ("$ErrorActionPreference='Stop'; $name=" + self.quote(name) + '; '
-                  "$rules=@(Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue); "
+                  f"$rules=@({query}); "
                   "$removed=($rules.Count -gt 0); if($removed){$rules | Remove-NetFirewallRule}; "
-                  "$left=@(Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue).Count; "
+                  f"$left=@({query}).Count; "
                   "@{method='windows_firewall';name=$name;removed=$removed;left=$left;"
                   "utc=[DateTimeOffset]::UtcNow.ToString('o')}|ConvertTo-Json -Compress")
         receipt = json.loads(self.ps(script))
