@@ -3203,7 +3203,7 @@ class Lifecycle:
             return self._finish_down(failures, stop_errors)
         return self._finish_down(failures, stop_errors)
 
-    def prune(self, evidence_dir=None):
+    def prune(self, evidence_dir=None, *, preserve_existing=False, before_remove=None):
         """After a clean Down, copy the files each instance's run wrote (its post-run profile against the snapshot)
         to <evidence>/post-run-<key>/ with a manifest <evidence>/post-run-<key>.json, then delete the run's copies:
         the work_root profiles, state/snapshot-<key> and state/post-run-<key>. The journal, actions.jsonl, the
@@ -3242,11 +3242,29 @@ class Lifecycle:
                         manifest['known_content'] += 1
                         continue
                     target = evidence / ('post-run-' + key) / rel
+                    if preserve_existing:
+                        safe_absolute(target)
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(post_run / rel, target)
+                    if not preserve_existing:
+                        shutil.copy2(post_run / rel, target)
+                    elif not target.exists():
+                        # Publish a complete copy, never truncate lane evidence on resume.
+                        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
+                            temporary = Path(f.name)
+                        try:
+                            shutil.copy2(post_run / rel, temporary)
+                            require(digest(temporary) == value, 'Incomplete deferred evidence copy')
+                            os.link(temporary, target)
+                        finally:
+                            temporary.unlink(missing_ok=True)
                     require(digest(target) == value, 'Evidence copy differs: ' + str(target))
                     manifest['copied'].append({'path': name, 'size': info.st_size, 'sha256': value})
-                save(evidence / ('post-run-' + key + '.json'), manifest)
+                manifest_path = evidence / ('post-run-' + key + '.json')
+                if preserve_existing and safe_absolute(manifest_path).exists():
+                    require(json.loads(manifest_path.read_text(encoding='utf-8')) == manifest,
+                            'Existing evidence manifest differs: ' + str(manifest_path))
+                else:
+                    save(manifest_path, manifest)
                 record['copied_files'] += len(manifest['copied'])
                 record['copied_bytes'] += sum(entry['size'] for entry in manifest['copied'])
                 record['listed_files'] += len(manifest['listed'])
@@ -3264,10 +3282,14 @@ class Lifecycle:
                     seen[0] += 1
         free = shutil.disk_usage(self.directory).free
         for tree in targets:
+            if before_remove:
+                before_remove(tree)
             remove_tree(tree, skipped)
         for item in items:
             source = root / ('source-' + item['key'] + '.json')  # the Ally's installed-source inventory
             if source.is_file():
+                if before_remove:
+                    before_remove(source)
                 source.unlink()
         for path in (root / 'profiles', root):
             if path.is_dir() and not any(path.iterdir()):

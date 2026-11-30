@@ -12,6 +12,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eden_test  # noqa: E402
 import card_lineup_snapshot  # noqa: E402
+import pending_prune  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'eden-runner'))
 import test_routes as runner_tests  # noqa: E402
 import test_setup_calls as setup_tests  # noqa: E402
@@ -5324,9 +5326,9 @@ class LaneControllerTests(unittest.TestCase):
             if copies:
                 (run / 'work').mkdir()
             (run / 'out/down-cleanup.json').write_text(json.dumps({
-                'utc': utc, 'skipped': skipped, 'kept': [{'what': 'work/', 'reason': 'in use'}]}))
-            (run / 'state/lifecycle.json').write_text(json.dumps(
-                journal if journal is not None else {'phase': 'down', 'released': True}))
+                'utc': utc, 'label': label, 'skipped': skipped, 'kept': [{'what': 'work/', 'reason': 'in use'}]}))
+            (run / 'state/lifecycle.json').write_text(json.dumps({
+                'token': 'b' * 32, **(journal if journal is not None else {'phase': 'down', 'released': True})}))
         make_run('a', '2026-01-02T00:00:00Z')
         make_run('e', '2026-01-01T00:00:00Z')
         make_run('b', '2026-01-01T00:00:00Z', copies=False)
@@ -5343,9 +5345,8 @@ class LaneControllerTests(unittest.TestCase):
                                 capture_output=True, text=True, check=True, timeout=15)
         data = json.loads(result.stdout)
         self.assertIs(type(data['eden_running']), bool)
-        self.assertEqual(data['pending'], [{'label': 'unclaimed', 'kept': ['work/']},
-                                          {'label': 'e', 'kept': ['work/']},
-                                          {'label': 'a', 'kept': ['work/']}])
+        self.assertEqual(data['pending'], [{'label': name, 'token': 'b' * 32, 'kept': ['work/']}
+                                          for name in ('unclaimed', 'e', 'a')])
         self.assertEqual(json.loads((self.root / '_eden-test/pending-prune.json').read_text()), data)
 
     @unittest.skipUnless(sys.platform.startswith('linux') and Path('/usr/bin/sleep').is_file(),
@@ -5394,14 +5395,17 @@ class LaneControllerTests(unittest.TestCase):
             if label == 'older':
                 raise SystemExit('synthetic down failure')
             return 7 if label == 'current' else 0
+        def guarded(_args, _kind, _host, item):
+            return send([item['label']])
         output = io.StringIO()
         with mock.patch.object(eden_test, '_query_pending_prunes', return_value=pending) as query, \
                 mock.patch.object(eden_test, '_go_sh', side_effect=send), \
+                mock.patch.object(eden_test, '_run_pending_prune', side_effect=guarded), \
                 mock.patch.object(eden_test, '_down_big_temp'), redirect_stdout(output):
             self.assertEqual(eden_test.cmd_remote(args), 7)
         self.assertEqual(calls, ['current', 'older', 'newer'])
         query.assert_called_once()
-        self.assertIn('Pending prune older: Down again failed: synthetic down failure', output.getvalue())
+        self.assertIn('Pending prune older: deferred cleanup failed: synthetic down failure', output.getvalue())
         self.assertIn('Pending prune newer: done', output.getvalue())
 
     def test_pending_prunes_refuse_unknown_host_state_and_nested_calls(self):
@@ -5414,14 +5418,14 @@ class LaneControllerTests(unittest.TestCase):
                     mock.patch.object(eden_test, '_query_pending_prunes',
                                       side_effect=result if isinstance(result, Exception) else None,
                                       return_value=result), \
-                    mock.patch.object(eden_test, 'cmd_remote') as remote, redirect_stdout(io.StringIO()):
+                    mock.patch.object(eden_test, '_run_pending_prune') as remote, redirect_stdout(io.StringIO()):
                 eden_test._complete_pending_prunes(args, kind, 'peer')
                 remote.assert_not_called()
         with mock.patch.object(eden_test, '_query_pending_prunes',
                                return_value={'eden_running': False, 'pending': pending}) as query, \
-                mock.patch.object(eden_test, 'cmd_remote') as remote, redirect_stdout(io.StringIO()):
-            def run(nested):
-                eden_test._complete_pending_prunes(nested, kind, 'peer')
+                mock.patch.object(eden_test, '_run_pending_prune') as remote, redirect_stdout(io.StringIO()):
+            def run(*_):
+                eden_test._complete_pending_prunes(args, kind, 'peer')
                 return 0
             remote.side_effect = run
             eden_test._complete_pending_prunes(args, kind, 'peer')
@@ -5452,6 +5456,18 @@ class LaneControllerTests(unittest.TestCase):
                                          str(self.root)], text=True)
         self.assertEqual([r['label'] for r in json.loads(reply)['pending']], [run.name])
 
+    def test_deferred_prune_windows_all_sessions_and_query_errors(self):
+        system = '"System","4","Services","0","144 K"\n'
+        foreign = '"EDEN.EXE","8892","RDP-Tcp#3","3","1,257 K"\n'
+        with mock.patch.object(pending_prune.os, 'name', 'nt'):
+            for stdout, expected in ((system+foreign, True), (system, False),
+                                     ('', None), ('ERROR: denied', None)):
+                with mock.patch.object(subprocess, 'run', return_value=types.SimpleNamespace(stdout=stdout)) as ps:
+                    self.assertIs(pending_prune.eden_running(), expected)
+                    self.assertEqual(ps.call_args.args[0], ['tasklist', '/FO', 'CSV', '/NH'])
+            with mock.patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired('tasklist', 10)):
+                self.assertIsNone(pending_prune.eden_running())
+
     def test_deferred_prune_never_dispatches_an_ordinary_down_from_discovery(self):
         args = types.SimpleNamespace(host='xps', label='current', ssh='peer')
         item = {'label': 'formerly-down', 'kept': ['work/'], 'token': 'c' * 32}
@@ -5477,18 +5493,89 @@ class LaneControllerTests(unittest.TestCase):
             eden_test.cmd_remote(args)
         self.assertEqual(legacy.call_count + guarded.call_count, 10)
 
+    def test_executor_prunes_only_released_instance_and_resumes_with_out_intact(self):
+        life = eden_test._lifecycle_module
+        root = self.root
+        label = 'released-lane'
+        run = root / label
+        state, out = run / 'state', run / 'out'
+        profile = run / 'work/profiles/profile-a'
+        snap, post = state / 'snapshot-a', state / 'post-run-a'
+        stage, peer = root / '_eden-test/stage' / label, root / 'other-lane/work'
+        for p in (snap, post, out / 'row', profile, stage, peer):
+            p.mkdir(parents=True)
+        (peer / 'keep').write_bytes(b'peer')
+        os.link(peer / 'keep', profile / 'shared')
+        (out / 'row/raw.capture.gif').write_bytes(b'original capture')
+        (post / 'save.log').write_bytes(b'lane data')
+        (stage / 'legacy-tool').touch()
+        pin = {'path': str(peer / 'keep'), 'sha256': 'a'*64}
+        token = 'b'*32
+        item = {'key': 'a', 'source': str(root / 'source'), 'game': str(root / 'game'),
+                'app': pin, 'plugins': [{**pin, 'path': str(root / 'fixture.nro')}], 'display': ':101'}
+        cfg = {'label': label, 'host': 'xps', 'hostname': socket.gethostname(), 'owner': 'Codex rv/test',
+               'work_root': str(run / 'work'), 'state_dir': str(state), 'ledger': str(root/'ledger'),
+               'runner': pin, 'rows': pin, 'instances': [item]}
+        unit = 'eden-life-' + token + '-a'
+        journal = {'phase': 'down', 'claimed': True, 'released': True, 'token': token,
+                   'config': cfg, 'owner': cfg['owner'], 'instances': [{**item, 'profile': str(profile),
+                   'snapshot': str(snap), 'run': str(state/'run-a'), 'socket': str(state/'run-a/control.sock'),
+                   'unit': unit+'.service', 'display_units': [unit+'-display.service', unit+'-display-x.service']}]}
+        record = {'label': label, 'utc': '2026-01-01T00:00:00Z', 'kept': [
+            {'what': 'work/'}, {'what': 'stage copy'}], 'removed': []}
+        life.save(state / 'a-snapshot.json', {})
+        life.save(out / 'down-cleanup.json', record)
+        def apply():
+            pending_prune.apply(eden_test, root, 'xps', label, token)
+        with mock.patch.object(eden_test, 'active_runners', return_value=[]), \
+                mock.patch.object(eden_test, '_cleanup_claims', return_value=[]) as claims, \
+                mock.patch.object(eden_test, '_process_reason', return_value=None), \
+                mock.patch.object(pending_prune, 'eden_running', return_value=False) as idle:
+            for change in ({'phase': 'up'}, {'token': 'd'*32}, {'release_pending': True},
+                           {'config': {**cfg, 'work_root': str(peer)}}):
+                life.save(state / 'lifecycle.json', {**journal, **change})
+                with self.assertRaises(ValueError):
+                    apply()
+                self.assertTrue(profile.is_dir() and stage.is_dir())
+            life.save(state / 'lifecycle.json', journal)
+            claims.return_value = ['another lane has claimed but has not started its Eden yet']
+            with self.assertRaisesRegex(ValueError, 'claims'):
+                apply()
+            self.assertTrue(profile.exists() and snap.exists())
+            claims.return_value = []
+            evidence = out / 'post-run-a/save.log'
+            evidence.parent.mkdir()
+            evidence.write_bytes(b'previously collected evidence')
+            with self.assertRaisesRegex(life.Refused, 'Evidence copy differs'):
+                apply()
+            self.assertEqual(evidence.read_bytes(), b'previously collected evidence')
+            self.assertTrue(profile.exists() and snap.exists())
+            evidence.unlink()  # fixture owner resolves the conflict
+            # A peer starts after the evidence copy and first removal. Leave the rest for a later invocation.
+            idle.side_effect = [False, False, False, True]
+            with self.assertRaisesRegex(ValueError, 'idle'):
+                apply()
+            self.assertFalse(profile.exists())
+            self.assertTrue(stage.exists() and snap.exists() and pending_prune.pending(run))
+            mt = evidence.stat().st_mtime_ns
+            idle.side_effect = None
+            apply()
+        self.assertFalse(stage.exists() or snap.exists() or (run/'work').exists())
+        self.assertIsNone(pending_prune.pending(run))
+        self.assertEqual((evidence.read_bytes(), evidence.stat().st_mtime_ns), (b'lane data', mt))
+        self.assertEqual((out/'row/raw.capture.gif').read_bytes(), b'original capture')
+        self.assertEqual((peer/'keep').read_bytes(), b'peer')
+
     def test_pending_prunes_limit_and_validate_labels(self):
         args = types.SimpleNamespace(host='xps', label='current', ssh='peer')
         pending = [{'label': '../escape', 'kept': ['work/']}, {'label': 'current', 'kept': ['work/']}]
         pending += [{'label': f'run-{i:02}', 'kept': ['work/']} for i in range(12)]
         with mock.patch.object(eden_test, '_query_pending_prunes',
                                return_value={'eden_running': False, 'pending': pending}), \
-                mock.patch.object(eden_test, 'cmd_remote', return_value=0) as remote, redirect_stdout(io.StringIO()):
+                mock.patch.object(eden_test, '_run_pending_prune', return_value=0) as remote, redirect_stdout(io.StringIO()):
             eden_test._complete_pending_prunes(args, eden_test._remote_kind('xps'), 'peer')
-        self.assertEqual([call.args[0].label for call in remote.call_args_list],
+        self.assertEqual([call.args[3]['label'] for call in remote.call_args_list],
                          [f'run-{i:02}' for i in range(10)])
-        for call in remote.call_args_list:
-            self.assertEqual((call.args[0].remote_mode, call.args[0].remote_args), ('down', []))
 
     def test_remote_pending_prune_hook_order(self):
         for mode, remote_args, expected in (

@@ -2270,60 +2270,8 @@ def _remote_command(host, mux, remote, windows):
     return ['ssh', *mux.rider_args, host, *(_pwsh_arg(x) for x in remote)]
 
 
-_PENDING_PRUNE_SCRIPT = '''import csv, io, json, os, subprocess, sys, time
-from pathlib import Path
-root = Path(sys.argv[1])
-def eden_running():
-    try:
-        if os.name == "nt":
-            result = subprocess.run(["tasklist", "/FI", "IMAGENAME eq eden.exe", "/FO", "CSV", "/NH"],
-                                    capture_output=True, text=True, timeout=10, check=True)
-            rows = list(csv.reader(io.StringIO(result.stdout)))
-            if len(rows) == 1 and len(rows[0]) == 1 and rows[0][0].startswith("INFO:"):
-                return False
-            if not rows or any(len(row) < 2 for row in rows):
-                return None
-            return any(row[0].casefold() == "eden.exe" for row in rows)
-        for process in Path("/proc").iterdir():
-            if process.name.isdecimal():
-                try:
-                    if (process / "exe").readlink().name == "eden":
-                        return True
-                except OSError:
-                    pass
-        return False
-    except (OSError, subprocess.SubprocessError, csv.Error, UnicodeError):
-        return None
-pending = []
-for run in root.iterdir():
-    if run.name.startswith("_") or run.is_symlink() or not run.is_dir():
-        continue
-    try:
-        record = json.loads((run / "out" / "down-cleanup.json").read_text(encoding="utf-8"))
-        journal = json.loads((run / "state" / "lifecycle.json").read_text(encoding="utf-8"))
-        kept = record.get("kept")
-        utc = record.get("utc")
-        if (record.get("skipped") or not isinstance(kept, list) or not kept or not isinstance(utc, str)
-                or any(not isinstance(item, dict) or not isinstance(item.get("what"), str) for item in kept)):
-            continue
-        if (journal.get("phase") != "down" or journal.get("release_pending")
-                or (not journal.get("released") and journal.get("claimed") is not False)
-                or journal.get("cleanup_failures")):
-            continue
-        if not any(path.exists() for path in (run / "work", *sorted((run / "state").glob("snapshot-*")),
-                                              *sorted((run / "state").glob("post-run-*")))):
-            continue
-        pending.append((utc, run.name, [item["what"] for item in kept]))
-    except (OSError, ValueError, TypeError, AttributeError):
-        continue
-data = {"utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "eden_running": eden_running(),
-        "pending": [{"label": label, "kept": kept} for _, label, kept in sorted(pending)]}
-encoded = json.dumps(data)
-folder = root / "_eden-test"
-folder.mkdir(parents=True, exist_ok=True)
-(folder / "pending-prune.json").write_text(encoded + "\\n", encoding="utf-8")
-print(encoded)
-'''
+_PENDING_MODULE = Path(__file__).with_name('pending_prune.py')
+_PENDING_PRUNE_SCRIPT = _PENDING_MODULE.read_text(encoding='utf-8').split('\ndef apply(')[0]
 _PENDING_PRUNE_ACTIVE = False
 
 
@@ -2338,11 +2286,47 @@ def _query_pending_prunes(args, kind, host):
             script = '& ' + ' '.join(_pwsh_arg(value) for value in remote) + '; exit $LASTEXITCODE'
             command = _windows_ssh(host, mux, _windows_collect_script(script))
         else:
-            command = _remote_command(host, mux, remote, False)
+            command = ['ssh', *mux.rider_args, host, shlex.join(remote)]
         result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
         if result.returncode:
             raise ValueError(f'query failed ({result.returncode})')
         return json.loads(result.stdout)
+
+
+_PRUNE_FILES = ('eden-test/eden_test.py', 'eden-test/pending_prune.py', 'eden-test/card_lineup_snapshot.py',
+                'eden-runner/host_os.py', 'eden-runner/portable_lock.py', 'eden-lifecycle/lifecycle.py')
+
+
+def _run_pending_prune(args, kind, host, item):
+    # A partially removed or older stage cannot supply the safety checks. Send these small
+    # controller modules on stdin, not in the length-limited Windows SSH command.
+    source = [base64.b64encode(gzip.compress((PLAYBOOK / 'tools' / name).read_bytes())).decode()
+              for name in _PRUNE_FILES]
+    bootstrap = f'''import base64, gzip, json, os, sys, tempfile
+from pathlib import Path
+with tempfile.TemporaryDirectory() as scratch:
+    for name, data in zip({_PRUNE_FILES!r}, json.loads(sys.stdin.readline()), strict=True):
+        p = Path(scratch) / "tools" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(gzip.decompress(base64.b64decode(data)))
+    sys.path.insert(0, str(Path(scratch) / "tools/eden-test"))
+    import eden_test, pending_prune
+    os.environ["EDEN_TEST_RELAY"] = "1"
+    pending_prune.apply(eden_test, Path(sys.argv[1]), *sys.argv[2:])
+'''
+    target = copy.copy(args)
+    target.label = item['label']
+    options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes') if kind['windows'] else ()
+    logs = RUNS / '_eden-test' / 'ssh-diag' / target.label
+    with SshMux(host, ssh_options=options, windows=kind['windows'], evidence_dir=logs, receipt_dir=logs) as mux:
+        mux.ensure()
+        argv = [*kind['python'], '-c', bootstrap, kind['root'], args.host, target.label, item['token']]
+        if kind['windows']:
+            script = '& ' + ' '.join(_pwsh_arg(s) for s in argv) + '; exit $LASTEXITCODE'
+            command = _windows_ssh(host, mux, _windows_collect_script(script))
+        else:
+            command = ['ssh', *mux.rider_args, host, shlex.join(argv)]
+        return _relay_run(command, host, target, initial_line=json.dumps(source), claims_only=True)
 
 
 def _complete_pending_prunes(args, kind, host):
@@ -2365,25 +2349,24 @@ def _complete_pending_prunes(args, kind, host):
             print(f'Pending prunes on {host}: none')
             return
         _PENDING_PRUNE_ACTIVE = True
-        attempted = 0
+        attempted = getattr(args, '_prune_attempts', set())
+        args._prune_attempts = attempted
         try:
             for item in pending:
                 label = item.get('label') if isinstance(item, dict) else None
-                if label == args.label:
+                if label == args.label or label in attempted:
                     continue
-                if attempted >= 10:
+                if len(attempted) >= 10:
                     break
                 try:
                     _target_label(label)
-                    current = copy.copy(args)
-                    current.label, current.remote_mode, current.remote_args = label, 'down', []
-                    attempted += 1
-                    code = cmd_remote(current)
+                    attempted.add(label)
+                    code = _run_pending_prune(args, kind, host, item)
                     if code:
                         raise RuntimeError(f'exit {code}')
                     print(f'Pending prune {label}: done')
                 except (Exception, SystemExit) as error:
-                    print(f'Pending prune {label}: Down again failed: {error}')
+                    print(f'Pending prune {label}: deferred cleanup failed: {error}')
             if not attempted:
                 print(f'Pending prunes on {host}: none')
         finally:
@@ -2414,9 +2397,13 @@ def _relay_claims(config):
     return [str(line) for line in lines]
 
 
-def _relay_run(command, host, args, popen=subprocess.Popen, forward=None, claims=None):
+def _relay_run(command, host, args, popen=subprocess.Popen, forward=None, claims=None, *, initial_line=None,
+               claims_only=False):
     process = popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding='utf-8', errors='replace')
+    if initial_line is not None:
+        process.stdin.write(initial_line + '\n')
+        process.stdin.flush()
     for line in process.stdout:
         if not line.startswith(RELAY_PREFIX):
             sys.stdout.write(line)
@@ -2431,6 +2418,8 @@ def _relay_run(command, host, args, popen=subprocess.Popen, forward=None, claims
             if not isinstance(config, dict) or config.get('host') != args.host or config.get('label') != args.label:
                 raise ValueError('relay: foreign run')
             kind = request.get('kind')
+            if claims_only and kind != 'claims':
+                raise ValueError('deferred prune relay only reads claims')
             if kind == 'interim-snapshot':
                 _require_interim_open()
                 result = True
