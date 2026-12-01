@@ -253,6 +253,12 @@ freed about 106 GB.
   after you unpacked your sources looks fresh.
 - **One copy of the source per task.** Keep either an unpacked stage or its
   archive, not both.
+- **No source copies with the evidence.** A receipt records the commit and
+  tree hash. It never holds a source tarball or a copied checkout, which git
+  can always rebuild. Evidence keeps the run's `out/` receipts, never the
+  emulator profile snapshot. Raw takes go once the clip is cut. On
+  2026-12-01, 326 source tarballs (0.6 GB each), profile snapshots and raw
+  takes had added 60 GB to `artifacts/` in nine days.
 - **Check before you build:** run `df -h /` before a build or an Eden
   launch, and stop below 40 GB free. The lifecycle refuses an Eden `Up`
   below 60 GB (`disk_floor_bytes`).
