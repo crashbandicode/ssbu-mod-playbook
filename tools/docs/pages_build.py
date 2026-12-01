@@ -32,6 +32,7 @@ ap.add_argument('--github', required=True, help='GitHub repository URL, no trail
 ap.add_argument('--title', required=True)
 ap.add_argument('--branch', default='gh-pages')
 ap.add_argument('--dry-run', action='store_true')
+ap.add_argument('--author', default='', help='"Name <email>" for the gh-pages commit (else the repository user config)')
 a = ap.parse_args()
 FORGE, GITHUB = a.forge.rstrip('/'), a.github.rstrip('/')
 
@@ -144,6 +145,13 @@ for cand in (f'refs/heads/{a.branch}', f'refs/remotes/origin/{a.branch}'):
         parents = ['-p', r.stdout.strip()]
         break
 msg = f'Pages: docs of {ref_sha[:8]} with playable media\n'
-commit = git('commit-tree', tree, *parents, inp=msg.encode()).decode().strip()
+ident_env = None
+if a.author:
+    m = re.fullmatch(r'(.+?)\s*<([^>]+)>', a.author)
+    if not m:
+        raise SystemExit('--author must be "Name <email>"')
+    ident_env = dict(os.environ, GIT_AUTHOR_NAME=m[1], GIT_AUTHOR_EMAIL=m[2],
+                     GIT_COMMITTER_NAME=m[1], GIT_COMMITTER_EMAIL=m[2])
+commit = git('commit-tree', tree, *parents, inp=msg.encode(), env=ident_env).decode().strip()
 git('update-ref', f'refs/heads/{a.branch}', commit)
 print(f'{a.branch} -> {commit[:8]} (tree {tree[:8]})')

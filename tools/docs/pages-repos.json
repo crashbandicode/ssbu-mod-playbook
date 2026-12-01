@@ -1,0 +1,24 @@
+{
+  "note": "Repositories whose docs carry <video> clips: each gets a GitHub Pages site built from Forgejo main by pages_sync.py (2026-12-01). The GitHub mirror must be public.",
+  "forge_base": "https://git.syntaxbyexample.com/intpa",
+  "github_base": "https://github.com/crashbandicode",
+  "cache": "~/.cache/pages-sync",
+  "author": "crashbandicode <84094612+crashbandicode@users.noreply.github.com>",
+  "repos": [
+    {"name": "TrainingRoomsForUltimate", "title": "TrainingRooms for Smash Ultimate"},
+    {"name": "ssbu-online-deluxe-rewrite"},
+    {"name": "ssbu-tile-cursor"},
+    {"name": "smash-gamepad-overlay"},
+    {"name": "ssbu-stall-press-carry"},
+    {"name": "ssbu-desync-detector"},
+    {"name": "quickplay-cancel-fix"},
+    {"name": "ssbu-quiet-elite-switch"},
+    {"name": "gsp-visualizer"},
+    {"name": "elite-stages-counterpick"},
+    {"name": "elite-rematch"},
+    {"name": "ssbu-gnw-judge-log"},
+    {"name": "ssbu-memory-guard"},
+    {"name": "ssbu-cpu-pilot"},
+    {"name": "ssbu-no-attract"}
+  ]
+}
