@@ -671,7 +671,11 @@ These paths have offline modelled-block tests, not a game proof.
 `routes:reach_training(p1, cpu=..., stage=...)` or `routes:set_cpu(fighter)` sets the CPU in Training.
 Setup never picks the CPU with the Tile Cursor. The route opens the Training Rooms menu, selects Fighters &
 Stages and CPU Character, checks the grid identity when published, then verifies the settings one-hot,
-fresh live roster and live fighter body. `set_cpu` at fighter select refuses before input; `set_player`
+fresh live roster and live fighter body. The grid cursor is steered closed loop (`routes.tr_grid_walk`): after
+every press the route reads the reported cell and moves by the target's row, then along that row, so it works with
+0.2.0's in-row wrap and 0.3.0's reading-order wrap and grey-tile skipping alike. It presses A only on the target and
+stops when three presses in a row leave the cell unchanged or 120 presses run out; the receipt lists the moves
+(`grid_moves`). The practice CPU roster editor walks the same way. `set_cpu` at fighter select refuses before input; `set_player`
 still picks P1 there. `routes:tr_settings(values=... | file=...)`
 checks the bridge set reply, writer and file readback (20-second default cap); fighter keys do not prove the live
 fighter unless `verify_roster=True`; fresh rosters come from lines after the request's reply.

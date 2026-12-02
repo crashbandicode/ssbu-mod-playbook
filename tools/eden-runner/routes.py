@@ -3484,6 +3484,53 @@ def tr_grid_path(start, goal):
     raise RuntimeError('Training roster target is unreachable')
 
 
+TR_GRID_WALK_BUDGET = 120
+TR_GRID_WALK_STALLS = 3
+
+
+def tr_grid_walk(start, goal, press, *, budget=TR_GRID_WALK_BUDGET, stalls=TR_GRID_WALK_STALLS):
+    """Steer a Training Mod character grid's cursor from cell `start` to cell `goal`, closed loop: `press(direction)`
+    sends one D-pad press ('up', 'down', 'left' or 'right') and returns the cell the menu reports afterwards.
+
+    No wrap model is assumed. TrainingRooms 0.2.0 wraps Left / Right inside a row; 0.3.0 runs Left / Right on through
+    the whole grid in reading order, moves Up / Down to the nearest selectable tile of the next row, and skips tiles
+    that cannot be chosen (All on the Player / CPU grids, grey fighters on the Buffs grid). The walk goes by the
+    target's row first (Up / Down), then along that row toward the target (Left / Right, never across a row end), each
+    time from wherever the cursor actually is. A vertical press that does not bring the cursor nearer the target's
+    row marks that cell, and from it the walk steps in reading order instead. It stops at the target; it fails when
+    `stalls` presses in a row leave the cell unchanged or `budget` presses run out (an unselectable target, a grid
+    that ignores the D-pad). Returns the [direction, cell] moves."""
+    tr_grid_step(start, 'left')
+    tr_grid_step(goal, 'left')
+    cols = 13
+    cell, moves, still, linear = start, [], 0, set()
+    while cell != goal:
+        if len(moves) >= budget:
+            raise RuntimeError(f'Training Mod grid cell {cell} did not reach {goal} in {budget} presses: {moves}')
+        row, goal_row = cell // cols, goal // cols
+        if row != goal_row and cell not in linear:
+            direction = 'down' if goal_row > row else 'up'
+        else:
+            direction = 'right' if goal > cell else 'left'
+        after = press(direction)
+        if type(after) is not int or not 0 <= after < 87:
+            raise RuntimeError(f'Training Mod grid cell after {direction} is outside the roster: {after!r}')
+        moves.append([direction, after])
+        if after == cell:
+            still += 1
+            if still >= stalls:
+                raise RuntimeError(f'Training Mod grid cell stayed at {cell} for {still} presses toward {goal}: '
+                                   f'{moves}')
+            if direction in ('up', 'down'):
+                linear.add(cell)
+            continue
+        still = 0
+        if direction in ('up', 'down') and abs(after // cols - goal_row) >= abs(row - goal_row):
+            linear.add(cell)
+        cell = after
+    return moves
+
+
 def library_topology(name):
     try:
         entry = routes_index()['topologies'][name]
@@ -5966,11 +6013,17 @@ def _tr_set(ctx, page, path, targets, kind, value, cap, metrics):
         if _tr_depth(menu) != depth or menu.values.get('editor') != editor:
             raise RuntimeError('practice_cpu kind did not open its roster editor')
         cell = native_picker.number(menu, 'editor.sel')
-        for direction in tr_grid_path(cell, entry['tile']):
-            cell = tr_grid_step(cell, direction)
+
+        def press(direction):
+            nonlocal menu
             menu = _tr_input(io, menu, f'main-menu-{direction}', until)
-            if menu.values.get('editor') != editor or native_picker.number(menu, 'editor.sel') != cell:
-                raise RuntimeError('practice CPU roster did not reach the predicted cell')
+            if menu.values.get('editor') != editor:
+                raise RuntimeError('practice CPU roster editor changed during movement')
+            return native_picker.number(menu, 'editor.sel')
+
+        tr_grid_walk(cell, entry['tile'], press)
+        if native_picker.number(menu, 'editor.sel') != entry['tile']:
+            raise RuntimeError('practice CPU roster did not reach the target cell')
         menu = changing(menu, 'tap-a1')
         if _tr_depth(menu) != depth or menu.values.get('editor') != editor or not menu.values.get('editor.sel_key'):
             raise RuntimeError('practice CPU mode popup did not open')
@@ -6855,14 +6908,20 @@ def _set_fighter(ctx, fighter, seat, cap, metrics):
         raise RuntimeError('Training Mod grid editor.sel is unknown') from None
     if not 0 <= cell < 87:
         raise RuntimeError(f'Training Mod grid editor.sel is outside the roster: {cell}')
-    for direction in tr_grid_path(cell, entry['tile']):
-        predicted = tr_grid_step(cell, direction)
+
+    def press(direction):
+        nonlocal menu
         menu = _tr_input(io, menu, f'main-menu-{direction}', until)
-        if menu.values.get('editor.sel') != str(predicted):
-            raise RuntimeError(f'Training Mod grid cell did not reach predicted {predicted}')
         if named and menu.values.get('grid') != action:
             raise RuntimeError('Training Mod grid identity changed during movement')
-        cell = predicted
+        try:
+            return int(menu.values['editor.sel'])
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError(f'Training Mod grid editor.sel is unknown after {direction}') from None
+
+    moves = tr_grid_walk(cell, entry['tile'], press)
+    if int(menu.values['editor.sel']) != entry['tile']:
+        raise RuntimeError(f"Training Mod grid cell is not the target {entry['tile']}")
     if ('grid.kind' in menu.values and menu.values['grid.kind'] != str(entry['kind'])
             or 'grid.name' in menu.values and menu.values['grid.name'] != entry['name']):
         raise RuntimeError('Training Mod grid kind/name does not match the fighter')
@@ -6890,7 +6949,7 @@ def _set_fighter(ctx, fighter, seat, cap, metrics):
     return _save(ctx, f'routes-set-{"cpu" if seat else "player"}', {
         'block': 'set_cpu' if seat else 'set_player', 'args': {'fighter': fighter},
         'verified': {'kind': entry['kind'], 'roster': roster, 'one_hot': picked, 'fighter': fighter_body},
-        'grid_named': named, 'writer': writer_line, **metrics,
+        'grid_named': named, 'grid_moves': moves, 'writer': writer_line, **metrics,
         'ms': {**timings, 'total': round((time.monotonic() - started) * 1000)}, 'skipped': [],
     })
 

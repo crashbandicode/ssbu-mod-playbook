@@ -390,6 +390,89 @@ class MenuReplay:
             raise AssertionError(segment)
 
 
+ROSTER_CELLS, ROSTER_COLS, ROSTER_ROWS = 87, 13, 7
+# TrainingRooms 0.3.0's Buffs grid admits only fighters with buff cells (src/model/state/buff.rs BuffKind; Nana's
+# body shares the Ice Climbers'); every other portrait is grey and skipped.
+BUFF_KINDS = frozenset((0x1c, 0x21, 0x2b, 0x2c, 0x32, 0x33, 0x34, 0x39, 0x3e, 0x47, 0x4b, 0x52, 0x53, 0x54, 0x55,
+                        0x57, 0x59, 0x5c, 0x5d, 0x2d, 0x38, 0x41, 0x45, 0x51, 0x58))
+
+
+def roster_position(cell):
+    """TrainingRooms' roster_grid::position: (row, physical column); the last row of nine starts at column 2."""
+    row = cell // ROSTER_COLS
+    return row, cell % ROSTER_COLS + (2 if row == ROSTER_ROWS - 1 else 0)
+
+
+def reading_order(selectable=None):
+    """TrainingRooms 0.3.0's roster editor step (src/editors/roster.rs `step`): Left / Right run through the whole grid
+    in reading order to the next selectable cell; Up / Down go to the nearest row in that direction holding a
+    selectable cell, at the nearest physical column. By default the Player / CPU pick grid: All (86) is not
+    selectable."""
+    admitted = frozenset(range(ROSTER_CELLS - 1) if selectable is None else selectable)
+
+    def step(cell, direction):
+        if direction in ('left', 'right'):
+            for n in range(1, ROSTER_CELLS + 1):
+                nxt = (cell + (n if direction == 'right' else ROSTER_CELLS - n)) % ROSTER_CELLS
+                if nxt in admitted:
+                    return nxt
+            return cell
+        row, col = roster_position(cell)
+
+        def key(i):
+            r, c = roster_position(i)
+            distance = ROSTER_ROWS + r - row if direction == 'down' else ROSTER_ROWS + row - r
+            return (distance - 1) % ROSTER_ROWS, abs(c - col), c
+        return min(sorted(admitted), key=key) if admitted else cell
+    return step
+
+
+def row_wrap(selectable):
+    """An in-row wrap that skips unselectable tiles (0.2.0's Left / Right with grey tiles; Up / Down as 0.3.0)."""
+    vertical = reading_order(selectable)
+
+    def step(cell, direction):
+        if direction in ('up', 'down'):
+            return vertical(cell, direction)
+        row = cell // ROSTER_COLS
+        first, length = row * ROSTER_COLS, min(ROSTER_COLS, ROSTER_CELLS - row * ROSTER_COLS)
+        for n in range(1, length + 1):
+            nxt = first + (cell - first + (n if direction == 'right' else length - n)) % length
+            if nxt in selectable:
+                return nxt
+        return cell
+    return step
+
+
+def buffs_cells():
+    cells = set()
+    for item in routes.tables()['roster_catalog']:
+        if item['kind'] in BUFF_KINDS:
+            cells.add(routes.fighter_entry(item['name'])['tile'])
+    return frozenset(cells)
+
+
+class GridMenuReplay(MenuReplay):
+    """MenuReplay whose roster grid opens on `start` and moves by `model(cell, direction)`."""
+
+    def __init__(self, model, start=0):
+        super().__init__()
+        self.model = model
+        self.start = start
+
+    def send(self, segment, until=None):
+        values = self.menu
+        if segment.startswith('main-menu-') and values['depth'] == '1':
+            self.actions.append(segment)
+            values['ack'] = str(int(values['ack']) + 1)
+            values['ack.result'] = 'handled'
+            values['editor.sel'] = str(self.model(int(values['editor.sel']), segment.removeprefix('main-menu-')))
+            return
+        super().send(segment, until=until)
+        if segment == 'tap-a1' and values['depth'] == '1' and not self.picked:
+            values['editor.sel'] = str(self.start)
+
+
 def retrying_menu(ctx, advance):
     replay = MenuReplay()
     replay.ctx = ctx
@@ -539,6 +622,60 @@ class SetupCallsR2Tests(unittest.TestCase):
                 cell = routes.tr_grid_step(cell, direction)
             self.assertEqual(cell, goal)
 
+    def walk_all(self, model, cells, *, limit):
+        longest = 0
+        for start in cells:
+            for goal in cells:
+                presses = []
+
+                def press(direction, state=[start]):
+                    presses.append(direction)
+                    state[0] = model(state[0], direction)
+                    return state[0]
+                moves = routes.tr_grid_walk(start, goal, press)
+                self.assertEqual(moves[-1][1] if moves else start, goal, (start, goal, moves))
+                longest = max(longest, len(moves))
+        self.assertLessEqual(longest, limit)
+        return longest
+
+    def test_the_reading_order_model_matches_the_recorded_union_grid(self):
+        # bcd7-e791f9a8-xps-1 (union e791f9a84) bridge frames 4879-4898: on Player Character, Left from Mario (0)
+        # landed on Mii Gunner (85); All (86) is skipped. The old in-row model predicted 12.
+        model = reading_order()
+        self.assertEqual(model(0, 'left'), 85)
+        self.assertEqual(model(85, 'right'), 0)
+        self.assertEqual(model(12, 'right'), 13)
+        self.assertEqual(routes.tr_grid_step(0, 'left'), 12)
+
+    def test_tr_grid_walk_reaches_every_cell_on_the_old_in_row_wrap(self):
+        self.walk_all(routes.tr_grid_step, range(ROSTER_CELLS), limit=24)
+
+    def test_tr_grid_walk_reaches_every_pickable_cell_on_the_reading_order_wrap(self):
+        self.walk_all(reading_order(), range(ROSTER_CELLS - 1), limit=24)
+
+    def test_tr_grid_walk_reaches_every_fighter_with_buffs_on_the_grey_skipping_buffs_grid(self):
+        cells = buffs_cells()
+        self.assertEqual(len(cells), 25)
+        for name, model in (('reading order', reading_order(cells)), ('in-row wrap', row_wrap(cells))):
+            with self.subTest(model=name):
+                self.walk_all(model, sorted(cells), limit=24)
+
+    def test_tr_grid_walk_stops_on_a_stuck_cursor_and_on_an_unselectable_target(self):
+        with self.assertRaisesRegex(RuntimeError, 'stayed at 5 for 3 presses'):
+            routes.tr_grid_walk(5, 40, lambda direction: 5)
+        cells = buffs_cells()
+        grey = next(cell for cell in range(ROSTER_CELLS - 1) if cell not in cells)
+        start = min(cells)
+        model, state = reading_order(cells), [start]
+
+        def press(direction):
+            state[0] = model(state[0], direction)
+            return state[0]
+        with self.assertRaisesRegex(RuntimeError, f'(did not reach {grey}|stayed at)'):
+            routes.tr_grid_walk(start, grey, press)
+        with self.assertRaisesRegex(RuntimeError, 'outside the roster'):
+            routes.tr_grid_walk(0, 1, lambda direction: 87)
+
     def set_cpu(self, replay, roster, settings, body=None):
         replay.writer_log = self.log
         tables = routes.tables()
@@ -555,12 +692,23 @@ class SetupCallsR2Tests(unittest.TestCase):
         json.dumps(result)
         return result
 
-    def test_set_cpu_stops_before_a_on_an_unexpected_cell(self):
+    def test_set_cpu_never_picks_on_a_cell_the_cursor_cannot_leave(self):
+        # The grid opens on cell 1 and every press lands on cell 2: the walk re-steers from 2, the cell stays put
+        # three presses in a row, and the route stops without pressing A on a fighter.
         replay = MenuReplay(wrong_cell=True)
         with self.assertRaisesRegex(RuntimeError, '(?i)(cell|editor.sel)'):
             self.set_cpu(replay, {0: {'kind': 0}, 1: {'kind': 0}},
                          {'menu': {'cpu_character': [1, 0]}})
-        self.assertEqual(replay.actions, ['tap-a1', 'main-menu-left'])
+        self.assertEqual(replay.actions, ['tap-a1'] + ['main-menu-left'] * 4)
+
+    def test_set_cpu_walks_from_where_the_cursor_is_on_either_wrap(self):
+        for name, model in (('in-row wrap (0.2.0)', routes.tr_grid_step), ('reading order (0.3.0)', reading_order())):
+            with self.subTest(model=name):
+                replay = GridMenuReplay(model, start=12)
+                result = self.set_cpu(replay, {0: {'kind': 0}, 1: {'kind': 0}},
+                                      {'menu': {'cpu_character': [1, 0]}})
+                self.assertEqual(replay.actions, ['tap-a1'] + ['main-menu-left'] * 12 + ['tap-a1', 'tap-b1', 'tap-b1'])
+                self.assertEqual(result['grid_moves'][-1], ['left', 0])
 
     def test_set_cpu_backs_out_of_an_open_grid_first(self):
         replay = MenuReplay(depth=1)
