@@ -9,7 +9,10 @@ writes a `gh-pages` commit whose tree holds README.md, LICENSE* and docs/** of <
   - every Forgejo `src|raw|media/(branch|commit|tag)/<ref>/<path>` link becomes a relative link when <path> is in the
     site, else a link to the same path on GitHub;
   - each page is wrapped in {% raw %} so Liquid leaves its text alone;
+  - `assets/css/style.scss` extends the theme so clips and images size and flow as on Forgejo: never wider than the
+    column or table cell (the Primer theme caps images but not videos, which then render at 1280 px);
   - unchanged files reuse their blob objects, so the branch adds only the rewritten pages to the repository.
+The commit subject names the source commit and SITE_VERSION; pages_sync.py rebuilds a site when either changes.
 Nothing is checked out and the working tree is untouched. The branch is created or advanced locally; pushing it is
 a separate, explicit step.
 
@@ -35,6 +38,32 @@ ap.add_argument('--dry-run', action='store_true')
 ap.add_argument('--author', default='', help='"Name <email>" for the gh-pages commit (else the repository user config)')
 a = ap.parse_args()
 FORGE, GITHUB = a.forge.rstrip('/'), a.github.rstrip('/')
+
+# Bump when the generated site changes without its source changing; pages_sync.py reads this line.
+SITE_VERSION = 2
+# Forgejo's markdown view caps media at the column (`max-width: 100%`), shrinks clips into table cells and keeps a
+# paragraph's spacing below a clip on its own line. kramdown leaves such a <video> outside any <p>, hence the margin.
+STYLE = '''---
+---
+
+@import "{{ site.theme }}";
+
+.markdown-body video,
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-body > video {
+  display: block;
+  margin: 0 0 16px;
+}
+
+.markdown-body td video {
+  display: inline-block;
+  vertical-align: middle;
+}
+'''
 
 
 def git(*args, inp=None, env=None):
@@ -134,6 +163,8 @@ with tempfile.TemporaryDirectory() as tmp:
         lines.append(f'100644 {sha}\t{path}')
     cfg = git('hash-object', '-w', '--stdin', inp=config).decode().strip()
     lines.append(f'100644 {cfg}\t_config.yml')
+    css = git('hash-object', '-w', '--stdin', inp=STYLE.encode()).decode().strip()
+    lines.append(f'100644 {css}\tassets/css/style.scss')
     git('read-tree', '--empty', env=env)
     git('update-index', '--index-info', inp=('\n'.join(lines) + '\n').encode(), env=env)
     tree = git('write-tree', env=env).decode().strip()
@@ -144,7 +175,7 @@ for cand in (f'refs/heads/{a.branch}', f'refs/remotes/origin/{a.branch}'):
     if r.returncode == 0:
         parents = ['-p', r.stdout.strip()]
         break
-msg = f'Pages: docs of {ref_sha[:8]} with playable media\n'
+msg = f'Pages: docs of {ref_sha[:8]} with playable media (site v{SITE_VERSION})\n'
 ident_env = None
 if a.author:
     m = re.fullmatch(r'(.+?)\s*<([^>]+)>', a.author)

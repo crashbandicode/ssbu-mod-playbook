@@ -2,8 +2,8 @@
 """Keep every listed repository's GitHub Pages branch in step with its main (2026-12-01).
 
 For each entry of pages-repos.json: a bare clone in ~/.cache/pages-sync/<name>.git is fetched from Forgejo (main and
-gh-pages only). When gh-pages was not built from the current main (pages_build.py writes "docs of <sha8>" in its
-commit subject), the branch is rebuilt with pages_build.py and pushed to Forgejo. forgejo-github-sync mirrors it to
+gh-pages only). When gh-pages was not built from the current main by the current site format (pages_build.py writes
+"docs of <sha8> ... (site v<N>)" in its commit subject), the branch is rebuilt with pages_build.py and pushed to Forgejo. forgejo-github-sync mirrors it to
 GitHub, which serves the site. A repository already in step costs one fetch. One failing repository does not stop
 the others; the exit code is 1 if any failed.
 
@@ -12,6 +12,7 @@ the others; the exit code is 1 if any failed.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -26,6 +27,8 @@ cfg = json.load(open(a.config))
 CACHE = os.path.expanduser(cfg.get('cache', '~/.cache/pages-sync'))
 FORGE, GITHUB = cfg['forge_base'].rstrip('/'), cfg['github_base'].rstrip('/')
 os.makedirs(CACHE, exist_ok=True)
+with open(os.path.join(HERE, 'pages_build.py'), encoding='utf-8') as fh:
+    SITE_MARK = '(site v%s)' % re.search(r'^SITE_VERSION = (\d+)$', fh.read(), re.M).group(1)
 
 
 def log(line):
@@ -64,8 +67,8 @@ def sync(entry):
     main = git(bare, 'rev-parse', 'refs/remotes/origin/main').stdout.strip()
     if has_pages:
         subject = git(bare, 'log', '-1', '--format=%s', 'refs/remotes/origin/gh-pages').stdout.strip()
-        if f'docs of {main[:8]}' in subject:
-            log(f'{name}: up to date ({main[:8]})')
+        if f'docs of {main[:8]}' in subject and SITE_MARK in subject:
+            log(f'{name}: up to date ({main[:8]} {SITE_MARK})')
             return 'current'
         git(bare, 'update-ref', 'refs/heads/gh-pages', 'refs/remotes/origin/gh-pages')
     else:
