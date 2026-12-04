@@ -14,6 +14,7 @@ import editor_hooks as editor
 import menu_steps as menu
 import smoke_trace as tape
 import course_io
+import item_ram
 
 
 
@@ -39,6 +40,10 @@ def save(ctx, name, data):
 
 def verify_menu(ctx):
     data = {"stage": 0, "expected_footer": "0.5.0 · release " + ctx.runner.plan["target"]["plugin"]["commit"][:8]}
+    stop(ctx)
+    data["grounded_trace_fixture"] = p1 = editor.player(ctx)
+    if p1.get("situation") != 0:
+        raise RuntimeError(f"Grounded Pikachu required for the Jab trace: {p1}")
     with take(ctx, "menu-and-native-trace", data, cap=150) as cue:
         cpu = routes.tr_open(ctx, page="cpu")
         data["cpu_menu"] = cpu["verified"]
@@ -193,8 +198,7 @@ def stick_across_menu(ctx, side, count):
 def controls(ctx, held_menu=False):
     data = {"left_platform": editor.player(ctx), "pause_actions": {}}
     with take(ctx, "placement-ready-controls", data, cap=135) as cue:
-        place_editor(ctx)
-        editor.placement(ctx, 0)
+        empty_course(ctx)
         anchor = (-20.0, 38.0)
         data["placed"] = editor.place(ctx, anchor, 1)
         cue("Minus in Placement, then highlighted status in the BTT group")
@@ -238,6 +242,8 @@ def controls(ctx, held_menu=False):
         data["native_after_last_pause"] = native_owner(ctx, "native")
         if held_menu:
             data["post_pause_admission"] = native_owner(ctx, "native")
+            if ctx.runner.plan.get("eden_diagnostics") and not routes.on_switch(ctx):
+                data["eden_post_pause_input_owners"] = item_ram.wait_stock_admission(ctx)
         # The first neutral sample after closing Pause re-arms the input.
         ctx.call("input.reset", {})
         time.sleep(.250)
@@ -305,9 +311,13 @@ def start(ctx):
         routes.configure_boot(ctx,volume=0,gdb_port=gdb)
         if not gdb:
             routes._setting(ctx,"core.use_gdbstub",False)
-        routes._setting(ctx,"core.lan_online",False)
-        routes._pin_bridge_file_transport(ctx)
-        ctx.call("settings.save",{})
+        from smoke_room import boot_network
+        if any(row["id"] == "solo-room-motion" for row in ctx.runner.plan.get("rows", [])):
+            boot_network(ctx)
+        else:
+            routes._setting(ctx,"core.lan_online",False)
+            routes._pin_bridge_file_transport(ctx)
+            ctx.call("settings.save",{})
         if str(ctx.call("settings.get",{"key":"core.volume"})["value"]) != "0":
             raise RuntimeError("Volume 0 did not persist before boot")
         routes.load_game(ctx,gdb_port=gdb,cap=420,min_fps=1)
@@ -329,8 +339,29 @@ def start(ctx):
         raise RuntimeError("Native settings readback differs from the requested bindings")
     routes.tr_close(ctx)
     warp = fixture_warp(ctx)
+    from smoke_c_battlefield import SETTINGS, witness_settings
+    routes.tr_settings(ctx, values=SETTINGS)
+    labelled = witness_settings(ctx)
+    warm = []
+    for _ in range(3):
+        state = routes.native_state(ctx, fresh=("scene","fighters"), cap=8)
+        if (state.get("stage") != 0 or state["scene"].get("class") != "training"
+                or any(state["fighters"].get(i, {}).get("kind") != routes.fighter_entry(name)["kind"]
+                       for i,name in enumerate(("Pikachu","Link")))):
+            raise RuntimeError(f"Training changed before the first scored row: {state}")
+        sample = {"native": state, "menu": menu_state(ctx, open=0)}
+        if not routes.on_switch(ctx):
+            status = ctx.call("status")
+            if (not status.get("loading_complete") or not status.get("running")
+                    or status.get("modal") or (status.get("game_fps") or 0) <= 1):
+                raise RuntimeError(f"Eden Training did not finish loading: {status}")
+            sample["eden_game_fps"] = status["game_fps"]
+        warm.append(sample)
+        time.sleep(.24)
+    if len({row["native"]["frame"] for row in warm}) < 2:
+        raise RuntimeError("Native Training frames did not advance during warm admission")
     return save(ctx,"parity-training",{"bridge":ready,"main":main,"route":selection,
-                "fighters":fighters,"stage":native["stage"],"settings":opts,"warp":warp})
+                "fighters":fighters,"stage":native["stage"],"settings":opts,"warp":warp,"placement_settings":labelled,"warm":warm})
 
 
 def fixture_warp(ctx):

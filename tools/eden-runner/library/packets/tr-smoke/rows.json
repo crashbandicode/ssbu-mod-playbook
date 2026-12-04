@@ -83,6 +83,14 @@
         "fps": 60,
         "min_frames": 2
       }
+    },
+    "ldn-leave-stock": {
+      "file": "segments/ldn-leave-stock.edenmacro.json",
+      "sha256": "35ec20f10831f7c458ffe3591e71c348372eefc85fb6dcf65616acb320913f57"
+    },
+    "ldn-rooms-back": {
+      "file": "segments/ldn-rooms-back.edenmacro.json",
+      "sha256": "b141b5a68c800f783908066449aabdff682fd723571fb0e9fe8afafcb90d6612"
     }
   },
   "setup": [
@@ -121,10 +129,8 @@
       "reads": [],
       "steps": [
         {
-          "run": "smoke_c_battlefield.py:group",
-          "args": {
-            "name": "solid"
-          },
+          "run": "smoke_c_battlefield.py:release_motion",
+          "args": {},
           "check": true
         }
       ],
@@ -141,10 +147,8 @@
       "reads": [],
       "steps": [
         {
-          "run": "smoke_c_battlefield.py:group",
-          "args": {
-            "name": "platform"
-          },
+          "run": "smoke_c_battlefield.py:platform_cases",
+          "args": {},
           "check": true
         }
       ],
@@ -155,38 +159,52 @@
       "on": "offline",
       "role": "test",
       "start": "platform-cases-proved",
-      "end": "cursor-proved",
+      "end": "border-edges-proved",
       "on_failure": "stop",
       "budget_min": 7,
       "reads": [],
       "steps": [
         {
-          "run": "smoke_c_battlefield.py:group",
-          "args": {
-            "name": "edges"
-          },
+          "run": "smoke_c_battlefield.py:arrow_cases",
+          "args": {},
           "check": true
         }
       ],
       "outcome": "visual"
     },
     {
-      "id": "c4-centre-calibration",
+      "id": "c-nearest-surfaces",
       "on": "offline",
       "role": "test",
-      "start": "cursor-proved",
-      "end": "cursor-proved",
+      "start": "border-edges-proved",
+      "end": "nearest-surfaces-proved",
       "on_failure": "stop",
-      "budget_min": 5,
+      "budget_min": 7,
       "reads": [],
-      "outcome": "visual",
       "steps": [
         {
-          "run": "smoke_c_supplement.py:witness",
-          "args": {},
+          "run": "smoke_snap.py:prove_chain",
           "check": true
         }
-      ]
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "c-exterior-surface",
+      "on": "offline",
+      "role": "test",
+      "start": "nearest-surfaces-proved",
+      "end": "cursor-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_snap.py:prove_side",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
     },
     {
       "id": "a-menu",
@@ -328,6 +346,24 @@
       "steps": [
         {
           "run": "smoke_one_frame.py:proof",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "solo-room-motion",
+      "on": "offline",
+      "role": "test",
+      "start": "native-smoke-complete",
+      "end": "stock-main-after-room",
+      "on_failure": "stop",
+      "budget_min": 9,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_room.py:proof",
           "args": {},
           "check": true
         }

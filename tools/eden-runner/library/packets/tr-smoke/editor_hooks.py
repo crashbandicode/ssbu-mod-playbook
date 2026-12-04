@@ -89,18 +89,22 @@ def place(ctx, target, count):
 
 
 @contextmanager
-def hold_r(ctx):
-    ctx.call("input.button", {"button": "r", "state": "press", "lease_ms": 9500})
+def hold_button(ctx, button):
+    ctx.call("input.button", {"button": button, "state": "press", "lease_ms": 9500})
     sent = time.monotonic()
 
     def renew():
         nonlocal sent
         if time.monotonic() - sent >= 6:
-            ctx.call("input.button", {"button": "r", "state": "press", "lease_ms": 9500})
+            ctx.call("input.button", {"button": button, "state": "press", "lease_ms": 9500})
             sent = time.monotonic()
 
     time.sleep(.06)
     try:
         yield renew
     finally:
-        ctx.call("input.button", {"button": "r", "state": "release"})
+        ctx.call("input.button", {"button": button, "state": "release"})
+
+
+def hold_r(ctx):
+    return hold_button(ctx, "r")

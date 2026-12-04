@@ -1,7 +1,7 @@
 """Exact release One Frame ordering proof using only stock inputs, bridge and course files."""
 from pathlib import Path
+import json
 import math
-import re
 import struct
 import sys
 import time
@@ -10,6 +10,7 @@ import routes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import course_io
+import item_ram
 import editor_hooks as editor
 import menu_steps as menu
 import smoke_common as common
@@ -55,110 +56,184 @@ def require_back_preserved(before, after, previous, current):
                            f"{before} {previous} -> {after} {current}")
 
 
+def modal_binding(ctx):
+    if routes.on_switch(ctx) or not ctx.runner.plan.get("eden_diagnostics"):
+        return {"observation": "marked native HUD"}
+    return item_ram.plugin_symbol(ctx, "path_modal_offset")
+
+
+def modal(ctx, binding, expected):
+    if binding.get("observation") == "marked native HUD":
+        return {"native_owner": common.native_owner(ctx, "native"),
+                "visual_to_verify": "Preview course · B back" if expected else "ordinary Placement"}
+    until = time.monotonic() + 5
+    reads = []
+    while time.monotonic() < until:
+        ctx.check_stop()
+        addr = binding["address"]
+        sample = item_ram.reads(ctx, (f"peek {addr:#x} 1",))[addr]
+        value, = item_ram.raw(sample)
+        reads.append(sample | {"value": value})
+        if value not in (0, 1):
+            raise RuntimeError(f"Exact PATH_MODAL byte is not a Boolean: {reads}")
+        if value == expected:
+            return reads
+    raise RuntimeError(f"Native path modal did not settle at {expected}: {reads}")
+
+
+def saved_content(layout, *, copy=False):
+    ignored = {"used", "name"} if copy else {"used"}
+    return {key: value for key, value in layout.items() if key not in ignored}
+
+
+def require_chord_layout(layout, expected, tip):
+    actual = represented_anchors(layout["targets"])
+    if actual != expected or layout["stage"] != 0 or layout["schema_version"] != 4:
+        raise RuntimeError(f"Chord-time Save changed either exact f32 native anchor: {actual} != {expected}")
+    paths = layout.get("paths", [])
+    if [path["slot"] for path in paths] != [0] or paths[0]["via"][-1] != tip:
+        raise RuntimeError(f"Chord-time Save changed the native T1 path or assigned a path to T2: {paths}")
+
+
+def require_same_copy(actual, saved):
+    if saved_content(actual, copy=True) != saved_content(saved, copy=True):
+        raise RuntimeError(f"Live Save readback differs from the independent chord-time layout: {actual}")
+
+
+def settled_placing(ctx, count):
+    return common.observe(ctx, game="btt", phase="placing", score=0,
+                          **{"wizard.step": "targets", "attempt.frames": 0, "target.count": count})
+
+
+def enter_ready(ctx, count):
+    phase = common.observe(ctx)["phase"]
+    if phase == "placing":
+        return common.fresh_ready(ctx, count)
+    if phase != "ready":
+        common.choose(ctx, "start.2")
+        routes.tr_close(ctx)
+    return common.ready_zero(ctx, count)
+
+
 def proof(ctx):
+    from smoke_c_battlefield import aim
     data = {}
     common.stop(ctx)
-    routes.tr_settings(ctx, values={"game_speed": SPEED_CHORD})
-    stored = routes._current_settings(ctx, 8)["menu"]["game_speed"]
-    if stored != SPEED_CHORD:
-        raise RuntimeError(f"R + Up speed binding differs: {stored}")
+    wanted = {"game_speed": SPEED_CHORD}
+    routes.tr_settings(ctx, values=wanted)
+    if routes._current_settings(ctx, 8)["menu"]["game_speed"] != SPEED_CHORD:
+        raise RuntimeError("Native R + Up speed chord differs")
     routes.tr_close(ctx)
-    exact_event = re.compile(r"^\d+ hw=1 path=btt\.path_preview build=" +
-                             re.escape(ctx.runner.plan["target"]["plugin"]["commit"][:8]) + "$")
-
-    def preview_events():
-        return [line for line in course_io.events(ctx) if exact_event.fullmatch(line)]
-
-    with common.take(ctx, "one-frame-ordered-save-and-preview", data, cap=200) as cue:
-        data["using_native_speed_binding"] = stored
-        p1 = data["native_ground"] = terrain.ensure_floor(ctx)["grounded"]
+    data["modal_binding"] = binding = modal_binding(ctx)
+    data["native_settings"] = wanted
+    with common.take(ctx, "one-frame-ordered-save-preview-and-reload", data, cap=225) as cue:
+        p1 = data["grounded"] = terrain.ensure_floor(ctx)["grounded"]
         common.empty_course(ctx)
         x, y, face = p1["x"], p1["y"], p1["lr"]
-        cue("Certify T1 and author its clear route at normal speed")
-        data["t1"] = editor.place(ctx, (x + 8.0 * face, y + 9.0), 1)
+        cue("Place T1 and trace an authored route at normal speed")
+        data["t1"] = editor.place(ctx, (x + 8 * face, y + 9), 1)
         anchor = data["t1"]["cursor"]["xy"]
-        with editor.hold_r(ctx):
-            ctx.stick(face, 0, 100)
-        data["t1_route_tip"] = editor.cursor(ctx)
-        if math.dist(data["t1_route_tip"], anchor) < 3:
-            raise RuntimeError("The starting moving T1 route was not actually drawn")
-        data["t2_cursor_before_speed"] = editor.steer(ctx, (x + 33. * face, y + 15.0))
-
-        cue("Select 1 Frame in the native Training speed popup")
+        with editor.hold_r(ctx) as renew:
+            aim(ctx, (anchor[0] + 18 * face, anchor[1]), renew=renew)
+        tip = data["t1_tip"] = editor.cursor(ctx)
+        if math.dist(tip, anchor) < 12:
+            raise RuntimeError(f"Observed T1 moving path is too short to inspect: {anchor}, {tip}")
+        data["t2_aim_before_freeze"] = editor.steer(ctx, (x + 38 * face, y + 15))
+        cue("Select native 1 Frame, then record the legal T2 crosshair")
         data["one_frame_popup"] = {}
         speed(ctx, "left", "native-one-frame", data["one_frame_popup"])
-        data["t2_cursor"] = editor.cursor(ctx)
-        if math.dist(data["t2_cursor"], anchor) < 15:
-            raise RuntimeError("Queued T2 cursor is not independently separated from committed T1")
-        data["one_target_before_a"] = editor.placement(ctx, 1)["values"]
+        t2 = data["t2_cursor"] = editor.cursor(ctx)
+        if math.dist(t2, anchor) < 20:
+            raise RuntimeError(f"Actual T2 is not distinct from T1: {anchor}, {t2}")
+        data["chord_time_targets_f32"] = expected = represented_anchors([anchor, t2])
+        data["before_a"] = settled_placing(ctx, 1)
+        data["modal_before_a"] = modal(ctx, binding, 0)
         target = course_io.prepare_save(ctx)
-        prior_preview = data["previous_preview_events"] = preview_events()
+        data["expected_new_file"] = target
 
-        cue("A queues legal T2 without stepping Training")
+        cue("Queue a legal T2 with A, then issue one Save while Training stays frozen")
         routes.play(ctx, "tap-a1")
-        data["a_is_still_pending"] = editor.placement(ctx, 1)["values"]
-        data["target_step_prompt"] = common.still(ctx, "pending-t2-step-to-place-target")
-        cue("Issue exactly one native layout Save while T2 still waits")
+        data["a_pending"] = settled_placing(ctx, 1)
+        data["pending_target_hud"] = common.still(ctx, "native-step-to-check-target")
+        if represented_anchors([editor.cursor(ctx)])[0] != expected[1]:
+            raise RuntimeError("Physical A moved the sampled crosshair before the chord-time Save")
         routes.play(ctx, "tr-save")
-        data["save_is_still_pending"] = editor.placement(ctx, 1)["values"]
-        data["save_step_prompt"] = common.still(ctx, "pending-t2-step-to-check-and-save")
-        if course_io.file_bytes(ctx,target,missing_ok=True) is not None:
-            raise RuntimeError("A layout was written before pending T2 certification")
+        data["save_pending"] = settled_placing(ctx, 1)
+        data["pending_save_hud"] = common.still(ctx, "native-step-to-check-targets-and-save")
+        if course_io.file_bytes(ctx, target, missing_ok=True) is not None:
+            raise RuntimeError("Native Save ran before certification")
 
+        cue("Request Paths → Preview course before the first ZL")
         menu.action(ctx, "btt_paths", "btt_preview_course")
-        data["paths_preview_menu"] = common.still(ctx, "pending-save-paths-preview-course")
-        cue("Select Preview course before any step or placement certification")
+        data["actual_paths_menu"] = common.still(ctx, "native-paths-preview-course-option")
         routes.play(ctx, "tap-a1")
-        data["native_owner_after_preview_request"] = common.native_owner(ctx, "native")
-        data["pending_at_preview_request"] = editor.placement(ctx, 1)["values"]
-        data["pending_before_step"] = common.still(ctx, "preview-requested-before-step")
-        if (course_io.file_bytes(ctx,target,missing_ok=True) is not None or preview_events() != prior_preview):
-            raise RuntimeError("Save or Preview took effect before the unstepped T2 was certified")
+        data["request_closed_native_menu"] = common.native_owner(ctx, "native")
+        data["before_step"] = settled_placing(ctx, 1)
+        data["modal_before_step"] = modal(ctx, binding, 0)
+        data["before_step_hud"] = common.still(ctx, "requested-preview-and-save-still-frozen")
+        if course_io.file_bytes(ctx, target, missing_ok=True) is not None:
+            raise RuntimeError("Native Save appeared before the only ZL")
 
-        cue("Press native Pro Controller ZL to certify T2 and release the chord-time Save")
-        step(ctx)
-        data["two_after_step"] = editor.placement(ctx, 2)["values"]
-        saved = data["saved"] = course_io.collected(ctx,target,"one-frame-chord-time-saved")
-        after_events = preview_events()
-        # The preview event is emitted once per boot. Row D has normally
-        # consumed it. The marked successive pictures score this Preview.
-        if prior_preview:
-            if after_events != prior_preview:
-                raise RuntimeError("Once-per-boot Preview history changed unexpectedly")
-        elif len(after_events) != 1:
-            raise RuntimeError("Missing first Preview release event after native step")
-        data["preview_event_history"] = after_events
-        expected = represented_anchors([anchor,data["t2_cursor"]])
-        data["expected_chord_time_targets_f32"] = expected
-        if represented_anchors(saved["layout"]["targets"]) != expected or saved["layout"]["stage"] != 0:
-            raise RuntimeError(f"Native chord-time Save changed T1/T2 or their coordinates: {saved}")
-        if [path["slot"] for path in saved["layout"].get("paths", [])] != [0]:
-            raise RuntimeError(f"The deferred Save did not retain exactly T1's authored path: {saved}")
-        cue("Frame-stepped Preview renders T1 moving and the certified T2 present")
-        data["preview_first"] = common.still(ctx, "two-target-preview-after-certification")
-        time.sleep(.8)
-        data["preview_next"] = common.still(ctx, "two-target-preview-followup")
+        cue("Tap ZL once and observe two targets, native Preview and the chord-time Save")
+        ctx.press("zl", 78)
+        data["after_zl"] = settled_placing(ctx, 2)
+        data["modal_after_zl"] = modal(ctx, binding, 1)
+        saved = data["original_saved"] = course_io.collected(ctx, target, "one-frame-chord-time-saved")
+        require_chord_layout(saved["layout"], expected, [round(axis * 10) for axis in tip])
+        data["preview_frame_a"] = common.still(ctx, "native-two-target-preview-a")
+        time.sleep(.45)
+        data["preview_frame_b"] = common.still(ctx, "native-two-target-preview-b")
+        data["modal_before_back"] = modal(ctx, binding, 1)
+        data["visual_to_verify"] = [
+            "Frozen menu and HUD prove true 1 Frame and the deferred one-target state before ZL.",
+            "Literal Preview course · B back and both red discs after ZL.",
+            "One B exits Preview, leaving both placed anchors visible in native Placement.",
+            "After restoring x1 and loading the original file, two correct anchors appear at Ready/0.",
+        ]
 
-        data["before_preview_back"] = editor.placement(ctx)["values"]
+        cue("Tap Back exactly once. Both live targets must remain in Placement.")
         routes.play(ctx, "tap-b1")
-        data["after_preview_back"] = editor.placement(ctx)["values"]
-        data["preview_back_still"] = common.still(ctx,"immediate-post-preview-back")
-        cue("Return to x1 and read both post-Back editor anchors through a second native Save")
+        data["modal_after_one_back"] = modal(ctx, binding, 0)
+        data["observed_after_one_back"] = common.observe(ctx)
+        data["after_one_back_hud"] = common.still(ctx, "one-back-actual-native-placement")
+        data["after_one_back"] = settled_placing(ctx, 2)
+        time.sleep(1.05)
+        data["after_one_back_linger"] = settled_placing(ctx, 2)
+        data["after_one_back_linger_hud"] = common.still(ctx, "one-back-placement-two-targets-after-second")
+
+        cue("Return to x1 and prove both post-Back live anchors with an ordinary Save")
         data["normal_speed_popup"] = {}
-        speed(ctx, "right", "native-return-normal-speed", data["normal_speed_popup"])
-        after_save = data["after_preview_back_save"] = editor.save_native(ctx,"post-preview-back")
-        require_back_preserved(data["before_preview_back"]["target.count"],
-                               data["after_preview_back"]["target.count"],
-                               saved["layout"]["targets"],after_save["layout"]["targets"])
+        speed(ctx, "right", "native-return-x1", data["normal_speed_popup"])
+        data["after_back_live_save"] = editor.save_native(ctx, "two-live-anchors-after-one-back")
+        require_back_preserved(data["after_zl"]["target.count"], data["after_one_back_linger"]["target.count"],
+                               saved["layout"]["targets"], data["after_back_live_save"]["layout"]["targets"])
+        require_same_copy(data["after_back_live_save"]["layout"], saved["layout"])
+
+        cue("Replace the draft with a visibly different single sentinel before the file reload")
+        common.empty_course(ctx)
+        sentinel = data["sentinel"] = editor.place(ctx, (16, 60), 1)
+        if any(math.dist(sentinel["cursor"]["xy"], target) < 24 for target in expected):
+            raise RuntimeError("Native reload control sentinel is not distinct from both saved anchors")
+        data["sentinel_ready"] = common.fresh_ready(ctx, 1)
+        data["sentinel_still"] = common.still(ctx, "different-one-target-before-file-load")
         common.stop(ctx)
         terrain.load_saved_course(ctx, saved, data, cue)
-        if common.observe(ctx).get("phase") == "placing":
-            data["reload_ready"] = common.fresh_ready(ctx, 2)
-        elif common.observe(ctx).get("phase") == "ready":
-            data["reload_ready"] = common.ready_zero(ctx, 2)
-        else:
-            common.choose(ctx, "start.2")
-            routes.tr_close(ctx)
-            data["reload_ready"] = common.ready_zero(ctx, 2)
-        data["reload_both"] = common.still(ctx, "reloaded-chord-time-layout-t1-t2")
+        data["after_load_ready"] = enter_ready(ctx, 2)
+        data["after_load_ready_still"] = common.still(ctx, "reloaded-exact-two-target-ready-zero")
+        time.sleep(.45)
+        data["after_load_ready_linger"] = common.ready_zero(ctx, 2)
+
+        cue("Read back the actual reloaded course with a second ordinary native Save")
+        common.stop(ctx)
+        common.place_editor(ctx)
+        settled_placing(ctx, 2)
+        data["after_load_live_save"] = editor.save_native(ctx, "reloaded-live-f32-anchors")
+        require_same_copy(data["after_load_live_save"]["layout"], saved["layout"])
+        current = json.loads(course_io.file_bytes(ctx, saved["path"]))
+        if (saved_content(current) != saved_content(saved["layout"])
+                or current["used"] != data["loaded"]["used"]
+                or current["used"] <= saved["layout"]["used"]):
+            raise RuntimeError("The actual original layout content changed besides one Load recency stamp")
+        common.stop(ctx)
+        data["done_training_idle"] = common.observe(ctx, game="none", phase="idle")
     return data

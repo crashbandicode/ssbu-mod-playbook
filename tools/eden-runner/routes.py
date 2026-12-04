@@ -999,6 +999,18 @@ def host_network(ctx, interface=None, lan_online=False, ldn_mitm=False, room=Non
 
 
 def udp_listeners(run=subprocess.run):
+    if host_os.WINDOWS:
+        command = ("$ErrorActionPreference='Stop'; "
+                   "ConvertTo-Json -Compress -InputObject @(Get-NetUDPEndpoint | "
+                   "Select-Object LocalPort,LocalAddress,OwningProcess)")
+        try:
+            text = host_os._run([host_os._POWERSHELL, '-NoLogo', '-NoProfile', '-NonInteractive',
+                                 '-Command', command], run)
+            rows = json.loads(text)
+            return [{'port': int(row['LocalPort']), 'address': row['LocalAddress'], 'comm': 'process',
+                     'pid': int(row['OwningProcess'])} for row in rows]
+        except (RuntimeError, ValueError, KeyError, TypeError):
+            return None
     try:
         result = run(['ss', '-H', '-lunp'], capture_output=True, text=True, timeout=5)
         if result.returncode:
@@ -1030,6 +1042,24 @@ def _instance_pids(ctx):
 def _instance_record_pids(instance):
     if not isinstance(instance, dict):
         return None
+    if host_os.WINDOWS:
+        try:
+            journal = json.loads((Path(instance['control_log']).parent / 'run.json').read_text())
+            owned = {item['pid']: item for item in journal['owned_pids']
+                     if type(item.get('pid')) is int and item['pid'] > 0
+                     and PureWindowsPath(item.get('image', '')).name.lower() == 'eden.exe'}
+            if not owned:
+                return None
+            ids = ','.join(str(pid) for pid in owned)
+            command = (f"$p=@(Get-Process -Id {ids} -ErrorAction SilentlyContinue | ForEach-Object {{ "
+                       "[pscustomobject]@{pid=$_.Id; image=$_.Path; start=$_.StartTime.ToFileTimeUtc().ToString()} }); "
+                       "ConvertTo-Json -InputObject $p -Compress")
+            live = json.loads(host_os._run([host_os._POWERSHELL, '-NoLogo', '-NoProfile', '-NonInteractive',
+                                            '-Command', command], subprocess.run))
+            return {p['pid'] for p in live if p['pid'] in owned and p['start'] == owned[p['pid']]['start']
+                    and PureWindowsPath(p['image']) == PureWindowsPath(owned[p['pid']]['image'])} or None
+        except (OSError, KeyError, TypeError, ValueError, RuntimeError):
+            return None
     pids = set()
     pid = instance.get('pid')
     if type(pid) is int and pid > 0:

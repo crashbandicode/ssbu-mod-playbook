@@ -1,0 +1,61 @@
+{
+  "screen": {
+    "name": "ssbu.ui",
+    "schema": "ssbu.ui/1",
+    "rev": 3566,
+    "boot": "0x479fa1d5ecc258d5",
+    "filtered": false,
+    "values": {
+      "screen": "ldn.waiting",
+      "ldn.role": "host",
+      "ldn.net.nodes": "1/8",
+      "ldn.request_pending": "no",
+      "observation.active": "yes",
+      "room.go": "no",
+      "room.fighters": "p,a,a,a",
+      "ldn.net.bssid": "0200c0a80101",
+      "ldn.net.key": "2889efe8",
+      "ldn.net.session": "f69eae225cbb91d0791fc3d5eefae1e7"
+    }
+  },
+  "native": {
+    "stage": 0,
+    "fighters": {
+      "0": {
+        "kind": 67,
+        "x": -40.0,
+        "y": 24.129,
+        "lr": 1.0,
+        "dmg": 0.0,
+        "status": 0,
+        "situation": 0,
+        "stock": 3,
+        "dead": 0,
+        "item": -1,
+        "frame": 22678
+      }
+    },
+    "scene": {
+      "mode": 33619968,
+      "melee": 13,
+      "init": true,
+      "ldn": "access_point_created",
+      "class": "local_wireless",
+      "frame": 22677,
+      "battle": true,
+      "netplay": false
+    }
+  },
+  "menu": {
+    "name": "tr.menu",
+    "schema": "tr.menu/1",
+    "rev": 255,
+    "boot": "0x479fa1d5ecc258d5",
+    "filtered": false,
+    "values": {
+      "scene": "lobby",
+      "open": "0"
+    }
+  },
+  "source": "phase23/btt-placement-hw/gold-out/out-placement-gold-full/waiting-room-btt-terrain/waiting-room-btt-terrain.json"
+}

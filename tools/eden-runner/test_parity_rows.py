@@ -1,6 +1,8 @@
 """Offline parity tests. All captures, reads and inputs in this suite are synthetic."""
 from contextlib import contextmanager
 import json
+import importlib
+import inspect
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -66,6 +68,29 @@ class ParityRows(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"row media"):
                 with smoke_common.take(self.ctx,"missing",{}):
                     pass
+
+    def test_long_native_path_thresholds_apply_to_saved_geometry(self):
+        anchors = [[-67.,65.],[69.,40.]]
+        drawn = [{"anchor": p} for p in anchors]
+        layout = {"targets": anchors, "paths": [{"slot": 0,"via": [[-170,650]]},
+                                                {"slot": 1,"via": [[190,400]]}]}
+        self.assertEqual([band["span_world_x"] for band in smoke_terrain.verified_bands(layout, drawn)], [50,50])
+        layout["paths"][0]["via"][0][0] = -171
+        with self.assertRaises(RuntimeError):
+            smoke_terrain.verified_bands(layout, drawn)
+        layout["paths"][0]["via"] = [[-400,590],[-170,650]]
+        with self.assertRaises(RuntimeError):
+            smoke_terrain.verified_bands(layout, drawn)
+
+    def test_one_frame_requires_exact_tip_and_native_record(self):
+        layout = {"schema_version": 4, "stage": 0, "used": 1, "name": "first",
+                  "targets": [[0.,0.],[33.,7.]], "paths": [{"slot": 0,"via": [[180,0]]}]}
+        smoke_one_frame.require_chord_layout(layout, layout["targets"], [180,0])
+        with self.assertRaises(RuntimeError):
+            smoke_one_frame.require_chord_layout(layout, layout["targets"], [179,0])
+        smoke_one_frame.require_same_copy({**layout,"used":3,"name":"copy"}, layout)
+        with self.assertRaises(RuntimeError):
+            smoke_one_frame.require_same_copy({**layout,"paths":[]}, layout)
 
     def test_preview_back_must_preserve_count_and_both_anchors_at_native_precision(self):
         initial = [[-32.5,9.01029968],[-7.0,15.01029968]]
@@ -210,6 +235,16 @@ assert isinstance(pipe, runner.PipeClient)
 """
         subprocess.run([sys.executable, '-I', '-B', '-c', driver_free, str(Path(__file__).resolve().parent)],
                        check=True)
+
+    def test_every_row_hook_accepts_its_manifest_arguments(self):
+        plan = json.loads((PACKET / "rows.json").read_bytes())
+        for row in plan["rows"]:
+            for step in row["steps"]:
+                if "run" in step:
+                    filename, hook = step["run"].split(":")
+                    with self.subTest(row=row["id"], hook=hook):
+                        module = importlib.import_module(Path(filename).stem)
+                        inspect.signature(getattr(module, hook)).bind(self.ctx, **step.get("args", {}))
 
     def test_physical_materialization_keeps_row_implementations_and_macro_hashes(self):
         spec = json.loads((PACKET/"rows.json").read_bytes())

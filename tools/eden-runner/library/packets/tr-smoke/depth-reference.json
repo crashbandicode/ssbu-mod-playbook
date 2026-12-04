@@ -1,0 +1,96 @@
+{
+  "source": "/home/intpa/smash-training-lobby/artifacts/phase23/training-stage-tracing/data/battlefield.json",
+  "sha256": "fd3ee120f8c01e345f1504e9b61161a409a6aaff7d3ab1cca2de37202a77a84d",
+  "contacts": {
+    "slope": {
+      "face": [
+        [
+          -64.39470672607422,
+          -25.111000061035156
+        ],
+        [
+          -79.98560333251953,
+          -8.318714141845703
+        ]
+      ],
+      "reference_contact": {
+        "xy": [
+          -79.36258697509766,
+          -8.989740371704102
+        ],
+        "parameter": 0.9600396700066463,
+        "outward_signed_depth": 1.3862096468934377e-06,
+        "inward_depth": 0
+      },
+      "reference_saved_tenth": {
+        "xy": [
+          -79.4,
+          -9.0
+        ],
+        "parameter": 0.9608224803514143,
+        "outward_signed_depth": 0.034399695820473676,
+        "inward_depth": 0
+      }
+    },
+    "wall": {
+      "face": [
+        [
+          -79.98560333251953,
+          -8.318714141845703
+        ],
+        [
+          -79.98560333251953,
+          0.00025950794224627316
+        ]
+      ],
+      "reference_contact": {
+        "xy": [
+          -79.98560333251953,
+          -3.989740371704102
+        ],
+        "parameter": 0.5203735403407542,
+        "outward_signed_depth": 0.0,
+        "inward_depth": 0
+      },
+      "reference_saved_tenth": {
+        "xy": [
+          -80.0,
+          -4.0
+        ],
+        "parameter": 0.5191402598030572,
+        "outward_signed_depth": 0.01439666748046875,
+        "inward_depth": 0
+      }
+    },
+    "floor": {
+      "face": [
+        [
+          -74.98560333251953,
+          0.00025950794224627316
+        ],
+        [
+          74.98930358886719,
+          0.00025950794224627316
+        ]
+      ],
+      "reference_contact": {
+        "xy": [
+          -33.0,
+          0.00025950794224627316
+        ],
+        "parameter": 0.2799508544087804,
+        "outward_signed_depth": 0.0,
+        "inward_depth": 0
+      },
+      "reference_saved_tenth": {
+        "xy": [
+          -33.0,
+          0.0
+        ],
+        "parameter": 0.2799508544087804,
+        "outward_signed_depth": -0.00025950794224627316,
+        "inward_depth": 0.00025950794224627316
+      }
+    }
+  }
+}

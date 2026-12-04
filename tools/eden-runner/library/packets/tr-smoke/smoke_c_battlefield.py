@@ -1,5 +1,8 @@
 """Native Battlefield c-first placement matrix. No fixture writes or diagnostics."""
 from pathlib import Path
+import configparser
+import json
+import math
 import struct
 import sys
 import time
@@ -8,9 +11,12 @@ import routes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editor_hooks as editor
+import face_depth as faces
 import menu_steps as menu
+import smoke_terrain as terrain
 import smoke_common as common
 
+SPAWN_Y = .010259628295898438
 # Exact native Battlefield L11 Y recovered from the retained stage contour.
 PLATFORM_Y = 24.118999481201172
 # Native Fixed camera, same 1920x1080 Battlefield scene, retained f681 proof.
@@ -20,27 +26,6 @@ REFERENCE = dict(origin=(0.0, -172.26312255859375), scale=(6.890124320983887, 6.
                  blast=(-240., -140.00003051757812, 240., 192.00009155273438),
                  source="f681163dc Battlefield fixed-camera calibration, 1920x1080")
 SETTINGS = {"practice_cpu":[0,1], "btt_start_save":[1,0], "btt_hit_streak":[1,0], "btt_projectiles":[0,1]}
-CASES = {
-    "solid": [
-        ("solid-deep", (0, -21.0), "Inside stage · target not placed"),
-        ("solid-just-under-top", (10, -1.6), "Inside stage · target not placed"),
-        ("solid-side-lip", (-77.0, -4.5), "Inside stage · target not placed"),
-    ],
-    "platform": [
-        ("platform-exact-centre", (-43, PLATFORM_Y), "On a platform · target not placed"),
-        ("platform-one-above", (-43, PLATFORM_Y + 1), ""),
-        ("platform-one-below", (-43, PLATFORM_Y - 1), ""),
-        ("platform-overlap-only", (-59.422 - 2., PLATFORM_Y + 1.5), ""),
-        ("beneath-platform", (-40, 12), ""),
-    ],
-    "edges": [
-        ("offscreen-left", (-148, 75), ""),
-        ("offscreen-right", (148, 75), ""),
-        ("offscreen-top", (-61, 113), ""),
-        ("offscreen-bottom", (-94., -62.129726), ""),
-    ],
-}
-
 
 def reference_pixel(point):
     canvas = [u * s + o for u, s, o in zip(point, REFERENCE["scale"], REFERENCE["origin"])]
@@ -62,119 +47,349 @@ def press_a(ctx):
                                     "duration_ms": 62, "lease_ms": 550})
 
 
-def course_point(point):
-    # The native schema-1 writer uses the shortest decimal for each raw f32,
-    # just like the practice provider. Compare their represented coordinates.
+def aim(ctx, target, renew=lambda: None, tolerance=.95):
+    strokes = []
+    for _ in range(24):
+        xy = editor.cursor(ctx)
+        dx, dy = (goal - here for goal, here in zip(target, xy, strict=True))
+        dist = max(abs(dx), abs(dy))
+        if dist <= tolerance:
+            return {"xy": xy, "inputs": strokes}
+        renew()
+        power = .84 if dist > 8 else .51
+        x, y = power * dx / dist, power * dy / dist
+        lease = min(340, max(18, round(dist * 1000 / (122 * power))))
+        ctx.stick(x, y, lease)
+        strokes.append({"before": xy, "stick": [x, y], "duration_ms": lease})
+    raise RuntimeError(f"cursor did not reach {target}: {strokes[-5:]}")
+
+
+def wait_floor(ctx, *, near_spawn=False):
+    native = routes.wait_native(ctx, lambda s: (
+        s.get("stage") == 0 and (p := s.get("fighters", {}).get(0, {})).get("kind") == 8
+        and p.get("situation") == 0 and abs(p.get("y", 999)) < 1
+        and (not near_spawn or abs(p.get("x", 999) + 40) < 3)),
+        cap=9, fresh=("scene", "fighters"))
+    return native["fighters"][0]
+
+
+def stock_floor(ctx):
+    p = editor.player(ctx)
+    if p["situation"] != 0 or abs(p["y"]) >= 1 or abs(p["x"] + 40) >= 3:
+        common.stop(ctx)
+        routes.play(ctx, "reset-lra")
+        # Stock reset can put Pikachu on the left pass-through platform.
+        grounded = routes.wait_native(ctx, lambda s: (
+            s.get("stage") == 0 and (q := s.get("fighters", {}).get(0, {})).get("kind") == 8
+            and q.get("situation") == 0 and abs(q.get("x", 999) + 40) < 3),
+            cap=9, fresh=("scene", "fighters"))["fighters"][0]
+        if grounded["y"] > 8:
+            ctx.stick(0, -1, 135)
+        return wait_floor(ctx, near_spawn=True)
+    return p
+
+
+def witness_settings(ctx, scene="training"):
+    current = routes._current_settings(ctx, 8)["menu"]
+    actual = {key: current.get(key) for key in SETTINGS}
+    if actual != SETTINGS:
+        raise RuntimeError(f"native placement settings differ: {actual}")
+    stills = {}
+    for key in ("btt_hitboxes", "btt_run_settings"):
+        if scene == "lobby":
+            routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", key], then="press")
+        else:
+            menu.action(ctx, key, "btt_projectiles" if key == "btt_hitboxes" else "btt_start_save")
+        stills[key] = common.still(ctx, f"{scene}-{key}-labelled-values")
+    if scene == "lobby":
+        routes.tr_menu_in_room(ctx, then="close")
+    else:
+        routes.tr_close(ctx)
+    return {"readback": actual, "stills": stills}
+
+
+def platform(ctx):
+    p = editor.player(ctx)
+    if p["situation"] == 0 and abs(p["x"] + 40) <= 1 and abs(p["y"] - 24.129) <= .20:
+        return p
+    if abs(p["x"] + 40) > 1 or abs(p["y"] - SPAWN_Y) > .20 or p["situation"] != 0:
+        raise RuntimeError(f"need native spawn for the known platform jump: {p!r}")
+    ctx.play("jump-onto-left-platform")
+    native = routes.wait_native(ctx, lambda s: (
+        s.get("stage") == 0 and (p := s.get("fighters", {}).get(0, {})).get("kind") == 8
+        and p.get("status") == 0 and p.get("situation") == 0
+        and abs(p.get("x", 999) + 40) <= 1 and abs(p.get("y", 999) - 24.129) <= .20
+    ), cap=12, fresh=("scene", "fighters"))
+    return native["fighters"][0]
+
+
+PLATFORM = (-59.422, -24.789, PLATFORM_Y)
+RADIUS = 4.
+READY = {"game": "btt", "phase": "ready", "score": 0, "attempt.frames": 0}
+
+
+def position(block):
+    return [float(block["values"][f"wizard.{axis}"]) for axis in ("x", "y")]
+
+
+def exact_identity(point):
     return [f32(axis) for axis in point]
 
 
-def point_attempt(ctx, cue, name, nominal, expected, sentinel, aim=None):
-    info = {"selected": list(nominal), "historical_expectation": expected or "placed",
-            "deviations": []}
+def distance_platform(point):
+    left, right, y = PLATFORM
+    x = max(left, min(point[0], right))
+    return math.hypot(point[0] - x, point[1] - y)
+
+
+def place_air_sentinel(ctx):
+    common.empty_course(ctx)
+    aim(ctx, (0, 72))
+    before = editor.placement(ctx, 0)
+    at = position(before)
+    command = press_a(ctx)
+    after = editor.placement(ctx, 1)
+    return {"before": before, "xy": at, "a": command, "after": after,
+            "identity": exact_identity(at), "still": common.still(ctx, "sentinel-t1")}
+
+
+def press_and_check(ctx, cue, name, sentinel, *, delta, expected_status, qualify=lambda at: True):
+    data = {"expected_count_delta": delta, "expected_hud_text": expected_status,
+            "manual_verbatim_status": None, "sentinel": sentinel}
     try:
-        info["input_route"] = (aim or editor.steer)(ctx, nominal)
-        captured = editor.placement(ctx, 1)
-        at = [float(captured["values"][f"wizard.{axis}"]) for axis in ("x", "y")]
-        info["at_a"] = at
-        info["source_before_a"] = captured
-        info["platform_y_delta"] = f32(at[1]) - PLATFORM_Y
-        info["reference_cursor"] = reference_pixel(at)
-        info["before_a_still"] = common.still(ctx, name + "-cursor-before-a")
-        # Confirm the same real crosshair immediately before the physical edge.
+        before = editor.placement(ctx, 1)
+        at = position(before)
+        data.update(before=before, logical_xy=at,
+                    platform_height_error=f32(at[1]) - PLATFORM[2],
+                    platform_distance=distance_platform(at), reference_cursor=reference_pixel(at))
+        data["before_still"] = common.still(ctx, name + "-a-before")
+        if not qualify(at):
+            data["qualification"] = "failed: observed XY falls outside the named case"
+            raise RuntimeError(f"{name}: actual position {at} does not qualify")
         if editor.cursor(ctx) != at:
-            raise RuntimeError(f"Native crosshair changed before A: {at}")
-        cue(name + " — physical A at " + str(at))
-        info["a_issued_ns"] = time.time_ns()
-        info["a_input"] = press_a(ctx)
-        info["a_rpc_returned_ns"] = time.time_ns()
-        info["first_observed"] = editor.placement(ctx)
-        info["first_sample_ns"] = time.time_ns()
-        info["first_sample_ms_after_a_rpc"] = (info["first_sample_ns"] - info["a_rpc_returned_ns"]) / 1e6
-        info["first_native_hud"] = common.still(ctx, name + "-immediate-native-hud")
-        time.sleep(1.06)
-        info["settled"] = editor.placement(ctx)
-        info["settled_ns"] = time.time_ns()
-        info["settled_native_hud"] = common.still(ctx, name + "-settled-native-hud")
-        first_count = int(info["first_observed"]["values"]["target.count"])
-        count = int(info["settled"]["values"]["target.count"])
-        info["count_progression"] = {"before_a": 1, "first_observed": first_count, "settled": count}
-        info["first_sample_interpretation"] = (
-            "already counted as placed in the first observable provider block" if first_count == 2
-            else "placement not counted in this block; consult contiguous native capture for pending/refusal text")
-        info["native_save"] = editor.save_native(ctx, name)
-        layout = info["native_save"]["layout"]
-        info["surviving_targets"] = layout["targets"]
+            raise RuntimeError(f"{name}: native cursor changed before A")
+        cue(f"{name}: physical A at actual {at}")
+        data["a_issued_ns"] = time.time_ns()
+        data["input_a"] = press_a(ctx)
+        data["a_return_monotonic_ns"] = time.monotonic_ns()
+        data["first"] = editor.placement(ctx)
+        data["first_still"] = common.still(ctx, name + "-a-first")
+        remaining = 1.06 - (time.monotonic_ns() - data["a_return_monotonic_ns"]) / 1e9
+        if remaining > 0:
+            time.sleep(remaining)
+        data["settled"] = editor.placement(ctx)
+        data["settled_monotonic_ns"] = time.monotonic_ns()
+        data["settled_still"] = common.still(ctx, name + "-a-settled")
+        data["saved"] = editor.save_native(ctx, "next-c-" + name)
+        keeps = data["saved"]["layout"]["targets"]
+        data["saved_ordered_coordinate_identities"] = keeps
+        data["required_ready_identities"] = [{"hud_slot": f"T{i}", "saved_xy": xy}
+                                              for i, xy in enumerate(keeps, start=1)]
         routes.play(ctx, "tap-plus1")
-        info["after_plus"] = common.observe(ctx, game="btt", phase="ready")
-        info["after_plus_still"] = common.still(ctx, name + "-plus-ready")
-        time.sleep(.45)
-        info["ready_second"] = common.observe(ctx, game="btt", phase="ready")
-        info["ready_second_still"] = common.still(ctx, name + "-plus-ready-retained")
-        info["count_progression"].update(plus=int(info["after_plus"]["target.count"]),
-                                          plus_retained=int(info["ready_second"]["target.count"]))
-        if (info["count_progression"]["plus"] != count
-                or info["count_progression"]["plus_retained"] != count
-                or info["ready_second"]["attempt.frames"] != "0"):
-            info["deviations"].append("Ready count or clock changed across Plus")
-        if layout["stage"] != 0 or [course_point(p) for p in layout["targets"][:1]] != [sentinel]:
-            raise RuntimeError(f"{name}: native Save did not preserve the Battlefield sentinel: {info}")
-        qualified = name != "platform-exact-centre" or f32(at[1]) == PLATFORM_Y
-        info["qualification"] = ("actual centre at exact L11 f32" if name == "platform-exact-centre" and qualified
-                                  else "nearest drive, record delta without exact-line verdict" if not qualified
-                                  else "actual centre recorded")
-        wanted_count = 1 if expected else 2
-        if qualified and count != wanted_count:
-            info["deviations"].append(f"historical count expectation {wanted_count}, observed {count}")
-        info["outcome"] = ("PLACED" if count == 2 else "REFUSED_OR_DISCARDED" if count == 1 else "UNEXPECTED_COUNT")
-        if count == 2 and [course_point(p) for p in layout["targets"][1:]] != [course_point(at)]:
-            info["deviations"].append(f"native Save differs from actual A: {at}, {layout['targets']}")
-        if len(layout["targets"]) != count:
-            info["deviations"].append("Native saved count differs from settled placement")
-        if not qualified and aim is not None:
-            info["deviations"].append("Exact-line verdict unavailable: P1 cursor did not reach L11")
-        if info["deviations"]:
-            raise RuntimeError(f"{name}: {info['deviations']}")
+        data["ready"] = common.observe(ctx, **READY)
+        data["ready_still"] = common.still(ctx, name + "-plus-ready")
+        time.sleep(1.05)
+        data["ready_held"] = common.observe(ctx, **READY)
+        data["ready_held_still"] = common.still(ctx, name + "-plus-ready-after-one-second")
+        counts = [int(data[item]["values"]["target.count"] if item in ("first", "settled")
+                      else data[item]["target.count"]) for item in ("first", "settled", "ready", "ready_held")]
+        want = [sentinel["identity"]] + ([exact_identity(at)] if delta else [])
+        exact_keeps = [exact_identity(xy) for xy in keeps]
+        data["counts_first_settled_ready_held"] = counts
+        data["coordinate_count_checks_pass"] = exact_keeps == want and counts == [1 + delta] * 4
+        data["qualification"] = "actual position tested; HUD text and Ready identities need visual read"
+        if not data["coordinate_count_checks_pass"]:
+            raise RuntimeError(f"{name}: survival mismatch counts={counts} expected_xy={want} actual={keeps}")
+        return data
     finally:
-        common.save(ctx, name + "-native-point", info)
-    return info
+        common.save(ctx, name + "-next-c-point", data)
 
 
-def group(ctx, name):
-    cases = CASES[name]
-    data = {"group": name, "cases": [], "reference": REFERENCE,
-            "platform_l11": [[-59.422, PLATFORM_Y], [-24.789, PLATFORM_Y]],
-            "sentinel": [0., 72.]}
+
+def release_motion(ctx, scene="training"):
+    if scene == "training":
+        common.stop(ctx)
+        routes.tr_settings(ctx, values=SETTINGS)
+        witness_settings(ctx)
+        stock_floor(ctx)
+    elif scene != "lobby":
+        raise ValueError(scene)
+    data = {}
+    with common.take(ctx, "next-c-" + scene + "-motion", data, cap=95) as cue:
+        sentinel = place_air_sentinel(ctx)
+        aim(ctx, (-52, 9))
+        data["floor_push_start"] = editor.cursor(ctx)
+        cue("straight down input pushes into the mapped Battlefield floor")
+        ctx.stick(0, -1, 300)
+        data["floor_stop"] = editor.cursor(ctx)
+        data["floor_stop_still"] = common.still(ctx, "next-c-floor-stop")
+        ctx.stick(0, -1, 170)
+        data["floor_repeated_inward"] = editor.cursor(ctx)
+        cue("continued inward input with a left tangent")
+        ctx.stick(-.76, -.64, 170)
+        data["floor_slide"] = editor.cursor(ctx)
+        data["floor_slide_still"] = common.still(ctx, "next-c-floor-diagonal-slide")
+        first = data["floor_stop"]
+        depth = data["finite_face_strokes"] = {
+            "floor_inward": faces.certify("floor", first, reference=data["floor_push_start"])}
+        depth["floor_repeated_inward"] = faces.certify("floor", data["floor_repeated_inward"],
+                                                       reference=first)
+        slide = faces.certify("floor", data["floor_slide"], reference=first, along_limit=None)
+        depth["floor_diagonal_slide"] = slide
+        if slide["along_signed_offset"] > -5:
+            raise RuntimeError(f"diagonal input did not advance tangentially on the floor: {slide}")
+        cue("go above the top edge and outside the side wall")
+        aim(ctx, (-93, 8))
+        aim(ctx, (-93, -4))
+        data["wall_push_start"] = editor.cursor(ctx)
+        ctx.stick(1, 0, 270)
+        data["wall_stop"] = editor.cursor(ctx)
+        data["wall_stop_still"] = common.still(ctx, "next-c-wall-stop")
+        depth["wall_inward"] = faces.certify("wall", data["wall_stop"], reference=data["wall_push_start"])
+        cue("repeat the inward stick on the same wall face")
+        ctx.stick(1, 0, 160)
+        data["wall_repeated_inward"] = editor.cursor(ctx)
+        depth["wall_repeated_inward"] = faces.certify("wall", data["wall_repeated_inward"],
+                                                      reference=data["wall_stop"])
+        if scene == "lobby":
+            cue("retreat to reachable open air outside the stage wall")
+            aim(ctx, (-96, 10))
+            data["open_air_a"] = press_and_check(ctx, cue, "lobby-open-air", sentinel,
+                delta=1, expected_status="no refusal", qualify=lambda xy: xy[0] < -90 and xy[1] > 6)
+            return data
+        cue("retreat, round the left exterior, and cross under the solid stage")
+        for name, xy in (("exterior", (-94, -4)), ("down_exterior", (-94, -49)),
+                         ("beneath_left", (-38, -49)), ("beneath_right", (28, -49))):
+            data[name] = aim(ctx, xy)
+            data[name]["still"] = common.still(ctx, "next-c-" + name)
+        data["below_a"] = press_and_check(ctx, cue, "below-solid-open-air", sentinel,
+                                           delta=1, expected_status="no refusal",
+                                           qualify=lambda xy: abs(xy[0]) < 40 and xy[1] < -42)
+    return data
+
+
+def snap_button(ctx):
+    if routes.on_switch(ctx):
+        from parity_admission import verify_pad
+        admitted = json.loads((Path(ctx.runner.out).parent / "journal.json").read_bytes())["pad"]
+        live = verify_pad(ctx.call("status"), admitted["fw"], admitted["mode"])
+        mode = live["mode"]
+    else:
+        profile = Path(ctx.instance["profile"])
+        controls = configparser.ConfigParser(interpolation=None, strict=False)
+        with (profile / "user/config/qt-config.ini").open(encoding="utf-8-sig") as stream:
+            controls.read_file(stream)
+        # Settings::ControllerType in Eden: ProController=0, GameCube=5.
+        mode = {"0": "pro", "5": "gc"}.get(controls.get("Controls", "player_0_type"))
+    if mode not in ("pro", "gc"):
+        raise RuntimeError(f"Unqualified controller for the snap row: {mode}")
+    return "l" if mode == "pro" else "zr"  # gc_r is the firmware alias for zr.
+
+
+def engage_snap(ctx):
+    # GameCube R tap belongs to Target options. Move while held on both
+    # layouts; single-axis input preserves the independent modifier lease.
+    ctx.stick(.50, 0., 45)
+
+
+def aim_platform_exact(ctx, button):
+    aim(ctx, (-43., PLATFORM_Y + 1.))
+    before = editor.cursor(ctx)
+    with editor.hold_button(ctx, button):
+        engage_snap(ctx)
+        until = time.monotonic() + 4
+        while time.monotonic() < until:
+            held = editor.placement(ctx, 1)
+            snapped = position(held)
+            if PLATFORM[0] < snapped[0] < PLATFORM[1] and f32(snapped[1]) == PLATFORM_Y:
+                break
+            time.sleep(.05)
+        else:
+            raise RuntimeError(f"Snap did not reach exact native L11: {snapped}")
+    # Release at neutral. An unchanged XY must be observed on a later native frame.
+    until = time.monotonic() + 4
+    while time.monotonic() < until:
+        after = editor.placement(ctx, 1)
+        if int(after["frame"]) > int(held["frame"]):
+            break
+        time.sleep(.05)
+    else:
+        raise RuntimeError("Native placement frame did not advance after releasing snap")
+    released = position(after)
+    if exact_identity(snapped) != exact_identity(released):
+        raise RuntimeError(f"The released cursor left the snapped point: {snapped} -> {released}")
+    return {"before": before, "snapped": snapped, "released": released,
+            "hold_frame": held["frame"], "release_frame": after["frame"]}
+
+
+def platform_cases(ctx):
+    modifier = snap_button(ctx)
     common.stop(ctx)
-    routes.tr_settings(ctx, values=SETTINGS)
-    actual = routes._current_settings(ctx, 8)["menu"]
-    data["settings"] = {key: actual.get(key) for key in SETTINGS}
-    if data["settings"] != SETTINGS:
-        raise RuntimeError(f"Requested real CPU and BTT run options do not match: {data['settings']}")
+    p1 = stock_floor(ctx)
+    if abs(p1["x"] + 40) > 1:
+        routes.play(ctx, "reset-lra")
+        wait_floor(ctx, near_spawn=True)
+    data = {"p1": platform(ctx), "face": PLATFORM, "cases": []}
+    with common.take(ctx, "next-c-training-platforms", data, cap=155) as cue:
+        for name, xy in (("platform-exact", None), ("platform-above-line", (-42, PLATFORM_Y + 1)),
+                         ("platform-below-line", (-42, PLATFORM_Y - 1)), ("platform-overlap", (-61.4, 25.5)),
+                         ("platform-below", (-43, 13)), ("target-overlap", (2, 72))):
+            sentinel = place_air_sentinel(ctx)
+            if xy is None:
+                data["exact_sticks"] = aim_platform_exact(ctx, modifier)
+                qualify = lambda at: PLATFORM[0] < at[0] < PLATFORM[1] and f32(at[1]) == PLATFORM[2]
+            else:
+                aim(ctx, xy)
+                if name in ("platform-above-line", "platform-below-line"):
+                    direction = 1 if name == "platform-above-line" else -1
+                    qualify = lambda at: (PLATFORM[0] < at[0] < PLATFORM[1]
+                                          and 0 < direction * (at[1] - PLATFORM_Y) < RADIUS)
+                elif name == "platform-overlap":
+                    qualify = lambda at: at[0] < PLATFORM[0] and 0 < distance_platform(at) < RADIUS
+                elif name == "platform-below":
+                    qualify = lambda at: PLATFORM[0] < at[0] < PLATFORM[1] and 10 < at[1] < 17
+                else:
+                    qualify = lambda at: 0 < math.dist(at, sentinel["xy"]) < 2 * RADIUS
+            data["cases"].append(press_and_check(ctx, cue, name, sentinel,
+                delta=int(name != "target-overlap"),
+                expected_status="Too close to another target" if name == "target-overlap" else "no refusal",
+                qualify=qualify))
+            common.stop(ctx)
+    return data
+
+
+def arrow_cases(ctx):
+    common.stop(ctx)
+    data = {"cases": []}
+    with common.take(ctx, "next-c-training-border-arrows", data, cap=155) as cue:
+        reference = REFERENCE["visible"]
+        for name, lead, xy, axis, limit in (
+            ("left", (-103, 72), (-170, 72), 0, reference[0]),
+            ("right", (100, 72), (170, 72), 0, reference[2]),
+            ("top", (-100, 72), (-94, 120), 1, reference[3]),
+            ("bottom", (-94, 10), (-94, -87), 1, reference[1]),
+        ):
+            sentinel = place_air_sentinel(ctx)
+            aim(ctx, lead)
+            data[name + "_in_view"] = {"xy": editor.cursor(ctx),
+                "still": common.still(ctx, name + "-ordinary-visible-cursor")}
+            cue(f"steer the logical cursor beyond the {name} edge")
+            aim(ctx, xy)
+            if name == "top":
+                before_menu = editor.placement(ctx, 1)
+                cue("Open and close the ordinary menu over the gold arrow; film the entire fade")
+                data["menu_open"] = routes.tr_open(ctx, cap=9)
+                time.sleep(.72)
+                data["menu_close"] = routes.tr_close(ctx, cap=9)
+                time.sleep(.62)
+                after_menu = editor.placement(ctx, 1)
+                if position(before_menu) != position(after_menu):
+                    raise RuntimeError("Logical cursor moved across the menu fade")
+                data["after_menu_pose"] = after_menu
+            data["cases"].append(press_and_check(ctx, cue, "arrow-" + name, sentinel,
+                delta=1, expected_status="no refusal",
+                qualify=lambda at: at[axis] > limit if name in ("right", "top") else at[axis] < limit))
+            common.stop(ctx)
+    routes.tr_settings(ctx, values={"practice_cpu": [1, 0], "btt_start_save": [1, 0]})
     routes.tr_close(ctx)
-    # c begins with the native same Battlefield/Pikachu/Link guest. Paste no
-    # target coordinates: only actual neutral menus, native pad and committed A.
-    with common.take(ctx, "battlefield-terrain-" + name, data, cap=195) as cue:
-        for group_key, key, label in (("btt_run_settings","btt_start_save","Off"),
-                                      ("btt_run_settings","btt_hit_streak","Off"),
-                                      ("btt_hitboxes","btt_projectiles","On")):
-            menu.action(ctx,group_key,key)
-            data[key] = common.menu_state(ctx,open=1,action=key,**{"list.value":label})
-            data[key+"-still"] = common.still(ctx,key+"-"+label.lower())
-        routes.tr_close(ctx)
-        native = routes.native_state(ctx, fresh=("scene", "fighters"), cap=8)
-        if native.get("stage") != 0 or native["fighters"][1]["kind"] != routes.fighter_entry("Link")["kind"]:
-            raise RuntimeError("The requested actual Battlefield/Link CPU was not established")
-        data["stock_cpu"] = native["fighters"][1]
-        for point_name, point, expected in cases:
-            common.empty_course(ctx)
-            mark = editor.place(ctx, data["sentinel"], 1)
-            sentinel = course_point(mark["cursor"]["xy"])
-            data["cases"].append(point_attempt(ctx, cue, point_name, point, expected, sentinel))
-            common.stop(ctx)
-        if name == "edges":
-            # The following rows start from an empty saved draft.
-            common.empty_course(ctx)
-            common.stop(ctx)
-            routes.tr_settings(ctx, values={"practice_cpu": [1, 0], "btt_start_save": [1, 0]})
-            routes.tr_close(ctx)
     return data

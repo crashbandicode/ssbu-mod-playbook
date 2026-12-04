@@ -12,6 +12,7 @@ import course_io
 import editor_hooks as editor
 import menu_steps as menu
 import smoke_common as common
+import smoke_one_frame as one_frame
 
 
 def ensure_floor(ctx):
@@ -23,61 +24,6 @@ def ensure_floor(ctx):
         and abs(s.get("fighters", {}).get(0, {}).get("y", 999)) < 1
     ), cap=9, fresh=("scene", "fighters"))
     return {"before": before, "grounded": native["fighters"][0]}
-
-
-def offstage_cursor(ctx):
-    data = {}
-
-    def on_platform(native):
-        p1 = native.get("fighters", {}).get(0, {})
-        return (native.get("stage") == 0 and p1.get("status") == 0 and p1.get("situation") == 0
-                and -54 <= p1.get("x", 999) <= -27 and abs(p1.get("y", 999) - 24.129) <= .20)
-
-    with common.take(ctx, "terrain-cursor-and-placement", data, cap=165) as cue:
-        fresh = ("scene", "fighters")
-        current = routes.native_state(ctx, fresh=fresh, cap=8)
-        data["platform_setup"] = current["fighters"][0]
-        if not on_platform(current):
-            at_spawn = current["fighters"][0]
-            if (abs(at_spawn["x"] + 40) > 1 or abs(at_spawn["y"] - .0103) > .20
-                    or at_spawn["status"] != 0 or at_spawn["situation"] != 0):
-                raise RuntimeError(f"Before platform jump, expected native Battlefield spawn: {at_spawn}")
-            cue("Jump from native Battlefield spawn to the left platform")
-            ctx.play("jump-onto-left-platform")
-            current = routes.wait_native(ctx, on_platform, cap=12, fresh=fresh)
-        p1 = data["platform_p1"] = current["fighters"][0]
-        common.empty_course(ctx)
-        cue("The placement cursor can move beneath Pikachu's left platform")
-        data["below_platform"] = editor.steer(ctx, (p1["x"], 12.0))
-        data["below_platform_still"] = common.still(ctx, "cursor-below-left-platform")
-        cue("Continue the same native cursor below the stage")
-        data["below_stage"] = editor.steer(ctx, (-94.0, -18.0))
-        data["below_stage_still"] = common.still(ctx, "cursor-below-stage")
-        cue("Move below the Fixed camera view, capture the native edge marker and place the target")
-        data["edge"] = editor.steer(ctx, (-94.0, -62.129726))
-        data["edge_before"] = common.still(ctx, "actual-bottom-edge-cursor")
-        routes.play(ctx, "tap-a1")
-        data["placed"] = editor.placement(ctx, 1)["values"]
-        data["edge_after"] = common.still(ctx, "offscreen-target-placed")
-        data["inside"] = editor.steer(ctx, (0.0, -5.0))
-        cue("A inside the solid Battlefield body refuses placement")
-        routes.play(ctx, "tap-a1")
-        data["inside_still"] = common.still(ctx, "inside-stage-target-not-placed")
-        data["inside_rejected"] = editor.placement(ctx, 1)["values"]
-        data["inside_second_still"] = common.still(ctx, "inside-stage-refusal-linger")
-        data["required_native_refusal"] = "Inside stage · target not placed"
-        # The release's brief placement banner is retained directly in the native
-        # recording/still. Save independently verifies the count and offscreen XY.
-        data["save"] = editor.save_native(ctx, "offscreen-one-target")
-        saved = data["save"]["layout"]
-        if saved["stage"] != 0 or len(saved["targets"]) != 1 or saved.get("paths"):
-            raise RuntimeError(f"Unexpected native below-view layout: {saved}")
-        [actual] = saved["targets"]
-        if actual != [round(axis * 10) / 10 for axis in data["edge"]["xy"]] or actual[1] > -61:
-            raise RuntimeError(f"Offscreen cursor and actual saved anchor differ: {actual}")
-        common.stop(ctx)
-        data["floor"] = ensure_floor(ctx)
-    return data
 
 
 def trim_axis(ctx, axis, wanted):
@@ -108,29 +54,56 @@ def event(ctx, cursor, action, extra=""):
     return course_io.new_event(ctx, cursor, pattern)
 
 
+def preview_start(ctx, binding, count, data):
+    data["before_preview_modal"] = one_frame.modal(ctx, binding, 0)
+    menu.action(ctx, "btt_paths", "btt_preview_course")
+    data["paths_menu_still"] = common.still(ctx, "paths-preview-course-option")
+    routes.play(ctx, "tap-a1")
+    common.native_owner(ctx, "native")
+    data["actual_preview_modal"] = one_frame.modal(ctx, binding, 1)
+    data["preview_clock"] = one_frame.settled_placing(ctx, count)
+
+
+def preview_back(ctx, binding, count, data):
+    routes.play(ctx, "tap-b1")
+    data["after_single_back_modal"] = one_frame.modal(ctx, binding, 0)
+    data["after_single_back_targets"] = one_frame.settled_placing(ctx, count)
+    data["after_single_back_still"] = common.still(ctx, "native-placement-after-one-preview-back")
+
+
 def paths(ctx):
+    from smoke_c_battlefield import aim
     data = {}
     with common.take(ctx, "slope-save-paths-preview-and-moving-break", data, cap=220) as cue:
         data["grounded"] = ensure_floor(ctx)["grounded"]
         common.empty_course(ctx)
         data["seek_slope"] = [trim_axis(ctx, i, value)
-            for i, value in enumerate((-84., -8.989740371704102))]
+            for i, value in enumerate((-88., -16.989740371704102))]
         routes.play(ctx, "tap-a1")
         editor.placement(ctx, 1)
         data["slope_anchor"] = editor.cursor(ctx)
-        cue("Hold R and push a horizontal trace directly into Battlefield's left underside slope")
+        inward = (.732835713, .680405627)
+        reference = (-79.36258697509766, -8.989740371704102)
+        cue("Trace along the inward normal to Battlefield’s left underside slope")
         with editor.hold_r(ctx):
-            ctx.stick(1, 0, 200)
+            ctx.stick(*inward, 200)
             data["at_slope"] = editor.cursor(ctx)
-            ctx.stick(1, 0, 290)
+            ctx.stick(*inward, 290)
             data["held_at_slope"] = editor.cursor(ctx)
             data["slope_still"] = common.still(ctx, "held-stroke-stops-on-slope")
             time.sleep(.4)
         data["after_release"] = editor.cursor(ctx)
         data["released_still"] = common.still(ctx, "slope-released-retained")
-        if (math.dist(data["at_slope"], data["held_at_slope"]) > .12 or
-                data["held_at_slope"][0] - data["slope_anchor"][0] < 2):
-            raise RuntimeError(f"True clipped-slope repeat was absent: {data}")
+        from face_depth import certify
+        data["signed_contact"] = {
+            "first": certify("slope", data["at_slope"], reference=reference),
+            "held": certify("slope", data["held_at_slope"], reference=data["at_slope"]),
+            "released": certify("slope", data["after_release"], reference=data["held_at_slope"]),
+        }
+        if math.dist(data["after_release"], data["slope_anchor"]) < 4:
+            raise RuntimeError("The signed contact did not retain a real authored prefix")
+        data["around_solid"] = [aim(ctx, point) for point in
+            ((-95., data["after_release"][1]), (-95., 13.), (-63., 13.))]
         p1 = data["grounded"]
         anchor = (p1["x"] + 9.8 * p1["lr"], p1["y"] + 7)
         data["place_near"] = editor.place(ctx, anchor, 2)
@@ -149,31 +122,29 @@ def paths(ctx):
         if course["schema_version"] != 4 or course["stage"] != 0 or set(traced) != {0, 1}:
             raise RuntimeError(f"Expected two real native saved moving routes: {course}")
         data["saved_slope_endpoint"] = traced[0]["via"][-1]
-        data["held_slope_endpoint_tenths"] = [round(axis * 10) for axis in data["held_at_slope"]]
-        if data["saved_slope_endpoint"] != data["held_slope_endpoint_tenths"]:
+        data["released_slope_endpoint_tenths"] = [round(axis * 10) for axis in data["after_release"]]
+        if data["saved_slope_endpoint"] != data["released_slope_endpoint_tenths"]:
             raise RuntimeError("The persisted prefix endpoint differs from the same released stroke "
                 f"after quantization: held {data['held_at_slope']}; route {traced[0]}")
-        if (data["saved_slope_endpoint"] != [-794, -90] or
-                abs(data["slope_anchor"][1] - -8.989740371704102) > .04):
-            raise RuntimeError(f"The native stroke differed from the known clipped slope case: {data}")
+        if data["saved_slope_endpoint"] != [-794,-90]:
+            raise RuntimeError(f"The native Save changed the expected slope endpoint: {traced[0]}")
+        data["saved_signed_contact"] = certify("slope", [n / 10 for n in data["saved_slope_endpoint"]],
+                                               reference=reference, contact=False)
         if traced[1]["speed"] != 512 or not traced[1]["back_and_forth"]:
             raise RuntimeError(f"The second route speed or direction differs: {traced[1]}")
         # Leave the cursor on a moving slot so the Paths menu preview has
         # one genuine selected route and the other is unselected.
         editor.steer(ctx, near)
-        menu.action(ctx, "btt_paths", "btt_preview_course")
-        data["preview_menu"] = common.still(ctx, "paths-preview-course-menu")
-        cue("Select Preview course from Paths; hold long enough to see both routes and both solid dot colors")
+        binding = data["modal_binding"] = one_frame.modal_binding(ctx)
         watcher = course_io.events(ctx)
-        routes.play(ctx, "tap-a1")
+        preview_start(ctx, binding, 2, data)
         data["preview_event"] = event(ctx, watcher, "path_preview")
         data["preview_frames"] = [common.still(ctx, "native-preview-a")]
         time.sleep(.7)
         data["preview_frames"].append(common.still(ctx, "native-preview-b"))
         time.sleep(.65)
         data["preview_frames"].append(common.still(ctx, "native-preview-c"))
-        routes.play(ctx, "tap-b1")
-        editor.placement(ctx, 2)
+        preview_back(ctx, binding, 2, data)
         data["ready"] = common.fresh_ready(ctx, 2)
         data["still_ready"] = common.still(ctx, "one-near-moving-one-slope-ready")
         cue("Grounded Pikachu Thunder breaks the near moving red while the slope red remains")
@@ -254,36 +225,54 @@ def load_retry(ctx):
     return data
 
 
+def verified_bands(layout, drawn):
+    actual = {path["slot"]: path for path in layout.get("paths", [])}
+    if set(actual) != {0, 1}:
+        raise RuntimeError(f"Expected two genuinely authored long routes in native file: {actual}")
+    bands = []
+    for index, authored in enumerate(drawn):
+        anchor = authored["anchor"]
+        if one_frame.represented_anchors([layout["targets"][index]]) != one_frame.represented_anchors([anchor]):
+            raise RuntimeError("Actual Save anchors do not match the two physical As")
+        vertices = [anchor] + [[x / 10, y / 10] for x, y in actual[index]["via"]]
+        span = abs(vertices[-1][0] - anchor[0])
+        if span < 50 or abs(vertices[-1][1] - anchor[1]) > 2:
+            raise RuntimeError(f"Native route is not long and visibly separate: {vertices}")
+        bands.append({"slot": index, "span_world_x": span, "vertices": vertices})
+    if min(p[1] for p in bands[0]["vertices"]) - max(p[1] for p in bands[1]["vertices"]) < 20:
+        raise RuntimeError(f"The two authored paths overlap visually in world height: {bands}")
+    return bands
+
+
 def opaque_dots(ctx):
-    data = {}
+    from smoke_c_battlefield import aim
+    data = {"drawn": [], "native_path_preview_visual_gate": [
+        "Read literal Preview course · B back, both authored routes and two moving discs.",
+        "Read the selected lower route's distinct gold squares and the upper route's smaller white squares.",
+        "Compare clean dot interiors over the stage background; neither route may be obscured by its disc.",
+    ]}
     common.stop(ctx)
-    with common.take(ctx, "two-long-routes-paths-preview", data, cap=95) as cue:
-        ensure_floor(ctx)
+    binding = data["modal_binding"] = one_frame.modal_binding(ctx)
+    with common.take(ctx, "two-long-routes-paths-preview", data, cap=155) as cue:
         common.empty_course(ctx)
-        routes_data = data["drawn"] = []
-        for index, (x, y, direction) in enumerate(((-66, 60, 1), (64, 33, -1)), 1):
-            data["placement"] = editor.place(ctx, (x, y), index)
-            start = editor.cursor(ctx)
-            cue(f"Hold R to draw T{index} across clear air")
-            with editor.hold_r(ctx):
-                ctx.stick(direction, 0, 370)
-            tip = editor.cursor(ctx)
-            routes_data.append({"anchor": start, "tip": tip, "span": math.dist(start, tip)})
-            if routes_data[-1]["span"] < 24.:
-                raise RuntimeError(f"Native T{index} did not draw a clearly spaced stroke: {routes_data[-1]}")
-        data["native_course"] = editor.save_native(ctx, "two-long-routes")
-        if {p["slot"] for p in data["native_course"]["layout"].get("paths", [])} != {0, 1}:
-            raise RuntimeError("Native Save lacks either long path")
-        editor.steer(ctx, routes_data[1]["anchor"])
-        menu.action(ctx,"btt_paths","btt_preview_course")
-        data["preview_menu"] = common.still(ctx,"paths-preview-course")
-        cue("Preview both long stored paths; read the selected and unselected markers in motion")
-        routes.play(ctx,"tap-a1")
-        data["preview_frames"] = []
-        for i in range(4):
-            time.sleep(.52)
-            data["preview_frames"].append(common.still(ctx,f"long-paths-preview-{i}"))
-        routes.play(ctx, "tap-b1")
-        editor.placement(ctx, 2)
+        for index, (x, y, direction) in enumerate(((-67., 65., 1), (69., 40., -1)), 1):
+            start = editor.place(ctx, (x, y), index)
+            anchor = start["cursor"]["xy"]
+            cue(f"Hold R and draw T{index}'s route through clear air")
+            with editor.hold_r(ctx) as renew:
+                trace = aim(ctx, (anchor[0] + 60 * direction, anchor[1]), renew=renew)
+            data["drawn"].append({"slot": index - 1, "placed": start, "anchor": anchor,
+                                  "stroke": trace, "tip": editor.cursor(ctx)})
+        data["saved"] = saved = editor.save_native(ctx, "two-visibly-separated-native-routes")
+        data["visible_bands"] = verified_bands(saved["layout"], data["drawn"])
+        data["selected_cursor"] = editor.steer(ctx, data["drawn"][1]["anchor"])
+        cue("Use Paths Preview while T2 is selected; both long routes stay in the native frame")
+        preview_start(ctx, binding, 2, data)
+        data["preview_stills"] = []
+        for i in range(5):
+            time.sleep(.44)
+            data["preview_stills"].append(common.still(ctx, f"long-routes-native-preview-{i + 1}"))
+        data["preview_clock_after_hold"] = one_frame.settled_placing(ctx, 2)
+        preview_back(ctx, binding, 2, data)
         common.stop(ctx)
     return data

@@ -1,5 +1,7 @@
 """Native read-only ItemManager observations and optional Eden module metadata."""
 import hashlib
+import json
+from pathlib import Path
 import re
 import struct
 import time
@@ -90,3 +92,32 @@ def snapshot(ctx):
         owner_words=[struct.unpack_from("<I",raw(owners),offset)[0] for offset in (0,0x14)]
         items.append({"obj":obj,"id":iid,"kind":kind,"owner_words":owner_words,"header":header,"owners":owners})
     return {"bounds":bounds,"vector":vector,"items":items}
+
+
+def plugin_symbol(ctx, field):
+    pin = json.loads(Path(__file__).with_name("native-symbols.json").read_bytes())
+    if pin["nro_sha256"] != ctx.runner.plan["target"]["plugin"]["nro_sha256"]:
+        raise RuntimeError("Native symbol does not belong to the nominated NRO")
+    modules = [m for m in ctx.call("modules.list")["modules"]
+               if m.get("build_id", "").lower() == pin["plugin_build_id"]]
+    if len(modules) != 1:
+        raise RuntimeError(f"Paired release module unavailable for native observation: {modules}")
+    module = modules[0]
+    offset = pin[field]
+    return {"module": module, "offset": offset, "address": int(module["base"], 16) + offset}
+
+
+def wait_stock_admission(ctx):
+    binding = plugin_symbol(ctx, "input_owners_offset")
+    address = binding["address"]
+    deadline = time.monotonic() + 5
+    records = []
+    while time.monotonic() < deadline:
+        ctx.check_stop()
+        [reply] = reads(ctx, (f"peek {address:#x} 1",)).values()
+        owners, = raw(reply)
+        records.append({**reply, "owners": owners})
+        if owners & ~2 == 0:
+            return {**binding, "samples": records}
+        time.sleep(.10)
+    raise RuntimeError(f"Native input-owner byte remained blocking: {records}")
