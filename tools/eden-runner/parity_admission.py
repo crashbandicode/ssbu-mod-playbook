@@ -14,6 +14,8 @@ def verify_lineup(pins, receipt):
     plugins = pins.get('plugins', {})
     if not isinstance(plugins, dict) or not {TR, BRIDGE, DELUXE}.issubset(plugins):
         raise ValueError('packet needs TrainingRooms, the test bridge and Deluxe pins')
+    if len(plugins) != 21:
+        raise ValueError('expected the 20 card plugins plus the test bridge (21 total)')
     names = receipt.get('plugin_names_verify')
     if not isinstance(names, list) or sorted(names) != sorted(plugins):
         raise ValueError('card plugin names differ from the parity packet')
@@ -23,7 +25,7 @@ def verify_lineup(pins, receipt):
         readback = receipt.get('verify', {}).get(f'{PLUGIN_DIR}/{name}', {})
         if readback.get('sha256') != digest or readback.get('bytes', 0) <= 0:
             raise ValueError(f'card file did not verify: {name}')
-    return {'plugin_count': len(plugins), 'release_sha256': plugins[TR],
+    return {'plugins': plugins, 'plugin_count': len(plugins), 'release_sha256': plugins[TR],
             'bridge_sha256': plugins[BRIDGE], 'deluxe_sha256': plugins[DELUXE]}
 
 

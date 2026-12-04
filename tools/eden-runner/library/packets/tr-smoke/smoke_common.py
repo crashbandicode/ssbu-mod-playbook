@@ -286,16 +286,17 @@ def take(ctx, name, data, *, cap=180):
 def start(ctx):
     """Use admitted physical Title/Main or an owned muted Eden frontend."""
     target = ctx.runner.plan["target"]["plugin"]
+    pins = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
     if routes.on_switch(ctx):
         admission = json.loads((Path(ctx.runner.out).parent/"journal.json").read_bytes())["lineup"]
-        if admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21:
-            raise RuntimeError("Physical admission differs from the packet release")
+        if (admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21
+                or admission.get("plugins") != pins):
+            raise RuntimeError("Physical admission differs from the packet release or plugin lineup")
         ready = routes.bridge_alive(ctx)
         main = routes.switch_boot(ctx)
     else:
         profile = Path(ctx.instance["profile"])
         root = profile/"user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
-        pins = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
         actual = {p.relative_to(root).as_posix():course_io.digest(p.read_bytes()) for p in root.rglob("*.nro")}
         if (len(actual) != 21 or actual != pins
                 or actual.get("libtraining_rooms.nro") != target["nro_sha256"]):

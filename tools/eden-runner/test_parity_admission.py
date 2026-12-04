@@ -10,6 +10,7 @@ from parity_admission import BRIDGE, DELUXE, PLUGIN_DIR, TR, verify_lineup, veri
 class AdmissionTests(unittest.TestCase):
     def setUp(self):
         self.plugins = {TR: 'a' * 64, BRIDGE: 'b' * 64, DELUXE: 'c' * 64}
+        self.plugins.update({f'card-{i}.nro': 'd' * 64 for i in range(18)})
         self.receipt = {'state': 'verified_in_place', 'all_operations_closed': True,
                         'plugin_names_verify': list(self.plugins),
                         'verify': {f'{PLUGIN_DIR}/{key}': {'sha256': val, 'bytes': 128}
@@ -26,6 +27,12 @@ class AdmissionTests(unittest.TestCase):
         for names in ([TR, DELUXE], [TR, DELUXE, BRIDGE, 'extra.nro']):
             with self.subTest(names=names), self.assertRaisesRegex(ValueError, 'names'):
                 verify_lineup({'plugins': self.plugins}, dict(self.receipt, plugin_names_verify=names))
+
+    def test_matching_partial_pin_and_card_receipt_refused_before_fixture_ownership(self):
+        partial = dict(self.plugins)
+        del partial['card-0.nro']
+        with self.assertRaisesRegex(ValueError, '21'):
+            verify_lineup({'plugins': partial}, dict(self.receipt, plugin_names_verify=list(partial)))
 
     def test_qualified_gc_status(self):
         # G0-switch, onf006/receipts.jsonl, November 18 2026; normalized by usbpad.status().

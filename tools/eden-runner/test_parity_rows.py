@@ -46,6 +46,18 @@ class ParityRows(unittest.TestCase):
         witness=json.loads((self.ctx.row_dir/"physical-witness.json").read_text())
         self.assertTrue(witness["capture"]["film_complete"])
 
+    def test_same_release_and_count_cannot_substitute_another_companion_at_start(self):
+        pins = json.loads((PACKET/'card-pins.json').read_bytes())['plugins']
+        other = dict(pins)
+        other['libssbu_hw_bridge.nro'] = '0' * 64
+        release = pins['libtraining_rooms.nro']
+        self.ctx.runner.plan = {'target': {'plugin': {'nro_sha256': release}}}
+        (self.ctx.row_dir/'journal.json').write_text(json.dumps({'lineup': {
+            'release_sha256': release, 'plugin_count': 21, 'plugins': other}}))
+        with patch.object(smoke_common.routes, 'bridge_alive', side_effect=AssertionError('unexpected I/O')):
+            with self.assertRaisesRegex(RuntimeError, 'admission'):
+                smoke_common.start(self.ctx)
+
     def test_failed_media_refuses_gameplay_pass(self):
         @contextmanager
         def take(ctx,name,**kwargs):
