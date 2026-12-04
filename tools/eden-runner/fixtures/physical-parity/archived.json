@@ -1,0 +1,40 @@
+{
+  "hw-run-1_version": {
+    "reply": "OK version switch-pad 0.1.2 usb=hori-0f0d:0092"
+  },
+  "hw-run-1_down": {
+    "reset": true,
+    "released": true
+  },
+  "vs_restore": "[Bridge] req restore result=pending reason=live_settings_refused_scene backup=kept frame=20058 wall=3601372",
+  "training_restore": "[Bridge] req restore result=ok files=30 written=1 removed=0 live_settings=applied live_readback=ok slots_reloaded=true attempts=1 frame=22719 wall=3940049",
+  "P1": {
+    "clip_rec_ms_base": 49,
+    "clip_finalized": true,
+    "rec_ms": [
+      49,
+      17433
+    ]
+  },
+  "P2": {
+    "clip_rec_ms_base": 18916,
+    "clip_finalized": true,
+    "rec_ms": [
+      18916,
+      20499
+    ]
+  },
+  "P3": {
+    "clip_rec_ms_base": 23083,
+    "clip_finalized": true,
+    "rec_ms": [
+      23083,
+      25833
+    ]
+  },
+  "source_paths": [
+    "artifacts/harness-lib/hw-proof-1/journal.json",
+    "artifacts/hw-bridge/hw-smoke-b/3-refused-scene/{vs,training}-restore.txt",
+    "artifacts/switch-hw-clip-proof-1/out/{P1,P2,P3}.json"
+  ]
+}

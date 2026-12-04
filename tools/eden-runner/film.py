@@ -143,9 +143,115 @@ def film_probe(path, ffmpeg=None, timeout=600):
             'distinct_fps_median': statistics.median(whole) if whole else None, 'tool': 'ffmpeg framemd5'}
 
 
+def physical_instance(ctx):
+    return bool(getattr(ctx, 'instance', {}).get('hardware'))
+
+
+def obs_stats():
+    # Only the physical dock host needs switch-remote and its configured OBS connection.
+    import runner
+    directory = runner.switch_remote_dir()
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    from obsws import ObsClient, V4L2_KINDS
+    client = ObsClient()
+    try:
+        scene = client.request('GetCurrentProgramScene')['currentProgramSceneName']
+        inputs = client.request('GetSceneItemList', {'sceneName': scene})['sceneItems']
+        names = [i['sourceName'] for i in inputs if i.get('sceneItemEnabled') and i.get('inputKind') in V4L2_KINDS]
+        if len(names) != 1:
+            raise RuntimeError('expected one enabled capture input in the OBS program scene')
+        stats = client.request('GetStats')
+        return {'scene': scene, 'source': names[0], 'render_skipped': stats['renderSkippedFrames'],
+                'output_skipped': stats['outputSkippedFrames'], 'active_fps': stats['activeFps']}
+    finally:
+        client.close()
+
+
+def confirmed_split(ctx, label):
+    result = ctx.call('recording.session_split', {'label': label, 'cap_s': 10})
+    if (not result.get('active') or not result.get('split_ok') or result.get('late_paths')
+            or not result.get('new_path') or type(result.get('file_rec_ms')) not in (int, float)):
+        raise RuntimeError(f'OBS split did not establish a file boundary: {result}')
+    return result
+
+
+@contextmanager
+def obs_take(ctx, name, cap, before, after, stop_after_body, on_started):
+    import routes
+    if (getattr(ctx.runner, 'session', None) or {}).get('on') != ctx.on:
+        raise RuntimeError('physical film needs a recording session owned by this runner and instance')
+    receipt = {'backend': 'obs', 'source': None, 'film_probe': None, 'film_complete': False, 'capture_status': 1, 'marks': []}
+    started = None
+    try:
+        stats = obs_stats()
+        started = confirmed_split(ctx, name + ':start')
+        receipt['start'] = started
+        start_ms = started['file_rec_ms']
+        body_start = time.monotonic()
+        def cue(label):
+            mark = ctx.call('recording.session_mark', {'label': label})
+            if not mark.get('active') or not isinstance(mark.get('rec_ms'), (int, float)) or mark['rec_ms'] < start_ms:
+                raise RuntimeError(f'OBS row mark failed: {mark}')
+            receipt['marks'].append({'label': label, 'rec_ms': mark['rec_ms'], 'seconds': (mark['rec_ms']-start_ms)/1000})
+        if on_started:
+            on_started(None)
+        try:
+            time.sleep(before)
+            yield cue
+            time.sleep(after)
+            if time.monotonic() > body_start + cap:
+                raise RuntimeError('physical film body exceeded its recording cap')
+            if not stop_after_body:
+                while (remaining := body_start + cap - time.monotonic()) > 0:
+                    ctx.check_stop()
+                    time.sleep(min(remaining, .25))
+        finally:
+            ended = confirmed_split(ctx, name + ':end')
+            receipt['end'] = ended
+            source = started['new_path']
+            if (ended.get('prev_path') != source or ended.get('new_path') == source
+                    or not any(row.get('path') == source and row.get('finalized') is True
+                               for row in ended.get('closed', []))):
+                raise RuntimeError('OBS did not finalize the file opened for this take')
+            end_stats = obs_stats()
+            if any(stats[k] != end_stats[k] for k in ('scene', 'source')):
+                raise RuntimeError('OBS source changed during the take')
+            drops = {k: end_stats[k] - stats[k] for k in ('render_skipped', 'output_skipped')}
+            if any(v < 0 for v in drops.values()):
+                raise RuntimeError('OBS counters reset during take')
+            probe = film_probe(source)
+            duration = (ended['file_rec_ms'] - start_ms) / 1000
+            if duration <= 0 or abs(float(probe['duration']) - duration) > max(1, duration * .02):
+                raise RuntimeError('decoded clip duration does not agree with OBS recording boundaries')
+            original = Path(source)
+            clip = Path(ctx.row_dir) / (name + '-capture' + original.suffix)
+            try:
+                os.link(original, clip)
+            except FileExistsError:
+                raise RuntimeError(f'physical film clip already exists: {clip}') from None
+            except OSError:
+                with original.open('rb') as src, clip.open('xb') as dest:
+                    shutil.copyfileobj(src, dest)
+            receipt.update(source=str(clip), recording_source=source, capture_source=stats['source'], scene=stats['scene'],
+                           drops=drops, frame_count=probe['frames'], capture_fps=probe['captured_fps'],
+                           film_probe=probe, film_complete=True, capture_status=0)
+    except BaseException as error:
+        receipt['error'] = str(error)
+        raise
+    finally:
+        routes._save(ctx, f'{name}-take', receipt)
+
+
 @contextmanager
 def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, on_started=None, backend=None):
     import routes
+    if physical_instance(ctx):
+        if backend not in (None, 'obs', 'native'):
+            raise ValueError('physical film backend must be obs')
+        with obs_take(ctx, name, cap, before, after, stop_after_body, on_started) as cue:
+            yield cue
+        return
     if backend == 'desktop':
         raise ValueError("film: Eden takes must use Eden's built-in MP4 recorder. "
                          "Choose a host whose Eden has that recorder and runs at pace; never change the recorder.")
@@ -211,6 +317,8 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
 
 
 def fullscreen(ctx):
+    if physical_instance(ctx):
+        return {'backend': 'obs', 'capture': 'program', 'source': obs_stats()['source']}
     def read():
         nodes = ctx.call('ui.tree', {'target': 'action_Fullscreen'}) or []
         action = next((node for node in nodes if 'checked' in node.get('properties', {})), None)

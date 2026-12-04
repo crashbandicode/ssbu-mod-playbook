@@ -60,6 +60,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import physical_bridge
 import host_os  # noqa: E402
 from portable_lock import lock_exclusive  # noqa: E402
 CLAIM = Path.home() / '.cache' / 'switch-pad.claim'
@@ -67,6 +68,8 @@ DEFAULT_DEVICE = '/dev/ttyACM0'
 DEFAULT_LOG = '192.168.0.224:6969'
 # The bridge's port (ssbu-hw-bridge; Skyline's own log stays on 6969).
 BRIDGE_PORT = 6970
+# Native Save writes both even if this is the player's first save.
+SAVE_FILES = ('save_states.json', 'recording-index.json')
 REQUEST_FILES = {'diag-pos.req': 'pos', 'diag-save.req': 'save', 'diag-load.req': 'load',
                  'bridge-backup.req': 'backup', 'bridge-restore.req': 'restore', 'bridge-verify.req': 'verify',
                  'bridge-speed.req': 'speed', 'bridge-roster.req': 'roster', 'bridge-status.req': 'status_names'}
@@ -74,7 +77,7 @@ SETTINGS_WRITTEN = b'[TrainingRooms] settings.json written by the writer thread'
 # Protocol v2 (bridge slice 3): written as `bridge-v2*.req` spool files, one request per line (`bridge_v2`).
 V2_VERBS = {'caps', 'mem', 'scene', 'fighters', 'status_names', 'hid', 'input_watch', 'inject', 'inject_start', 'inject_stop', 'peek', 'chain', 'watch',
             # plugin state and same-boot reconnect (ssbu-hw-bridge docs/PLUGIN-STATE.md)
-            'state', 'state_watch', 'providers', 'since', 'events',
+            'state', 'state_watch', 'await', 'providers', 'since', 'events',
             # Runtime toggle requests: bridge status and bridge off.
             'bridge'}
 
@@ -276,7 +279,7 @@ class BridgeMirror:
 
 def capture_bridge(run, host, port, console, stop=None, connect=socket.create_connection, retry_s=0.5,
                    heartbeat_s=2.0, idle_s=6.0, max_backoff_s=5.0, owner_pid=None, expected_boot=None,
-                   run_token=None):
+                   run_token=None, physical_boot=None):
     """Hold the bridge's socket (reconnecting): its lines to bridge.log and the console log, the spool's requests out."""
     run = Path(run)
     spool = run / 'bridge'
@@ -308,6 +311,16 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
             pending = b''
             link['connects'] += 1
             first_data = None
+            if physical_boot is not None:
+                try:
+                    physical = physical_bridge.Session(sock)
+                    contract = json.loads((run / 'journal.json').read_text())['bridge_contract']
+                    physical.identity(**contract, expected_boot=physical_boot)
+                    first_data = physical.hello_line.encode() + b'\\n' + physical.pending
+                    sock.settimeout(.1)
+                except BaseException:
+                    sock.close()
+                    raise
             if owner_pid is not None or expected_boot is not None or run_token is not None:
                 if owner_pid is None or (expected_boot is None and run_token is None):
                     sock.close()
@@ -367,10 +380,17 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
             last_rx, last_beat = time.monotonic(), 0.0
             try:
                 # The fixture backup (D-Q12) comes first: the bridge refuses fixture requests until it is open.
-                sock.sendall(b'backup\nfile settings.json\n')  # the bridge greets each new client by itself
+                if physical_boot is None:
+                    sock.sendall(b'backup\nfile settings.json\n')
+                else:
+                    sock.sendall(b'file settings.json\n')
+                    mirror.recovered = True  # never recover a different session's backup  # the bridge greets each new client by itself
                 link['resumed'] = False  # `events on` + `since` wait for this connection's hello (link_line)
                 while not (stop and stop()):
                     for request in mirror.wanted + spool_requests(spool):
+                        if physical_boot is not None and (b'\\n' in request or b'\\r' in request
+                                or request.split(maxsplit=1)[0] in (b'backup', b'restore')):
+                            raise RuntimeError('physical backup and restore require the owned lifecycle')
                         sock.sendall(request + b'\n')
                         sent.write(json.dumps({'wall': time.time(), 'request': request[:80].decode('ascii', 'replace')}) + '\n')
                         sent.flush()
@@ -779,6 +799,35 @@ def bridge_request(host, port, request, cap=60.0, connect=socket.create_connecti
 def restore_fixture(run, journal, connect=socket.create_connection):
     """D-Q12 at Down: the bridge writes back the files it backed up at Up and reads each one back; the receipt is kept."""
     host, _, port = journal['bridge_host'].rpartition(':')
+    if journal.get('physical_identity'):
+        try:
+            with connect((host, int(port)), timeout=5) as connection:
+                physical = physical_bridge.Session(connection)
+                physical.identity(**journal['bridge_contract'], expected_boot=journal['physical_identity']['boot'])
+                if journal.get('fixture_state') not in ('owned', 'restore_sent'):
+                    raise RuntimeError('cannot establish ownership of the open backup')
+                had_ack = journal.get('restore_ack', False)
+                journal['fixture_state'] = 'restore_sent'
+                physical_bridge.atomic_json(Path(run) / 'journal.json', journal)
+                physical.command('restore')
+                reply = physical.response('[Bridge] req restore ')
+                result = physical_bridge.fields(reply)
+                clean = (result.get('result') == 'ok' and result.get('live_readback') == 'ok'
+                         and result.get('slots_reloaded') == 'true')
+                if not clean and not (had_ack and result.get('reason') == 'no_backup'):
+                    raise RuntimeError(reply)
+                journal['restore_ack'] = True
+                physical_bridge.atomic_json(Path(run) / 'journal.json', journal)
+                expected = {k: v for k, v in journal['original_hashes'].items() if not k.startswith('layouts/')}
+                hashes = {name: physical.file_hash(name, allow_absent=name in SAVE_FILES) for name in expected}
+                if hashes != expected:
+                    raise RuntimeError('physical fixture independent readback differs from original')
+                receipt = {'wall': time.time(), 'ok': True, 'state': 'restored', 'restore': reply,
+                           'boot': journal['physical_identity']['boot'], 'hashes': hashes}
+        except (OSError, RuntimeError, ValueError) as exc:
+            receipt = {'ok': False, 'state': 'incomplete', 'restore': str(exc)}
+        physical_bridge.atomic_json(Path(run) / 'bridge-restore.json', receipt)
+        return receipt
     reply = bridge_request(host, int(port), 'restore', connect=connect)
     # `refused reason=no_backup` means no fixture backup is open: an earlier explicit restore already put the files back
     # and read them back (it deletes the backup only then), or none was ever opened, in which case the bridge refused
@@ -826,9 +875,31 @@ def external_log_connected(path):
 
 
 def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log_cap_s=30.0,
-       log_file=None):
-    run = Path(run)
+       log_file=None, pins=None, card_receipt=None, firmware='switch-pad/0.2.1', mode='pro', fixture_files=(), tr_version=None, guard_mask=None):
+    run = Path(run).resolve()
     run.mkdir(parents=True, exist_ok=True)
+    lineup = session_spec = None
+    if bridge_host:
+        from parity_admission import verify_lineup, verify_pad
+        if bridge_host.rpartition(':')[0].casefold() != log_host.rpartition(':')[0].casefold():
+            raise ValueError('physical bridge and Skyline captures must nominate the same console host')
+        if not tr_version or not guard_mask or guard_mask < 0:
+            raise SystemExit('physical bridge Up needs --tr-version and a nonzero --guard-mask from the staged contract')
+        if not pins or not card_receipt:
+            raise SystemExit('physical bridge Up needs --pins and --card-receipt for the installed 21-plugin lineup')
+        if any((run / name).exists() for name in ('journal.json', 'bridge', 'bridge.log', 'instances.json')):
+            raise SystemExit('physical bridge Up needs a fresh run directory')
+        session_spec = json.loads((run / 'parity-session.json').read_text())
+        for field, dirname in (('layout_inventory', 'layouts'), ('save_inventory', 'saves')):
+            files = session_spec.get(field)
+            if not isinstance(files, dict) or not all(
+                    re.fullmatch(dirname + r'/[^/\\]+\.json', k) and re.fullmatch('[0-9a-f]{64}', v)
+                    for k, v in files.items()):
+                raise ValueError(f'parity-session.json requires the complete baseline {field}')
+        layout_inventory = session_spec['layout_inventory']
+        lineup = verify_lineup(json.loads(Path(pins).read_text()), json.loads(Path(card_receipt).read_text()))
+        if lineup['plugin_count'] != 21:
+            raise ValueError('physical parity expects 20 released plugins plus the test bridge')
     others = holders(device)
     if others:
         raise SystemExit(f'refused: {device} is open in pid(s) {others}; one driver per console')
@@ -837,15 +908,21 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
         fd = os.open(CLAIM, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
         raise SystemExit(f'refused: claim held: {CLAIM.read_text().strip()}') from None
+    since = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
     os.write(fd, json.dumps({'owner': owner, 'run': str(run), 'pid': os.getpid(),
-                             'since': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}).encode())
+                             'since': since}).encode())
     os.close(fd)
-    journal = {'claim': str(CLAIM), 'device': device, 'owner': owner, 'up': time.time()}
+    journal = {'claim': str(CLAIM), 'claim_since': since, 'device': device, 'owner': owner, 'up': time.time()}
     try:
         client = _client(device)
         version = client.request('switch.version')
         if not version.get('ok'):
             raise SystemExit(f'pad did not answer VERSION: {version}')
+        if bridge_host:
+            status = client.request('status', {})
+            if not status.get('ok'):
+                raise RuntimeError(f'pad status failed: {status}')
+            journal.update(lineup=lineup, pad=verify_pad(status['result'], firmware, mode))
         still = run / 'up-still.png'
         shot = client.request('ui.screenshot', {'path': str(still)})
         if not shot.get('ok') or not still.is_file():
@@ -854,7 +931,7 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
         # read-only: neither `up` nor the runner changes OBS settings (obsws.py split-enable does, by hand).
         split = client.request('recording.split_check', {})
         journal['obs_split'] = split.get('result') if split.get('ok') else {'ok': False, 'why': split.get('error')}
-        if not journal['obs_split'].get('ok') and not allow_no_split:
+        if not journal['obs_split'].get('ok') and (bridge_host or not allow_no_split):
             raise SystemExit(f'refused: OBS cannot split the recording per row: {journal["obs_split"].get("why")}. '
                              'Fix: /usr/bin/python3 -I <switch-remote>/tools/host/obsws.py split-enable (then up '
                              'again), or up --allow-no-split for a plan without "per_row_files"')
@@ -866,6 +943,7 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
             # installer's capture), a second capture would never connect: use that capture's file instead, and
             # prove it is the live one by its connection line, never by opening our own.
             log = Path(log_file)
+            log_start = log.stat().st_size if log.exists() else 0
             connected = external_log_connected(log)
             if not connected and not bridge_host:
                 raise SystemExit(f'refused: {log} has no capture connection line: not a live capture')
@@ -876,9 +954,10 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
             host, _, port = log_host.rpartition(':')
             log = run / 'skyline.log'
             log_start = log.stat().st_size if log.is_file() else 0  # lines from this capture on count as live
-            proc = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), 'capture-log', str(log),
-                                     '--log-host', log_host], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=open(run / 'capture-log.err', 'ab'), start_new_session=True)
+            with (run / 'capture-log.err').open('ab') as errors:
+                proc = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), 'capture-log', str(log),
+                                         '--log-host', log_host], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=errors, start_new_session=True)
             journal.update(capture_pid=proc.pid, log=str(log), log_host=log_host)
             live = wait_log_line(log, log_cap_s, start=log_start)
             if live is None and not bridge_host:
@@ -892,24 +971,111 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
         instances = {'sw': {'socket': f'usb://{device}', 'console_log': str(log), 'skyline_log': str(log),
                             'screenshot_target': 'switch', 'hardware': True}}
         if bridge_host:
+            pad = _client(device)
+            try:
+                physical_bridge.cold_chord(pad, log, log_start, run, session_spec.get('cold_title'))
+            finally:
+                pad.close()
+            host, _, port = bridge_host.rpartition(':')
+            with physical_bridge.connect_cold(host, int(port)) as connection:
+                physical = physical_bridge.Session(connection)
+                contract = {'expected_tr': tr_version, 'required_guards': guard_mask, 'expected_port': int(port)}
+                identity = physical.identity(**contract, cold=True)
+                names = dict.fromkeys(('settings.json', *SAVE_FILES, *fixture_files, *layout_inventory))
+                originals = {name: physical.file_hash(name, allow_absent=name in SAVE_FILES) for name in names}
+                if any(originals[name] != digest for name, digest in layout_inventory.items()):
+                    raise RuntimeError('nominated layout bytes disagree with the staged baseline')
+                journal.update(layout_inventory=layout_inventory, save_inventory=session_spec["save_inventory"], layout_checkout=False)
+                journal.update(bridge_host=bridge_host, bridge_contract=contract, physical_identity=identity, original_hashes=originals,
+                               fixture_state='backup_requested')
+                physical_bridge.atomic_json(run / 'journal.json', journal)
+                physical.command('backup')
+                backup = physical.response('[Bridge] req backup ')
+                journal['backup'] = backup
+                if physical_bridge.fields(backup).get('result') != 'ok':
+                    journal['fixture_state'] = 'refused'
+                    raise RuntimeError('physical fixture backup refused: ' + backup)
+                journal['fixture_state'] = 'owned'
+                physical_bridge.atomic_json(run / 'journal.json', journal)
             (run / 'bridge' / 'files').mkdir(parents=True, exist_ok=True)
-            bridge = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), 'capture-bridge', str(run),
-                                       '--bridge-host', bridge_host, '--console', str(log)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                      stderr=open(run / 'capture-bridge.err', 'ab'), start_new_session=True)
+            with (run / 'capture-bridge.err').open('ab') as errors:
+                bridge = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), 'capture-bridge',
+                                           str(run), '--bridge-host', bridge_host, '--physical-boot', identity['boot'],
+                                           '--console', str(log)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          stderr=errors, start_new_session=True)
             journal.update(bridge_pid=bridge.pid, bridge_host=bridge_host)
+            deadline = time.monotonic() + 20
+            mirrored = run / 'bridge' / 'settings.json'
+            while not mirrored.exists():
+                if bridge.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError('physical capture did not complete its authenticated settings read')
+                time.sleep(.1)
+            if hashlib.sha256(mirrored.read_bytes()).hexdigest() != originals['settings.json']:
+                raise RuntimeError('settings changed before physical fixture admission completed')
             instances['sw'].update(diag_log=str(run / 'bridge.log'), bridge_log=str(run / 'bridge.log'),
                                    settings=str(run / 'bridge' / 'settings.json'), bridge_files=str(run / 'bridge' / 'files'))
-        (run / 'instances.json').write_text(json.dumps(instances, indent=2) + '\n')
+        if bridge_host:
+            journal['layout_checkout'] = True  # rows become eligible to write layouts when instances.json is published
+            physical_bridge.atomic_json(run / 'journal.json', journal)
+            physical_bridge.atomic_json(run / 'parity-session.json', {
+                **session_spec, 'lineup': lineup, 'pad': journal['pad'], 'bridge': identity,
+                'layout_inventory': layout_inventory,
+                'fixture_state': journal['fixture_state'],
+            })
+        physical_bridge.atomic_json(run / 'instances.json', instances)
     except BaseException:
-        CLAIM.unlink(missing_ok=True)
+        for pid in ('bridge_pid', 'capture_pid'):
+            if journal.get(pid):
+                try:
+                    os.kill(journal[pid], signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                journal.pop(pid)
+        physical_bridge.atomic_json(run / 'journal.json', journal)
+        if journal.get('fixture_state') not in ('owned', 'backup_requested'):
+            CLAIM.unlink(missing_ok=True)
+        else:
+            held = json.loads(CLAIM.read_text())
+            held['dirty'] = 'interrupted physical Up; finish Down before reusing the console'
+            physical_bridge.atomic_json(CLAIM, held)
         raise
-    (run / 'journal.json').write_text(json.dumps(journal, indent=2) + '\n')
-    print(json.dumps({'up': True, **journal}))
+    physical_bridge.atomic_json(run / 'journal.json', journal)
+    print(json.dumps({**journal, 'up': True}))
+
+
+def require_claim(run, journal):
+    claim = Path(journal['claim'])
+    held = json.loads(claim.read_text())
+    if (Path(held['run']).resolve() != Path(run).resolve() or held.get('owner') != journal.get('owner')
+            or held.get('since') != journal.get('claim_since', held.get('since'))):
+        raise RuntimeError('this run does not own the physical claim')
+    return claim, held
+
+
+def release_layout(run, receipt):
+    run = Path(run)
+    journal = json.loads((run / 'journal.json').read_text())
+    claim, held = require_claim(run, journal)
+    proof = json.loads(Path(receipt).read_text())
+    if not journal.get('layout_checkout') and journal.get('layout_restore') == proof:
+        claim.unlink()  # recover after checkout was durably recorded but unlink was interrupted
+        return
+    if not journal.get('layout_checkout') or not journal.get('down_result', {}).get('bridge_restore', {}).get('ok'):
+        raise RuntimeError('no pending layout checkout with a verified bridge restore')
+    if (proof.get('boot') != journal['physical_identity']['boot']
+            or any(proof.get(key) != journal[key] for key in ('layout_inventory', 'save_inventory'))):
+        raise RuntimeError('checkout requires exact course and named-save inventories for the same boot')
+    journal.update(layout_checkout=False, layout_restore=proof)
+    journal['down_result'].update(released=True, layout_checkout=False)
+    journal['down_result'].pop('dirty', None)
+    physical_bridge.atomic_json(run / 'journal.json', journal)
+    claim.unlink()
 
 
 def down(run):
-    run = Path(run)
+    run = Path(run).resolve()
     journal = json.loads((run / 'journal.json').read_text())
+    require_claim(run, journal)
     out = {'down': True}
     try:
         client = _client(journal['device'])
@@ -931,18 +1097,31 @@ def down(run):
     for key, label in (('capture_pid', 'capture_stopped'), ('bridge_pid', 'bridge_stopped')):
         pid = journal.get(key)
         if pid:
+            if journal.get('physical_identity'):
+                owner_args = ('capture-bridge', str(run)) if key == 'bridge_pid' else ('capture-log', journal['log'])
+                if not host_os.argv_has(pid, str(Path(__file__).resolve()), *owner_args):
+                    out[label] = 'owned process gone'
+                    journal.pop(key, None)
+                    continue
             try:
                 os.kill(pid, signal.SIGTERM)
                 out[label] = pid
             except ProcessLookupError:
                 out[label] = 'gone'
+            if journal.get('physical_identity'):
+                journal.pop(key, None)
     if journal.get('bridge_host'):
         time.sleep(1.0)  # the bridge accepts the next client once the capture's connection has closed
         out['bridge_restore'] = restore_fixture(run, journal)
     claim = Path(journal['claim'])
     ours = claim.is_file() and json.loads(claim.read_text()).get('run') == str(run)
     restored = not journal.get('bridge_host') or out['bridge_restore']['ok']
-    if ours and restored:
+    if ours and restored and journal.get('layout_checkout'):
+        out.update(released=False, layout_checkout=True, dirty='awaiting complete externally restored layout inventory')
+        held = json.loads(claim.read_text())
+        held['dirty'] = out['dirty']
+        physical_bridge.atomic_json(claim, held)
+    elif ours and restored:
         claim.unlink()
         out['released'] = True
     else:
@@ -955,8 +1134,10 @@ def down(run):
         out['dirty'] = held['dirty']
     journal['down'] = time.time()
     journal['down_result'] = out
-    (run / 'journal.json').write_text(json.dumps(journal, indent=2) + '\n')
+    physical_bridge.atomic_json(run / 'journal.json', journal)
     print(json.dumps(out))
+    if out.get('layout_checkout'):
+        raise SystemExit('bridge fixture restored; layout checkout pending: use release-layout with the complete restored inventory')
     if out.get('dirty'):
         raise SystemExit(f"down: {out['dirty']}; the claim stays until `switch_hw.py restore {run}` succeeds")
 
@@ -973,10 +1154,20 @@ def main(argv=None):
                    help='go up even when OBS cannot split the recording per row (plans without per_row_files)')
     p.add_argument('--bridge-host', default=None,
                    help=f'HOST[:PORT] of the ssbu-hw-bridge NRO (port {BRIDGE_PORT} when omitted)')
+    p.add_argument('--pins', help='staged card-pins.json')
+    p.add_argument('--card-receipt', help='installed 21-plugin readback receipt')
+    p.add_argument('--tr-version', help='required TR runtime semantic version from staged contract')
+    p.add_argument('--guard-mask', type=lambda raw: int(raw, 0), help='minimum required bridge guards from staged contract')
+    p.add_argument('--firmware', default='switch-pad/0.2.1')
+    p.add_argument('--mode', choices=('pro', 'gc'), default='pro')
+    p.add_argument('--fixture-file', action='append', default=[], help='additional existing fixture file to hash before/after')
     p.add_argument('--log-file', help="another process's live Skyline capture (the logger takes one client per "
                                       'boot): use it instead of opening a connection')
     p = sub.add_parser('down')
     p.add_argument('run')
+    p = sub.add_parser('release-layout', help='verify complete restored layout inventory and release claim')
+    p.add_argument('run')
+    p.add_argument('--receipt', required=True)
     p = sub.add_parser('capture-log')
     p.add_argument('file')
     p.add_argument('--log-host', default=DEFAULT_LOG)
@@ -992,6 +1183,7 @@ def main(argv=None):
     source.add_argument('--bridge-host')
     source.add_argument('--bridge-files', help="the instance's sdmc ultimate/ssbu-hw-bridge folder (file transport)")
     p.add_argument('--console', required=True)
+    p.add_argument('--physical-boot')
     p.add_argument('--owner-pid', type=int)
     p.add_argument('--expected-boot')
     p.add_argument('--run-token')
@@ -1000,21 +1192,41 @@ def main(argv=None):
         args.bridge_host = f'{args.bridge_host}:{BRIDGE_PORT}'
     if args.cmd == 'up':
         up(args.run, args.device, args.log_host, args.owner, args.allow_no_split, args.bridge_host,
-           log_file=args.log_file)
+           log_file=args.log_file, pins=args.pins, card_receipt=args.card_receipt, firmware=args.firmware,
+           mode=args.mode, fixture_files=args.fixture_file, tr_version=args.tr_version, guard_mask=args.guard_mask)
     elif args.cmd == 'down':
         down(args.run)
+    elif args.cmd == 'release-layout':
+        release_layout(args.run, args.receipt)
     elif args.cmd == 'restore':
         journal = json.loads((Path(args.run) / 'journal.json').read_text())
+        require_claim(args.run, journal)
+        if journal.get('physical_identity') and not journal.get('down'):
+            raise SystemExit('stop the owned captures with Down before retrying physical restore')
         receipt = restore_fixture(args.run, journal)
         print(json.dumps(receipt))
         claim = Path(journal['claim'])
         if not receipt['ok']:
             raise SystemExit('restore failed; the claim stays')
+        if journal.get('layout_checkout'):
+            journal.setdefault('down_result', {})['bridge_restore'] = receipt
+            physical_bridge.atomic_json(Path(args.run) / 'journal.json', journal)
+            raise SystemExit('bridge fixture restored; layout checkout pending')
         if claim.is_file() and json.loads(claim.read_text()).get('dirty') and json.loads(claim.read_text()).get('run') == str(Path(args.run)):
             claim.unlink()
     elif args.cmd == 'state':
         print(json.dumps(bridge_state(args.run, [f for f in args.fresh.split(',') if f], args.cap), indent=2))
     elif args.cmd == 'capture-bridge':
+        if args.bridge_host and not args.owner_pid and not args.physical_boot:
+            if args.bridge_host.rpartition(':')[0] not in ('localhost', '127.0.0.1', '::1'):
+                raise SystemExit('remote TCP capture needs the physical Up admission and boot identity')
+        if args.physical_boot:
+            run = Path(args.run)
+            journal = json.loads((run / 'journal.json').read_text())
+            require_claim(run, journal)
+            if (args.bridge_host != journal.get('bridge_host') or args.physical_boot != journal['physical_identity']['boot']
+                    or journal.get('fixture_state') != 'owned'):
+                raise RuntimeError('physical capture does not match admitted endpoint and fixture ownership')
         stopping = []
         signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
         if args.bridge_files:
@@ -1022,7 +1234,7 @@ def main(argv=None):
         else:
             host, _, port = args.bridge_host.rpartition(':')
             capture_bridge(args.run, host, int(port), args.console, stop=lambda: bool(stopping),
-                           owner_pid=args.owner_pid, expected_boot=args.expected_boot, run_token=args.run_token)
+                           owner_pid=args.owner_pid, expected_boot=args.expected_boot, run_token=args.run_token, physical_boot=args.physical_boot)
     else:
         host, _, port = args.log_host.rpartition(':')
         stopping = []

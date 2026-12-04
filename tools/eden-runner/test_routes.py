@@ -3660,44 +3660,11 @@ class SwitchHwTests(unittest.TestCase):
         self.assertEqual(bodies[0]['kind'], 0)  # the stale entry-0 line before the request is not used
         self.assertEqual((bodies[1]['kind'], bodies[1]['x'], bodies[1]['lr'], bodies[1]['status']), (66, -65.37304, -1.0, 27))
 
-    def test_up_with_a_bridge_gives_the_instance_eden_keys(self):
-        import contextlib
-        import io
+    def test_physical_bridge_up_without_stage_identity_fails_before_claim(self):
         import switch_hw
-        folder = Path(tempfile.mkdtemp())
-        popen = []
-
-        class Client:
-            def request(self, method, params=None):
-                if method == 'ui.screenshot':
-                    Path(params['path']).write_bytes(b'png')
-                return {'ok': True, 'result': {'version': 'x', 'ok': True}}
-
-            def close(self):
-                pass
-        saved = (switch_hw.CLAIM, switch_hw.holders, switch_hw._client, switch_hw.subprocess.Popen)
-        switch_hw.CLAIM = folder / 'claim'
-        switch_hw.holders = lambda device: []
-        switch_hw._client = lambda device: Client()
-        def fake_popen(args, **k):  # the Skyline capture writes its connected line (up waits for a live log line)
-            popen.append(args)
-            if 'capture-log' in args:
-                with open(args[args.index('capture-log') + 1], 'a') as log:
-                    log.write('[capture] connected h:1 now\n')
-            return type('P', (), {'pid': 4242 + len(popen), 'terminate': lambda self: None})()
-        switch_hw.subprocess.Popen = fake_popen
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                switch_hw.up(folder / 'run', '/dev/null', 'h:1', 'test', bridge_host='192.168.0.224:6970')
-            sw = json.loads((folder / 'run' / 'instances.json').read_text())['sw']
-            self.assertEqual(sw['diag_log'], str(folder / 'run' / 'bridge.log'))
-            self.assertEqual(Path(sw['settings']).parent, folder / 'run' / 'bridge')
-            self.assertTrue(Path(sw['bridge_files']).is_dir())
-            self.assertIn('capture-bridge', popen[1])
-            self.assertEqual(popen[1][popen[1].index('--console') + 1], sw['console_log'])
-            self.assertEqual(json.loads((folder / 'run' / 'journal.json').read_text())['bridge_pid'], 4244)
-        finally:
-            switch_hw.CLAIM, switch_hw.holders, switch_hw._client, switch_hw.subprocess.Popen = saved
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            with unittest.mock.patch.object(switch_hw, 'holders', side_effect=AssertionError('opened pad')):
+                switch_hw.up(Path(tmp), 'fake', 'h:1', 'test', bridge_host='h:2')
 
     def test_an_unrestored_backup_is_restored_before_a_new_one(self):
         import io
