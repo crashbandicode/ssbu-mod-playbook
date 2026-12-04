@@ -465,9 +465,12 @@ instance differs, and every input is a macro (no manual presses).
     - **Precondition:** OBS's record output needs manual splitting on. Simple output mode has no UI for it, and
       it resets when OBS restarts or Settings > Output is applied. `switch_hw.py up` checks it and refuses while
       it's off. The fix is `obsws.py split-enable` (switch-remote tools/host); `up --allow-no-split` runs without
-      it. The runner itself never changes OBS settings.
+      it for plans without a physical bridge. A bridge parity run always needs working splits. The runner itself never changes OBS settings.
 - **The bridge NRO (optional, 2026-11-17):** with the test-only `ssbu-hw-bridge` installed beside TrainingRooms,
-  `switch_hw.py up <run> --bridge-host 192.168.0.224[:6970]` gives the instance Eden's keys too: `diag_log` is
+  prepare the run’s baseline inventories and title reference, then use
+  `switch_hw.py up RUN --bridge-host HOST:6970 --log-host HOST:6969 --pins PINS --card-receipt VERIFY --tr-version VERSION --guard-mask MASK`.
+  Up checks installed files, the pad, the fresh boot and both native providers before taking a fixture backup.
+  The instance has the same receipt keys as Eden: `diag_log` is
   `<run>/bridge.log` (TR's own oracle lines plus ` frame= wall=`, also appended to `console_log`), `settings` is
   `<run>/bridge/settings.json` (fetched after every `settings.json written` line), and the folder beside it is a
   request spool where `diag-pos.req`, `diag-save.req`, `diag-load.req`, `diag-item.req` and `diag-settings-next.json`
@@ -479,9 +482,12 @@ instance differs, and every input is a macro (no manual presses).
   same through the instance's `bridge_log`. Design:
   `ssbu-hw-bridge/docs/DESIGN.md`.
 - **One driver per console:** `up` refuses while any process holds the tty or the claim file
-  (`~/.cache/switch-pad.claim`) exists. `down` sends RESET, stops the log capture and removes the claim.
+  (`~/.cache/switch-pad.claim`) exists. `down` sends RESET and stops the owned log capture.
+  A bridge run holds its claim through fixture restoration and independent checkout of saved courses and named saves.
+  Supply the verified card inventory to `switch_hw.py release-layout RUN --receipt CHECKOUT_JSON` to release it.
 - **Hardware blocks:**
-  - `switch_boot`: B, HOME, the SSBU tile gate, A, the profile A, then Start until the main menu.
+  - `switch_boot` finishes a launched game from bridge-qualified Title or Main. The operator handles HOME and profile selection during the first session.
+  - The [shared Battlefield smoke packet](../tools/eden-runner/library/packets/tr-smoke/README.md) stages one lineup, route, numbered save and set of assertions for both backends.
   - `switch_to_training` starts from the native Games & More hover or the Training
     submenu item. It confirms the Training stage, verifies local fighter placement
     and checks native Training and the loaded stage kind. The native route

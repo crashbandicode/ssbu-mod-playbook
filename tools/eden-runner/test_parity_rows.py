@@ -1,0 +1,215 @@
+"""Offline parity tests. All captures, reads and inputs in this suite are synthetic."""
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+PACKET = HERE/"library/packets/tr-smoke"
+sys.path.insert(0,str(PACKET))
+
+import course_io
+import editor_hooks
+import materialize
+import smoke_hitboxes
+import smoke_one_frame
+import item_ram
+import smoke_common
+import smoke_terrain
+
+
+class ParityRows(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.ctx = SimpleNamespace(on="sw",row_dir=root,
+            runner=SimpleNamespace(out=root/"out",instances={"sw":{"hardware":True,"socket":"usb:///dev/test-pad"}}),
+            check_stop=lambda:None)
+        self.ctx.instance = self.ctx.runner.instances["sw"]
+
+    def test_clips_accept_verified_physical_take_only(self):
+        @contextmanager
+        def take(ctx,name,**kwargs):
+            yield lambda label: None
+            receipt = {"backend":"obs","film_complete":True,"film_probe":{"frames":12}}
+            (ctx.row_dir/(name+"-take.json")).write_text(json.dumps(receipt))
+
+        with patch.object(smoke_common.film,"fullscreen",return_value={}), patch.object(smoke_common.film,"take",take):
+            with smoke_common.take(self.ctx,"physical",{}) as cue:
+                cue("retained row action")
+        witness=json.loads((self.ctx.row_dir/"physical-witness.json").read_text())
+        self.assertTrue(witness["capture"]["film_complete"])
+
+    def test_failed_media_refuses_gameplay_pass(self):
+        @contextmanager
+        def take(ctx,name,**kwargs):
+            yield lambda label:None
+        with patch.object(smoke_common.film,"fullscreen",return_value={}), patch.object(smoke_common.film,"take",take):
+            with self.assertRaisesRegex(RuntimeError,"row media"):
+                with smoke_common.take(self.ctx,"missing",{}):
+                    pass
+
+    def test_preview_back_must_preserve_count_and_both_anchors_at_native_precision(self):
+        initial = [[-32.5,9.01029968],[-7.0,15.01029968]]
+        smoke_one_frame.require_back_preserved("2","2",initial,initial)
+        for count,targets in (("1",initial[:1]),("2",initial[::-1]),("2",[initial[0],[-7.0,15.02]])):
+            with self.assertRaisesRegex(RuntimeError,"Preview Back changed"):
+                smoke_one_frame.require_back_preserved("2",count,initial,targets)
+
+    def test_shared_factory_read_rejects_wrong_native_module(self):
+        synthetic = bytes(range(48))
+        with patch.object(item_ram, "FACTORY_TAIL_SHA256", course_io.digest(synthetic)), \
+             patch.object(item_ram,"reads",return_value={1:{"hex":synthetic.hex()}}) as read:
+            self.assertEqual(item_ram.attest_factory(self.ctx)["length"],48)
+            read.assert_called_once_with(self.ctx,("peek main+0x15db0c0 48",))
+        with patch.object(item_ram,"reads",return_value={1:{"hex":"00"*48}}):
+            with self.assertRaisesRegex(RuntimeError,"factory guard differs"):
+                item_ram.attest_factory(self.ctx)
+
+    def test_same_helpers_must_survive_wrong_upper_thunder(self):
+        def snap(*ids):
+            return {"items":[{"id":item,"kind":8} for item in ids]}
+        smoke_hitboxes.require_two_helpers(snap(19,20),snap(20,19),snap(19,20))
+        for replacement in (snap(19),snap(19,21),snap(19,20,21),snap(20,20)):
+            with self.assertRaises(RuntimeError):
+                smoke_hitboxes.require_two_helpers(snap(19,20),replacement)
+
+    def test_exact_native_pose_checks_both_axes_and_facing(self):
+        expected = {"x":1.0,"y":2.0,"lr":-1.0}
+        self.assertTrue(smoke_common.same_pose(expected, expected))
+        for key in expected:
+            self.assertFalse(smoke_common.same_pose(expected,{**expected,key:expected[key]+.0001}))
+
+    def test_native_state_refuses_unrelated_boot_or_filtered_reply(self):
+        block={"values":{"phase":"placing"},"boot":"a","rev":3,"schema":"tr.practice/1","filtered":False}
+        io = Mock()
+        io.read.return_value.block = block
+        with patch.object(editor_hooks.routes,"BridgePickerIO",return_value=io):
+            self.assertEqual(editor_hooks.state(self.ctx,"tr.practice",{"phase":"placing"}),block)
+            io.read.return_value.block = {**block,"boot":"b"}
+            with self.assertRaisesRegex(RuntimeError,"guest boot"):
+                editor_hooks.state(self.ctx,"tr.practice")
+            io.read.return_value.block = {**block,"filtered":True}
+            with self.assertRaisesRegex(RuntimeError,"Incomplete"):
+                editor_hooks.state(self.ctx,"tr.practice")
+
+    def test_new_layout_id_tracks_lowest_free_display_name_and_collision(self):
+        docs = {"layouts/custom.json":{"name":"Layout 1 · Battlefield","stage":0},
+                "layouts/layout-2-battlefield.json":{"name":"Renamed","stage":0}}
+        self.assertEqual(course_io.next_name(docs),"layouts/layout-2-battlefield-2.json")
+
+    def test_native_save_is_journalled_before_pad_and_then_hashed(self):
+        name = "layouts/layout-1-battlefield.json"
+        raw = b'{"name":"Layout 1","stage":0,"used":1,"targets":[[0,72]]}'
+        def play(ctx, chord):
+            self.assertEqual(chord,"tr-save")
+            self.assertEqual(course_io.ledger(ctx),{name:"pending-native-save"})
+        with patch.object(course_io,"session",return_value={"layout_inventory":{}}), \
+             patch.object(course_io,"file_bytes",side_effect=[None,raw]), patch.object(course_io.routes,"play",play):
+            result=course_io.save_native(self.ctx,"row")
+        self.assertEqual(result["sha256"],course_io.digest(raw))
+        self.assertEqual(course_io.ledger(self.ctx)[name],result["sha256"])
+
+    def test_save_refuses_changed_inventory_and_unexpected_existing_layout(self):
+        with patch.object(course_io,"session",return_value={"layout_inventory":{"layouts/u.json":"0"*64}}), \
+             patch.object(course_io,"file_bytes",return_value=b"{}"), patch.object(course_io.routes,"play") as play:
+            with self.assertRaisesRegex(RuntimeError,"inventory"):
+                course_io.save_native(self.ctx,"x")
+            play.assert_not_called()
+        with patch.object(course_io,"inventory",return_value={}), patch.object(course_io,"file_bytes",return_value=b"{}"):
+            with self.assertRaisesRegex(RuntimeError,"already exists"):
+                course_io.prepare_save(self.ctx)
+
+    def test_load_refuses_geometry_change_and_non_owned_courses(self):
+        name="layouts/u.json"
+        with self.assertRaisesRegex(RuntimeError,"run-owned"):
+            course_io.accept_used(self.ctx,name,{})
+        course_io.mark(self.ctx,name,"a"*64)
+        previous={"used":1,"targets":[[0,72]]}
+        with patch.object(course_io,"file_bytes",return_value=b'{"used":2,"targets":[]}'):
+            with self.assertRaisesRegex(RuntimeError,"course content"):
+                course_io.accept_used(self.ctx,name,previous)
+
+    def test_verified_file_transfer_refuses_old_mirror_even_with_fresh_completion(self):
+        name = "layouts/l.json"
+        root = self.ctx.row_dir
+        mirror = root/"bridge/files"/name
+        mirror.parent.mkdir(parents=True)
+        mirror.write_bytes(b"stale")
+        fresh = b"fresh"
+        reply = f"[Bridge] file_end name={name} bytes=5 sha256={course_io.digest(fresh)} result=ok mirrored=true"
+        def wait(ctx,cursor,until,predicate,label):
+            return predicate(reply)
+        with patch.object(course_io.routes,"instance_path",return_value=root/"bridge.log"), \
+             patch.object(course_io.routes,"_spool_file"), patch.object(course_io.routes,"_wait_bridge_lines",wait):
+            with self.assertRaisesRegex(RuntimeError,"mirrored bytes"):
+                course_io.file_bytes(self.ctx,name)
+            mirror.write_bytes(fresh)
+            self.assertEqual(course_io.file_bytes(self.ctx,name),fresh)
+
+    def test_native_warp_matches_saved_slot_and_both_fighter_receipts(self):
+        bodies = [{"kind":8,"x":-40.0,"y":0.0103,"lr":1},{"kind":2,"x":40.0,"y":0.0103,"lr":-1}]
+        moved = [{**bodies[0],"x":-37.5},bodies[1]]
+        raw = json.dumps({role:[{**b,"fighter_kind":b["kind"]}] for role,b in zip(("player","cpu"),bodies)}).encode()
+        def wait(ctx,cursor,until,read,label):
+            if label=="TR Save completion":
+                return read("[TrainingRooms] state saved slot=1 entry=1 (file queued)")
+            for i,b in enumerate(bodies):
+                result = read(f"[TrainingRooms] state placed entry={i} x={b['x']} y={b['y']} lr={b['lr']}")
+            self.assertEqual(len(result),2)
+            return result
+        self.ctx.stick=Mock()
+        with patch.object(smoke_common.routes,"native_state",return_value={"stage":0,"scene":{"class":"training"}}), \
+             patch.object(smoke_common.routes,"_switch_hw",return_value=Mock(fighters_now=Mock(side_effect=[dict(enumerate(pair)) for pair in (bodies,moved,bodies)]))), \
+             patch.object(smoke_common.routes,"instance_path",return_value=self.ctx.row_dir/"bridge.log"), \
+             patch.object(smoke_common.routes,"_wait_bridge_lines",wait), \
+             patch.object(smoke_common.course_io,"file_bytes",return_value=raw), \
+             patch.object(smoke_common.routes,"play") as play:
+            receipt = smoke_common.fixture_warp(self.ctx)
+        self.assertEqual([c.args[1] for c in play.call_args_list],["tr-save","tr-load"])
+        self.assertEqual(receipt["loaded"],bodies)
+        self.assertEqual(receipt["file_sha256"],course_io.digest(raw))
+
+    def test_layout_menu_orders_hot_five_then_remaining_names(self):
+        docs={str(i):{"name":str(i),"used":10-i,"stage":0} for i in range(7)}
+        docs["5"]["name"]="Z"
+        self.assertEqual(smoke_terrain.ordered_course_index("6",docs)[0],5)
+
+    def test_eden_packet_imports_without_a_usb_driver(self):
+        import subprocess
+        driver_free = """import importlib.abc, sys
+from pathlib import Path
+class NoPhysicalDriver(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, *args, **kwargs):
+        if fullname.split('.')[0] in {'termios', 'tty', 'usbpad', 'switch_remote', 'obsws'}:
+            raise AssertionError('Eden import reached physical driver: ' + fullname)
+sys.meta_path.insert(0, NoPhysicalDriver())
+runner_dir = Path(sys.argv[1])
+sys.path[:0] = [str(runner_dir), str(runner_dir/'library/packets/tr-smoke')]
+import runner, smoke_common, smoke_terrain, smoke_hitboxes, film
+pipe = runner.default_client_factory()(r'\\\\.\\pipe\\offline')
+assert isinstance(pipe, runner.PipeClient)
+"""
+        subprocess.run([sys.executable, '-I', '-B', '-c', driver_free, str(Path(__file__).resolve().parent)],
+                       check=True)
+
+    def test_physical_materialization_keeps_row_implementations_and_macro_hashes(self):
+        spec = json.loads((PACKET/"rows.json").read_bytes())
+        plugin=spec["target"]["plugin"]
+        output=Path(self.temp.name)/"flight"
+        plan=materialize.materialize(output,"sw",Path(plugin["tree"]),plugin["commit"],plugin["nro_sha256"],hardware=True)
+        self.assertTrue(all(row["on"]=="sw" for row in plan["rows"]))
+        self.assertEqual(plan["session_recording"]["marks"],["row-start","row-end"])
+        self.assertEqual([row["steps"] for row in spec["rows"]],[row["steps"] for row in plan["rows"]])
+        for seg in plan["segments"].values():
+            self.assertEqual(course_io.digest((output/seg["file"]).read_bytes()),seg["sha256"])
+
+
+if __name__ == "__main__":
+    unittest.main()

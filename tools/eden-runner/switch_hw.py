@@ -2,8 +2,9 @@
 """Up and Down for a REAL Switch run: the hardware counterpart of eden-lifecycle for tools/eden-runner.
 
     switch_hw.py up   <run dir> [--device /dev/ttyACM0] [--log-host 192.168.0.224:6969] [--owner TEXT]
-                      [--bridge-host 192.168.0.224:6970]
+                      [--bridge-host HOST:6970 --pins PINS --card-receipt VERIFY --tr-version VERSION --guard-mask MASK]
     switch_hw.py down <run dir>
+    switch_hw.py release-layout <run dir> --receipt CHECKOUT_JSON
     switch_hw.py capture-log <file> --log-host HOST:PORT      (started by `up`; you don't run it by hand)
     switch_hw.py capture-bridge <run dir> --bridge-host HOST:PORT --console FILE   (started by `up --bridge-host`)
     switch_hw.py state <run dir> [--fresh pos,speed,roster,status] [--cap S]   (a bridge run: the console's state as JSON)

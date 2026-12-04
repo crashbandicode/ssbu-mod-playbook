@@ -1,0 +1,338 @@
+{
+  "game_id": "01006A800016E000",
+  "about": "Native Battlefield Training smoke on the admitted release, through the selected controller and capture backend.",
+  "start": "admitted",
+  "early_stop": false,
+  "target": {
+    "plugin": {
+      "tree": "",
+      "commit": "14330b6ea195297f08a1fea2ca46f63b9c2f689e",
+      "nro_sha256": "5bcdf660259de221dea55382eb607001be82cf98b0f9bd30512b29695969b868"
+    },
+    "settings": "record-binding.json"
+  },
+  "segments": {
+    "record-start": {
+      "file": "segments/record-start.edenmacro.json",
+      "sha256": "4a0cc791556821fa33ce878460b33de77381da8455ab39a8a5daa94e09d6f742",
+      "binding": "input_record",
+      "recipe": [
+        {
+          "buttons": "zr+down",
+          "frames": 8,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "record-stop": {
+      "file": "segments/record-stop.edenmacro.json",
+      "sha256": "7416fb5791ea6378cb1ea4892089932ea67657f2c20b646e8f15c47977cab698",
+      "binding": "input_record",
+      "recipe": [
+        {
+          "buttons": "zr+down",
+          "frames": 8,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "attack-jab": {
+      "file": "segments/attack-jab.edenmacro.json",
+      "sha256": "4fb7a25a72c3230604ea969a9401dd3ec4c038d77b46960f4bd17238587450b6"
+    },
+    "attack-thunder": {
+      "file": "segments/attack-thunder.edenmacro.json",
+      "sha256": "bd3a486ea75cfc97d7bea32122e848adbdfe303ac73f639a60873eb1983b424e"
+    },
+    "ready-plus-a": {
+      "file": "segments/ready-plus-a.edenmacro.json",
+      "sha256": "33e8c79c61b9a191421e10c29bff22bd24eae9302eac0b2de7c34ee522792555"
+    },
+    "ready-plus-tilt": {
+      "file": "segments/ready-plus-tilt.edenmacro.json",
+      "sha256": "afcbb3fd1a466a93c7b3e4d13aea9ac243d621d4c59fd1c0461a11c4c1e632b5"
+    },
+    "scrub-fast-right": {
+      "recipe": [
+        {
+          "buttons": "zr+right",
+          "frames": 5,
+          "gap_frames": 23
+        }
+      ],
+      "file": "segments/scrub-fast-right.edenmacro.json",
+      "sha256": "b1dbefed171ee6b0a7a0656eae3a728fd9e007df6e678e914841589b0cdd667c",
+      "compiled": {
+        "by": "recipe_macro.py",
+        "fps": 60,
+        "min_frames": 2
+      }
+    },
+    "jump-onto-left-platform": {
+      "recipe": [
+        {
+          "buttons": "x",
+          "frames": 11,
+          "gap_frames": 38
+        }
+      ],
+      "file": "segments/jump-onto-left-platform.edenmacro.json",
+      "sha256": "3c73867a6355c5779775504f2f27d0f4fd7b1e1a95f2bf7b3c3bd81fb5c7c698",
+      "compiled": {
+        "by": "recipe_macro.py",
+        "fps": 60,
+        "min_frames": 2
+      }
+    }
+  },
+  "setup": [
+    {
+      "state": "Admitted native Battlefield Pikachu and Link",
+      "via": "hook",
+      "ref": "smoke_common.py:start"
+    }
+  ],
+  "rows": [
+    {
+      "id": "training",
+      "on": "offline",
+      "role": "setup",
+      "start": "admitted",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 15,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_common.py:start",
+          "args": {},
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "c1-solid",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "solid-cases-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_c_battlefield.py:group",
+          "args": {
+            "name": "solid"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "c2-platform",
+      "on": "offline",
+      "role": "test",
+      "start": "solid-cases-proved",
+      "end": "platform-cases-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_c_battlefield.py:group",
+          "args": {
+            "name": "platform"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "c3-edges",
+      "on": "offline",
+      "role": "test",
+      "start": "platform-cases-proved",
+      "end": "cursor-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_c_battlefield.py:group",
+          "args": {
+            "name": "edges"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "c4-centre-calibration",
+      "on": "offline",
+      "role": "test",
+      "start": "cursor-proved",
+      "end": "cursor-proved",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "outcome": "visual",
+      "steps": [
+        {
+          "run": "smoke_c_supplement.py:witness",
+          "args": {},
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "a-menu",
+      "on": "offline",
+      "role": "test",
+      "start": "cursor-proved",
+      "end": "recorded-trace",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_common.py:verify_menu",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "b-controls",
+      "on": "offline",
+      "role": "test",
+      "start": "recorded-trace",
+      "end": "ready-control-proved",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_common.py:controls",
+          "args": {
+            "held_menu": true
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "d-paths",
+      "on": "offline",
+      "role": "test",
+      "start": "ready-control-proved",
+      "end": "saved-moving-paths",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_terrain.py:paths",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "d-opaque-long-dots",
+      "on": "offline",
+      "role": "test",
+      "start": "saved-moving-paths",
+      "end": "preview-markers-recorded",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_terrain.py:opaque_dots",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "e1-requirements",
+      "on": "offline",
+      "role": "test",
+      "start": "preview-markers-recorded",
+      "end": "restored-original-choice",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_hitboxes.py:requirements",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "e2-review",
+      "on": "offline",
+      "role": "test",
+      "start": "restored-original-choice",
+      "end": "review-cleared",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_hitboxes.py:remove_clear",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "f-load-retry",
+      "on": "offline",
+      "role": "test",
+      "start": "review-cleared",
+      "end": "full-speed-smoke-complete",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_terrain.py:load_retry",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "f-one-frame-save",
+      "on": "offline",
+      "role": "test",
+      "start": "full-speed-smoke-complete",
+      "end": "native-smoke-complete",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_one_frame.py:proof",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    }
+  ]
+}
