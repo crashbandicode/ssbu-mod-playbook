@@ -2,8 +2,13 @@
 from pathlib import Path
 import sys
 import time
+from contextlib import ExitStack
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import c_predicates as checks
+import course_io
+import smoke_one_frame as one
+
 import editor_hooks as editor
 import routes
 import smoke_c_battlefield as battlefield
@@ -156,9 +161,17 @@ def prove_chain(ctx, room=False):
             renew()
             if sample(ctx)["xy"] != shown["xy"]:
                 raise RuntimeError("Displayed projection changed before A")
-            data["a"] = battlefield.press_a(ctx)
-            data["first_count"] = editor.placement(ctx)
+            if not room:
+                data["a"] = battlefield.press_a(ctx)
+                data["first_count"] = editor.placement(ctx)
             before_release = data["before_release"] = sample(ctx)
+        if room:
+            if before_release["xy"] != shown["xy"] or sample(ctx)["xy"] != shown["xy"]:
+                raise RuntimeError("The quiet room L11 centre changed on release")
+            data["ordinary_a"] = battlefield.press_and_check(ctx, cue, "room-exact-l11", sentinel,
+                delta=1, expected_status="no refusal",
+                qualify=lambda at: battlefield.checks.exact_l11(at) and battlefield.exact_identity(at) == shown["xy"])
+            return data
         if before_release["xy"] != shown["xy"]:
             raise RuntimeError("Placement changed the quiet snapped centre")
         check_release(ctx, before_release, (1, 1), data)
@@ -203,4 +216,115 @@ def prove_side(ctx):
             before_release = data["before_release"] = sample(ctx)
         check_release(ctx, before_release, (0, -1), data)
         free_stroke(ctx, (0, -1), data)
+    return data
+
+
+def require_pending(ctx, target):
+    if course_io.file_bytes(ctx, target, missing_ok=True) is not None:
+        raise RuntimeError(f"Native one-frame course appeared before the placement step: {target}")
+
+
+def one_frame(ctx):
+    modifier = battlefield.snap_button(ctx)
+    if modifier != "l":
+        raise RuntimeError("The joined One Frame snap row requires the confirmed Pro layout")
+    common.stop(ctx)
+    routes.tr_settings(ctx, values={"game_speed": one.SPEED_CHORD})
+    if routes._current_settings(ctx, 8)["menu"]["game_speed"] != one.SPEED_CHORD:
+        raise RuntimeError("Native game-speed chord differs from the joined One Frame setup")
+    routes.tr_close(ctx)
+    data = {"modifier": modifier, "inputs": [], "one_frame_speed": {}, "normal_speed": {}}
+    with common.take(ctx, "snap-one-frame-l11", data, cap=150) as cue:
+        sentinel = data["sentinel"] = battlefield.place_air_sentinel(ctx)
+        data["approach"] = battlefield.aim(ctx, (-43, 18))
+        target = data["expected_new_file"] = course_io.prepare_save(ctx)
+        try:
+            one.speed(ctx, "left", "snap-select-one-frame", data["one_frame_speed"])
+            with editor.hold_button(ctx, modifier) as renew:
+                cue("Steer with snap held before the first explicit fighter step")
+                data["before_projection_step"] = stroke(ctx, renew, (0, .55), 42, data["inputs"])
+                require_pending(ctx, target)
+                data["before_step_still"] = common.still(ctx, "snap-one-frame-before-projection-step")
+                renew()
+                one.step(ctx)
+                shown = data["after_projection_step"] = sample(ctx)
+                if not checks.exact_l11(shown["xy"]):
+                    raise RuntimeError(f"One native projection step missed exact L11: {shown}")
+            at = data["at_a"] = sample(ctx)
+            if at["xy"] != shown["xy"]:
+                raise RuntimeError("One Frame modifier release changed the displayed centre")
+            data["physical_a"] = battlefield.press_a(ctx)
+            data["pending_a"] = editor.placement(ctx)
+            if int(data["pending_a"]["values"]["target.count"]) != 1:
+                raise RuntimeError("A committed before the native placement step")
+            data["physical_save"] = routes.play(ctx, "tr-save")
+            require_pending(ctx, target)
+            data["deferred_still"] = common.still(ctx, "snap-one-frame-before-placement-step")
+            cue("Advance one fighter step for the pending A and native Save")
+            one.step(ctx)
+            data["first"] = editor.placement(ctx)
+            saved = data["saved"] = course_io.collected(ctx, target, "snap-one-frame-l11")
+            time.sleep(1.06)
+            data["settled"] = editor.placement(ctx)
+        finally:
+            one.speed(ctx, "right", "snap-restore-normal-speed", data["normal_speed"])
+        data["ready"] = common.fresh_ready(ctx, 2)
+        data["ready_still"] = common.still(ctx, "snap-one-frame-ready")
+        time.sleep(1.05)
+        data["ready_held"] = common.ready_zero(ctx, 2)
+        data["ready_held_still"] = common.still(ctx, "snap-one-frame-ready-held")
+        counts = [int(data[k]["values"]["target.count"]) for k in ("first", "settled")]
+        counts.extend(int(data[k]["target.count"]) for k in ("ready", "ready_held"))
+        data["counts"] = counts
+        if saved["layout"]["stage"] != 0 or not checks.surviving(
+                counts, saved["layout"]["targets"], [sentinel["identity"], at["xy"]]):
+            raise RuntimeError("Native one-frame Save or Ready changed the projected placement")
+    common.stop(ctx)
+    return data
+
+
+def gamecube(ctx):
+    modifier = battlefield.snap_button(ctx, gamecube_supplement=True)
+    if modifier != "zr":
+        raise RuntimeError("The GameCube supplement requires a confirmed GameCube P1 mapping")
+    common.stop(ctx)
+    data = {"modifier": modifier, "inputs": []}
+    with common.take(ctx, "snap-gamecube-physical-r", data, cap=160) as cue:
+        sentinel = data["sentinel"] = battlefield.place_air_sentinel(ctx)
+        data["stationary_before"] = editor.placement(ctx, 1)
+        cue("Hold and release stationary physical R on T1; inspect the Target 1 options")
+        with editor.hold_button(ctx, modifier):
+            time.sleep(.18)
+            data["r_held_still"] = common.still(ctx, "gc-r-stationary-held")
+        time.sleep(.25)
+        data["r_released_options"] = common.still(ctx, "gc-r-released-target-options")
+        ctx.press("b", 62)
+        data["options_closed"] = editor.placement(ctx, 1)
+        data["approach"] = battlefield.aim(ctx, (-43, 18))
+        with ExitStack() as held:
+            renew = held.enter_context(editor.hold_button(ctx, modifier))
+            cue("Move the D-pad with physical R held, then place at the projected centre")
+            data["dpad"] = ctx.call("input.button", {"button": "up", "state": "tap",
+                                                     "duration_ms": 65, "lease_ms": 550})
+            shown = data["after_dpad"] = sample(ctx)
+            for _ in range(6):
+                if checks.exact_l11(shown["xy"]):
+                    break
+                shown = stroke(ctx, renew, (0, .55), 42, data["inputs"])
+            if not checks.exact_l11(shown["xy"]):
+                raise RuntimeError(f"GameCube R and motion did not produce exact L11: {shown}")
+            data["moving_projection"] = shown
+            data["moving_still"] = common.still(ctx, "gc-held-r-snap-without-options")
+            renew()
+            data["held_a"] = battlefield.press_and_check(ctx, cue, "gc-held-r-a", sentinel,
+                delta=1, qualify=lambda xy: checks.identity(xy) == shown["xy"],
+                expected_status="no refusal", release_after_first=held.close)
+        common.stop(ctx)
+        sentinel = battlefield.place_air_sentinel(ctx)
+        data["free_approach"] = battlefield.aim(ctx, (-40, 34))
+        data["ordinary_a"] = battlefield.press_and_check(ctx, cue, "gc-normal-a", sentinel,
+            delta=1, qualify=lambda xy: -42 < xy[0] < -38 and 32 < xy[1] < 36,
+            expected_status="no refusal")
+        checks.assert_placements([data["held_a"], data["ordinary_a"]], ["gc-held-r-a", "gc-normal-a"])
+    common.stop(ctx)
     return data

@@ -1,4 +1,5 @@
 """Offline assertions for native snap geometry and the physical steering records."""
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 import sys
 import unittest
@@ -10,6 +11,84 @@ import smoke_snap as snap
 
 
 class SnapGeometry(unittest.TestCase):
+    def test_gamecube_requires_confirmed_mode_before_inputs(self):
+        ctx = Mock()
+        with patch.object(snap.battlefield, "snap_button", return_value="l"), patch.object(snap.common, "stop") as stop:
+            with self.assertRaisesRegex(RuntimeError, "GameCube P1"):
+                snap.gamecube(ctx)
+            stop.assert_not_called()
+        ctx.call.assert_not_called()
+
+    def test_pending_save_is_refused_and_speed_restored_on_each_early_write(self):
+        for early in (0, 1):
+            with self.subTest(early=early), ExitStack() as mocks:
+                def stub(owner, name, **kwargs):
+                    return mocks.enter_context(patch.object(owner, name, **kwargs))
+                ctx = Mock()
+                stub(snap.battlefield, "snap_button", return_value="l")
+                stub(snap.common, "stop")
+                stub(snap.routes, "tr_settings")
+                stub(snap.routes, "_current_settings", return_value={"menu":{"game_speed":snap.one.SPEED_CHORD}})
+                stub(snap.routes, "tr_close")
+                stub(snap.common, "take", return_value=nullcontext(Mock()))
+                stub(snap.battlefield, "place_air_sentinel", return_value={"identity":[0.,72.]})
+                stub(snap.battlefield, "aim")
+                stub(snap.course_io, "prepare_save", return_value="layouts/new.json")
+                speeds = stub(snap.one, "speed")
+                stub(snap.editor, "hold_button", return_value=nullcontext(Mock()))
+                stub(snap, "stroke")
+                stub(snap.course_io, "file_bytes", side_effect=[None]*early + [b"{}"])
+                stub(snap.common, "still")
+                steps = stub(snap.one, "step")
+                stub(snap, "sample", return_value={"xy":[-43.,snap.FACES["left"][1]]})
+                stub(snap.battlefield, "press_a")
+                stub(snap.editor, "placement", return_value={"values":{"target.count":"1"}})
+                stub(snap.routes, "play")
+                collect = stub(snap.course_io, "collected")
+                with self.assertRaisesRegex(RuntimeError, "before the placement step"):
+                    snap.one_frame(ctx)
+                self.assertEqual([call.args[1] for call in speeds.call_args_list], ["left", "right"])
+                self.assertEqual(steps.call_count, early)
+                collect.assert_not_called()
+
+    def test_gc_held_a_releases_before_ordinary_a(self):
+        with ExitStack() as mocks:
+            def stub(owner, name, **kwargs):
+                return mocks.enter_context(patch.object(owner, name, **kwargs))
+            ctx = Mock()
+            flags = []
+            class Hold:
+                def __enter__(self):
+                    flags.append(True)
+                    return Mock()
+                def __exit__(self, *_):
+                    flags.append(False)
+            stub(snap.battlefield, "snap_button", return_value="zr")
+            stub(snap.common, "stop")
+            stub(snap.common, "take", return_value=nullcontext(Mock()))
+            stub(snap.battlefield, "place_air_sentinel", return_value={"identity":[0.,72.]})
+            stub(snap.editor, "placement")
+            stub(snap.editor, "hold_button", side_effect=lambda *_: Hold())
+            stub(snap.common, "still")
+            stub(snap.time, "sleep")
+            stub(snap.battlefield, "aim")
+            projected = [-43.,snap.FACES["left"][1]]
+            stub(snap, "sample", return_value={"xy":projected})
+            def press(ctx, cue, label, sentinel, *, qualify, **kwargs):
+                if label == "gc-held-r-a":
+                    self.assertTrue(flags[-1])
+                    self.assertTrue(qualify(projected))
+                    kwargs["release_after_first"]()
+                else:
+                    self.assertFalse(flags[-1])
+                    self.assertTrue(qualify([-40,34]))
+                return label
+            stub(snap.battlefield, "press_and_check", side_effect=press)
+            asserted = stub(snap.checks, "assert_placements")
+            snap.gamecube(ctx)
+            self.assertEqual(flags, [True, False, True, False])
+            asserted.assert_called_once()
+
     def test_exact_finite_faces_and_one_f32_step(self):
         for name, (axis, level, low, high, inward) in snap.FACES.items():
             with self.subTest(face=name):

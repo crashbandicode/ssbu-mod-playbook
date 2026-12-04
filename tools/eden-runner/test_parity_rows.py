@@ -236,6 +236,20 @@ assert isinstance(pipe, runner.PipeClient)
         subprocess.run([sys.executable, '-I', '-B', '-c', driver_free, str(Path(__file__).resolve().parent)],
                        check=True)
 
+    def test_optional_gamecube_row_keeps_the_training_chain(self):
+        plan = json.loads((PACKET/"rows.json").read_bytes())
+        pin = plan["target"]["plugin"]
+        for include in (False, True):
+            bound = materialize.materialize(self.ctx.row_dir/str(include), "sw", Path("."),
+                pin["commit"], pin["nro_sha256"], hardware=True, include_gamecube=include)
+            rows = bound["rows"]
+            self.assertEqual([r["id"] for r in rows].count("c-gamecube"), int(include))
+            self.assertTrue(all(a["end"] == b["start"] for a,b in zip(rows, rows[1:])))
+            if include:
+                gc = next(i for i,r in enumerate(rows) if r["id"] == "c-gamecube")
+                self.assertEqual(rows[gc - 1]["id"], "c-one-frame-snap")
+                self.assertEqual(rows[gc]["steps"][0]["run"], "smoke_snap.py:gamecube")
+
     def test_every_row_hook_accepts_its_manifest_arguments(self):
         plan = json.loads((PACKET / "rows.json").read_bytes())
         for row in plan["rows"]:

@@ -77,7 +77,7 @@ def diagnostic_symbols(nro, elf, expected_hash):
             "nro_sha256": expected_hash, "elf_sha256": hashlib.sha256(linked).hexdigest()}
 
 
-def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden_diagnostics=False, pins=None, release_nro=None, release_elf=None, room_port=None):
+def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden_diagnostics=False, pins=None, release_nro=None, release_elf=None, room_port=None, include_gamecube=False):
     if not re.fullmatch("[a-zA-Z0-9_-]+", instance):
         raise ValueError("Invalid runner instance")
     if not re.fullmatch("[0-9a-f]{40}",commit) or not re.fullmatch("[0-9a-f]{64}",nro_sha256):
@@ -91,6 +91,13 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
         if hardware or type(room_port) is not int or not 1 <= room_port <= 65535:
             raise ValueError("room_port must be an Eden frontend UDP port")
         plan["room_port"] = room_port
+    if include_gamecube:
+        rows = plan["rows"]
+        index = next(i for i, row in enumerate(rows) if row["id"] == "c-one-frame-snap") + 1
+        prior = rows[index - 1]
+        rows.insert(index, {**prior, "id": "c-gamecube", "start": prior["end"], "end": "gamecube-observed",
+                            "steps": [{"run": "smoke_snap.py:gamecube", "check": True}]})
+        rows[index + 1]["start"] = "gamecube-observed"
     for row in plan["rows"]:
         row["on"] = instance
     if hardware:
@@ -123,6 +130,7 @@ if __name__ == "__main__":
     cli.add_argument("--release-elf",type=Path)
     cli.add_argument("--pins",type=Path,help="Staged card-pins.json for the common 21-plugin lineup")
     cli.add_argument("--room-port", type=int, help="owned Eden frontend room UDP port")
+    cli.add_argument("--include-gamecube", action="store_true", help="add the separately admitted P1 GameCube control row")
     cli.add_argument("--hardware",action="store_true")
     cli.add_argument("--eden-diagnostics",action="store_true")
     materialize(**vars(cli.parse_args()))

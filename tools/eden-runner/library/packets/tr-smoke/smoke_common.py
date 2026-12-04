@@ -39,6 +39,10 @@ def save(ctx, name, data):
 
 
 def verify_menu(ctx):
+    if any(row["id"] == "c-gamecube" for row in ctx.runner.plan["rows"]):
+        from smoke_c_battlefield import snap_button
+        if snap_button(ctx) != "l":
+            raise RuntimeError("Restore the admitted Pro controller after the GameCube supplement")
     data = {"stage": 0, "expected_footer": "0.5.0 · release " + ctx.runner.plan["target"]["plugin"]["commit"][:8]}
     stop(ctx)
     data["grounded_trace_fixture"] = p1 = editor.player(ctx)
@@ -332,7 +336,8 @@ def start(ctx):
                    for i,name in enumerate(("Pikachu","Link")))):
         raise RuntimeError(f"Unexpected native Training stage or fighters: {native}")
     opts = {**editor.QUIET, "practice_cpu":[1,0], "btt_start_save":[1,0],
-            "input_record":[int(i in (7,9)) for i in range(16)]}
+            "input_record":[int(i in (7,9)) for i in range(16)],
+            "recording_popup":[int(i in (7,11)) for i in range(16)]}
     routes.tr_settings(ctx,values=opts)
     stored = routes._current_settings(ctx,8)["menu"]
     if any(stored.get(key) != value for key,value in opts.items()):

@@ -28,9 +28,10 @@ class SoloRoomTests(unittest.TestCase):
     def test_packet_appends_room_after_f_and_pins_stock_macros(self):
         packet = HERE / "library/packets/tr-smoke"
         plan = json.loads((packet/"rows.json").read_bytes())
-        last_f, last = plan["rows"][-2:]
+        last_f, arrows, last = plan["rows"][-3:]
         self.assertEqual(last_f["id"], "f-one-frame-save")
-        self.assertEqual((last["id"], last["start"], last["end"]), ("solo-room-motion", last_f["end"], "stock-main-after-room"))
+        self.assertEqual((arrows["id"], arrows["start"]), ("shared-arrows", last_f["end"]))
+        self.assertEqual((last["id"], last["start"], last["end"]), ("solo-room-motion", arrows["end"], "stock-main-after-room"))
         self.assertEqual(last["steps"][0]["run"], "smoke_room.py:proof")
         for name in ("ldn-leave-stock", "ldn-rooms-back"):
             segment = plan["segments"][name]

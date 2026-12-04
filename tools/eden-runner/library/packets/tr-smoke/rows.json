@@ -137,10 +137,44 @@
       "outcome": "visual"
     },
     {
-      "id": "c2-platform",
+      "id": "c-nearest-surfaces",
       "on": "offline",
       "role": "test",
       "start": "solid-cases-proved",
+      "end": "nearest-surfaces-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_snap.py:prove_chain",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "c-exterior-surface",
+      "on": "offline",
+      "role": "test",
+      "start": "nearest-surfaces-proved",
+      "end": "chain-and-side-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_snap.py:prove_side",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "c2-platform",
+      "on": "offline",
+      "role": "test",
+      "start": "chain-and-side-proved",
       "end": "platform-cases-proved",
       "on_failure": "stop",
       "budget_min": 7,
@@ -173,34 +207,17 @@
       "outcome": "visual"
     },
     {
-      "id": "c-nearest-surfaces",
+      "id": "c-one-frame-snap",
       "on": "offline",
       "role": "test",
       "start": "border-edges-proved",
-      "end": "nearest-surfaces-proved",
-      "on_failure": "stop",
-      "budget_min": 7,
-      "reads": [],
-      "steps": [
-        {
-          "run": "smoke_snap.py:prove_chain",
-          "check": true
-        }
-      ],
-      "outcome": "visual"
-    },
-    {
-      "id": "c-exterior-surface",
-      "on": "offline",
-      "role": "test",
-      "start": "nearest-surfaces-proved",
       "end": "cursor-proved",
       "on_failure": "stop",
       "budget_min": 7,
       "reads": [],
       "steps": [
         {
-          "run": "smoke_snap.py:prove_side",
+          "run": "smoke_snap.py:one_frame",
           "check": true
         }
       ],
@@ -353,10 +370,27 @@
       "outcome": "visual"
     },
     {
-      "id": "solo-room-motion",
+      "id": "shared-arrows",
       "on": "offline",
       "role": "test",
       "start": "native-smoke-complete",
+      "end": "shared-arrow-stills",
+      "on_failure": "stop",
+      "budget_min": 9,
+      "reads": [],
+      "steps": [
+        {
+          "run": "shared_arrows.py:stills",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "solo-room-motion",
+      "on": "offline",
+      "role": "test",
+      "start": "shared-arrow-stills",
       "end": "stock-main-after-room",
       "on_failure": "stop",
       "budget_min": 9,

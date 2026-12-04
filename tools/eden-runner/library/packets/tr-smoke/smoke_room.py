@@ -116,7 +116,9 @@ def proof(ctx):
     editor.placement(ctx)
     data["motion"] = terrain.release_motion(ctx, scene="lobby")
     data["after_motion"] = waiting(ctx, owner)
-    # Return from the ordinary motion proof's Ready state via the lobby menu.
+    # Return from the ordinary motion proof’s Ready state via the lobby menu.
+    routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "start.2"], then="press")
+    editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
     routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "btt_place"], then="press")
     editor.placement(ctx)
     import smoke_snap

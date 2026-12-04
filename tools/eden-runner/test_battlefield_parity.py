@@ -111,6 +111,20 @@ class Placement(unittest.TestCase):
                 self.assertEqual(order, [("hold", "approved-modifier"), "sample",
                                          ("release", "approved-modifier"), "sample"])
 
+    def test_joined_finite_line_and_ordered_group_predicates(self):
+        c = battlefield.checks
+        line = c.L11[0][1]
+        centre = [-40., line]
+        low, high = [-40., c.f32(line - 1)], [-40., c.f32(line + 1)]
+        self.assertTrue(c.exact_l11(centre))
+        self.assertTrue(c.offset_l11(high, 1))
+        self.assertFalse(c.offset_l11([-40., high[1] + .01], 1))
+        self.assertTrue(c.crosses_l11(low, high, 1))
+        self.assertFalse(c.crosses_l11(low, [-70., high[1]], 1))
+        self.assertTrue(c.overlaps_l11_tip([c.L11[0][0] - 1, line]))
+        with self.assertRaisesRegex(RuntimeError, "Incomplete placement group"):
+            c.assert_placements([{"name": "wrong", "coordinate_count_checks_pass": True}], ["right"])
+
     def test_face_limit_is_signed_and_on_finite_segment(self):
         floor = battlefield.faces.REFERENCE["contacts"]["floor"]
         point = floor["reference_contact"]["xy"]

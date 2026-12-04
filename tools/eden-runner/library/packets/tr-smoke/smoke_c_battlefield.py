@@ -3,22 +3,22 @@ from pathlib import Path
 import configparser
 import json
 import math
-import struct
 import sys
 import time
 
 import routes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import c_predicates as checks
+from c_predicates import f32, identity as exact_identity
 import editor_hooks as editor
 import face_depth as faces
 import menu_steps as menu
 import smoke_terrain as terrain
 import smoke_common as common
 
-SPAWN_Y = .010259628295898438
 # Exact native Battlefield L11 Y recovered from the retained stage contour.
-PLATFORM_Y = 24.118999481201172
+PLATFORM_Y = checks.L11[0][1]
 # Native Fixed camera, same 1920x1080 Battlefield scene, retained f681 proof.
 REFERENCE = dict(origin=(0.0, -172.26312255859375), scale=(6.890124320983887, 6.801440238952637),
                  half=(960, 540), visible=(-139.32985172362103, -54.06750107651237,
@@ -36,10 +36,6 @@ def reference_pixel(point):
                   for v, half, pad in zip(canvas, (hx, hy), (40, 90))]
     return {"kind": "edge pointer" if offscreen else "crosshair",
             "predicted_same_fixed_pose": [hx + canvas[0], hy - canvas[1]]}
-
-
-def f32(value):
-    return struct.unpack("<f", struct.pack("<f", value))[0]
 
 
 def press_a(ctx):
@@ -108,23 +104,8 @@ def witness_settings(ctx, scene="training"):
     return {"readback": actual, "stills": stills}
 
 
-def platform(ctx):
-    p = editor.player(ctx)
-    if p["situation"] == 0 and abs(p["x"] + 40) <= 1 and abs(p["y"] - 24.129) <= .20:
-        return p
-    if abs(p["x"] + 40) > 1 or abs(p["y"] - SPAWN_Y) > .20 or p["situation"] != 0:
-        raise RuntimeError(f"need native spawn for the known platform jump: {p!r}")
-    ctx.play("jump-onto-left-platform")
-    native = routes.wait_native(ctx, lambda s: (
-        s.get("stage") == 0 and (p := s.get("fighters", {}).get(0, {})).get("kind") == 8
-        and p.get("status") == 0 and p.get("situation") == 0
-        and abs(p.get("x", 999) + 40) <= 1 and abs(p.get("y", 999) - 24.129) <= .20
-    ), cap=12, fresh=("scene", "fighters"))
-    return native["fighters"][0]
-
-
-PLATFORM = (-59.422, -24.789, PLATFORM_Y)
-RADIUS = 4.
+PLATFORM = (checks.L11[0][0], checks.L11[1][0], PLATFORM_Y)
+RADIUS = checks.RADIUS
 READY = {"game": "btt", "phase": "ready", "score": 0, "attempt.frames": 0}
 
 
@@ -132,14 +113,9 @@ def position(block):
     return [float(block["values"][f"wizard.{axis}"]) for axis in ("x", "y")]
 
 
-def exact_identity(point):
-    return [f32(axis) for axis in point]
-
-
 def distance_platform(point):
-    left, right, y = PLATFORM
-    x = max(left, min(point[0], right))
-    return math.hypot(point[0] - x, point[1] - y)
+    x = max(PLATFORM[0], min(point[0], PLATFORM[1]))
+    return math.hypot(point[0] - x, point[1] - PLATFORM[2])
 
 
 def place_air_sentinel(ctx):
@@ -153,8 +129,8 @@ def place_air_sentinel(ctx):
             "identity": exact_identity(at), "still": common.still(ctx, "sentinel-t1")}
 
 
-def press_and_check(ctx, cue, name, sentinel, *, delta, expected_status, qualify=lambda at: True):
-    data = {"expected_count_delta": delta, "expected_hud_text": expected_status,
+def press_and_check(ctx, cue, name, sentinel, *, delta, expected_status, qualify=lambda at: True, release_after_first=None):
+    data = {"name": name, "expected_count_delta": delta, "expected_hud_text": expected_status,
             "manual_verbatim_status": None, "sentinel": sentinel}
     try:
         before = editor.placement(ctx, 1)
@@ -173,6 +149,8 @@ def press_and_check(ctx, cue, name, sentinel, *, delta, expected_status, qualify
         data["input_a"] = press_a(ctx)
         data["a_return_monotonic_ns"] = time.monotonic_ns()
         data["first"] = editor.placement(ctx)
+        if release_after_first is not None:
+            release_after_first()
         data["first_still"] = common.still(ctx, name + "-a-first")
         remaining = 1.06 - (time.monotonic_ns() - data["a_return_monotonic_ns"]) / 1e9
         if remaining > 0:
@@ -196,7 +174,7 @@ def press_and_check(ctx, cue, name, sentinel, *, delta, expected_status, qualify
         want = [sentinel["identity"]] + ([exact_identity(at)] if delta else [])
         exact_keeps = [exact_identity(xy) for xy in keeps]
         data["counts_first_settled_ready_held"] = counts
-        data["coordinate_count_checks_pass"] = exact_keeps == want and counts == [1 + delta] * 4
+        data["coordinate_count_checks_pass"] = checks.surviving(counts, keeps, want)
         data["qualification"] = "actual position tested; HUD text and Ready identities need visual read"
         if not data["coordinate_count_checks_pass"]:
             raise RuntimeError(f"{name}: survival mismatch counts={counts} expected_xy={want} actual={keeps}")
@@ -262,17 +240,36 @@ def release_motion(ctx, scene="training"):
                          ("beneath_left", (-38, -49)), ("beneath_right", (28, -49))):
             data[name] = aim(ctx, xy)
             data[name]["still"] = common.still(ctx, "next-c-" + name)
+        cue("Push up and right into the finite lower-left slanted face, then repeat")
+        data["underside_seed"] = aim(ctx, (-88, -17))
+        normal = (.732835713, .680405627)
+        ctx.stick(*normal, 240)
+        below_stop = editor.cursor(ctx)
+        depth["underside_inward"] = faces.certify("slope", below_stop,
+            reference=data["underside_seed"]["xy"])
+        ctx.stick(*normal, 130)
+        depth["underside_repeated_inward"] = faces.certify("slope", editor.cursor(ctx),
+            reference=below_stop)
+        data["underside_stop_still"] = common.still(ctx, "next-c-underside-stop")
+        aim(ctx, (-94, -21))
+        aim(ctx, (-94, -49))
+        aim(ctx, (28, -49))
         data["below_a"] = press_and_check(ctx, cue, "below-solid-open-air", sentinel,
                                            delta=1, expected_status="no refusal",
                                            qualify=lambda xy: abs(xy[0]) < 40 and xy[1] < -42)
     return data
 
 
-def snap_button(ctx):
+def snap_button(ctx, *, gamecube_supplement=False):
     if routes.on_switch(ctx):
         from parity_admission import verify_pad
         admitted = json.loads((Path(ctx.runner.out).parent / "journal.json").read_bytes())["pad"]
-        live = verify_pad(ctx.call("status"), admitted["fw"], admitted["mode"])
+        expected_mode = admitted["mode"]
+        if gamecube_supplement:
+            if not any(row["id"] == "c-gamecube" for row in ctx.runner.plan["rows"]):
+                raise RuntimeError("GameCube qualification was not scheduled for this session")
+            expected_mode = "gc"
+        live = verify_pad(ctx.call("status"), admitted["fw"], expected_mode)
         mode = live["mode"]
     else:
         profile = Path(ctx.instance["profile"])
@@ -301,7 +298,7 @@ def aim_platform_exact(ctx, button):
         while time.monotonic() < until:
             held = editor.placement(ctx, 1)
             snapped = position(held)
-            if PLATFORM[0] < snapped[0] < PLATFORM[1] and f32(snapped[1]) == PLATFORM_Y:
+            if checks.exact_l11(snapped):
                 break
             time.sleep(.05)
         else:
@@ -325,36 +322,39 @@ def aim_platform_exact(ctx, button):
 def platform_cases(ctx):
     modifier = snap_button(ctx)
     common.stop(ctx)
-    p1 = stock_floor(ctx)
-    if abs(p1["x"] + 40) > 1:
-        routes.play(ctx, "reset-lra")
-        wait_floor(ctx, near_spawn=True)
-    data = {"p1": platform(ctx), "face": PLATFORM, "cases": []}
+    data = {"p1": stock_floor(ctx), "face": PLATFORM, "cases": [], "offset_travel": {}}
+    labels = ("platform-exact-l11", "platform-free-plus-one", "platform-free-minus-one",
+              "platform-finite-tip", "disc-spacing")
     with common.take(ctx, "next-c-training-platforms", data, cap=155) as cue:
-        for name, xy in (("platform-exact", None), ("platform-above-line", (-42, PLATFORM_Y + 1)),
-                         ("platform-below-line", (-42, PLATFORM_Y - 1)), ("platform-overlap", (-61.4, 25.5)),
-                         ("platform-below", (-43, 13)), ("target-overlap", (2, 72))):
+        for name in labels:
             sentinel = place_air_sentinel(ctx)
-            if xy is None:
-                data["exact_sticks"] = aim_platform_exact(ctx, modifier)
-                qualify = lambda at: PLATFORM[0] < at[0] < PLATFORM[1] and f32(at[1]) == PLATFORM[2]
+            if name == labels[0]:
+                data["exact"] = aim_platform_exact(ctx, modifier)
+                qualify = checks.exact_l11
+            elif name in labels[1:3]:
+                sign = 1 if name == labels[1] else -1
+                path = data["offset_travel"][name] = {}
+                path["from"] = aim(ctx, (-43, 15 if sign > 0 else 33))
+                path["across"] = aim(ctx, (-43, 33 if sign > 0 else 15))
+                if not checks.crosses_l11(path["from"]["xy"], path["across"]["xy"], sign):
+                    raise RuntimeError(f"{name}: free stick never crossed finite L11")
+                # Establish a reproducible grid origin, then use an ordinary
+                # unmodified D-pad input for the exact +1 or -1 placement.
+                path["origin"] = aim_platform_exact(ctx, modifier)
+                path["last_step"] = routes.play(ctx, editor.STEP_NAMES[1, sign > 0], among=editor.STEPS)
+                qualify = lambda at, sign=sign: checks.offset_l11(at, sign)
+            elif name == labels[3]:
+                aim(ctx, (-61.4, 25.5))
+                qualify = checks.overlaps_l11_tip
             else:
-                aim(ctx, xy)
-                if name in ("platform-above-line", "platform-below-line"):
-                    direction = 1 if name == "platform-above-line" else -1
-                    qualify = lambda at: (PLATFORM[0] < at[0] < PLATFORM[1]
-                                          and 0 < direction * (at[1] - PLATFORM_Y) < RADIUS)
-                elif name == "platform-overlap":
-                    qualify = lambda at: at[0] < PLATFORM[0] and 0 < distance_platform(at) < RADIUS
-                elif name == "platform-below":
-                    qualify = lambda at: PLATFORM[0] < at[0] < PLATFORM[1] and 10 < at[1] < 17
-                else:
-                    qualify = lambda at: 0 < math.dist(at, sentinel["xy"]) < 2 * RADIUS
+                aim(ctx, (2, 72))
+                qualify = lambda at: 0 < math.dist(at, sentinel["xy"]) < 2 * RADIUS
             data["cases"].append(press_and_check(ctx, cue, name, sentinel,
-                delta=int(name != "target-overlap"),
-                expected_status="Too close to another target" if name == "target-overlap" else "no refusal",
+                delta=int(name != labels[-1]),
+                expected_status="Too close to another target" if name == labels[-1] else "no refusal",
                 qualify=qualify))
             common.stop(ctx)
+        checks.assert_placements(data["cases"], labels)
     return data
 
 
@@ -375,7 +375,7 @@ def arrow_cases(ctx):
                 "still": common.still(ctx, name + "-ordinary-visible-cursor")}
             cue(f"steer the logical cursor beyond the {name} edge")
             aim(ctx, xy)
-            if name == "top":
+            if name == "left":
                 before_menu = editor.placement(ctx, 1)
                 cue("Open and close the ordinary menu over the gold arrow; film the entire fade")
                 data["menu_open"] = routes.tr_open(ctx, cap=9)
@@ -390,6 +390,7 @@ def arrow_cases(ctx):
                 delta=1, expected_status="no refusal",
                 qualify=lambda at: at[axis] > limit if name in ("right", "top") else at[axis] < limit))
             common.stop(ctx)
+        checks.assert_placements(data["cases"], ["arrow-" + k for k in ("left", "right", "top", "bottom")])
     routes.tr_settings(ctx, values={"practice_cpu": [1, 0], "btt_start_save": [1, 0]})
     routes.tr_close(ctx)
     return data
