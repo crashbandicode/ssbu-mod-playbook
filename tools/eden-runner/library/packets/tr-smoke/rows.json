@@ -137,10 +137,27 @@
       "outcome": "visual"
     },
     {
-      "id": "c-nearest-surfaces",
+      "id": "c-signed-retreat",
       "on": "offline",
       "role": "test",
       "start": "solid-cases-proved",
+      "end": "three-outward-strokes-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_c_battlefield.py:signed_outward",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "c-nearest-surfaces",
+      "on": "offline",
+      "role": "test",
+      "start": "three-outward-strokes-proved",
       "end": "nearest-surfaces-proved",
       "on_failure": "stop",
       "budget_min": 7,

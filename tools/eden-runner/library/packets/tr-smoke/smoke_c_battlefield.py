@@ -3,6 +3,7 @@ from pathlib import Path
 import configparser
 import json
 import math
+import re
 import sys
 import time
 
@@ -258,6 +259,88 @@ def release_motion(ctx, scene="training"):
                                            delta=1, expected_status="no refusal",
                                            qualify=lambda xy: abs(xy[0]) < 40 and xy[1] < -42)
     return data
+
+
+STROKES = (
+    ("diagonal", -.84, -.6426747305980168, (-26023, -19910)),
+    ("down", 0., -1., (0, -32767)),
+    ("left", -1., 0., (-32767, 0)),
+)
+NPAD = re.compile(r"input slot=0 src=npad .*? lx=(-?\d+) ly=(-?\d+).*? frame=(\d+)")
+
+
+def physical_pulse(lines, expected):
+    observed = [tuple(map(int, m.groups())) for line in lines if (m := NPAD.search(line))]
+    return any((x, y) == expected and any(
+        (rx, ry) == (0, 0) and release > frame for rx, ry, release in observed[i+1:])
+        for i, (x, y, frame) in enumerate(observed))
+
+
+def signed_motion(face, before, after):
+    (ax, ay), (bx, by) = face
+    length = math.hypot(bx - ax, by - ay)
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    dx, dy = after[0] - before[0], after[1] - before[1]
+    return {"outward": ux * dy - uy * dx, "along": ux * dx + uy * dy}
+
+
+def signed_outward(ctx):
+    common.stop(ctx)
+    stock_floor(ctx)
+    data = {"strokes": []}
+    log = routes.instance_path(ctx, "bridge_log")
+
+    def since(mark):
+        with log.open("rb") as stream:
+            stream.seek(mark)
+            return stream.read().decode(errors="replace").splitlines()
+
+    with common.take(ctx, "v051-signed-outward", data, cap=110) as cue:
+        data["sentinel"] = place_air_sentinel(ctx)
+        aim(ctx, (-93, 8))
+        aim(ctx, (-93, -17))
+        mark = log.stat().st_size
+        routes.bridge_v2(ctx, "input_watch on")
+        try:
+            deadline = time.monotonic() + 4
+            while not any("req input_watch result=ok on=true" in line for line in since(mark)):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("No native guest input-watch admission")
+                time.sleep(.05)
+            for label, x, y, expected in STROKES:
+                stroke = {"label": label, "requested_words": expected}
+                data["strokes"].append(stroke)
+                stroke["seed"] = aim(ctx, (-88, -17))
+                cue("Push into the finite lower-left face, then repeat the inward stroke")
+                normal = (.732835713, .680405627)
+                ctx.stick(*normal, 240)
+                near = checks.identity(editor.cursor(ctx))
+                stroke["contact"] = faces.certify("slope", near,
+                    reference=stroke["seed"]["xy"], along_limit=None)
+                ctx.stick(*normal, 130)
+                stroke["before"] = editor.placement(ctx, 1)
+                before = checks.identity(position(stroke["before"]))
+                stroke["repeated_contact"] = faces.certify("slope", before, reference=near)
+                stroke["before_still"] = common.still(ctx, "v051-slope-before-" + label)
+                cue("Ordinary outward stroke: " + label)
+                offset = log.stat().st_size
+                ctx.stick(x, y, 147)
+                time.sleep(.24)
+                stroke["after"] = editor.placement(ctx, 1)
+                after = checks.identity(position(stroke["after"]))
+                lines = [line for line in since(offset) if "input slot=0 " in line]
+                stroke["native_guest_slot_0_words"] = lines
+                stroke["physical_pulse"] = physical_pulse(lines, expected)
+                stroke["motion"] = signed_motion(stroke["contact"]["face"], before, after)
+                stroke["after_still"] = common.still(ctx, "v051-slope-after-" + label)
+            if not all(stroke["physical_pulse"] and stroke["motion"]["outward"] > 0
+                       for stroke in data["strokes"]):
+                raise RuntimeError("An authenticated outward stroke did not move openward; see raw witness")
+        finally:
+            routes.bridge_v2(ctx, "input_watch off")
+    common.stop(ctx)
+    return data
+
 
 
 def snap_button(ctx, *, gamecube_supplement=False):

@@ -125,6 +125,28 @@ class Placement(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Incomplete placement group"):
             c.assert_placements([{"name": "wrong", "coordinate_count_checks_pass": True}], ["right"])
 
+    def test_each_outward_stroke_requires_polled_input_and_a_later_neutral(self):
+        for label, _, _, words in battlefield.STROKES:
+            with self.subTest(label=label):
+                pulse = f"input slot=0 src=npad buttons=0 lx={words[0]} ly={words[1]} frame=30"
+                release = "input slot=0 src=npad buttons=0 lx=0 ly=0 frame=31"
+                self.assertTrue(battlefield.physical_pulse([pulse, release], words))
+                self.assertFalse(battlefield.physical_pulse([pulse], words))
+                self.assertFalse(battlefield.physical_pulse([pulse.replace("slot=0", "slot=1"), release], words))
+                self.assertFalse(battlefield.physical_pulse([pulse, release.replace("31", "30")], words))
+
+    def test_frozen_or_inward_cursor_does_not_pass_signed_retreat(self):
+        slope = battlefield.faces.REFERENCE["contacts"]["slope"]
+        point = slope["reference_contact"]["xy"]
+        for _, x, y, _ in battlefield.STROKES:
+            outward = [point[0] + x, point[1] + y]
+            inward = [point[0] - x, point[1] - y]
+            def displacement(stop):
+                return battlefield.signed_motion(slope["face"], point, stop)["outward"]
+            self.assertGreater(displacement(outward), 0)
+            self.assertEqual(displacement(point), 0)
+            self.assertLess(displacement(inward), 0)
+
     def test_face_limit_is_signed_and_on_finite_segment(self):
         floor = battlefield.faces.REFERENCE["contacts"]["floor"]
         point = floor["reference_contact"]["xy"]
