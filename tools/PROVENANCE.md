@@ -426,3 +426,11 @@ unestablished; the raw observations are in the lane's files.
 2026-11-28, film cover exception: with any overlap counting, RustDesk's helper window (class `Tao Thread Event Target`, 22×22, layered and click-through, no layered attributes, screen pixels unchanged) would refuse every Ally take; it was above Eden during the clean `fps-ally-gate-b3` take. It alone is skipped, by class and process name, and listed in the receipt. Host tests only.
 
 2026-11-29, film native backend (gamepad-crisp): `film.py` records through Eden's own MP4 recorder (`recording.start` with `format: "mp4"`, Eden release 3 `native-mp4-2026.11.29`) when `recording.status` reports a `format`, and uses the ffmpeg desktop capture only for `backend: "desktop"`; an Eden without the native recorder is refused; written here on the take contract above. Host tests on the Surface. Review by rv-hit-streak added three corrections: the recording Eden reports must be 1920x1080 (a 21:9 setting gives 1920x822), a runner STOP releases the recorder, and `film.py smoke` needs `--backend desktop`. Flown once on each of two hosts on the pinned release 3 (boot, bridge, Training, then `film:fullscreen` and `film:record` 10 s twice): Yoga `film-native-yoga-1` (`h264_vaapi`; 595 frames with 56 to 60 distinct per second, then 600 with 60 in every second) and Ally `film-native-ally-1` (Media Foundation AMD encoder; 595 frames with 57 to 60, then 600 with 60 in every second). All four takes are 1920x1080 from a 1920x1080 picture with no dropped frame, and stills show the game alone. Not flown: the enlarged-picture and wrong-size refusals, the release on STOP, the refusal on an older Eden, desktop capture on this version, the 3 s wait after a full-screen switch (added after these takes), the XPS and the Surface.
+
+2026-12-04, native-only Eden takes: `film.py` now permits only the built-in
+MP4 recorder. It refuses explicit desktop capture before recorder setup or
+take input and refuses an Eden build without the MP4 endpoint capability.
+This removes the desktop recorder and its standalone smoke command. ffmpeg
+remains available for analysis of existing recordings through `film_probe`.
+The [filming rule](../docs/GIFS.md#documentation-and-tutorial-mp4s) gives
+the approved workflow and what to do if the host cannot keep pace.

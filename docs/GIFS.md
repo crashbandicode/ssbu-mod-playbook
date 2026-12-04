@@ -60,8 +60,9 @@ Use `tools/eden-runner/film.py`. In a hook use
 `with film.take(ctx, name, cap) as cue:`. Here `ctx` is the row context,
 `name` names the take and `cap` is its time cap in seconds. Optional
 arguments are `before=0.8`, `after=1.5`, `stop_after_body=False`,
-`fps=60` and `on_started=None`. The default uses the native recorder,
-which you can select explicitly with `backend="native"`.
+`fps=60` and `on_started=None`. Both an omitted `backend` and
+`backend="native"` use Eden's built-in MP4 recorder. The take refuses a
+desktop backend before starting a recording or sending the take's inputs.
 The recorder requires a supported Eden build (release 3,
 `native-mp4-2026.11.29`, and later). It records Eden's own game picture as
 H.264 in `<name>-1080p-capture.mp4`; other windows, the taskbar and another
@@ -73,8 +74,9 @@ The encoded picture must also be 1920x1080. If Eden reports a different height
 for the requested width, select 16:9 before filming.
 When the step has to switch to full screen it then waits 3 s
 (`FULLSCREEN_SETTLE_S`) before returning, and its receipt records `settled_s`.
-If the recorder is unavailable, check the run's Eden pin. Every host has
-pinned a release with the native recorder since 2026-11-29.
+A build without the MP4 recorder is refused. Check the run's Eden pin
+and use an available host whose build supports the recorder and runs at
+gameplay pace.
 
 To check gameplay pace before a take, sample the game's FPS from the
 control endpoint's `status` while the recorder is running. Keep that
@@ -82,7 +84,8 @@ measurement separately from the clip's measured frame rate, frame count
 and duration. In `<name>-take.json`, the `recorder` field holds Eden's final
 status including its frame count, drop count and encoder.
 
-For `film_probe`, the runner looks for ffmpeg in `$EDEN_FFMPEG`, on `PATH`,
+The standalone `film.py` command probes existing files. For `film_probe`,
+it looks for ffmpeg in `$EDEN_FFMPEG`, on `PATH`,
 in `~/eden-runs/_eden-test/ffmpeg`, then on Windows at
 `%USERPROFILE%\.local\bin\ffmpeg.exe`.
 
@@ -106,49 +109,13 @@ The film lanes used a 55-distinct-frames-per-gameplay-second publication bar
 on 2026-11-27. For current takes, record the measured frame rate and
 reshoot for pace if playback visibly stutters.
 
-### Desktop capture
+### Historical desktop capture (2026-11-27 to 2026-11-28)
 
-The following measurements and window checks document the retired desktop
-recording workflow. On 2026-11-27 the Surface and Yoga had no ffmpeg on
-`PATH`. The Ally's 3 s smoke that day used
-`ddagrab` at 1920x1080: 179 frames, 59.67 captured frames/s. Windows capture
-takes a frame when the desktop has a new one at the panel's refresh rate and
-writes a constant 60 frames/s. On the Ally's 120 Hz panel on 2026-11-28, a
-60 frames/s test pattern stored 54.9 frames/s with 43–57 distinct frames/s
-at 60 Hz; taking new frames at 120 Hz and writing a constant 60 stored
-60.0 frames/s with 58–60 distinct frames/s in every second over three runs.
-This fixes the recorder only: a film cannot have more distinct frames than
-Eden presents. A take matches the live Eden PID and creation time to the
-run's journal before bringing its window to the front, and refuses to record
-if another window stays in front or a visible window is drawn over Eden, for
-example an always-on-top window, because Windows capture films the whole
-desktop. A take also refuses if Eden's window does not cover the monitor. On
-the Ally, Windows maximised windows with a maximise button and Qt sized a
-maximised frameless window to the work area; the Eden fork fix
-`fix/windows-borderless-covers-screen` is not yet released on the Ally. The
-front step is skipped when Eden is already in front and uncovered, because
-repeating it in `fps-ally-gate-b3` brought the taskbar back over Eden. A take
-checks the window again when recording ends and fails if Eden lost the front,
-no longer covers the monitor or is covered. Any positive overlap with a
-visible, non-minimized, non-cloaked window above Eden counts. One named exception
-is recorded in the receipt as `ignored_above`: RustDesk's 22×22 helper window
-(`Tao Thread Event Target`), which on the Ally sits above every window and was
-measured to draw nothing. These are
-endpoint checks, not continuous monitoring: `fps-ally-gate-b1` passed
-the opening check but its film showed the taskbar strip. `gdigrab`
-measured 47–55 frames/s there and is not offered. An Ally film run needs the
-interactive session: the recorder starts through a one-shot scheduled task
-with `pythonw.exe`. In `xplat-ally-10`, the film row passed using `ddagrab`:
-568 frames over 10.0 s, captured 56.8 fps, distinct fps minimum 25 and median
-36, and `length_vs_cap=1.0`. Its distinct-frame rate is below the film lanes'
-55-per-second publication bar; this take is not evidence of publication-quality
-Ally capture. The bridge log records
-`[Bridge] speed fps=57.80 ratio=0.9633 frames=578 ms=10000 frame=6750 wall=1434740831`
-near the start of the take, based on the last request's host/guest clock alignment;
-that speed sample covers the preceding 10 seconds, not just the take.
-
-At the time of these measurements, Linux `x11grab` had only host tests.
-The film lanes had flown their own GStreamer capture.
+The retired desktop recorder could capture an overlaid window or the
+taskbar, and a measured 10 s Ally take fell below the publication bar
+used at the time. `film.py` removed desktop recording and its smoke
+command. The original measurements and limitations are in
+[tools/PROVENANCE.md](../tools/PROVENANCE.md).
 
 ### Native takes flown (2026-11-29)
 
@@ -167,8 +134,8 @@ the game alone.
 Take 1 started straight after the full-screen switch; take 2 had full screen
 already on. Take 1 lost five frames in its first three seconds on both hosts;
 the 3 s wait after the switch was added afterwards and has not been flown.
-The refusal of an enlarged picture, desktop capture on this version, the refusal
-on an older Eden, the XPS and the Surface were not flown. See
+This run pair did not exercise the enlarged-picture refusal or the
+older-build refusal. The XPS and Surface were outside this run pair. See
 [tools/PROVENANCE.md](../tools/PROVENANCE.md).
 
 ## GIFs for image previews

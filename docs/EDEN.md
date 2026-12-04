@@ -103,9 +103,9 @@ The same commands, rows and receipts run on the Surface, the Yoga, the XPS
 | Screen | a private X display per run | the panel of interactive session 1; a second Eden is proposed, not yet run; stills use `screenshot_target: "screen"` | lifecycle config; `routes.frame` |
 | Where the lifecycle runs | on the host | on the host, asked for by the Linux controller; the ledger stays on Linux | `lifecycle.py` `forward_windows`; `eden_test.py` relay |
 | Listener owner (bridge) | `ss -ltnp` | `netstat -ano -p TCP`, matched against the Job's `eden.exe` | `host_os.tcp_listeners`; `routes._bridge_on_owned_listener` |
-| Detached capture | `start_new_session` | `DETACHED_PROCESS`, new process group, break away from the SSH job | `host_os.detached` |
+| Detached bridge log collector | `start_new_session` | `DETACHED_PROCESS`, new process group, break away from the SSH job | `host_os.detached`; `routes.bridge_on` |
 | File locks | `flock` | `msvcrt.locking` | `portable_lock.py` |
-| Film capture | Eden built-in MP4 recorder over the control endpoint | Eden built-in MP4 recorder over the control endpoint | `film.py`, [filming rule](GIFS.md#documentation-and-tutorial-mp4s) |
+| Film capture | Eden built-in MP4 recorder over the control endpoint | Eden built-in MP4 recorder over the control endpoint | `film.py` refuses desktop capture and Eden builds without the MP4 recorder. [Filming rule](GIFS.md#documentation-and-tutorial-mp4s) |
 | Child Python | `python3 -B -I` | `python.exe -B -X utf8` (no `-I`: Pillow is in the user site) | `eden_test._python`, `host_os.python_flags` |
 | Runs root | `/home/intpa/eden-runs` | `C:/home/intpa/eden-runs` | `host_os.RUNS_ROOT` |
 | Staging from the controller | rsync | one tarball over scp, unpacked with `tar.exe` | `eden_test._go_remote_with_mux` |
@@ -516,7 +516,8 @@ repeat Down on the Ally. Pending releases are not pruned.
 - **The receipt** is `out/down-cleanup.json` (each path removed with its bytes, each path kept with its reason),
   with one `Cleanup:` line in RESULTS.md. `film.py` MP4s are row files
   (`<name>-1080p-capture.mp4`) and can be large. `collect --films` copies them.
-  Clean up historical desktop recordings separately.
+  `film.py` refuses desktop capture. Clean up historical desktop recordings
+  separately.
   Proof: host tests only (`test_eden_test.py`); no live Down has run this yet.
 
 **AppImage backing processes must outlive Eden's main process.** lr-09's
