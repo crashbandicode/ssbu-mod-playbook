@@ -434,3 +434,61 @@ This removes the desktop recorder and its standalone smoke command. ffmpeg
 remains available for analysis of existing recordings through `film_probe`.
 The [filming rule](../docs/GIFS.md#documentation-and-tutorial-mp4s) gives
 the approved workflow and what to do if the host cannot keep pace.
+
+2026-12-04, archived desktop capture results (2026-11-27 to 2026-11-29)
+
+These observations came from the retired desktop recording workflow
+documented in `docs/GIFS.md` at `59ed22e`.
+
+On 2026-11-27, the Surface and Yoga had no ffmpeg on `PATH`. The Ally
+recorded 179 frames in its 3 s `ddagrab` smoke at 1920x1080, or 59.67
+captured frames/s. The Windows recorder took each new desktop frame at
+the panel refresh rate and wrote a constant 60 frames/s. On 2026-11-28,
+a 60 frames/s test pattern on the Ally's 120 Hz panel yielded 54.9 stored
+frames/s and 43–57 distinct frames/s when captured at 60 Hz. Capturing at
+120 Hz and writing a constant 60 yielded 60.0 stored frames/s and 58–60
+distinct frames/s in each second across three runs. That change improved
+recorder cadence. The number of distinct frames remained bounded by the
+frames Eden presented.
+
+The Windows recorder filmed the whole desktop. It matched the live Eden
+PID and creation time to the run journal before raising the window. It
+refused to start if another window stayed in front, a visible window
+(including an always-on-top window) covered any part of Eden, or Eden
+failed to cover the monitor. On the Ally, Windows maximized windows that
+had a maximize button, and Qt sized a maximized frameless window to the
+work area. The Eden fork fix `fix/windows-borderless-covers-screen` had
+yet to be released on the Ally.
+The recorder skipped raising a window that was already in front and
+uncovered because repeating that step in `fps-ally-gate-b3` had brought
+the taskbar back over Eden. At the end it failed the take if Eden had
+lost the foreground, lost full monitor coverage, or become covered. Any
+positive overlap from a visible, non-minimized, non-cloaked window above
+Eden counted. The sole exception appeared as `ignored_above` in the
+receipt, for RustDesk's 22×22 `Tao Thread Event Target` helper. On the Ally
+the helper sat above every window and was measured to draw nothing.
+
+Window coverage was checked only at the start and end. In `fps-ally-gate-b1`,
+the opening check passed and the recording still showed the taskbar
+strip. `gdigrab` measured 47–55 frames/s on the Ally and was excluded as
+a recording option. Ally recording required the interactive session,
+where a one-shot scheduled task launched the recorder with `pythonw.exe`.
+
+The `xplat-ally-10` film row passed using `ddagrab`. It recorded 568 frames
+over 10.0 s at 56.8 captured fps, with a minimum of 25 and median of 36
+distinct frames per second and `length_vs_cap=1.0`. Its cadence fell short
+of the film lanes' 55-distinct-frames-per-gameplay-second publication
+bar, so the take did not establish publication-quality capture on the
+Ally. The bridge logged the following near the start of the take, based
+on the last request's host/guest clock alignment. It described the
+preceding 10 s.
+
+```text
+[Bridge] speed fps=57.80 ratio=0.9633 frames=578 ms=10000 frame=6750 wall=1434740831
+```
+
+Linux `x11grab` had been tested only on the host. The film lanes had run
+their own GStreamer capture. The guide recorded that every host had pinned
+a release with the native recorder by 2026-11-29. The Yoga and Ally
+release 3 runs that day exercised native recording and left desktop
+capture on that release untested.

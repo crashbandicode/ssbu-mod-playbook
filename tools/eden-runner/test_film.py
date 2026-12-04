@@ -151,10 +151,6 @@ class FilmTests(unittest.TestCase):
             for capture in (film.take, film.record):
                 with self.subTest(windows=windows, capture=capture.__name__), \
                         mock.patch.object(host_os, 'WINDOWS', windows), \
-                        mock.patch.object(host_os, 'eden_pid', create=True) as pid, \
-                        mock.patch.object(host_os, 'window_front', create=True) as front, \
-                        mock.patch.object(host_os, 'display_refresh_hz', create=True) as refresh, \
-                        mock.patch.object(host_os, 'interactive_task_start', create=True) as task, \
                         mock.patch.object(film.subprocess, 'Popen') as process, \
                         mock.patch.object(film, 'ffmpeg_path') as ffmpeg, \
                         mock.patch.object(routes, 'play') as play:
@@ -164,7 +160,7 @@ class FilmTests(unittest.TestCase):
                                 self.fail('desktop take entered the row body')
                         else:
                             film.record(ctx, 'clip', 3, play='do-not-play', backend='desktop')
-                for effect in (ctx.call, started, pid, front, refresh, task, process, ffmpeg, play):
+                for effect in (ctx.call, started, process, ffmpeg, play):
                     effect.assert_not_called()
                 self.assertEqual(set(ctx.row_dir.iterdir()), set(movies))
                 for path, content in movies.items():
@@ -181,8 +177,6 @@ class FilmTests(unittest.TestCase):
                          ['_record', str(spec_path)]):
                 with self.subTest(windows=windows, command=args[0]), \
                         mock.patch.object(host_os, 'WINDOWS', windows), \
-                        mock.patch.object(host_os, 'display_refresh_hz', create=True) as refresh, \
-                        mock.patch.object(host_os, 'interactive_task_start', create=True) as task, \
                         mock.patch.object(film.subprocess, 'Popen') as process, \
                         mock.patch.object(film, 'ffmpeg_path') as ffmpeg, \
                         redirect_stderr(io.StringIO()) as stderr:
@@ -190,7 +184,7 @@ class FilmTests(unittest.TestCase):
                         film.main(args)
                     self.assertEqual(rejected.exception.code, 2)
                     self.assertIn(f"invalid choice: '{args[0]}'", stderr.getvalue())
-                for effect in (refresh, task, process, ffmpeg):
+                for effect in (process, ffmpeg):
                     effect.assert_not_called()
                 self.assertEqual(list(self.root.iterdir()), [spec_path])
                 self.assertEqual(json.loads(spec_path.read_text()), spec)
@@ -287,12 +281,9 @@ class NativeFilmTests(unittest.TestCase):
 
     def test_native_default_flow_and_receipt(self):
         ctx, eden = self.eden_context(zero_polls=2)
-        with mock.patch.object(film, 'Recorder', create=True) as desktop:
-            desktop.return_value.finish.return_value = {'returncode': 0}
-            with film.take(ctx, 'clip', 0.3, before=0, after=0) as cue:
-                cue('one')
-                cue('two')
-        desktop.assert_not_called()
+        with film.take(ctx, 'clip', 0.3, before=0, after=0) as cue:
+            cue('one')
+            cue('two')
         self.assertEqual(self.methods(eden, 'recording.start'), [{
             'path': str(ctx.row_dir / 'clip-1080p-capture.mp4'), 'format': 'mp4',
             'fps': 60, 'width': 1920, 'duration_ms': 300}])
@@ -318,17 +309,11 @@ class NativeFilmTests(unittest.TestCase):
         self.assertEqual(len(self.methods(eden, 'recording.start')), 1)
         self.assertFalse(output.exists())
 
-    def test_native_windows_does_not_query_desktop(self):
+    def test_native_windows_records_through_eden(self):
         ctx, eden = self.eden_context()
-        with mock.patch.object(host_os, 'WINDOWS', True), \
-                mock.patch.object(host_os, 'eden_pid') as pid, \
-                mock.patch.object(host_os, 'window_front') as front, \
-                mock.patch.object(host_os, 'window_state') as state, \
-                mock.patch.object(host_os, 'display_refresh_hz') as refresh:
+        with mock.patch.object(host_os, 'WINDOWS', True):
             with film.take(ctx, 'clip', 0.3, before=0, after=0, backend='native'):
                 pass
-        for check in (pid, front, state, refresh):
-            check.assert_not_called()
         self.assertEqual(self.receipt(ctx)['host_os'], 'windows')
         self.assertEqual(len(self.methods(eden, 'recording.start')), 1)
 
