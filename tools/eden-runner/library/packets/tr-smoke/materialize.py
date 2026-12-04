@@ -1,12 +1,83 @@
 """Copy the common packet into a fresh run packet and bind its admitted instance and target."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
+import struct
 
 
-def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden_diagnostics=False, pins=None):
+def diagnostic_symbols(nro, elf, expected_hash):
+    """Derive Eden's module id and PATH_MODAL from the exact paired release artifacts."""
+    image, linked = nro.read_bytes(), elf.read_bytes()
+    if hashlib.sha256(image).hexdigest() != expected_hash or image[0x10:0x14] != b"NRO0":
+        raise ValueError("Release NRO differs from the packet target")
+    if linked[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", linked, 18)[0] != 183:
+        raise ValueError("Expected a little-endian AArch64 ELF64")
+    headers = struct.unpack_from("<Q", linked, 32)[0]
+    stride, count = struct.unpack_from("<HH", linked, 54)
+    loads = []
+    bss = []
+    for index in range(count):
+        kind, flags, offset, address, _, size, memory, _ = struct.unpack_from("<II6Q", linked, headers + stride * index)
+        if kind != 1:
+            continue
+        if size:
+            loads.append((address, offset, size))
+        if flags & 2 and memory > size:
+            bss.append((address + size, address + memory))
+    if len(loads) != 3:
+        raise ValueError("ELF must supply all three initialized NRO segments")
+    for i, (address, offset, size) in enumerate(loads):
+        start, padded = struct.unpack_from("<II", image, 0x20 + 8 * i)
+        # elf2nro fills the reserved NRO header within the first segment.
+        first = 0x80 if i == 0 else 0
+        if (start != address or size < first or size > padded
+                or offset + size > len(linked) or start + padded > len(image)
+                or image[start + first:start + size] != linked[offset + first:offset + size]
+                or any(image[start + size:start + padded])
+                or i == 0 and (address != 0 or image[:16] != linked[offset:offset + 16])):
+            raise ValueError(f"Release NRO segment {i} differs from ELF")
+    # Read ELF64 .symtab directly so identical packet preparation also works
+    # on the Windows runner without a compiler or binutils installation.
+    shoff, = struct.unpack_from("<Q", linked, 40)
+    step, count = struct.unpack_from("<HH", linked, 58)
+    sections = [struct.unpack_from("<II4QII2Q", linked, shoff + i * step) for i in range(count)]
+    offsets = {"PATH_MODAL": [], "INPUT_OWNERS": []}
+    for _, kind, _, _, start, size, link, _, _, entry in sections:
+        if kind != 2:
+            continue
+        if link >= count or entry != 24 or size % entry or start + size > len(linked):
+            raise ValueError("Invalid ELF symbol table")
+        names = sections[link]
+        if names[1] != 3 or names[4] + names[5] > len(linked):
+            raise ValueError("Invalid ELF symbol name table")
+        strings = linked[names[4]:names[4] + names[5]]
+        for pos in range(start, start + size, entry):
+            name_at, info, _, section, addr, width = struct.unpack_from("<IBBHQQ", linked, pos)
+            if info & 15 != 1 or width != 1 or section >= count or sections[section][1] != 8:
+                continue
+            if not any(lo <= addr < hi for lo, hi in bss):
+                continue
+            end = strings.find(b"\0", name_at)
+            if end < 0:
+                raise ValueError("Unterminated ELF symbol name")
+            spelling = strings[name_at:end]
+            match = re.search(rb"training_rooms.*(?:10(PATH_MODAL)|12(INPUT_OWNERS))(?:\.\d+)?$", spelling)
+            if match and spelling.startswith((b"_ZN", b"_R")):
+                offsets[(match[1] or match[2]).decode()].append(addr)
+    def byte_offset(name):
+        if len(offsets[name]) != 1:
+            raise ValueError(f"Expected one BSS byte for the {name} symbol")
+        return offsets[name][0]
+
+    return {"path_modal_offset": byte_offset("PATH_MODAL"), "input_owners_offset": byte_offset("INPUT_OWNERS"),
+            "plugin_build_id": image[0x40:0x60].hex(),
+            "nro_sha256": expected_hash, "elf_sha256": hashlib.sha256(linked).hexdigest()}
+
+
+def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden_diagnostics=False, pins=None, release_nro=None, release_elf=None, room_port=None):
     if not re.fullmatch("[a-zA-Z0-9_-]+", instance):
         raise ValueError("Invalid runner instance")
     if not re.fullmatch("[0-9a-f]{40}",commit) or not re.fullmatch("[0-9a-f]{64}",nro_sha256):
@@ -16,11 +87,18 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
     src = Path(__file__).resolve().parent
     plan = json.loads((src/"rows.json").read_bytes())
     plan["target"]["plugin"] = {"tree":str(tree.resolve()),"commit":commit,"nro_sha256":nro_sha256}
+    if room_port is not None:
+        if hardware or type(room_port) is not int or not 1 <= room_port <= 65535:
+            raise ValueError("room_port must be an Eden frontend UDP port")
+        plan["room_port"] = room_port
     for row in plan["rows"]:
         row["on"] = instance
     if hardware:
         plan["session_recording"] = {"on":"sw","marks":["row-start","row-end"],"per_row_files":False}
     if eden_diagnostics:
+        if not release_nro or not release_elf:
+            raise ValueError("Eden diagnostics need both --release-nro and --release-elf")
+        symbols = diagnostic_symbols(release_nro, release_elf, nro_sha256)
         plan["eden_diagnostics"] = True
     lineup = json.loads((pins or src/"card-pins.json").read_bytes())["plugins"]
     if (len(lineup) != 21 or lineup.get("libtraining_rooms.nro") != nro_sha256 or
@@ -28,6 +106,8 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
         raise ValueError("Staged lineup does not match the requested 21-plugin parity target")
     shutil.copytree(src,out,ignore=shutil.ignore_patterns("__pycache__","materialize.py","rows.json"))
     (out/"card-pins.json").write_text(json.dumps({"plugins":lineup},indent=2)+"\n",encoding="utf-8")
+    if eden_diagnostics:
+        (out/"native-symbols.json").write_text(json.dumps(symbols,indent=2)+"\n",encoding="utf-8")
     (out/"rows.json").write_text(json.dumps(plan,indent=2)+"\n",encoding="utf-8")
     return plan
 
@@ -39,7 +119,10 @@ if __name__ == "__main__":
     cli.add_argument("--tree",type=Path,required=True)
     cli.add_argument("--commit",required=True)
     cli.add_argument("--nro-sha256",required=True)
+    cli.add_argument("--release-nro",type=Path)
+    cli.add_argument("--release-elf",type=Path)
     cli.add_argument("--pins",type=Path,help="Staged card-pins.json for the common 21-plugin lineup")
+    cli.add_argument("--room-port", type=int, help="owned Eden frontend room UDP port")
     cli.add_argument("--hardware",action="store_true")
     cli.add_argument("--eden-diagnostics",action="store_true")
     materialize(**vars(cli.parse_args()))
