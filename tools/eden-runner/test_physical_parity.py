@@ -99,6 +99,11 @@ class PhysicalTests(unittest.TestCase):
                 physical_bridge.Session(wire).identity(**CONTRACT, expected_boot=BOOT)
             self.assertEqual(wire.sent, [])
 
+    def test_provider_await_crosses_the_spool_without_forwarding_fixture_ownership(self):
+        switch_hw.bridge_v2(self.run, 'await tr.menu since=12 timeout=20000 open=1', 'restore', 'await off')
+        self.assertEqual(switch_hw.spool_requests(self.run / 'bridge'),
+                         [b'await tr.menu since=12 timeout=20000 open=1', b'await off'])
+
     def test_cold_chord_needs_fresh_install_and_fresh_matching_still(self):
         from PIL import Image
         ref = self.run / 'prompt.png'
