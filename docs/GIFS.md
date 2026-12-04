@@ -2,6 +2,13 @@
 
 ## Documentation and tutorial MP4s
 
+**Standing rule (2026-12-03).** Every Eden take in every lane uses Eden's
+built-in MP4 recorder over the control endpoint. Never film with a desktop
+recorder, including `x11grab`, `ddagrab`, or any other screen capture, even
+as a fallback. If recording slows gameplay enough to prevent the take, move
+to another available Eden host. If no host can perform the take, post
+`QUESTION` with the measurements.
+
 A clip is legible and shows the effect. Use one short MP4 per behavior,
 trimmed to the action, loop-friendly and about 10 seconds at most. Main
 clips are about 1280×720. Name a close-up that makes a small detail readable
@@ -49,13 +56,13 @@ detail. MP4 is suitable for both. Keep the original recordings out of git.
 
 ## Film a 1080p60 take (2026-11-27)
 
-One tool with two backends: `tools/eden-runner/film.py`. In a hook use
-`with film.take(ctx, name, cap) as cue:`: `ctx` is the row context, `name`
-names the take and `cap` is its time cap in seconds. Optional arguments are
-`before=0.8`, `after=1.5`, `stop_after_body=False`, `fps=60` and
-`on_started=None`, plus `backend=None`, `"native"` or `"desktop"`. `None`
-and `"native"` both select the native backend.
-The native backend requires the run's Eden to have it (release 3,
+Use `tools/eden-runner/film.py`. In a hook use
+`with film.take(ctx, name, cap) as cue:`. Here `ctx` is the row context,
+`name` names the take and `cap` is its time cap in seconds. Optional
+arguments are `before=0.8`, `after=1.5`, `stop_after_body=False`,
+`fps=60` and `on_started=None`. The default uses the native recorder,
+which you can select explicitly with `backend="native"`.
+The recorder requires a supported Eden build (release 3,
 `native-mp4-2026.11.29`, and later). It records Eden's own game picture as
 H.264 in `<name>-1080p-capture.mp4`; other windows, the taskbar and another
 Eden cannot get into the film, and two Edens on one host can each record
@@ -66,21 +73,18 @@ The encoded picture must also be 1920x1080. If Eden reports a different height
 for the requested width, select 16:9 before filming.
 When the step has to switch to full screen it then waits 3 s
 (`FULLSCREEN_SETTLE_S`) before returning, and its receipt records `settled_s`.
-Desktop capture runs only when a take asks for it with `"backend": "desktop"`.
-On an Eden without the native recorder any other take refuses with
-`film: this Eden has no native MP4 recorder; for desktop capture pass "backend": "desktop"`:
-since 2026-11-29 every host pins release 3, so such an Eden is a wrong pin or
-a candidate. The desktop backend writes `<name>-1080p-capture.mkv` and
-`<name>-1080p-capture.log`.
+If the recorder is unavailable, check the run's Eden pin. Every host has
+pinned a release with the native recorder since 2026-11-29.
 
-Both backends write `<name>-take.json` with the same keys.
-The receipt keeps `display`, `size`, `fps`, `source`, `cues_after_first_bytes`,
-`capture_status` and `cap_s`, plus `backend`, `host_os`, `recorder`,
-`film_probe`, `length_vs_cap`, `capture_hz`, `window` and `window_end`.
-For native capture, `recorder` holds Eden's final status and `returncode`,
-and the capture rate and window fields are null. For desktop capture it
-holds the ffmpeg recorder's process status and the window fields describe
-the Windows checks. ffmpeg is needed on the host for `film_probe` on both.
+To check gameplay pace before a take, sample the game's FPS from the
+control endpoint's `status` while the recorder is running. Keep that
+measurement separately from the clip's measured frame rate, frame count
+and duration. In `<name>-take.json`, the `recorder` field holds Eden's final
+status including its frame count, drop count and encoder.
+
+For `film_probe`, the runner looks for ffmpeg in `$EDEN_FFMPEG`, on `PATH`,
+in `~/eden-runs/_eden-test/ffmpeg`, then on Windows at
+`%USERPROFILE%\.local\bin\ffmpeg.exe`.
 
 As row steps:
 
@@ -91,9 +95,6 @@ As row steps:
 ]
 ```
 
-To select the desktop backend, add `"backend": "desktop"` to the
-`film:record` step's `args`.
-
 `film_probe` (also `python3 film.py probe <film>…`) uses `ffmpeg -f framemd5`,
 not ffprobe. It reports `duration`, `size`, `frames`, `width`, `height`,
 `captured_fps`, `distinct_per_second` (frames whose hash differs from the one
@@ -101,23 +102,15 @@ before, per film second), `distinct_fps_min` and `distinct_fps_median`.
 Repeated frames mean the screen had not changed; a still menu legitimately
 repeats frames, so judge seconds of live gameplay.
 
-The film lanes' published-clip numbers (2026-11-27) are at least 55 distinct
-frames in each gameplay second and a file length equal to the take length.
-The tool reports; it does not gate.
+The film lanes used a 55-distinct-frames-per-gameplay-second publication bar
+on 2026-11-27. For current takes, record the measured frame rate and
+reshoot for pace if playback visibly stutters.
 
 ### Desktop capture
 
-Only a take with `"backend": "desktop"` uses desktop capture; the window
-checks below and the limit of one desktop recorder at a time apply to it alone.
-
-ffmpeg is found in order at `$EDEN_FFMPEG`, on `PATH`,
-`~/eden-runs/_eden-test/ffmpeg`, then on Windows
-`%USERPROFILE%\.local\bin\ffmpeg.exe`. On 2026-11-27 the Surface and Yoga had
-none on `PATH`.
-
-Check a host before a film run:
-`python3 film.py smoke --backend desktop --out <dir> --seconds 3 [--display :N]`. Linux needs
-the display; Windows refuses one. On 2026-11-27 the Ally's 3 s smoke used
+The following measurements and window checks document the retired desktop
+recording workflow. On 2026-11-27 the Surface and Yoga had no ffmpeg on
+`PATH`. The Ally's 3 s smoke that day used
 `ddagrab` at 1920x1080: 179 frames, 59.67 captured frames/s. Windows capture
 takes a frame when the desktop has a new one at the panel's refresh rate and
 writes a constant 60 frames/s. On the Ally's 120 Hz panel on 2026-11-28, a
@@ -154,8 +147,8 @@ Ally capture. The bridge log records
 near the start of the take, based on the last request's host/guest clock alignment;
 that speed sample covers the preceding 10 seconds, not just the take.
 
-Linux `x11grab` is host tests only; no boot has filmed through it yet. The
-film lanes' own GStreamer capture remains what was flown.
+At the time of these measurements, Linux `x11grab` had only host tests.
+The film lanes had flown their own GStreamer capture.
 
 ### Native takes flown (2026-11-29)
 
@@ -188,15 +181,15 @@ useful region where the preview permits it, turn off dithering and try 128
 colors if text stays readable. If the GIF is still over budget, report its
 size for review. A README GIF is 1280 pixels wide and under 10 seconds.
 
-Eden-GIF can record image previews directly. The gsp-visualizer,
-ssbu-quiet-elite-switch, elite-rematch and ssbu-tile-cursor README previews
-used its built-in recorder.
+For Eden previews, film the take as an MP4 and convert it to a GIF
+offline. Earlier gsp-visualizer, ssbu-quiet-elite-switch, elite-rematch and
+ssbu-tile-cursor README previews used Eden-GIF's direct GIF recorder.
 
 ## Record
 
 `recording.start` takes:
 
-For GIF:
+Legacy direct GIF parameters:
 
 | Field | Range | Default |
 | --- | --- | --- |
@@ -213,16 +206,17 @@ and 160–1920 (default 1920), `duration_ms` is 100–600,000, and optional
   recording runs at a time.
 - **Output file:** the folder must exist and the file must not. The GIF
   appears only after it is finalized.
-- **Speed:** recording adds GPU readback, so the game runs slower and route
-  waits need more slack. Dropped frames keep their timestamps, so the GIF
+- **Speed:** recording adds GPU readback and can slow the game. Check the
+  pace with the recorder running before relying on a timed route. Dropped frames keep their timestamps, so the GIF
   plays at game speed.
 - **Status:** `recording.status` reports `state`, `frames`,
   `dropped_frames`, `source_width`, `source_height`, `format`, `encoder`,
   `error` and the other fields. Check `state` and `error`
   at the end; an accepted start doesn't prove the file was written.
 
-`tools/eden-solo/record.ps1` starts a recording, waits a lead-in, sends
-moves, then polls the status until the recording finishes:
+In the older direct-GIF workflow, `tools/eden-solo/record.ps1` started a
+recording, waited a lead-in, sent moves and polled the status until it
+finished:
 
 ```text
 record.ps1 -Label e19 -Name hover -DurationMs 8000 -Width 1280 -Fps 10 -Moves 'btn:lstick,right:700;btn:lstick,right:700;btn:lstick,right:700'
@@ -232,9 +226,9 @@ record.ps1 -Label e19 -Name hover -DurationMs 8000 -Width 1280 -Fps 10 -Moves 'b
   `x,y,ms,pause_ms` or a button press `btn:<buttons>:pause_ms`.
   `btn:lstick,right` is a tile-cursor step.
 - **Output:** `/home/intpa/gsp-visualizer/eden/captures/<label>-<name>.gif`.
-  This path is set in the script; edit it for another repo.
+  The path was set in the script.
 
-Other recorders:
+Related legacy recipes:
 
 - `tools/eden-pair/chain.ps1 -GifName x.gif` records on instance `s` after
   the first match. The defaults are 15 s, 640 wide and 12 fps (`-GifSeconds`,
@@ -246,8 +240,9 @@ Other recorders:
 
 ## A `gif` step in a test run
 
-Record an image preview during its test row so the same boot captures the
-action and runs the checks.
+This section documents the runner's legacy Eden GIF step and Switch
+session-cutting step. For a new Eden take, use `film:record` during the test
+row and convert the MP4 to a GIF offline if an image is needed.
 
 ```json
 {"gif": {"name": "hit", "preset": "preview", "out": "docs/media/hit.gif",
