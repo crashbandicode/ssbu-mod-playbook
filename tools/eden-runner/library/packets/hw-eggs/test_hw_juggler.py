@@ -1,10 +1,13 @@
 """The physical Juggler witnesses separate neutral landings from player hits."""
+import hashlib
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import Mock, patch
 
 packet = Path(__file__).resolve().parent
 sys.path[:0] = [str(packet), str(packet.parent / "tr-smoke"), str(packet.parents[2])]
+import hw_juggler
 from hw_juggler import landed, positive_contact
 
 
@@ -26,3 +29,25 @@ class JugglerWitnesses(unittest.TestCase):
         self.assertFalse(positive_contact(live, {**after,"hits":"0"}, pair))
         pair["positions"][1]["dmg"] = "60"
         self.assertFalse(positive_contact(live, after, pair))
+
+    def test_both_rows_admit_the_original_settings_and_measured_pad_controls(self):
+        raw = b'{"menu":{"juggle_cpu_fighter":[1],"juggle_attempts":[1],"juggle_difficulty":[1]}}'
+        bindings = {"jump": "x", "attack": "a"}
+        ctx = Mock()
+
+        class RecordingStarted(Exception):
+            pass
+
+        for strike in (False, True):
+            with (self.subTest(strike=strike), patch.object(hw_juggler.editor_hooks, "state"),
+                  patch.object(hw_juggler, "see"), patch.object(hw_juggler, "reset"),
+                  patch.object(hw_juggler, "stock_pair", return_value={}),
+                  patch.object(hw_juggler.routes, "_fetch_settings", return_value=raw) as read,
+                  patch.object(hw_juggler.routes, "gameplay_button", side_effect=lambda _, action: bindings[action]),
+                  patch.object(hw_juggler.common, "take", side_effect=RecordingStarted) as take):
+                with self.assertRaises(RecordingStarted):
+                    hw_juggler.run(ctx, strike=strike)
+                read.assert_called_once_with(ctx, cap=12)
+                witness = take.call_args.args[2]
+                self.assertEqual(witness["settings_before"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(witness["mapped"], bindings if strike else {})
