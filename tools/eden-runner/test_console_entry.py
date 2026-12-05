@@ -28,6 +28,15 @@ class ConsoleEntryTests(unittest.TestCase):
                 self.assertIn(key, err.getvalue())
             dispatch.assert_not_called()
 
+    def test_missing_fallback_inputs_all_identified_locally(self):
+        with tempfile.TemporaryDirectory() as root:
+            cfg = {"rig": {}, "ftp": {}, "packets": [{"manifest": "test.json"}],
+                   "bridge_fallback": {"source": "prior.nro", "pins": "prior-pins.json",
+                                       "manifests": {"cpu": "old-cpu.json"}}}
+            issues = entry.prerequisites(cfg, Path(root))
+            for name in ("source", "pins", "manifests.cpu"):
+                self.assertTrue(any(issue.startswith("bridge_fallback." + name + ":") for issue in issues))
+
     def test_same_interpreter_and_private_config_for_run_and_offline_check(self):
         with tempfile.TemporaryDirectory() as root:
             p = Path(root) / 'rig.json'

@@ -44,6 +44,19 @@ def prerequisites(config, base, *, replay=False):
         location('rig.' + name, rig.get(name))
     for name in ('baseline', 'source'):
         location('ftp.' + name, ftp.get(name))
+    if 'bridge_fallback' in config:
+        fallback = config['bridge_fallback']
+        if isinstance(fallback, dict):
+            for name in ('source', 'pins'):
+                location('bridge_fallback.' + name, fallback.get(name))
+            manifests = fallback.get('manifests', {})
+            if isinstance(manifests, dict):
+                for name, filename in manifests.items():
+                    location('bridge_fallback.manifests.' + name, filename)
+            else:
+                issues.append('bridge_fallback.manifests: supply a packet-name to manifest-path map')
+        else:
+            issues.append('bridge_fallback: supply the fallback bridge file and plugin pins')
     for name in ('owner', 'device', 'firmware', 'log_host', 'bridge_host'):
         if not rig.get(name) or '.invalid' in str(rig.get(name)) or 'OPERATOR-PAD' in str(rig.get(name)):
             issues.append('rig.' + name + ': enter the value for your rig')
