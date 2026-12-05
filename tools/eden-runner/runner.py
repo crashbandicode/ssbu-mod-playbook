@@ -4483,6 +4483,11 @@ def main(argv=None):
         return 1 if report['errors'] else 0
     if not args.instances:
         parser.error(f'{args.mode} needs --instances')
+    if (args.mode == 'run' and sys.platform.startswith('linux') and args.instances.name == 'instances.json'
+            and args.instances.parent.name == 'state' and args.instances.with_name('lifecycle.json').is_file()):
+        import eden_private_display
+        for seat in [args.on] if args.on else json.loads(args.instances.read_bytes()):
+            eden_private_display.admit_fixture(args.instances, seat)
     instances_bytes = args.instances.read_bytes()
     instances = json.loads(instances_bytes)
     instances_sha256 = hashlib.sha256(instances_bytes).hexdigest()
