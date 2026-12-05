@@ -341,7 +341,7 @@ def play_packet(spec, rig, baseline, directory, *, manual_guest_authorization=No
 
         tool.measure_joined_guest = measure_joined
     tool.require_row_recording = True
-    tool.session_checks = RowChecks(baseline, directory.parent, observer, spec.get("measure_after", ()), tap)
+    tool.session_checks = RowChecks(baseline, rig.run, observer, spec.get("measure_after", ()), tap)
     try:
         if spec.get("return_to_main"):
             import routes

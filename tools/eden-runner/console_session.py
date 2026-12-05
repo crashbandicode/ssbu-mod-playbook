@@ -130,6 +130,30 @@ def bind_packets(config, out, path):
         packet["manifest"] = str(dest / "rows.json")
 
 
+def packet_directory(config, out, packet):
+    return out if len(config["packets"]) == 1 else out / "packets" / packet["name"]
+
+
+def stage_rows(config, out):
+    """Keep the packet and its relative inputs together, as Eden new does."""
+    import shutil
+    for packet in config["packets"]:
+        directory = packet_directory(config, out, packet)
+        source = Path(packet["manifest"])
+        dest = directory / "rows"
+        if dest.is_relative_to(source.parent):
+            raise ValueError("the run directory must be outside the source packet")
+        if source.parent == out / "materialized" / packet["name"]:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            source.parent.rename(dest)
+        else:
+            shutil.copytree(source.parent, dest, symlinks=True)
+        if source.name != "rows.json":
+            shutil.copy2(source, dest / "rows.json")
+        packet["manifest"] = str(dest / "rows.json")
+        (directory / "out").mkdir()
+
+
 def packet_rows(packet):
     rows = runner.expand_library(load(packet["manifest"]))["rows"]
     selected = packet.get("rows")
@@ -389,7 +413,7 @@ class Console:
                 self.stage("preclose-" + name, self.preclose, retry=True)
                 self.stage("cold-" + name, self.cold_restart)
                 self.stage("startup-" + name, self.startup_files)
-            directory = self.rig.run / ("packet-" + name)
+            directory = packet_directory(self.config, self.out, packet) / "out"
             index = self.out / "packet-paths.json"
             paths = load(index) if index.exists() else {}
             console_rows.carry_observations(packet, paths, directory, self.baseline)
@@ -552,42 +576,55 @@ class Console:
                 self.rig._save()
             raise
 
-    def run(self):
+    def up(self):
+        self.stage("recording", self.rig.start_obs)
+        self.stage("sd-only", self.rig.open_dbi)
+        self.stage("baseline", self.checkout)
+        self.stage("bridge-added", lambda: self.transaction("add"), retry=True)
+        self.rig.config.update(card_receipt=self.out / "installed.json", parity_session=self.admission_config())
+        self.stage("launched", self.rig.launch)
+        self.stage("admitted", self.rig.admit)
+        self.stage("startup-files", self.startup_files)
+        if self.pins["plugins"].get(parity_ftp.NAME) == EDEN_JOIN_BRIDGE[0]:
+            self.stage("bridge-provider-smoke", self.smoke_before_packets)
+            first = self.config["packets"][0]
+            if not first.get("new_boot") and packet_rows(first)[0]["id"] == "solo-first-entry":
+                self.stage("preclose-smoke", self.preclose, retry=True)
+                self.stage("cold-after-smoke", self.cold_restart)
+                self.stage("startup-after-smoke", self.startup_files)
+
+        self.mark("ready-for-rows", "verified")
+
+    def run_rows(self):
+        if not self.done("ready-for-rows") or self.done("released") or self.rig.state.get("navigation_stop"):
+            raise RuntimeError("row execution requires the admitted session and a verified startup footprint")
         if grant := self.config.get("manual_guest_authorization"):
             from ldn_admission import bind_manual_pick_authorization
             self.manual_guest_authorization = bind_manual_pick_authorization(grant, self.out)
-        self.stage("claimed", self.rig.claim)
         try:
-            self.stage("recording", self.rig.start_obs)
-            self.stage("sd-only", self.rig.open_dbi)
-            self.stage("baseline", self.checkout)
-            self.stage("bridge-added", lambda: self.transaction("add"), retry=True)
-            self.rig.config.update(card_receipt=self.out / "installed.json", parity_session=self.admission_config())
-            self.stage("launched", self.rig.launch)
-            self.stage("admitted", self.rig.admit)
-            self.stage("startup-files", self.startup_files)
-            if self.pins["plugins"].get(parity_ftp.NAME) == EDEN_JOIN_BRIDGE[0]:
-                self.stage("bridge-provider-smoke", self.smoke_before_packets)
-                first = self.config["packets"][0]
-                if not first.get("new_boot") and packet_rows(first)[0]["id"] == "solo-first-entry":
-                    self.stage("preclose-smoke", self.preclose, retry=True)
-                    self.stage("cold-after-smoke", self.cold_restart)
-                    self.stage("startup-after-smoke", self.startup_files)
             self.packets()
         finally:
-            try:
-                if self.config.get("peer") and getattr(self.rig, "peer", None):
-                    self.rig.peer.finish()
-            finally:
+            if getattr(self.rig, "peer", None):
+                self.rig.peer.finish()
                 self.rig.peer = None
-                if self.rig.state.get("navigation_stop"):
-                    stop = self.rig.state["navigation_stop"]
-                    self.mark("handback", "stopped", reason=stop.get("reason", "unrecognized native dialog"),
-                              observation=stop)
-                elif self.done("admitted"):
-                    self.cleanup()
-                else:
-                    self.recover()
+
+    def finish(self):
+        if self.rig.state.get("navigation_stop"):
+            stop = self.rig.state["navigation_stop"]
+            self.mark("handback", "stopped", reason=stop.get("reason", "unrecognized native dialog"),
+                      observation=stop)
+        elif self.done("admitted"):
+            self.cleanup()
+        else:
+            self.recover()
+
+    def run(self):
+        self.stage("claimed", self.rig.claim)
+        try:
+            self.up()
+            self.run_rows()
+        finally:
+            self.finish()
 
 
 FALLBACK_MARKER = "bridge-fallback.json"
@@ -659,7 +696,7 @@ def report(config, out):
     paths = console_rows.read(out / "packet-paths.json", {})
     docs = []
     for spec in config["packets"]:
-        directory = Path(paths.get(spec["name"], out / "unflown" / spec["name"]))
+        directory = Path(paths.get(spec["name"], packet_directory(config, out, spec) / "out"))
         docs.append((spec["name"], console_rows.certify_packet(spec, directory, out / "rig" / "obs-stats.jsonl")))
     totals = {grade: sum(doc["totals"][grade] for _, doc in docs) for grade in console_rows.console_evidence.GRADES}
     row_totals = {grade: sum(doc["row_totals"][grade] for _, doc in docs) for grade in console_rows.console_evidence.ROW_GRADES}
@@ -680,10 +717,60 @@ def report(config, out):
     atomic_json(out / "results.json", result)
     text += ["", "| Grade | Rows | Clauses |", "| --- | ---: | ---: |"] + [
         f"| {grade} | {count} | {totals.get(grade, '—')} |" for grade, count in row_totals.items()]
-    for name, _ in docs:
-        folder = Path(paths.get(name, out / "unflown" / name))
+    for spec, (name, _) in zip(config["packets"], docs, strict=True):
+        folder = Path(paths.get(name, packet_directory(config, out, spec) / "out"))
         text += ["", "## " + name, "", (folder / "CONSOLE-RESULTS.md").read_text()]
     (out / "RESULTS.md").write_text("\n".join(text) + "\n")
+
+
+def eden_phase(mode, run):
+    """Reopen a prepared Switch run. Read-only phases never construct a rig."""
+    out = Path(run).resolve()
+    config = load(out / "session.json")
+    if mode == "pace":
+        for packet in config["packets"]:
+            folder = packet_directory(config, out, packet) / "out"
+            statuses = {r["id"]: console_rows.read(folder / (r["id"] + ".json"), {}).get("status", "NOT-RUN")
+                        for r in packet_rows(packet)}
+            print(json.dumps({"packet": packet["name"], "rows": statuses}))
+        return 0
+    if mode == "check":
+        validate(config, dry_run=True, session_out=out)
+        return 0
+    if mode not in ("up", "run", "down", "all"):
+        raise ValueError("unknown Switch lifecycle phase " + mode)
+    if mode != "down":
+        validate(config, session_out=out)
+    from console_rig import RigAdapter
+    rig = RigAdapter(config["rig"], out)
+    session = Console(config, out, rig)
+    try:
+        if mode == "all":
+            if session.history:
+                raise RuntimeError("all requires a fresh prepared run")
+            run_session(session, out)
+        elif mode == "up":
+            if session.history:
+                raise RuntimeError("up requires a fresh prepared run")
+            session.stage("claimed", rig.claim)
+            try:
+                session.up()
+            except BaseException:
+                session.finish()
+                raise
+        elif mode == "down":
+            if session.history:
+                recover_session(session, out)
+        else:
+            if not session.done("admitted") or session.done("released"):
+                raise RuntimeError("run requires a successful up on this session")
+            rig.claim(existing=True)
+            session.run_rows()
+    finally:
+        rig.close()
+        if session.done("admitted") and mode != "up":
+            report(config, out)
+    return 0
 
 
 def main(argv=None):
@@ -701,6 +788,8 @@ def main(argv=None):
         out = args.out.resolve()
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
         config = prepare(args.session, out)
+        plan = validate(config, dry_run=args.mode == "dry-run", session_out=out)
+        stage_rows(config, out)
         plan = validate(config, dry_run=args.mode == "dry-run", session_out=out)
         atomic_json(out / "session.json", config)
         atomic_json(out / "dry-run.json", plan)

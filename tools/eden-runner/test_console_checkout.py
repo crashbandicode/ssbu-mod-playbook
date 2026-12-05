@@ -20,6 +20,64 @@ def sha(value):
     return hashlib.sha256(value).hexdigest()
 
 
+class SwitchPhaseTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.run = self.root / "prepared"
+        self.run.mkdir()
+        self.spec = {"name": "one", "manifest": str(self.root / "inputs/rows.json")}
+        inputs = self.root / "inputs"
+        inputs.mkdir()
+        atomic_json(inputs / "rows.json", {"rows": [{"id": "first"}, {"id": "second"}]})
+        (inputs / "geometry.py").write_text("fixture")
+        self.config = {"rig": {}, "packets": [self.spec]}
+
+    def test_new_preserves_the_packet_and_its_relative_hooks(self):
+        console_session.stage_rows(self.config, self.run)
+        self.assertEqual(Path(self.spec["manifest"]), self.run / "rows/rows.json")
+        self.assertEqual((self.run / "rows/geometry.py").read_text(), "fixture")
+        self.assertTrue((self.run / "out").is_dir())
+
+    def test_packets_with_matching_row_ids_keep_separate_receipts(self):
+        other = {**self.spec, "name": "two"}
+        self.config["packets"].append(other)
+        console_session.stage_rows(self.config, self.run)
+        for spec in self.config["packets"]:
+            packet = self.run / "packets" / spec["name"]
+            self.assertEqual(Path(spec["manifest"]), packet / "rows/rows.json")
+            self.assertTrue((packet / "out").is_dir())
+
+    def test_prepared_check_and_pace_do_not_instantiate_a_rig(self):
+        console_session.stage_rows(self.config, self.run)
+        atomic_json(self.run / "session.json", self.config)
+        atomic_json(self.run / "out/first.json", {"status": "PASS"})
+        with patch("console_rig.RigAdapter", side_effect=AssertionError), patch.object(console_session, "validate") as validate:
+            self.assertEqual(console_session.eden_phase("check", self.run), 0)
+            validate.assert_called_once_with(self.config, dry_run=True, session_out=self.run)
+            with patch("builtins.print") as emit:
+                self.assertEqual(console_session.eden_phase("pace", self.run), 0)
+            self.assertEqual(json.loads(emit.call_args.args[0])["rows"], {"first": "PASS", "second": "NOT-RUN"})
+
+    def test_partial_up_cannot_dispatch_rows(self):
+        rig = MagicMock()
+        rig.state = {}
+        pins = self.root / "pins"
+        atomic_json(pins, {"plugins": {}})
+        self.config["rig"]["pins"] = str(pins)
+        session = console_session.Console(self.config, self.run, rig)
+        for stage in ("claimed", "admitted", "startup-files"):
+            session.mark(stage, "verified")
+        with patch.object(session, "packets") as packets:
+            with self.assertRaisesRegex(RuntimeError, "verified startup"):
+                session.run_rows()
+            packets.assert_not_called()
+            session.mark("ready-for-rows", "verified")
+            session.run_rows()
+            packets.assert_called_once_with()
+
+
 class BaselineTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
