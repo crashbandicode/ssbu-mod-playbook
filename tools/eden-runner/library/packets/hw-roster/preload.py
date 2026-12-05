@@ -162,16 +162,29 @@ def run(ctx, matched=False):
         loading_choice(ctx, "cycle_preload_ready_fighters", 6)  # Ready Fighters 8
         roster.swapping(ctx, False)
         roster.set_list(ctx, 0, ["Pikachu"] if matched else ["All"])
-        roster.set_list(ctx, 1, names if matched else ["All"])
+        roster.set_list(ctx, 1, names + ["Pikachu"] if matched else ["All"])
         roster.pick(ctx, 1, "Samus")
         slots(ctx, 5)
         if matched:
-            # Prime the four named actors from the pad; these presses are excluded from measurement.
+            # The physical four-name control reduced a live five-name list after cycling
+            # through its parked original. Keep that bank history out of the timed pairs.
+            parked = roster.parked_cpu(ctx, ctx.runner.parity_boots[ctx.on])
+            result["five_name_preparatory"] = []
+            for kind in (4, 5, 6, 7, 8, parked):
+                trial = roster.cycle(ctx, 1, kind, duration=100)
+                trial["notice_after"] = roster.menu(ctx, open=0)
+                result["five_name_preparatory"].append(trial)
+            routes._save(ctx, "preload-five-name-prime", result["five_name_preparatory"])
+            roster.set_list(ctx, 1, names)
+            roster.pick(ctx, 1, "Samus")
             result["preparatory"] = []
             for kind in (4, 5, 6, 7):
-                result["preparatory"].append(roster.cycle(ctx, 1, kind, duration=100))
-                if ready(roster.menu(ctx, open=0)):
+                trial = roster.cycle(ctx, 1, kind, duration=100)
+                trial["notice_after"] = roster.menu(ctx, open=0)
+                result["preparatory"].append(trial)
+                if prepress_class(trial["notice_after"]) == "resident":
                     break
+            routes._save(ctx, "preload-four-name-prime", result["preparatory"])
             roster.pick(ctx, 1, "Samus")
         series = []
         for count in ((5, 0) if matched else (5,)):

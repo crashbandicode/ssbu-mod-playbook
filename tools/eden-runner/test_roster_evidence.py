@@ -366,17 +366,23 @@ class RosterEvidence(unittest.TestCase):
         def notice(body):
             return {"notice.header": "Fighters", "notice.body": body}
         ctx = Mock()
+        ctx.runner.parity_boots = {ctx.on: "owned-boot"}
         base = {"menu": {key: [1, 0] for key in (*preload.CHOICES, "trio_practice")}}
         with ExitStack() as stack:
             def stub(obj, name, **kwargs):
                 return stack.enter_context(patch.object(obj, name, **kwargs))
             stub(roster, "evidence_start", return_value=(json.dumps(base).encode(), {}))
-            for name in ("swapping", "set_list", "pick", "cycle", "settled", "restore_lists", "evidence_end"):
+            actions = []
+            stub(roster, "parked_cpu", return_value=2)
+            for name in ("set_list", "pick", "cycle"):
+                stub(roster, name, side_effect=lambda ctx, *args, method=name, **kwargs:
+                     actions.append((method, *args)) or {"kind": args[-1]})
+            for name in ("swapping", "settled", "restore_lists", "evidence_end"):
                 stub(roster, name)
-            for name in ("slots", "loading_choice"):
-                stub(preload, name)
+            stub(preload, "slots", side_effect=lambda ctx, slots: actions.append(("slots", slots)))
+            stub(preload, "loading_choice")
             first = stub(preload, "residence", return_value=notice("Ready 8/8"))
-            stub(roster, "menu", side_effect=[notice(s) for s in (
+            stub(roster, "menu", side_effect=[notice("Ready 8/8 · Ready Fighters 8/9: 1 stays cold")] * 6 + [notice(s) for s in (
                 "Ready 8/8", "Loading 7/8", "Loading 7/8", "Ready 8/8", "", "", "", "")])
             stub(preload, "measured", side_effect=lambda ctx, previous, kind, cue:
                  {"expected": kind, "observed_upper_seconds": .3})
@@ -384,6 +390,13 @@ class RosterEvidence(unittest.TestCase):
             stub(preload.routes, "_save", side_effect=lambda ctx, name, value: value)
             stub(preload.time, "sleep")
             result = preload.run(ctx, matched=True)
+        four = ["Dark Samus", "Yoshi", "Kirby", "Fox"]
+        self.assertEqual(actions[:15], [
+            ("slots", 0), ("set_list", 0, ["Pikachu"]), ("set_list", 1, four + ["Pikachu"]),
+            ("pick", 1, "Samus"), ("slots", 5), *(("cycle", 1, kind) for kind in (4, 5, 6, 7, 8, 2)),
+            ("set_list", 1, four), ("pick", 1, "Samus"), ("cycle", 1, 4), ("pick", 1, "Samus")])
+        self.assertEqual(len(result["five_name_preparatory"]), 6)
+        self.assertEqual(preload.prepress_class(result["five_name_preparatory"][-1]["notice_after"]), "unconfirmed")
         first.assert_called_once()
         self.assertEqual([row["cohort"] for row in result["native_pairs"]],
                          ["resident", "refill", "refill", "resident"])
