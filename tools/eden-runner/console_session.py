@@ -402,15 +402,19 @@ class Console:
                     {"phase":"verified","files":actual}])
                 self.mark("bridge-removed", "verified", operation="no install dispatched")
         elif self.done("bridge-added"):
-            self.stage("game-closed-sd-only", self.rig.close_to_dbi)
+            self.close_terminal()
         else:
             raise RuntimeError("launch has no verified bridge-install receipt")
         self.stage("data-restored", self.restore, retry=True)
         self.finish_checkout()
 
+    def close_terminal(self):
+        self.stage("game-closed-sd-only", self.rig.close_to_dbi,
+                   retry=self.rig.witnessed_software_close())
+
     def cleanup(self):
         self.stage("down", self.rig.down, retry=True)
-        self.stage("game-closed-sd-only", self.rig.close_to_dbi)
+        self.close_terminal()
         self.stage("data-restored", self.restore, retry=True)
         self.finish_checkout()
 

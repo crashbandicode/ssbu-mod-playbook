@@ -494,7 +494,7 @@ class RigAdapter:
         finally:
             pad.close()
         if (result['state'] == 'ftp-active' and self._boot().get('launch')
-                and not self._boot().get('close_to_dbi')):
+                and not self.witnessed_software_close()):
             raise RuntimeError('live FTP has no witnessed software Close for this boot')
         self.state.setdefault('checkout_handbacks', []).append({'stop': stop, 'observed': result})
         del self.state['navigation_stop']
@@ -645,9 +645,26 @@ class RigAdapter:
         self._save()
         return result
 
+    def witnessed_software_close(self):
+        boot = self._boot()
+        software = boot.get('close_game', {})
+        combined = boot.get('close_to_dbi', {})
+        return ((software.get('route'), software.get('state')) == ('close-game-to-home', 'home-smash')
+                or (combined.get('route'), combined.get('state')) ==
+                ('game-home-close-dbi-sd-ftp', 'ftp-active'))
+
     def close_to_dbi(self):
-        if self.dbi_mode == 'operator-exposed':
-            if not self._boot().get('close_game'):
+        self._owned()
+        journal = self.run / 'journal.json'
+        if journal.is_file():
+            switch_hw.retire_session_bridge(self.run, _read_json(journal))
+        boot = self._boot()
+        prior = boot.get('close_to_dbi', {})
+        if self.witnessed_software_close() and prior.get('state') == 'ftp-active':
+            self._navigate('close_sd_rechecked', 'observe-active-ftp')
+            result = prior
+        elif self.dbi_mode == 'operator-exposed':
+            if not self.witnessed_software_close():
                 self._navigate('close_game', 'close-game-to-home')
             result = self._navigate('close_to_dbi', 'operator-expose-sd')
         else:
@@ -719,6 +736,11 @@ class RigAdapter:
             raise RuntimeError('HOME, Skyline and OBS checkout are incomplete')
         if boot.get('admission') and not boot.get('down'):
             raise RuntimeError('bridge Down is incomplete')
+        for directory in (self.root, *sorted(self.root.glob('boot-*'))):
+            journal = directory / 'journal.json'
+            if directory.resolve() == directory and journal.is_file() and switch_hw.session_bridge_pids(
+                    directory, _read_json(journal)):
+                raise RuntimeError('owned bridge capture is still running')
         self.state['checkout'] = {key: str(value) if isinstance(value, Path) else value for key, value in checkout.items()}
         self._save()
         claim.unlink()

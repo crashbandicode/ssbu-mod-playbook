@@ -1059,11 +1059,14 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
                     journal['fixture_state'] = 'owned'
                     physical_bridge.atomic_json(run / 'journal.json', journal)
             (run / 'bridge' / 'files').mkdir(parents=True, exist_ok=True)
+            if session_claim is not None:
+                # Persist the expected command before spawning. Recovery can
+                # identify it even if the process dies before publishing a PID.
+                journal['capture_controller_pid'] = os.getpid()
+                physical_bridge.atomic_json(run / 'journal.json', journal)
             with (run / 'capture-bridge.err').open('ab') as errors:
-                bridge = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), 'capture-bridge',
-                                           str(run), '--bridge-host', bridge_host, '--physical-boot', identity['boot'],
-                                           '--console', str(log)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=errors, start_new_session=True)
+                bridge = subprocess.Popen(bridge_capture_command(run, journal), stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
             journal.update(bridge_pid=bridge.pid, bridge_host=bridge_host)
             deadline = time.monotonic() + 20
             mirrored = run / 'bridge' / 'settings.json'
@@ -1145,12 +1148,60 @@ def release_layout(run, receipt):
     claim.unlink()
 
 
+def bridge_capture_command(run, journal):
+    args = [sys.executable, '-I', str(Path(__file__).resolve()), 'capture-bridge', str(run),
+            '--bridge-host', journal['bridge_host'], '--physical-boot', journal['physical_identity']['boot'],
+            '--console', journal['log']]
+    if 'capture_controller_pid' in journal:
+        args.extend(('--controller-pid', str(journal['capture_controller_pid'])))
+    return args
+
+
+def session_bridge_pids(run, journal):
+    if (not journal.get('session_managed') or journal.get('fixture_state') != 'read_only'
+            or not journal.get('physical_identity', {}).get('boot')):
+        return []
+    expected = bridge_capture_command(run, journal)[2:]
+    return [pid for pid, argv in host_os.process_commands()
+            if isinstance(argv, list) and argv[1:2] == ['-I'] and argv[2:] == expected]
+
+
+def retire_session_bridge(run, journal):
+    pids = session_bridge_pids(run, journal)
+    if not pids:
+        return []
+    require_claim(run, journal)
+    for pid in pids:
+        try:
+            fd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            continue
+        try:
+            if pid in session_bridge_pids(run, journal):
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        finally:
+            os.close(fd)
+    until = time.monotonic() + 5
+    while session_bridge_pids(run, journal):
+        if time.monotonic() >= until:
+            raise RuntimeError('owned physical bridge capture did not stop')
+        time.sleep(.05)
+    return pids
+
+
 def down(run):
     run = Path(run)
     journal = json.loads((run / 'journal.json').read_text())
     require_claim(run if 'session_root' in journal else run.resolve(), journal)
     run = run.resolve()
     out = {'down': True}
+    if journal.get('session_managed') and journal.get('fixture_state') == 'read_only':
+        stopped = retire_session_bridge(run, journal)
+        if stopped:
+            out['bridge_stopped'] = stopped
+        journal.pop('bridge_pid', None)
     try:
         client = _client(journal['device'])
         out['reset'] = client.request('input.reset').get('ok')
@@ -1264,6 +1315,7 @@ def main(argv=None):
     source.add_argument('--bridge-files', help="the instance's sdmc ultimate/ssbu-hw-bridge folder (file transport)")
     p.add_argument('--console', required=True)
     p.add_argument('--physical-boot')
+    p.add_argument('--controller-pid', type=int, help=argparse.SUPPRESS)
     p.add_argument('--owner-pid', type=int)
     p.add_argument('--expected-boot')
     p.add_argument('--run-token')
@@ -1309,13 +1361,21 @@ def main(argv=None):
             if (args.bridge_host != journal.get('bridge_host') or args.physical_boot != journal['physical_identity']['boot']
                     or journal.get('fixture_state') not in ('read_only', 'owned')):
                 raise RuntimeError('physical capture does not match admitted endpoint and fixture ownership')
+            if args.controller_pid != journal.get('capture_controller_pid'):
+                raise RuntimeError('physical capture does not match its recorded controller')
+        elif args.controller_pid is not None:
+            raise RuntimeError('a controller PID applies only to an owned physical capture')
+        if args.controller_pid is not None and os.getppid() != args.controller_pid:
+            return
         stopping = []
         signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
         if args.bridge_files:
             capture_bridge_file(args.run, args.bridge_files, args.console, stop=lambda: bool(stopping))
         else:
             host, _, port = args.bridge_host.rpartition(':')
-            capture_bridge(args.run, host, int(port), args.console, stop=lambda: bool(stopping),
+            def stopped():
+                return bool(stopping) or (args.controller_pid is not None and os.getppid() != args.controller_pid)
+            capture_bridge(args.run, host, int(port), args.console, stop=stopped,
                            owner_pid=args.owner_pid, expected_boot=args.expected_boot, run_token=args.run_token, physical_boot=args.physical_boot)
     else:
         host, _, port = args.log_host.rpartition(':')

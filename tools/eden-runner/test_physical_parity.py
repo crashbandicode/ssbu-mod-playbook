@@ -84,6 +84,45 @@ class PhysicalTests(unittest.TestCase):
                         'original_hashes': {'settings.json': HASH}, 'fixture_state': 'owned',
                         'bridge_host': 'hw:6980'}
 
+    def test_down_retires_capture_launched_before_pid_was_journaled(self):
+        import os
+        import sys
+        claim = self.run / "claim.json"
+        parent = self.run / "session"
+        run = parent / "boot-2"
+        run.mkdir(parents=True)
+        journal = self.journal | {
+            "owner": "test owner", "device": "test pad", "claim": str(claim),
+            "claim_since": "current", "session_root": str(parent), "session_managed": True,
+            "fixture_state": "read_only", "log": str(run / "skyline.log"),
+        }
+        claim.write_text(json.dumps({"owner": journal["owner"], "device": journal["device"],
+                                     "run": str(parent), "since": "current"}))
+        (run / "journal.json").write_text(json.dumps(journal))
+        script = str(Path(switch_hw.__file__).resolve())
+        argv = [sys.executable, "-I", script, "capture-bridge", str(run),
+                "--bridge-host", journal["bridge_host"], "--physical-boot", BOOT, "--console", journal["log"]]
+        processes = {70: argv, 81: [item if item != str(run) else str(parent / "boot-3") for item in argv]}
+        closed = []
+
+        def terminate(fd, sig):
+            self.assertEqual((fd, sig), (test_fd, switch_hw.signal.SIGTERM))
+            closed.append(processes.pop(70))
+
+        test_fd = os.open(os.devnull, os.O_RDONLY)
+        self.addCleanup(lambda: os.path.exists(f"/proc/self/fd/{test_fd}") and os.close(test_fd))
+        with (patch.object(switch_hw, "CLAIM", claim),
+              patch.object(switch_hw, "_client") as control,
+              patch.object(switch_hw.host_os, "process_commands", side_effect=lambda: list(processes.items())),
+              patch.object(switch_hw.os, "pidfd_open", return_value=test_fd) as pidfd,
+              patch.object(switch_hw.signal, "pidfd_send_signal", side_effect=terminate)):
+            control.return_value.request.return_value = {"ok": True}
+            switch_hw.down(run)
+        pidfd.assert_called_once_with(70)
+        self.assertEqual(closed, [argv])
+        self.assertEqual(set(processes), {81})
+        self.assertTrue(claim.exists(), "hardware boundary keeps the outer session claim")
+
     def test_identity_and_chunked_reads(self):
         wire = Wire()
         session = physical_bridge.Session(wire)
