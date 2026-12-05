@@ -22,14 +22,14 @@ The counts cover the original 165 procedures, including setup. The v0.5.2 additi
 
 ## Run a shared family
 
-On a configured Eden host, use the family’s materialized packet directory and a durable, pinned Eden configuration. File-effect rows also take the applicable fixture session directory via `--fixture-session`. The corresponding Switch rig configuration names the same packet. Use a fresh label for each run.
+From the playbook root on the machine with Eden and the game files, use the family’s materialized packet directory and durable, pinned config. If `staged_targets` is nonempty, [stage each required commit for the same label before running `all`](../tools/eden-test/README.md#one-command-per-batch). File-effect rows also take the applicable fixture session directory via `--fixture-session`. The corresponding Switch rig configuration names the same packet. Use a fresh label for each run.
 
 ```text
-python3 -I -B tools/eden-test/eden_test.py all --from EDEN-CONFIG.json --label shared-family --rows PACKET
+python3 -I -B tools/eden-test/eden_test.py all --from EDEN-CONFIG.json --label shared-family --owner "OpenCode local/hitbox" --rows PACKET
 python3 -I -B tools/eden-test/eden_test.py --backend switch all --from SWITCH-SESSION.json --label shared-family
 ```
 
-Both commands run the setup, rows and teardown. The Eden command returns 3 for a row failure and 4 for a pending review. Use the output report to find the first failing check or the row waiting for a picture grade.
+Both commands run the setup, rows and teardown. For Eden, exit 3 means a row or tool failed and 4 means a verdict needs review. A tool failure can leave later rows unrun. Read the [exit codes and receipts](../tools/eden-test/README.md#read-the-result) before assigning a gameplay verdict.
 
 ## TrainingRooms v0.5.2 additions
 

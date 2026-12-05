@@ -42,6 +42,20 @@ class SwitchEntrypointTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 
+    def test_eden_missing_from_is_one_plain_line_for_new_and_all(self):
+        missing = self.root / 'missing.json'
+        for command in ('new', 'all'):
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    [sys.executable, '-I', '-B', str(Path(eden_test.__file__)), command,
+                     '--from', str(missing), '--label', 'unused', '--rows', 'unused'],
+                    capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr.splitlines(), [
+                    f"--from file {str(missing)!r} does not exist. "
+                    "Start from tools/eden-lifecycle/linux-base.example.json."])
+
     def test_new_has_eden_shape_and_uses_offline_console_preparation(self):
         source = self.root / 'rig.json'
         with mock.patch.object(eden_test, 'RUNS', self.root / 'eden-runs'), \
@@ -2886,11 +2900,22 @@ class EdenTestTests(unittest.TestCase):
         self.assertEqual(json.loads((eden_test.RUNS / 'go-1/go-result.json').read_text())['token'], 'f' * 32)
         self.assertEqual(shared.read_bytes(), before)
 
+    def test_local_go_names_example_for_missing_from_file(self):
+        missing = self.dir / 'missing.json'
+        argv = self.go_args()[:-2] + ['--from', str(missing)]
+        with mock.patch.object(eden_test, '_go_this_host', return_value='yoga'):
+            with self.assertRaises(SystemExit) as refused:
+                eden_test.main(argv)
+        self.assertEqual(str(refused.exception).splitlines(), [
+            f"--from file {str(missing)!r} does not exist. "
+            "Start from tools/eden-lifecycle/linux-base.example.json."])
+        self.assertFalse((eden_test.RUNS / 'go-1').exists())
+
     def test_received_go_refuses_a_mistyped_base_here_and_sends_nothing_on(self):
         _, owned = self.host_bases()
         missing = owned.with_name('base.stub-off.json')
         result, _, mocks = self.received('--from', str(missing))
-        self.assert_refused_here(result, mocks, str(missing))
+        self.assert_refused_here(result, mocks, str(missing), 'tools/eden-lifecycle/linux-base.example.json')
 
     def test_received_go_refuses_a_base_for_another_host(self):
         _, owned = self.host_bases()

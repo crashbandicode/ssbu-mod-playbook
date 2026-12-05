@@ -3080,7 +3080,10 @@ class Lifecycle:
                         readback = self.rpc(item, 'settings.get', {'key': key})
                         require(setting_is(readback, value), 'CLI setting readback failed: ' + key)
                     # The CLI save must really persist mute, before any game.load.
-                    private_config(profile)
+                    saved_volume = private_config(profile)['volume']
+                    self.state['preflight']['lines'].append(
+                        f"Instance {item['key']} set core.volume=0 and saved it. "
+                        f"CLI readback verified zero. Saved [Audio] volume={saved_volume} verified.")
                     run_state = json.loads((Path(item['run']) / 'run.json').read_text())
                     if self.c.get('defer_load'):
                         # Online pairs: Eden refuses to create or join a multiplayer room while a game runs
