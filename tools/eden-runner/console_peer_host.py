@@ -156,7 +156,7 @@ class Host:
             return {"closed": True, "archive": self.archive}
         if op == "archive-confirm":
             if (self.archive is None or args != self.archive
-                    or self.run.parent != Path("/home/intpa/eden-runs")
+                    or self.run.parent != (Path.home() / "eden-runs")
                     or read(self.run / "state/lifecycle.json")["token"] != self.archive["token"]):
                 raise ValueError("archive acknowledgement does not match this closed run")
             shutil.rmtree(self.run)

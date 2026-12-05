@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "source_tree": "PRIVATE/TrainingRooms",
-  "bridge_tree": "PRIVATE/ssbu-hw-bridge",
+  "source_tree": "sources/TrainingRooms",
+  "bridge_tree": "sources/ssbu-hw-bridge",
   "rig": {
     "owner": "console-parity",
     "device": "/dev/serial/by-id/OPERATOR-PAD",
@@ -11,11 +11,11 @@
     "mode": "pro",
     "tr_version": "0.5.1",
     "guard_mask": 268435455,
-    "pins": "packets/hw-btt/card-pins.json",
-    "navigation_profile": "PRIVATE/navigation/console-navigation.json",
+    "pins": "rig/plugin-pins.json",
+    "navigation_profile": "rig/navigation.json",
     "parity_session": {
       "cold_title": {
-        "reference": "PRIVATE/screens/admission-v051-cold-title.png",
+        "reference": "rig/screens/title.png",
         "frame": [
           960,
           540
@@ -28,10 +28,10 @@
         ],
         "sha256": "cb6d928ba6387600bfba29ab108deb662f55fa9b4d3e763abeeac62d34070e3a",
         "tolerance": 4,
-        "source": "Dec 5 physical rig receipt"
+        "source": "Your calibrated native reference; enter its SHA-256 and measured region"
       },
       "post_chord_main": {
-        "reference": "PRIVATE/screens/finalroom-main-positive.png",
+        "reference": "rig/screens/main.png",
         "frame": [
           960,
           540
@@ -44,20 +44,20 @@
         ],
         "sha256": "2f05f64ed963e472b4dad2078568758119468ddff6edc5fd163d732fdd5b6f50",
         "tolerance": 5,
-        "source": "Dec 5 physical rig receipt"
+        "source": "Your calibrated native reference; enter its SHA-256 and measured region"
       }
     },
     "obs": {
       "scene": "Switch",
       "source": "Switch",
-      "directory": "PRIVATE_ABSOLUTE_RECORDING_DIRECTORY"
+      "directory": "YOUR_ABSOLUTE_RECORDING_DIRECTORY"
     }
   },
   "ftp": {
     "host": "console.invalid",
     "port": 5000,
-    "baseline": "PRIVATE/final-plugin-inventory.json",
-    "source": "PRIVATE/libssbu_hw_bridge.nro"
+    "baseline": "rig/plugins-before.json",
+    "source": "rig/libssbu_hw_bridge.nro"
   },
   "packets": [
     {

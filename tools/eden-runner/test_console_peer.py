@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -29,6 +29,24 @@ class PeerTests(unittest.TestCase):
                     {"plugin_sha256": "a"*8}, {"boot_rows": []}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate({**self.config, **bad})
+
+    def test_closed_peer_cleanup_only_in_its_accounts_run_root(self):
+        home = Path(self.tmp.name)
+        host = object.__new__(Host)
+        host.archive = {"token": "owned", "films": {}}
+        with patch.object(Path, "home", return_value=home):
+            for parent in ("elsewhere", "eden-runs"):
+                host.run = home / parent / "closed-peer"
+                state = host.run / "state"
+                state.mkdir(parents=True)
+                (state / "lifecycle.json").write_text('{"token":"owned","released":true}')
+                if parent == "elsewhere":
+                    with self.assertRaises(ValueError):
+                        host.request("archive-confirm", host.archive)
+                    self.assertTrue(host.run.is_dir())
+                else:
+                    self.assertEqual(host.request("archive-confirm", host.archive), {"removed": str(host.run)})
+                    self.assertFalse(host.run.exists())
 
     def test_verify_requires_every_fresh_identifier(self):
         identity = {k: self.config[k] for k in ("label", "owner", "source_commit", "executable_sha256", "plugin_sha256")}

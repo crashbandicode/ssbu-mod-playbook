@@ -208,7 +208,7 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
 - **C** (a physical Switch run is in scope) The operator confirms one rig owner
   and the authorized card scope before live input. Keep the claim through
   checkout, including a failed or interrupted run. The user handles physical
-  connection, disconnection and card exposure. [Console testing](CONSOLE-TESTING.md)
+  connection and disconnection. DBI exposure follows the current session grant. [Console testing](CONSOLE-TESTING.md)
 - **C** (a console session is authorized) Confirm operator-exposed DBI at install and checkout, or record the operator, time, exact words and session output for this run’s DBI pad grant. Check the dry-run custody mode. Retain the shared row packet, exact
   release and lineup pins, fixture hashes, private navigation reference hashes
   and dry-run result from its own output directory. Validate the new shared
@@ -221,8 +221,7 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   row context and confirmed resume gate. For an unexpected dialog, stop input
   and retain the untouched screen and evidence for operator handback. Continue independent rows when their setup
   remains qualified.
-- **C** (a console row makes a picture or timing claim) Use the owned OBS user
-  unit with CPUWeight=10000 and the existing profile. Retain the original, row
+- **C** (a console row makes a picture or timing claim) Verify ownership of the OBS recording and its configured capture source. On Linux use the owned OBS user unit with CPUWeight=10000. On Windows verify the configured idle OBS process before starting the session recording. Retain the original, row
   interval, boundary counters, one-second OBS samples, decoded samples and
   SHA-256. Stop below 60 GB free on the actual recording volume. Report
   measured one-second losses over five frames and have a reader document the

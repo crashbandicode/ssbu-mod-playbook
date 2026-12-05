@@ -10,6 +10,7 @@ is plugged into the Surface (`dreamland-surface.lan`) over USB.
 | --- | --- |
 | [WORKFLOW](docs/WORKFLOW.md) | take a plugin from its first commit to the Switch card |
 | [EDEN](docs/EDEN.md) | bring up one isolated Eden instance and drive it |
+| [CONSOLE-TESTING](docs/CONSOLE-TESTING.md) | configure your own rig and run the shared tests on a physical Switch |
 | [MACROS](docs/MACROS.md) | drive routes: macro segments with checks between, scripted routes, recording and editing Eden macros |
 | [TILE-CURSOR](docs/TILE-CURSOR.md) | land on an exact fighter or stage |
 | [ROUTES](docs/ROUTES.md) | reuse the shared setup blocks: boot, main menu, stage and fighter by name, chords, fixtures, pairs |
