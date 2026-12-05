@@ -1,0 +1,18 @@
+{
+  "tr-smoke": [
+    "segments/record-start.edenmacro.json",
+    "segments/record-stop.edenmacro.json",
+    "segments/attack-jab.edenmacro.json",
+    "segments/attack-thunder.edenmacro.json",
+    "segments/scrub-fast-right.edenmacro.json",
+    "record-binding.json",
+    "course_io.py",
+    "editor_hooks.py",
+    "menu_steps.py",
+    "smoke_common.py",
+    "smoke_terrain.py",
+    "smoke_trace.py",
+    "smoke_one_frame.py",
+    "item_ram.py"
+  ]
+}

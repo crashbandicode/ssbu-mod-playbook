@@ -125,3 +125,33 @@ def qualified_scan(ctx):
         steps.append({"input": button, "from": current+1, "to": matches[0]+1})
         current,before = matches[0],after
     raise RuntimeError(f"native cursor did not settle on captured active frame {goal+1}")
+
+
+def first_active(ctx):
+    """Walk only through known blank cells, then take the first visible red cell."""
+    sample = trace_still(ctx, "new-trace-frame-one")
+    if sample["current"] != 0:
+        raise RuntimeError(f"The new recording did not open at Frame 1: {sample}")
+    steps = []
+    until = time.monotonic() + 80
+    while time.monotonic() < until:
+        current = sample["current"]
+        right = [i for i in sample["active"] if i > current]
+        # Retain one blank cell before the goal so that the next press samples
+        # the actual leading edge, even once the timeline begins scrolling.
+        distance = min(right) - current if right else 23 - current
+        if distance <= 0:
+            raise RuntimeError(f"Reached the trace end without an active hitbox: {sample}")
+        if right and distance == 1:
+            ctx.press("right", 38)
+            time.sleep(.20)
+            return {"inputs": steps, "requested_frame": 2 + sum(s["presses"] for s in steps),
+                    "before_first_red": sample,
+                    "first_active": trace_still(ctx, "first-active")}
+        advance = distance - 1 if right else distance
+        for _ in range(advance):
+            ctx.press("right", 38)
+            time.sleep(.20)
+        steps.append({"from_cell": current, "presses": advance, "red_cells": sample["active"]})
+        sample = trace_still(ctx, "seek-" + str(len(steps)))
+    raise RuntimeError(f"First active cell never appeared: {steps}")
