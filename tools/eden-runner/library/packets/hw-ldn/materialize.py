@@ -296,6 +296,10 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
         eggs_row["reads"] = eggs_manifest.READS
     for name, data in sources.items():
         (out / name).write_bytes(data)
+    # Forward each row's seat because the runner defaults unbound steps to the first instance.
+    for row in plan["rows"]:
+        for step in row["steps"]:
+            step.setdefault("on", row["on"])
     (out / "card-pins.json").write_text(json.dumps(lineup, indent=2) + "\n")
     (out / "rows.json").write_text(json.dumps(plan, indent=2) + "\n")
     return plan

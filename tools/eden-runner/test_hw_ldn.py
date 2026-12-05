@@ -121,6 +121,19 @@ class Materialization(unittest.TestCase):
             "ldn-peer-host", "ldn-rooms-list", "ldn-native-join", "ldn-already-joined",
         ])
         self.assertEqual([r["on"] for r in rows], ["peer", "sw", "sw", "peer"])
+        from runner import Runner
+
+        dispatched = []
+        runtime = SimpleNamespace(
+            base=self.root / "paired-session", row_dir=self.root, default="sw",
+            instances={"sw": {}, "peer": {"managed_peer": True}},
+            step_handlers={"run": Runner._step_run},
+            unverified_hooks=[], effects_passed=[], empty_effect_hooks=[],
+            host_ldn_peer=lambda seat, policy, fighter: dispatched.append((seat, policy, fighter)),
+        )
+        Runner.execute_step(runtime, rows[0]["steps"][0])
+        self.assertEqual(dispatched, [("peer", "allow", 67)])
+        self.assertEqual([row["steps"][0]["on"] for row in rows], ["peer", "sw", "sw", "peer"])
         self.assertEqual([plan["start"], *(r["end"] for r in rows[:-1])],
                          [r["start"] for r in rows])
         self.assertEqual(rows[0]["steps"][0]["args"], {"fighter": 67, "unpublished_create": "allow"})
@@ -147,7 +160,7 @@ class Materialization(unittest.TestCase):
         self.assertEqual(course["end"], match["start"])
         self.assertEqual(course["on_failure"], "continue")
         self.assertEqual(course["footprint"], [{"path": "settings.json", "restore": "baseline"}])
-        self.assertEqual(course["steps"], [{"run": "joined_course.py:run", "check": True, "effect": True}])
+        self.assertEqual(course["steps"], [{"run": "joined_course.py:run", "check": True, "effect": True, "on": "sw"}])
         self.assertEqual(match["start_gate"], "both-native-ready")
         self.assertEqual(match["recover"], [{"run": "paired.py:recover_joined", "check": True}])
         self.assertEqual(plan["gates"][match["start_gate"]]["function"], "ready_picture")
@@ -177,7 +190,7 @@ class Materialization(unittest.TestCase):
                 self.assertNotIn("recover", eggs)
             self.assertEqual("session_recording" in plan, hardware)
             self.assertTrue(set(eggs["reads"]) >= {"ssbu.ui:ldn.role", "tr.practice:score"})
-            self.assertEqual(eggs["steps"], [{"run": "room_eggs.py:guest", "check": True, "effect": True}])
+            self.assertEqual(eggs["steps"], [{"run": "room_eggs.py:guest", "check": True, "effect": True, "on": "sw"}])
             config = json.loads((out / "bindings.json").read_bytes())
             self.assertEqual(config["menu"]["input_record"], [int(i in (7, 9)) for i in range(16)])
             for name in ("record-start", "record-stop"):
