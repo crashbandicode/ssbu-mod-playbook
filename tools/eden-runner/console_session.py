@@ -127,7 +127,9 @@ def validate(config, *, dry_run=False, session_out=None):
     if config.get("schema") != 1 or not config.get("packets"):
         raise ValueError("session needs schema 1 and a packet order")
     rig = config["rig"]
+    from console_rig import validate_platform
     from console_navigation import dbi_mode, validate_profile
+    validate_platform(rig)
     custody = dbi_mode(rig, session_out)
     validate_profile(rig["navigation_profile"])
     spec = rig["parity_session"] if isinstance(rig["parity_session"], dict) else load(rig["parity_session"])

@@ -82,9 +82,10 @@ def argv_has(pid, *needles, run=subprocess.run):
     return all(os.fsencode(needle) in parts for needle in needles)
 
 
-def windows_processes(run=subprocess.run):
+def windows_processes(run=subprocess.run, *, include_birth=False):
+    birth = ',CreationDate' if include_birth else ''
     command = ('Get-CimInstance Win32_Process | '
-               'Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | '
+               f'Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath{birth} | '
                'ConvertTo-Json -Compress')
     try:
         text = _run([_POWERSHELL, '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], run)
@@ -94,7 +95,8 @@ def windows_processes(run=subprocess.run):
         if not isinstance(values, list):
             raise ValueError('expected process list')
         return [{'pid': int(p['ProcessId']), 'ppid': int(p['ParentProcessId']), 'name': p['Name'],
-                 'command': p['CommandLine'], 'exe': p['ExecutablePath']} for p in values]
+                 'command': p['CommandLine'], 'exe': p['ExecutablePath'],
+                 **({'created': p['CreationDate']} if include_birth else {})} for p in values]
     except (RuntimeError, ValueError, TypeError, KeyError) as exc:
         raise OSError(f'cannot read Windows processes: {exc}') from exc
 

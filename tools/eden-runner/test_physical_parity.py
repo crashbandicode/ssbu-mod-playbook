@@ -128,6 +128,34 @@ class PhysicalTests(unittest.TestCase):
         self.assertEqual(set(processes), {81, 82})
         self.assertTrue(claim.exists(), "hardware boundary keeps the outer session claim")
 
+    def test_windows_capture_stop_is_scoped_and_cooperative(self):
+        import subprocess
+        claim = self.run / 'claim.json'
+        run = self.run / 'rig'
+        run.mkdir()
+        journal = self.journal | {'session_root': str(run), 'session_managed': True,
+                                 'owner': 'operator', 'device': 'COM12', 'claim': str(claim),
+                                 'claim_since': 'birth', 'fixture_state': 'read_only',
+                                 'log': str(run / 'skyline.log')}
+        claim.write_text(json.dumps({'owner': 'operator', 'device': 'COM12', 'run': str(run), 'since': 'birth'}))
+        argv = switch_hw.bridge_capture_command(run, journal)
+        expected = subprocess.list2cmdline(argv)
+        neighbor = subprocess.list2cmdline([str(run / 'foreign') if item == str(run) else item for item in argv])
+        marker = run / 'bridge.stop'
+
+        def running():
+            return [(92, neighbor)] if marker.is_file() else [(91, expected), (92, neighbor)]
+
+        with (patch.object(switch_hw, 'CLAIM', claim),
+              patch.object(switch_hw.host_os, 'WINDOWS', True),
+              patch.object(switch_hw.host_os, 'process_commands', side_effect=running),
+              patch.object(switch_hw.os, 'kill') as kill):
+            self.assertEqual(switch_hw.retire_session_bridge(run, journal), [91])
+            kill.assert_not_called()
+        self.assertTrue(marker.is_file())
+        self.assertEqual(running(), [(92, neighbor)])
+        self.assertTrue(claim.is_file())
+
     def test_identity_and_chunked_reads(self):
         wire = Wire()
         session = physical_bridge.Session(wire)

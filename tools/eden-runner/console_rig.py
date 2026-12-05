@@ -1,6 +1,5 @@
 """Owned Switch rig, recorder and bridge lifecycle for a console session."""
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -12,12 +11,14 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import console_navigation
 import host_os
 import parity_admission
 import physical_bridge
 import switch_hw
+from portable_lock import lock_exclusive
 
 COUNTERS = ('outputSkippedFrames', 'outputTotalFrames', 'renderSkippedFrames', 'renderTotalFrames')
 MIN_RECORDING_FREE = 60_000_000_000
@@ -27,13 +28,56 @@ OBS_PROPERTIES = ('LoadState', 'ActiveState', 'Transient', 'MainPID', 'Invocatio
 CRASH = re.compile(rb'\b(panicked at|kernel panic|data abort|fatal error|crash dump|unmapped (access|read|write))\b', re.I)
 
 
-def _open_obs(source):
-    from runner import switch_remote_dir
-    directory = switch_remote_dir()
-    if directory not in sys.path:
-        sys.path.insert(0, directory)
-    from obsws import ObsClient, ObsCapture
-    return ObsCapture(ObsClient(), source=source)
+def _open_obs(source, directory=None, url=None):
+    obsws = switch_hw.switch_remote_module('obsws', directory)
+    if url is None:
+        client = obsws.ObsClient()
+    else:
+        _, password = obsws.load_credentials()
+        client = obsws.ObsClient(url=url, password=password)
+    return obsws.ObsCapture(client, source=source)
+
+
+def _windows_obs_endpoint(config):
+    try:
+        url = urlsplit(config.get('websocket_url', 'ws://127.0.0.1:4455'))
+        if (url.scheme == 'ws' and url.hostname in ('127.0.0.1', '::1') and url.port
+                and not url.username and not url.password and url.path in ('', '/')
+                and not url.query and not url.fragment):
+            return url.geturl(), url.port
+    except (TypeError, ValueError):
+        pass
+    raise ValueError('Windows OBS websocket_url must use a local loopback address and a port')
+
+
+def validate_platform(config):
+    if not host_os.WINDOWS:
+        return
+    if not re.fullmatch(r'COM[1-9][0-9]*', config.get('device', ''), re.I):
+        raise ValueError('Windows rig.device must name a controller COM port (for example COM4)')
+    pins = config['obs'].get('executable') or {}
+    path = Path(pins.get('path', ''))
+    if not path.is_absolute() or path.suffix.lower() != '.exe' or not path.is_file():
+        raise ValueError('Windows obs.executable.path must name the installed absolute OBS executable')
+    with path.open('rb') as contents:
+        if hashlib.file_digest(contents, 'sha256').hexdigest() != pins.get('sha256'):
+            raise ValueError('Windows OBS executable does not match the configured SHA-256')
+    _windows_obs_endpoint(config['obs'])
+
+
+def _windows_obs_identity(config):
+    _, port = _windows_obs_endpoint(config)
+    listeners = {row['pid'] for row in host_os.tcp_listeners(port)}
+    if len(listeners) != 1:
+        raise RuntimeError('start the configured idle OBS and its local WebSocket before running the rig')
+    pid = next(iter(listeners))
+    process = next((p for p in host_os.windows_processes(include_birth=True) if p['pid'] == pid), {})
+    image = process.get('exe')
+    declared = Path(config['executable']['path']).resolve()
+    if (not image or Path(image).resolve() != declared or not process.get('created')
+            or {row['pid'] for row in host_os.tcp_listeners(port)} != {pid}):
+        raise RuntimeError('OBS WebSocket does not have the configured executable and process identity')
+    return {'pid': pid, 'created': process['created'], 'image': str(declared), 'port': port}
 
 
 def _read_json(value):
@@ -127,7 +171,7 @@ class RigAdapter:
             return self.state['claim']
         lock = (self.root / 'session.lock').open('a+b')
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_exclusive(lock, blocking=False)
             self.state = _read_json(self.path) if self.path.is_file() else {}
             if self.state.get('released'):
                 raise RuntimeError('this console session was already released')
@@ -161,18 +205,39 @@ class RigAdapter:
     def _obs(self):
         self._owned()
         if self._recorder is None:
-            self._recorder = _open_obs(self.config['obs']['source'])
+            self._recorder = self._connect_obs()
         recorder = self._recorder
         cfg = self.config['obs']
         scene = recorder.client.request('GetCurrentProgramScene').get('currentProgramSceneName')
-        names = [item.get('sourceName') for item in recorder.client.request(
-            'GetSceneItemList', {'sceneName': scene}).get('sceneItems', [])
-                 if item.get('sceneItemEnabled') and item.get('inputKind') in ('v4l2_input', 'v4l2_input_source')]
+        items = recorder.client.request('GetSceneItemList', {'sceneName': scene}).get('sceneItems', [])
+        if host_os.WINDOWS:
+            inputs = recorder.client.request('GetInputList').get('inputs', [])
+            capture_names = {item.get('inputName') for item in inputs if item.get('inputKind') == 'dshow_input'}
+            names = [item.get('sourceName') for item in items
+                     if item.get('sceneItemEnabled') and item.get('sourceName') in capture_names]
+        else:
+            names = [item.get('sourceName') for item in items if item.get('sceneItemEnabled')
+                     and item.get('inputKind') in ('v4l2_input', 'v4l2_input_source')]
         if scene != cfg['scene'] or names != [cfg['source']]:
             raise RuntimeError('OBS program is not the selected physical Switch capture')
         directory = recorder.client.request('GetRecordDirectory').get('recordDirectory')
         if not directory or Path(directory).resolve() != Path(cfg['directory']).resolve():
             raise RuntimeError('OBS output directory differs from the authorized directory')
+        return recorder
+
+    def _connect_obs(self):
+        cfg = self.config['obs']
+        directory = self.config.get('switch_remote_dir')
+        if not host_os.WINDOWS:
+            return _open_obs(cfg['source'], directory)
+        receipt = self.state['obs_service']
+        self._check_service(receipt)
+        recorder = _open_obs(cfg['source'], directory, _windows_obs_endpoint(cfg)[0])
+        try:
+            self._check_service(receipt)
+        except BaseException:
+            recorder.client.close()
+            raise
         return recorder
 
     def _stats(self):
@@ -183,6 +248,11 @@ class RigAdapter:
         return f'hw-console-obs-{label}.service'
 
     def _check_service(self, receipt):
+        if host_os.WINDOWS:
+            current = _windows_obs_identity(self.config['obs'])
+            if receipt.get('backend') != 'operator-obs' or current != receipt.get('identity'):
+                raise RuntimeError('Windows OBS does not match this session ownership')
+            return current
         current = _unit_status(self._obs_unit())
         if (receipt.get('unit') != self._obs_unit() or not receipt.get('invocation')
                 or current.get('InvocationID') != receipt['invocation']
@@ -197,6 +267,12 @@ class RigAdapter:
         receipt = self.state.get('obs_service')
         if receipt:
             self._check_service(receipt)
+            return
+        if host_os.WINDOWS:
+            validate_platform(self.config)
+            self.state['obs_service'] = {'backend': 'operator-obs',
+                                         'identity': _windows_obs_identity(self.config['obs'])}
+            self._save()
             return
         unit = self._obs_unit()
         if _unit_status(unit).get('LoadState') != 'not-found':
@@ -226,6 +302,12 @@ class RigAdapter:
         if receipt.get('stopped'):
             return
         self._check_service(receipt)
+        if host_os.WINDOWS:
+            if self._obs().client.request('GetRecordStatus').get('outputActive') is not False:
+                raise RuntimeError('Windows OBS is not idle after the owned recording closed')
+            receipt.update(stopped=True, stopped_wall=time.time())
+            self._save()
+            return
         result = _user_command('/usr/bin/systemctl', '--user', 'stop', receipt['unit'])
         current = _unit_status(receipt['unit'])
         if result.returncode or not (current.get('LoadState') == 'not-found' or (
@@ -248,7 +330,7 @@ class RigAdapter:
     def _monitor(self, ready):
         config = self.config['obs']
         try:
-            recorder = _open_obs(config['source'])
+            recorder = self._connect_obs()
             try:
                 with (self.root / 'obs-stats.jsonl').open('a', encoding='utf-8', buffering=1) as log:
                     while not self._watch_stop.is_set():
@@ -363,7 +445,7 @@ class RigAdapter:
         until = time.monotonic() + 30
         while self._recorder is None:
             try:
-                self._recorder = _open_obs(self.config['obs']['source'])
+                self._recorder = self._connect_obs()
             except (ConnectionError, OSError):
                 if time.monotonic() >= until:
                     raise RuntimeError('owned OBS did not expose its configured websocket')
@@ -432,10 +514,16 @@ class RigAdapter:
             return recorder.handle(method, params)
         raise RuntimeError(f'physical rows must use the owned continuous recorder, got {method}')
 
+    def _new_pad(self, device):
+        directory = self.config.get('switch_remote_dir')
+        if host_os.WINDOWS:
+            return switch_hw._client(device, directory=directory, capture=self._obs)
+        return switch_hw._client(device, directory=directory) if directory else switch_hw._client(device)
+
     @contextlib.contextmanager
     def _verified_pad(self):
         self._owned()
-        pad = switch_hw._client(self.config['device'])
+        pad = self._new_pad(self.config['device'])
         try:
             status = pad.request('status', {})
             if status.get('ok') is not True:
@@ -487,7 +575,7 @@ class RigAdapter:
         self._owned()
         self._healthy()
         self._active_recorder()
-        pad = switch_hw._client(self.config['device'])
+        pad = self._new_pad(self.config['device'])
         try:
             result = console_navigation.Navigator(_Client(self, pad), self.config['navigation_profile'],
                                                   self.run).route('observe-checkout-screen')
@@ -517,6 +605,17 @@ class RigAdapter:
 
     def _start_skyline(self):
         boot = self._boot()
+        command = [sys.executable, '-I', '-B', str(Path(switch_hw.__file__).resolve()), 'capture-log',
+                   str(self.boot_log), '--log-host', self.config['log_host']]
+        if host_os.WINDOWS and 'logger_command' in boot:
+            if boot['logger_command'] != command or self.boot_log.with_suffix('.stop').exists():
+                raise RuntimeError('owned Skyline capture command changed or has already stopped')
+            matches = switch_hw.windows_capture_pids(command)
+            if len(matches) != 1 or boot.get('logger', matches[0]) != matches[0]:
+                raise RuntimeError('owned Skyline capture was lost; reconcile before launch')
+            boot['logger'] = matches[0]
+            self._save()
+            return
         if 'logger' in boot:
             pid = boot['logger']
             if host_os.argv_has(pid, str(Path(switch_hw.__file__).resolve()), 'capture-log', str(self.boot_log)):
@@ -525,11 +624,12 @@ class RigAdapter:
         self.run.mkdir(parents=True, exist_ok=True)
         self.boot_log.touch(exist_ok=True)
         boot['boot_log_start'] = self.boot_log.stat().st_size
+        if host_os.WINDOWS:
+            boot['logger_command'] = command
+            self._save()
         with (self.run / 'capture-log.err').open('ab') as errors:
-            self._logger = subprocess.Popen(
-                [sys.executable, '-I', '-B', str(Path(switch_hw.__file__).resolve()), 'capture-log',
-                 str(self.boot_log), '--log-host', self.config['log_host']], stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
+            self._logger = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                            stderr=errors, **host_os.detached())
         boot['logger'] = self._logger.pid
         self._save()
         if self._logger.poll() is not None:
@@ -539,7 +639,17 @@ class RigAdapter:
         boot = self._boot()
         pid = boot.get('logger')
         argv = (str(Path(switch_hw.__file__).resolve()), 'capture-log', str(self.boot_log))
-        if pid and host_os.argv_has(pid, *argv):
+        if host_os.WINDOWS:
+            command = boot.get('logger_command')
+            if command:
+                expected = [sys.executable, '-I', '-B', *argv, '--log-host', self.config['log_host']]
+                if command != expected:
+                    raise RuntimeError('refusing to stop a different Skyline capture')
+                switch_hw.stop_windows_capture(self.boot_log.with_suffix('.stop'), command)
+                boot.pop('logger_command')
+            elif pid:
+                raise RuntimeError('owned Skyline capture has no saved Windows command')
+        elif pid and host_os.argv_has(pid, *argv):
             try:
                 os.kill(pid, signal.SIGTERM)
             except ProcessLookupError:
@@ -582,11 +692,12 @@ class RigAdapter:
         spec = _read_json(parity_session or cfg['parity_session'])
         physical_bridge.atomic_json(self.run / 'parity-session.json', spec)
         receipt = card_receipt or cfg['card_receipt']
+        client = {'client_factory': self._new_pad} if host_os.WINDOWS or cfg.get('switch_remote_dir') else {}
         switch_hw.up(self.run, cfg['device'], cfg['log_host'], cfg['owner'], bridge_host=cfg['bridge_host'],
                      log_file=self.boot_log, pins=cfg['pins'], card_receipt=receipt, firmware=cfg['firmware'],
                      mode=cfg['mode'], fixture_files=cfg.get('fixture_files', []), tr_version=cfg['tr_version'],
                      guard_mask=cfg['guard_mask'], own_bridge_backup=False, session_claim=self.state['claim'],
-                     boot_log_start=self._boot().get('boot_log_start', 0))
+                     boot_log_start=self._boot().get('boot_log_start', 0), **client)
         journal, instances = self.run / 'journal.json', self.run / 'instances.json'
         raw = _read_json(journal)
         if raw.get('fixture_state') != 'read_only' or not raw.get('physical_identity', {}).get('boot'):
@@ -602,7 +713,7 @@ class RigAdapter:
             raise RuntimeError('physical row client does not name the owned USB pad')
         if self._pad is not None:
             return self._pad
-        client = _Client(self, switch_hw._client(self.config['device']))
+        client = _Client(self, self._new_pad(self.config['device']))
         self._pad = client
         return client
 
@@ -637,7 +748,8 @@ class RigAdapter:
             self._save()
         result = record.get('down_result', {})
         if result.get('reset') is not True or result.get('released') is not False:
-            switch_hw.down(self.run)
+            client = {'client_factory': self._new_pad} if host_os.WINDOWS or self.config.get('switch_remote_dir') else {}
+            switch_hw.down(self.run, **client)
             result = _read_json(journal)['down_result']
         if (result.get('released') is not False or result.get('reset') is not True
                 or result.get('bridge_restore', {}).get('sent') is not False):
@@ -720,7 +832,7 @@ class RigAdapter:
         """Retire a setup whose only card operation was reading its baseline."""
         claim, _ = self._owned()
         root = self.root.parent
-        if (self.state.get('boot') or self._boot().get('launch') or self._boot().get('logger')
+        if (self.state.get('boot') or self._boot().get('launch') or self._boot().get('logger') or self._boot().get('logger_command')
                 or any((root / name).exists() for name in ('bridge-add', 'installed.json'))
                 or (self.root / 'journal.json').exists()):
             raise RuntimeError('bridge installation or title activity requires full checkout')
@@ -753,7 +865,7 @@ class RigAdapter:
                     or (key == 'plugins' and (not isinstance(journal[0], dict) or journal[0].get('mode') not in ('remove', 'unchanged')))):
                 raise RuntimeError(f'checkout {key} transaction has no terminal verification')
         boot = self._boot()
-        if (not boot.get('home') or boot.get('logger') or not self.state.get('obs', {}).get('finalized')
+        if (not boot.get('home') or boot.get('logger') or boot.get('logger_command') or not self.state.get('obs', {}).get('finalized')
                 or not self.state.get('obs_service', {}).get('stopped')):
             raise RuntimeError('HOME, Skyline and OBS checkout are incomplete')
         if boot.get('admission') and not boot.get('down'):

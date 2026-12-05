@@ -49,6 +49,105 @@ class RigAdapterTests(unittest.TestCase):
         self.a = rig.RigAdapter(self.config, self.out)
         self.addCleanup(self.a.close)
 
+    def windows_config(self):
+        import hashlib
+
+        image = self.out / 'obs64.exe'
+        image.write_bytes(b'known desktop programme')
+        config = dict(self.config, device='COM12')
+        config['obs'] = {**config['obs'], 'executable': {
+            'path': str(image), 'sha256': hashlib.sha256(image.read_bytes()).hexdigest()}}
+        return config
+
+    def test_windows_dry_run_uses_only_local_config_and_reports_invalid_device(self):
+        config = self.windows_config()
+        with patch.object(rig.host_os, 'WINDOWS', True):
+            rig.validate_platform(config)
+            with self.assertRaisesRegex(ValueError, 'COM'):
+                rig.validate_platform(dict(config, device='/dev/ttyACM0'))
+            config['obs']['executable']['sha256'] = 'f' * 64
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                rig.validate_platform(config)
+        self.assertEqual(self.timeline, [])
+        self.assertEqual(self.commands, [])
+
+    def test_windows_listener_matches_executable_and_birth(self):
+        cfg = self.windows_config()['obs']
+        process = {'pid': 802, 'exe': cfg['executable']['path'], 'created': 'owned birth'}
+        listener = {'pid': 802}
+        with (patch.object(rig.host_os, 'tcp_listeners', return_value=[listener]) as port,
+              patch.object(rig.host_os, 'windows_processes', return_value=[process]) as get):
+            self.assertEqual(rig._windows_obs_identity(cfg),
+                             {'pid': 802, 'image': process['exe'], 'port': 4455, 'created': 'owned birth'})
+            port.assert_called_with(4455)
+            get.assert_called_once_with(include_birth=True)
+            get.return_value = [{**process, 'exe': str(self.out / 'unrelated.exe')}]
+            with self.assertRaisesRegex(RuntimeError, 'executable'):
+                rig._windows_obs_identity(cfg)
+            port.return_value = [listener, {'pid': 803}]
+            with self.assertRaisesRegex(RuntimeError, 'idle OBS'):
+                rig._windows_obs_identity(cfg)
+
+    def test_windows_recovers_and_retires_skyline_by_exact_saved_command(self):
+        config = self.windows_config()
+        with patch.object(rig.host_os, 'WINDOWS', True):
+            adapter = rig.RigAdapter(config, self.out)
+            self.addCleanup(adapter.close)
+            adapter.claim()
+            adapter.boot_log.write_bytes(b'fixture log\n')
+            command = [sys.executable, '-I', '-B', str(Path(rig.switch_hw.__file__).resolve()), 'capture-log',
+                       str(adapter.boot_log), '--log-host', config['log_host']]
+            adapter._boot()['logger_command'] = command
+            with (patch.object(rig.switch_hw, 'windows_capture_pids', return_value=[123]) as pids,
+                  patch.object(rig.switch_hw, 'stop_windows_capture') as stop,
+                  patch.object(rig.subprocess, 'Popen') as launch, patch.object(rig.os, 'kill') as signal):
+                adapter._start_skyline()
+                pids.assert_called_once_with(command)
+                self.assertEqual(adapter._boot()['logger'], 123)
+                self.assertTrue(adapter._stop_skyline()['clean'])
+                self.assertNotIn('logger_command', adapter._boot())
+                stop.assert_called_once_with(adapter.boot_log.with_suffix('.stop'), command)
+                launch.assert_not_called()
+                signal.assert_not_called()
+
+    def test_windows_owns_recording_but_leaves_pinned_obs_process_running(self):
+        config = self.windows_config()
+        identity = {'pid': 802, 'created': '2026-12-05T17:11:00Z', 'port': 4455,
+                    'image': config['obs']['executable']['path']}
+        self.engine.capture_kind = 'dshow_input'
+        with (patch.object(rig.host_os, 'WINDOWS', True),
+              patch('console_rig._windows_obs_identity', return_value=identity) as read_owner):
+            adapter = rig.RigAdapter(config, self.out)
+            self.addCleanup(adapter.close)
+            adapter.claim()
+            started = adapter.start_obs()
+            self.assertTrue(self.engine.active)
+            ended = adapter.stop_obs()
+            self.assertEqual(ended['path'], started['path'])
+            self.assertTrue(ended['finalized'])
+            self.assertFalse(self.engine.active)
+            self.assertTrue(adapter.state['obs_service']['stopped'])
+            self.assertEqual(adapter.state['obs_service']['identity'], identity)
+            self.assertGreaterEqual(read_owner.call_count, 2)
+        self.assertEqual(self.commands, [], 'do not run systemctl or signal the external OBS')
+
+    def test_windows_changed_obs_birth_refuses_before_recording_stop(self):
+        config = self.windows_config()
+        identity = {'pid': 802, 'created': 'original', 'port': 4455,
+                    'image': config['obs']['executable']['path']}
+        self.engine.capture_kind = 'dshow_input'
+        with (patch.object(rig.host_os, 'WINDOWS', True),
+              patch('console_rig._windows_obs_identity', return_value=identity) as read_owner):
+            adapter = rig.RigAdapter(config, self.out)
+            self.addCleanup(adapter.close)
+            adapter.claim()
+            adapter.start_obs()
+            read_owner.return_value = {**identity, 'created': 'reused PID'}
+            with self.assertRaisesRegex(RuntimeError, 'ownership'):
+                adapter.stop_obs()
+            self.assertTrue(self.engine.active)
+        self.assertEqual(self.commands, [])
+
     def patch(self, target, **kw):
         p = patch(target, **kw)
         with self.subTest(dependency=target):
@@ -171,7 +270,9 @@ class RigAdapterTests(unittest.TestCase):
                     'GetRecordDirectory': {'recordDirectory': str(self.root)},
                     'GetCurrentProgramScene': {'currentProgramSceneName': self.scene},
                     'GetSceneItemList': {'sceneItems': [{'sourceName': self.source, 'sceneItemEnabled': True,
-                                                        'inputKind': 'v4l2_input'}]},
+                                                        'inputKind': getattr(self, 'capture_kind', 'v4l2_input')}]},
+                    'GetInputList': {'inputs': [{'inputName': self.source,
+                                                 'inputKind': getattr(self, 'capture_kind', 'v4l2_input')}]},
                     'GetStats': {'outputSkippedFrames': 1, 'renderSkippedFrames': 1,
                                  'outputTotalFrames': 10, 'renderTotalFrames': 11}}[method]
 

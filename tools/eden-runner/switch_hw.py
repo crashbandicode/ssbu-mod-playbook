@@ -46,7 +46,9 @@ It never powers, sleeps or reboots the console; HOME → X → A (`switch.termin
 """
 import argparse
 import base64
+import contextlib
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -96,6 +98,9 @@ def bridge_v2(run, *requests):
 
 def holders(device):
     """PIDs other than ours with the device open (a scan of /proc/*/fd)."""
+    if host_os.WINDOWS:
+        # Windows checks exclusive COM ownership when the serial transport opens.
+        return []
     target = os.path.realpath(device)
     found = []
     for proc in Path('/proc').iterdir():
@@ -298,12 +303,12 @@ def validate_physical_request(request, *, read_only):
         raise ValueError('read-only console session cannot issue ' + words[0].decode())
 
 
-def confirm_post_chord_main(run, device, gate):
+def confirm_post_chord_main(run, device, gate, make_client=None):
     import routes
     from runner import Runner
     if not gate or hashlib.sha256(Path(gate['reference']).read_bytes()).hexdigest() != gate['sha256']:
         raise RuntimeError('cold Main admission requires the pinned post-chord still')
-    client = _client(device)
+    client = (make_client or _client)(device)
     try:
         still = Path(run) / 'post-chord-main.png'
         reply = client.request('ui.screenshot', {'path': str(still)})
@@ -881,10 +886,26 @@ def restore_fixture(run, journal, connect=socket.create_connection):
     return receipt
 
 
-def _client(device):
-    sys.path.insert(0, str(HERE))
-    import runner
-    return runner.default_client_factory()(f'usb://{device}')
+def switch_remote_module(name, directory=None):
+    from runner import switch_remote_dir
+    source = Path(directory or switch_remote_dir()).resolve()
+    if str(source) not in sys.path:
+        sys.path.insert(0, str(source))
+    module = importlib.import_module(name)
+    if Path(module.__file__).resolve().parent != source:
+        raise RuntimeError(f'{name} was loaded from a different Switch Remote directory')
+    return module
+
+
+def _client(device, *, directory=None, capture=None):
+    if not directory and not capture:
+        from runner import default_client_factory
+        return default_client_factory()(f'usb://{device}')
+    module = switch_remote_module('switch_remote', directory)
+    pad = module.make_client(f'usb://{device}', **({'capture_backend': 'obs'} if capture else {}))
+    if capture is not None:
+        pad.obs = capture()
+    return pad
 
 
 def wait_log_line(log, cap_s, start=None, poll=0.25, clock=time.monotonic):
@@ -934,7 +955,10 @@ def claim_rig(run, device, owner):
 
 def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log_cap_s=30.0,
        log_file=None, pins=None, card_receipt=None, firmware='switch-pad/0.2.1', mode='pro', fixture_files=(), tr_version=None, guard_mask=None,
-       own_bridge_backup=False, session_claim=None, boot_log_start=None):
+       own_bridge_backup=False, session_claim=None, boot_log_start=None, client_factory=None):
+    if host_os.WINDOWS and (session_claim is None or client_factory is None or log_file is None):
+        raise ValueError('Windows physical Up requires its configured console session and owned logger')
+    make_client = client_factory or _client
     if session_claim is not None and 'session_root' in session_claim:
         require_claim(Path(run), session_claim)
         if session_claim.get('device') != device or session_claim.get('owner') != owner:
@@ -972,29 +996,28 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
         journal = dict(session_claim)
         journal['session_managed'] = True
     try:
-        client = _client(device)
-        version = client.request('switch.version')
-        if not version.get('ok'):
-            raise SystemExit(f'pad did not answer VERSION: {version}')
-        if bridge_host:
-            status = client.request('status', {})
-            if not status.get('ok'):
-                raise RuntimeError(f'pad status failed: {status}')
-            journal.update(lineup=lineup, pad=verify_pad(status['result'], firmware, mode))
-        still = run / 'up-still.png'
-        shot = client.request('ui.screenshot', {'path': str(still)})
-        if not shot.get('ok') or not still.is_file():
-            raise SystemExit(f'no OBS still: {shot}')
-        # Per-row files (plan session_recording.per_row_files) need OBS's manual file splitting on. Checked here,
-        # read-only: neither `up` nor the runner changes OBS settings (obsws.py split-enable does, by hand).
-        split = client.request('recording.split_check', {})
-        journal['obs_split'] = split.get('result') if split.get('ok') else {'ok': False, 'why': split.get('error')}
-        if not journal['obs_split'].get('ok') and (bridge_host or not allow_no_split):
-            raise SystemExit(f'refused: OBS cannot split the recording per row: {journal["obs_split"].get("why")}. '
-                             'Fix: /usr/bin/python3 -I <switch-remote>/tools/host/obsws.py split-enable (then up '
-                             'again), or up --allow-no-split for a plan without "per_row_files"')
-        client.request('input.reset')
-        client.close()
+        with contextlib.closing(make_client(device)) as client:
+            version = client.request('switch.version')
+            if not version.get('ok'):
+                raise SystemExit(f'pad did not answer VERSION: {version}')
+            if bridge_host:
+                status = client.request('status', {})
+                if not status.get('ok'):
+                    raise RuntimeError(f'pad status failed: {status}')
+                journal.update(lineup=lineup, pad=verify_pad(status['result'], firmware, mode))
+            still = run / 'up-still.png'
+            shot = client.request('ui.screenshot', {'path': str(still)})
+            if not shot.get('ok') or not still.is_file():
+                raise SystemExit(f'no OBS still: {shot}')
+            # Per-row files (plan session_recording.per_row_files) need OBS's manual file splitting on. Checked here,
+            # read-only: neither `up` nor the runner changes OBS settings (obsws.py split-enable does, by hand).
+            split = client.request('recording.split_check', {})
+            journal['obs_split'] = split.get('result') if split.get('ok') else {'ok': False, 'why': split.get('error')}
+            if not journal['obs_split'].get('ok') and (bridge_host or not allow_no_split):
+                raise SystemExit(f'refused: OBS cannot split the recording per row: {journal["obs_split"].get("why")}. '
+                                 'Fix: run obsws.py split-enable with the selected Python interpreter (then up '
+                                 'again), or up --allow-no-split for a plan without "per_row_files"')
+            client.request('input.reset')
         journal.update(version=version['result'], still=str(still))
         if log_file:
             # Skyline's logger takes ONE client per game boot. When another process already holds it (the card
@@ -1015,7 +1038,7 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
             with (run / 'capture-log.err').open('ab') as errors:
                 proc = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), 'capture-log', str(log),
                                          '--log-host', log_host], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=errors, start_new_session=True)
+                                        stderr=errors, **host_os.detached())
             journal.update(capture_pid=proc.pid, log=str(log), log_host=log_host)
             live = wait_log_line(log, log_cap_s, start=log_start)
             if live is None and not bridge_host:
@@ -1029,7 +1052,7 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
         instances = {'sw': {'socket': f'usb://{device}', 'console_log': str(log), 'skyline_log': str(log),
                             'screenshot_target': 'switch', 'hardware': True}}
         if bridge_host:
-            pad = _client(device)
+            pad = make_client(device)
             try:
                 physical_bridge.cold_chord(pad, log, log_start, run, session_spec.get('cold_title'), read_only=not own_bridge_backup)
             finally:
@@ -1040,7 +1063,10 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
                 contract = {'expected_tr': tr_version, 'required_guards': guard_mask, 'expected_port': int(port)}
                 identity = physical.identity(**contract, cold=True, allow_main=not own_bridge_backup)
                 if identity['providers']['ssbu.ui']['values'].get('screen') == 'main_menu':
-                    confirm_post_chord_main(run, device, session_spec.get('post_chord_main'))
+                    if client_factory is None:
+                        confirm_post_chord_main(run, device, session_spec.get('post_chord_main'))
+                    else:
+                        confirm_post_chord_main(run, device, session_spec.get('post_chord_main'), make_client)
                 names = dict.fromkeys(('settings.json', *SAVE_FILES, *fixture_files, *layout_inventory))
                 originals = {name: physical.file_hash(name, allow_absent=name in SAVE_FILES) for name in names}
                 if any(originals[name] != digest for name, digest in layout_inventory.items()):
@@ -1063,10 +1089,11 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
                 # Persist the expected command before spawning. Recovery can
                 # identify it even if the process dies before publishing a PID.
                 journal['bridge_capture_script'] = str(Path(__file__).resolve())
+                journal['bridge_capture_python'] = sys.executable
                 physical_bridge.atomic_json(run / 'journal.json', journal)
             with (run / 'capture-bridge.err').open('ab') as errors:
                 bridge = subprocess.Popen(bridge_capture_command(run, journal), stdin=subprocess.DEVNULL,
-                                          stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
+                                          stdout=subprocess.DEVNULL, stderr=errors, **host_os.detached())
             journal.update(bridge_pid=bridge.pid, bridge_host=bridge_host)
             deadline = time.monotonic() + 20
             mirrored = run / 'bridge' / 'settings.json'
@@ -1088,13 +1115,22 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
             })
         physical_bridge.atomic_json(run / 'instances.json', instances)
     except BaseException:
-        for pid in ('bridge_pid', 'capture_pid'):
-            if journal.get(pid):
+        if host_os.WINDOWS:
+            if journal.get('bridge_capture_script'):
                 try:
-                    os.kill(journal[pid], signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                journal.pop(pid)
+                    retire_session_bridge(run, journal)
+                except (OSError, RuntimeError) as error:
+                    journal['capture_retire_error'] = str(error)
+                else:
+                    journal.pop('bridge_pid', None)
+        else:
+            for pid in ('bridge_pid', 'capture_pid'):
+                if journal.get(pid):
+                    try:
+                        os.kill(journal[pid], signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    journal.pop(pid)
         physical_bridge.atomic_json(run / 'journal.json', journal)
         if session_claim is None and journal.get('fixture_state') not in ('owned', 'backup_requested'):
             CLAIM.unlink(missing_ok=True)
@@ -1150,7 +1186,7 @@ def release_layout(run, receipt):
 
 def bridge_capture_command(run, journal):
     script = journal.get('bridge_capture_script', str(Path(__file__).resolve()))
-    return [sys.executable, '-I', script, 'capture-bridge', str(run),
+    return [journal.get('bridge_capture_python', sys.executable), '-I', script, 'capture-bridge', str(run),
             '--bridge-host', journal['bridge_host'], '--physical-boot', journal['physical_identity']['boot'],
             '--console', journal['log']]
 
@@ -1159,13 +1195,34 @@ def session_bridge_pids(run, journal):
     if (not journal.get('session_managed') or journal.get('fixture_state') != 'read_only'
             or not journal.get('physical_identity', {}).get('boot')):
         return []
-    expected = bridge_capture_command(run, journal)[2:]
-    return [pid for pid, argv in host_os.process_commands()
-            if isinstance(argv, list) and argv[1:2] == ['-I'] and argv[2:] == expected]
+    expected = bridge_capture_command(run, journal)
+    if host_os.WINDOWS:
+        return windows_capture_pids(expected)
+    return [pid for pid, argv in host_os.process_commands() if argv[1:] == expected[1:]]
+
+
+def windows_capture_pids(command):
+    expected = subprocess.list2cmdline(command)
+    return [pid for pid, argv in host_os.process_commands() if argv == expected]
+
+
+def stop_windows_capture(marker, command):
+    # The exact child observes its own sidecar before connecting or reconnecting.
+    # Never use a signal by PID on Windows; an unrelated process can reuse it.
+    physical_bridge.atomic_json(marker, {'stop': True})
+    until = time.monotonic() + 12
+    while windows_capture_pids(command):
+        if time.monotonic() >= until:
+            raise RuntimeError('owned physical capture did not acknowledge its Windows stop marker')
+        time.sleep(.15)
 
 
 def retire_session_bridge(run, journal):
     pids = session_bridge_pids(run, journal)
+    if host_os.WINDOWS and journal.get('session_managed') and journal.get('fixture_state') == 'read_only':
+        require_claim(run, journal)
+        stop_windows_capture(run / 'bridge.stop', bridge_capture_command(run, journal))
+        return pids
     if not pids:
         return []
     require_claim(run, journal)
@@ -1189,32 +1246,33 @@ def retire_session_bridge(run, journal):
     return pids
 
 
-def down(run):
+def down(run, *, client_factory=None):
     run = Path(run)
     journal = json.loads((run / 'journal.json').read_text())
     require_claim(run if 'session_root' in journal else run.resolve(), journal)
     run = run.resolve()
     out = {'down': True}
+    if host_os.WINDOWS and (not journal.get('session_managed') or client_factory is None):
+        raise ValueError('Windows physical Down requires its configured console session')
     if journal.get('session_managed') and journal.get('fixture_state') == 'read_only':
         stopped = retire_session_bridge(run, journal)
         if stopped:
             out['bridge_stopped'] = stopped
         journal.pop('bridge_pid', None)
     try:
-        client = _client(journal['device'])
-        out['reset'] = client.request('input.reset').get('ok')
-        # A session recording this run's runner started and didn't stop (it crashed or was killed): stop it. Only
-        # that one: OBS is shared, so a recording without our open start in recording.jsonl is never touched.
-        log = run / 'out' / 'recording.jsonl'
-        if not journal.get('session_managed') and log.is_file():
-            events = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
-            # per_row_files logs a "clip" event after the stop: look at the last start/stop, not the last line
-            bounds = [e.get('event') for e in events if e.get('event') in ('start', 'stop')]
-            if bounds and bounds[-1] == 'start':
-                stopped = client.request('recording.session_stop', {})
-                out['session_stop'] = stopped.get('result') if stopped.get('ok') else stopped.get('error')
-                journal['session_recording'] = out['session_stop']
-        client.close()
+        with contextlib.closing((client_factory or _client)(journal['device'])) as client:
+            out['reset'] = client.request('input.reset').get('ok')
+            # A session recording this run's runner started and didn't stop (it crashed or was killed): stop it. Only
+            # that one: OBS is shared, so a recording without our open start in recording.jsonl is never touched.
+            log = run / 'out' / 'recording.jsonl'
+            if not journal.get('session_managed') and log.is_file():
+                events = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+                # per_row_files logs a "clip" event after the stop: look at the last start/stop, not the last line
+                bounds = [e.get('event') for e in events if e.get('event') in ('start', 'stop')]
+                if bounds and bounds[-1] == 'start':
+                    stopped = client.request('recording.session_stop', {})
+                    out['session_stop'] = stopped.get('result') if stopped.get('ok') else stopped.get('error')
+                    journal['session_recording'] = out['session_stop']
     except Exception as error:  # noqa: BLE001 - Down always continues to the release
         out['reset_error'] = repr(error)
     for key, label in (('capture_pid', 'capture_stopped'), ('bridge_pid', 'bridge_stopped')):
@@ -1364,13 +1422,17 @@ def main(argv=None):
             capture_bridge_file(args.run, args.bridge_files, args.console, stop=lambda: bool(stopping))
         else:
             host, _, port = args.bridge_host.rpartition(':')
-            capture_bridge(args.run, host, int(port), args.console, stop=lambda: bool(stopping),
+            marker = Path(args.run) / 'bridge.stop'
+            capture_bridge(args.run, host, int(port), args.console,
+                           stop=lambda: bool(stopping) or (host_os.WINDOWS and marker.exists()),
                            owner_pid=args.owner_pid, expected_boot=args.expected_boot, run_token=args.run_token, physical_boot=args.physical_boot)
     else:
         host, _, port = args.log_host.rpartition(':')
         stopping = []
         signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
-        capture_log(args.file, host, int(port), stop=lambda: bool(stopping))
+        marker = Path(args.file).with_suffix('.stop')
+        capture_log(args.file, host, int(port),
+                    stop=lambda: bool(stopping) or (host_os.WINDOWS and marker.exists()))
 
 
 if __name__ == '__main__':
