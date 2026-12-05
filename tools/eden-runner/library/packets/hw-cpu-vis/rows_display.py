@@ -9,12 +9,13 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import predicates as p
-from native import (DISPLAY, P1_CPU, action_button, action_positions, await_setting, held, menu, observe, play, reset, restoring,
+from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, await_setting, held, menu, observe, play, reset, restoring,
                     roles, save, select_train, set_option, settings, speed, state, taking, tap, tap_action, tap_menu)
-from rows_cpu import jab_trial, quiet_options
+from rows_cpu import jab_from, jab_trial, quiet_options
 import routes
 
 PAGES = ("fighters_stages", "display_controls", "cpu", "saves", "recording")
+INPUT_DISPLAY = ("Off", "Frame strip")
 
 
 def menu_cycle(ctx):
@@ -60,7 +61,9 @@ def input_display(ctx):
     before = settings(ctx)["input_display_strip"]
     p.require(settings(ctx)["input_display_toggle"] == [int(i in (5, 9)) for i in range(16)],
               "card input-display chord was not R+D-pad Down")
-    with taking(ctx, "display-strip-toggle", 75) as (proof, mark):
+    with taking(ctx, "display-strip-toggle", 75) as (proof, mark), restoring(ctx, proof) as adjust:
+        # The grader independently keeps the strip drawing when Input Display is Off.
+        adjust("spacing_grader", (1,), "toggle", DISPLAY)
         read = partial(roles, ctx)
         try:
             if before != [0, 1]:
@@ -95,18 +98,15 @@ def advantage(ctx, variant):
     with taking(ctx, "display-" + variant, 170) as (proof, mark), restoring(ctx, proof) as adjust:
         quiet_options(adjust)
         adjust("input_display_strip", (0 if variant == "notice" else 1,), "list",
-               DISPLAY, ("Off", "On"))
+               DISPLAY, INPUT_DISPLAY)
         if variant == "notice":
-            from native import approach
+            adjust("spacing_grader", (1,), "toggle", DISPLAY)
             adjust("frame_advantage", (0,), "toggle", DISPLAY)
             baseline = reset(ctx, read)
-            proof["samples"]["notice"] = trial = [approach(ctx, read)]
-            mark("Landed Jab with the strip hidden")
-            tap_action(ctx, "attack", 60)
-            observe(ctx, trial, read, .35)
+            trial = jab_from(ctx, proof, mark, "Landed Jab with the strip hidden", approach(ctx, read), .35)
+            proof["gate"] = {"before": baseline, "hit": p.contact(trial, 39)}
             proof["notice"] = state(ctx, "tr.menu", {"open": "0", "notice.header": "Frame Advantage",
                                                      "notice.body": "-10"}, cap=2)
-            proof["gate"] = {"before": baseline, "hit": p.contact(trial, 39)}
             mark("Frame Advantage notice over the dark plate")
         elif variant == "reset":
             baseline = reset(ctx, read)
@@ -149,8 +149,12 @@ def hit_grab(ctx):
             reset(ctx, read)
             mark("Grey hurtboxes with both fighters idle")
             time.sleep(.65)
-            proof["shield"] = fighter_action(ctx, proof, mark, read,
-                                             "Shield bubble over hurtboxes", "shield", 28, 780, 1.1)
+            label = "Shield bubble over hurtboxes"
+            proof["samples"][label] = shield = [read()]
+            mark(label)
+            with held(ctx, action_button(ctx, "shield"), until=1500):
+                observe(ctx, shield, partial(action_positions, ctx, shield[0]), .78)
+                proof["shield"] = p.action(shield, 28)
             proof["slow"] = speed(ctx, "left", .25)
             try:
                 proof["attack"] = fighter_action(ctx, proof, mark, read,
@@ -309,7 +313,7 @@ def taunts(ctx, gameplay=False):
 def scrollback(ctx):
     read = partial(roles, ctx)
     with taking(ctx, "display-scrollback", 110) as (proof, mark), restoring(ctx, proof) as adjust:
-        adjust("input_display_strip", (1,), "list", DISPLAY, ("Off", "On"))
+        adjust("input_display_strip", (1,), "list", DISPLAY, INPUT_DISPLAY)
         for action in ("attack", "jump", "attack"):
             tap_action(ctx, action, 88)
             time.sleep(.55)
@@ -548,7 +552,7 @@ def slow_grab_shape(ctx, fighter):
 def strip_sticks(ctx):
     """Compare physical left-stick marks with a right-stick-only attack chip."""
     with taking(ctx, "display-stick-inputs", 90) as (proof, mark), restoring(ctx, proof) as adjust:
-        adjust("input_display_strip", (1,), "list", DISPLAY, ("Off", "On"))
+        adjust("input_display_strip", (1,), "list", DISPLAY, INPUT_DISPLAY)
         routes.tr_close(ctx)
         start = reset(ctx, lambda: roles(ctx))
         read = partial(action_positions, ctx, start)
@@ -585,7 +589,7 @@ def strip_sticks(ctx):
 def strip_action_chips(ctx):
     """Use four measured actions even when X and Y both map to Attack."""
     with taking(ctx, "display-mapped-chips", 70) as (proof, mark), restoring(ctx, proof) as adjust:
-        adjust("input_display_strip", (1,), "list", DISPLAY, ("Off", "On"))
+        adjust("input_display_strip", (1,), "list", DISPLAY, INPUT_DISPLAY)
         routes.tr_close(ctx)
         read = lambda: roles(ctx)
         reset(ctx, read)
