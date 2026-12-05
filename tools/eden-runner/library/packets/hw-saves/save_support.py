@@ -41,11 +41,15 @@ def reserve(ctx, name):
         raise ValueError("expected a named save or setup")
     original = json.loads(session_path(ctx, "parity-session.json").read_bytes())["file_inventory"]
     reserved = ledger(ctx,"parity-file-intents.json")
-    if (name in original or name in reserved or name in ledger(ctx,"parity-owned-files.json")
-            or observed_file(ctx,name,allow_absent=True) is not None):
-        raise RuntimeError("name is already occupied: "+name)
-    reserved[name] = {"row":Path(ctx.row_dir).name,"was_absent":True}
-    atomic_json(session_path(ctx,"parity-file-intents.json"), reserved)
+    intent = {"row": Path(ctx.row_dir).name, "was_absent": True}
+    previous = reserved.get(name)
+    if (name in original or (previous is not None and previous != intent)
+            or name in ledger(ctx, "parity-owned-files.json")
+            or observed_file(ctx, name, allow_absent=True) is not None):
+        raise RuntimeError("name is already occupied: " + name)
+    if previous is None:
+        reserved[name] = intent
+        atomic_json(session_path(ctx, "parity-file-intents.json"), reserved)
 
 
 def claim(ctx, name, raw):
