@@ -400,6 +400,7 @@ class BridgeJoin:
             transition = (screen, values.get("observation.active")) == ("unknown", "no")
             _require(_pilot_css(values) or (transition and values.get("dialog") in ("none", "unknown")),
                      "unexpected native guest screen during the hand-driven pick")
+            check_host(include_deadline=False)
             self.delay()
         raise RuntimeError("Local Wireless Join: hand-driven guest pick timed out")
 
