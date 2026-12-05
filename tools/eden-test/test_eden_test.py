@@ -117,6 +117,23 @@ class SwitchEntrypointTests(unittest.TestCase):
             self.assertEqual(os.environ['SWITCH_REMOTE_DIR'], 'prior')
 
 
+    def test_live_split_dispatch_uses_the_same_detached_owner_client(self):
+        import console_phases
+        run, client = self.root / 'booked', self.root / 'rig-client'
+        run.mkdir()
+        (run / 'session.json').write_text(json.dumps({'rig': {'switch_remote_dir': str(client)}}))
+
+        def owner(mode, path):
+            self.assertEqual(os.environ['SWITCH_REMOTE_DIR'], str(client))
+            self.assertEqual(path, run)
+            return 3 if mode == 'run' else 0
+
+        with mock.patch.object(console_phases, 'execute', side_effect=owner) as phase:
+            self.assertEqual([eden_test.main(['--backend', 'switch', mode, str(run)])
+                              for mode in ('up', 'run', 'down')], [0, 3, 0])
+        self.assertEqual(phase.call_args_list, [mock.call(mode, run) for mode in ('up', 'run', 'down')])
+
+
 class FakeMux:
     def __init__(self, host, **_kwargs):
         self.host = host

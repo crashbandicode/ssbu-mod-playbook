@@ -4075,6 +4075,9 @@ def _switch_phase(mode, run):
     try:
         if str(RUNNER.parent) not in sys.path:
             sys.path.insert(0, str(RUNNER.parent))
+        if mode in ('up', 'run', 'down'):
+            from console_phases import execute
+            return execute(mode, run)
         from console_session import eden_phase
         return eden_phase(mode, run)
     finally:

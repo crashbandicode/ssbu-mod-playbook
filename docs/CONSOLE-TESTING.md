@@ -37,7 +37,7 @@ To authorize the built-in pad route, set `rig.dbi_pad_authorization` with the fo
 
 ## Run and read the results
 
-At handover, close unrelated rig clients, verify the game is closed at HOME, connect the pad and capture, and confirm which files the selected session may change. Continue a prepared run with Up, then Run, then Down.
+At handover, close unrelated rig clients, verify the game is closed at HOME, connect the pad and capture, and confirm which files the selected session may change. Continue a prepared run with Up, then Run, then Down. A local session owner keeps recording and disk supervision active between those commands. Keep the run directory until Down finishes.
 
 ```powershell
 python3 tools/eden-test/eden_test.py --backend switch up runs/first
