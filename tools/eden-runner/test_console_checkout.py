@@ -1,0 +1,224 @@
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import console_fixtures as fixtures
+import console_mapping
+import console_rows
+import console_session
+from console_observe import Observations
+from eden_checkout import ProfileFiles
+from physical_bridge import atomic_json
+
+
+def sha(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+class BaselineTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.sd = self.root / "sd"
+        self.sd.mkdir()
+        (self.sd / "settings.json").write_bytes(b"original")
+        (self.sd / "events.log").write_bytes(b"initial log")
+        (self.sd / "layouts").mkdir()
+        (self.sd / "layouts/a.json").write_bytes(b"original layout")
+        self.data = self.root / "data"
+        self.disk = ProfileFiles(self.sd)
+        self.baseline = fixtures.checkout(self.disk, self.data)
+
+    def test_full_card_checkout_including_log_and_identical_tree_after_restore(self):
+        (self.sd / "settings.json").write_bytes(b"row change")
+        (self.sd / "events.log").write_bytes(b"native close")
+        (self.sd / "layouts/b.json").write_bytes(b"owned")
+        fixtures.record_owned(self.data, "save", "layouts/b.json", sha(b"owned"))
+        fixtures.restore(self.disk, self.data, {"layouts/b.json": sha(b"owned"), "settings.json": sha(b"row change")})
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+        journal = json.loads((self.data / "restore.json").read_bytes())
+        self.assertEqual(journal[-1]["operation"], "verified")
+        op = next(e for e in journal if e["path"] == "events.log" and e["operation"] == "restoring")
+        self.assertEqual((op["before"], op["after"]), (sha(b"native close"), sha(b"initial log")))
+
+    def test_unexplained_extra_prevents_all_writes(self):
+        (self.sd / "settings.json").write_bytes(b"changed")
+        (self.sd / "unclaimed.json").write_bytes(b"leave me")
+        with self.assertRaisesRegex(RuntimeError, "unaccounted"):
+            fixtures.restore(self.disk, self.data, {})
+        self.assertEqual((self.sd / "settings.json").read_bytes(), b"changed")
+
+    def test_missing_original_restored_and_changed_owned_file_refused(self):
+        (self.sd / "layouts/b.json").write_bytes(b"alien")
+        fixtures.record_owned(self.data, "save", "layouts/b.json", sha(b"owned"))
+        with self.assertRaisesRegex(RuntimeError, "digest changed"):
+            fixtures.restore(self.disk, self.data, {"layouts/b.json": sha(b"owned")})
+        (self.sd / "layouts/b.json").write_bytes(b"owned")
+        (self.sd / "layouts/a.json").unlink()
+        fixtures.restore(self.disk, self.data, {"layouts/b.json": sha(b"owned")})
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+
+    def test_run_created_index_and_directory_restored_to_absence(self):
+        (self.sd / "macros").mkdir()
+        for name in ("macros/first.json", "recording-index.json"):
+            (self.sd / name).write_bytes(b"owned")
+            fixtures.record_owned(self.data, "first", name, sha(b"owned"))
+        (self.sd / "macros/foreign.json").touch()
+        owned = {name: sha(b"owned") for name in ("macros/first.json", "recording-index.json")}
+        with self.assertRaisesRegex(RuntimeError, "unaccounted"):
+            fixtures.restore(self.disk, self.data, owned)
+        (self.sd / "macros/foreign.json").unlink()
+        fixtures.restore(self.disk, self.data, owned)
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+
+    def test_first_native_boot_creates_settings_before_row(self):
+        (self.sd / "settings.json").unlink()
+        data = self.root / "cold"
+        baseline = fixtures.checkout(self.disk, data)
+        observer = MagicMock()
+        observer.boot = "one"
+        hooks = console_rows.RowChecks(data, self.root, observer)
+        row = {"id":"cold-set", "footprint":[{"path":"settings.json", "restore":"baseline"}]}
+        receipt = {}
+        observer.file_digest.return_value = sha(b"boot")
+        hooks.before(row, receipt)
+        self.assertEqual(receipt["absent_at_checkout"], {"settings.json":sha(b"boot")})
+        observer.file_digest.return_value = sha(b"set")
+        hooks.after(row, receipt)
+        (self.sd / "settings.json").write_bytes(b"set")
+        fixtures.restore(self.disk, data, {"settings.json": sha(b"set")})
+        self.assertEqual(fixtures.inventory(self.disk), baseline)
+
+    def test_local_backup_altered_stops_before_restore(self):
+        (self.data / "contents/events.log").write_bytes(b"changed")
+        with self.assertRaisesRegex(RuntimeError, "baseline changed"):
+            fixtures.restore(self.disk, self.data, {})
+
+    def test_interrupted_delete_resumes_by_verified_journal(self):
+        name = "layouts/b.json"
+        (self.sd / name).write_bytes(b"owned")
+        fixtures.record_owned(self.data, "save", name, sha(b"owned"))
+        delete = self.disk.delete
+        def interrupted(path):
+            delete(path)
+            raise OSError("lost FTP reply")
+        with patch.object(self.disk, "delete", interrupted), self.assertRaisesRegex(OSError, "lost FTP"):
+            fixtures.restore(self.disk, self.data, {name: sha(b"owned")})
+        fixtures.restore(self.disk, self.data, {name: sha(b"owned")})
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+
+    def test_no_traversal_or_claiming_a_preexisting_name(self):
+        for name in ["../settings.json", "saves/../x", "layouts/a.json", "layouts/a/b", "install/other.nro"]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                fixtures.record_owned(self.data, "row", name, "0"*64)
+        (self.sd / "layouts/out").symlink_to(self.root)
+        with self.assertRaisesRegex(ValueError, "indirect"):
+            fixtures.inventory(self.disk)
+
+    def test_set_read_pair_requires_new_boot_and_exact_preclose_sha(self):
+        observer = MagicMock()
+        observer.boot = "first"
+        observer.file_digest.return_value = sha(b"changed")
+        hooks = console_rows.RowChecks(self.data, self.root, observer)
+        row = {"id": "set", "footprint": [{"path": "settings.json", "restore":"baseline"}]}
+        hooks.before(row, {})
+        hooks.after(row, {})
+        later = {"id":"cold", "footprint":[{"path":"settings.json", "requires_preclose":"set"}]}
+        with self.assertRaisesRegex(Exception, "cold boot"):
+            hooks.before(later, {})
+        observer.boot = "second"
+        hooks.before(later, {})
+        observer.file_digest.return_value = sha(b"different")
+        with self.assertRaisesRegex(Exception, "hash differs"):
+            hooks.before(later, {})
+
+
+class ObservationsTests(unittest.TestCase):
+    def test_fence_callback_is_armed_before_step_even_when_frames_differ(self):
+        events = []
+        obs = Observations(".", "test")
+        def respond(cmd, read):
+            self.assertEqual(cmd, "pos")
+            self.assertIsNone(read("[TrainingRooms] state pos entry=0 frame=8"))
+            self.assertIsNone(read("[Bridge] req pos result=ok entries=0x3 frame=10"))
+            self.assertEqual(events, ["stepped"])
+            self.assertIsNone(read("[TrainingRooms] state pos entry=1 frame=9"))
+            self.assertIsNone(read("[TrainingRooms] state pos entry=0 frame=10"))
+            return read("[TrainingRooms] state pos entry=1 frame=11")
+        with patch.object(obs, "request", respond):
+            result = obs.positions(after_arm=lambda: events.append("stepped"))
+        self.assertEqual(result["bodies"][1]["frame"], "11")
+
+    def test_file_mirror_not_payload_in_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            obs = Observations(tmp, "test")
+            path = Path(tmp) / "bridge/files/settings.json"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"abc")
+            def reply(cmd, read):
+                return read(f"[Bridge] file_end name=settings.json bytes=3 sha256={sha(b'abc')} result=ok mirrored=true")
+            with patch.object(obs, "request", reply):
+                self.assertEqual(obs.file_digest("settings.json"), sha(b"abc"))
+                path.write_bytes(b"xyz")
+                with self.assertRaisesRegex(RuntimeError, "changed"):
+                    obs.file_digest("settings.json")
+
+    def test_one_status_and_positive_travel_for_jump(self):
+        self.assertEqual(console_mapping.classify([{"status":11,"y":0},{"status":11,"y":0}])["action"],"unresolved")
+        self.assertEqual(console_mapping.classify([{"status":0,"y":0},{"status":11,"y":2}])["action"],"jump")
+        with self.assertRaisesRegex(RuntimeError,"ambiguous"):
+            console_mapping.classify([{"status":39,"y":0},{"status":27,"y":0}])
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.out = Path(self.temp.name)
+        self.pins = self.out / "pins.json"
+        atomic_json(self.pins, {"plugins":{}})
+        self.rig = MagicMock()
+        self.rig.config = {}
+        self.rig.state = {}
+        self.session = console_session.Console({"rig":{"pins":str(self.pins)}}, self.out, self.rig)
+
+    def test_flow_on_success_or_failed_row(self):
+        for fail in (True, False):
+            self.session.history = []
+            timeline = []
+            stack = __import__("contextlib").ExitStack()
+            for name in ("claim","start_obs","open_dbi","launch","admit","down","close_to_dbi","finish_home","stop_obs","release"):
+                getattr(self.rig,name).side_effect = lambda *a,n=name: timeline.append(n)
+            for name in ("checkout","preclose","restore"):
+                stack.enter_context(patch.object(self.session,name,side_effect=lambda n=name: timeline.append(n)))
+            stack.enter_context(patch.object(self.session,"transaction",side_effect=lambda mode: timeline.append(mode)))
+            stack.enter_context(patch.object(self.session,"admission_config",return_value={}))
+            def run_rows():
+                timeline.append("rows")
+                if fail:
+                    raise RuntimeError("effect failed")
+            stack.enter_context(patch.object(self.session,"packets",side_effect=run_rows))
+            with stack:
+                if fail:
+                    with self.assertRaisesRegex(RuntimeError,"effect failed"):
+                        self.session.run()
+                else:
+                    self.session.run()
+            self.assertEqual(timeline, ["claim","start_obs","open_dbi","checkout","add","launch","admit","rows","preclose",
+                                        "down","close_to_dbi","restore","remove","finish_home","stop_obs","release"])
+
+    def test_unresolved_mutation_does_not_run_again(self):
+        with self.assertRaises(OSError):
+            self.session.stage("move",lambda: (_ for _ in ()).throw(OSError("lost reply")))
+        with self.assertRaisesRegex(RuntimeError,"interrupted"):
+            self.session.stage("move",self.fail)
+
+
+if __name__ == "__main__":
+    unittest.main()

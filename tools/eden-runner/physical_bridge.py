@@ -55,7 +55,7 @@ class Session:
     def response(self, prefix):
         return next(line for line in self.lines() if line.startswith(prefix))
 
-    def identity(self, expected_tr, required_guards, expected_port, expected_boot=None, cold=False):
+    def identity(self, expected_tr, required_guards, expected_port, expected_boot=None, cold=False, allow_main=False):
         self.hello_line = self.response('[Bridge] hello ')
         hello = fields(self.hello_line)
         boot = hello.get('boot', '')
@@ -66,7 +66,8 @@ class Session:
                 or hello.get('state_api') != '1' or not re.fullmatch('0x[0-9a-f]{16}', boot)
                 or expected_boot is not None and boot != expected_boot):
             raise RuntimeError(f'physical bridge hello identity mismatch: {hello}')
-        if cold and (hello.get('toggle_reason') != 'pad_chord' or hello.get('toggle_gen') != '1'):
+        if cold and (hello.get('toggle_reason') != 'pad_chord' or hello.get('toggle_gen') != '1'
+                     or (allow_main and hello.get('reconnects') != '0')):
             raise RuntimeError(f'cold first activation unconfirmed: {hello}')
         self.command('providers')
         fence = fields(self.response('[Bridge] req providers '))
@@ -86,10 +87,16 @@ class Session:
                     or state['rev'] < 1 or state['filtered']):
                 raise RuntimeError(f'incomplete or foreign {name} provider state')
             values = state['values']
-            if cold and name == 'ssbu.ui' and (values.get('screen'), values.get('focus'),
-                                               values.get('observation.active')) != ('title', 'title.press_any', 'yes'):
-                raise RuntimeError('fresh provider did not qualify the physical title prompt')
-            providers[name] = {'schema': state['schema'], 'rev': state['rev']}
+            if cold and name == 'ssbu.ui':
+                title = (values.get('screen'), values.get('focus'), values.get('observation.active'))
+                main = {'screen': 'main_menu', 'focus': 'main_menu.top.smash', 'observation.active': 'yes',
+                        'input.owner': 'native', 'input.ready': 'yes', 'dialog': 'none', 'focus.source': 'native'}
+                if title != ('title', 'title.press_any', 'yes') and not (
+                        allow_main and all(values.get(key) == value for key, value in main.items())):
+                    raise RuntimeError('cold provider did not qualify Title or the admitted Main/Smash transition')
+            if cold and allow_main and name == 'tr.menu' and values.get('open') != '0':
+                raise RuntimeError('cold admission requires the TrainingRooms menu closed')
+            providers[name] = {'schema': state['schema'], 'rev': state['rev'], 'values': values}
         return {'boot': boot, 'hello': hello, 'providers': providers}
 
     def file_hash(self, name, *, allow_absent=False):
@@ -138,7 +145,7 @@ def atomic_json(path, data):
     temporary.replace(target)
 
 
-def cold_chord(client, log, start, run, title_ref, cap=420):
+def cold_chord(client, log, start, run, title_ref, cap=420, *, read_only=False):
     """Require fresh Skyline installation and an OBS title prompt before the first chord."""
     import routes
     from runner import Runner
@@ -155,7 +162,8 @@ def cold_chord(client, log, start, run, title_ref, cap=420):
             with Path(log).open('rb') as stream:
                 stream.seek(start)
                 observed = any(b'plugin=ssbu-hw-bridge/' in line and b'toggle=off reason=boot_default' in line
-                               and b'fixture=closed' in line and b'result=installed' in line for line in stream)
+                               and (b'fixture=closed' in line or read_only and b'fixture=open' in line)
+                               and b'result=installed' in line for line in stream)
         if observed:
             still.unlink(missing_ok=True)
             shot = client.request('ui.screenshot', {'path': str(still)})

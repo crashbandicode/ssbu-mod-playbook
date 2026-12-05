@@ -1511,6 +1511,7 @@ class Runner:
         self._gate_sequence = itertools.count()
         self.session = None
         self.session_unavailable = None
+        self.session_attempt_started = None
         self.session_file = None  # per_row_files: {'path', 'row', 'rows', 'file_rec_ms'} of the file OBS writes now
         self.effects_passed = []  # effect gates ("effect": true on the gate or its step) that passed in this row
         self.unverified_hooks = []
@@ -3796,9 +3797,13 @@ class Runner:
         cfg = self.plan.get('session_recording')
         return cfg if isinstance(cfg, dict) else None
 
-    def _session_log(self, record):
+    def _session_log(self, record, result=None):
         cfg = self.session_config() or {}
         record = dict(record)
+        if self.session_attempt_started is not None and record.get('event') in self.SESSION_EVENTS:
+            record['attempt_started'] = self.session_attempt_started
+        if isinstance((result or {}).get('obs'), dict):
+            record['obs'] = result['obs']
         record.setdefault('wall', time.time())
         rec_ms = record.get('rec_ms')
         record['frame'] = round(rec_ms * 60 / 1000) if isinstance(rec_ms, (int, float)) else None
@@ -3822,7 +3827,7 @@ class Runner:
         self.session_file = {'path': result.get('path'), 'row': None, 'rows': [], 'file_rec_ms': 0}
         self._session_log({'event': 'start', 'wall': result.get('started_wall') or time.time(), 'rec_ms': None,
                            'active': True, 'already_active': result.get('already_active'),
-                           **({'path': result['path']} if result.get('path') else {})})
+                           **({'path': result['path']} if result.get('path') else {})}, result)
         return result
 
     def session_mark(self, event, row_id, label=None, force=False):
@@ -3861,7 +3866,7 @@ class Runner:
                 self.log({'session_split': 'failed', 'row': row_id, 'error': record['split']['error']})
                 print(json.dumps({'session_split': 'FAILED', 'row': row_id, 'error': record['split']['error'],
                                   'clip': None}), flush=True)
-        self._session_log(record)
+        self._session_log(record, result)
         if split:
             self._split_files(row_id, result)
         return record
@@ -3882,16 +3887,17 @@ class Runner:
             return False
         self._session_log({'event': 'recording-restarted', 'row': row_id, 'ok': True, 'rec_ms': None,
                            'wall': result.get('started_wall') or time.time(), 'path': result.get('path'),
-                           'reason': 'OBS was not recording at the row start'})
+                           'reason': 'OBS was not recording at the row start'}, result)
         self._close_session_file(note='the recording stopped outside the runner')
-        self.session_file = {'path': result.get('path'), 'row': row_id, 'rows': [row_id], 'file_rec_ms': 0}
+        self.session_file = {'path': result.get('path'), 'row': row_id, 'rows': [row_id], 'file_rec_ms': 0,
+                             'opening_obs': result.get('obs')}
         return True
 
     def _session_log_row_start(self, row_id, label):
         record = {'event': 'row-start', 'row': row_id, 'label': label, 'wall': time.time(), 'rec_ms': 0,
                   'active': True, 'split': {'ok': True, 'file': (self.session_file or {}).get('path'),
                                             'file_rec_ms': 0, 'restarted': True}}
-        self._session_log(record)
+        self._session_log(record, {'obs': (self.session_file or {}).get('opening_obs')})
         return record
 
     def _split_files(self, row_id, result):
@@ -3970,8 +3976,8 @@ class Runner:
         except Exception as error:  # noqa: BLE001
             result = {'error': repr(error)[:200]}
         self._session_log({'event': 'stop', 'wall': result.get('stopped_wall') or time.time(), 'rec_ms': None,
-                           'active': False, 'path': result.get('path'), **({'error': result['error']}
-                                                                            if result.get('error') else {})})
+                           'active': False, 'path': result.get('path'), 'finalized': result.get('finalized'),
+                           **({'error': result['error']} if result.get('error') else {})}, result)
         if (self.session_config() or {}).get('per_row_files') and self.session_file is not None:
             late = [p for p in (result.get('late_paths') or []) if p]
             if late:
@@ -4062,6 +4068,7 @@ class Runner:
                        'plan_identity': plan_identity(self.plan), 'instances_sha256': self.instances_sha256,
                        'inputs_identity': packet_gate.inputs_identity(self.base, self.plan),
                        'started': time.time(), 'results': [], 'captures': self.captures}
+            self.session_attempt_started = receipt['started']
             try:
                 self.session_start()
                 start_mark = self.session_mark('row-start', row['id'])
@@ -4109,8 +4116,13 @@ class Runner:
                     except Exception as recovered:
                         receipt['recovery'] = {'ok': False, 'error': repr(recovered)}
                         raise UnmetRecovery(recovered) from recovered
+                session_checks = getattr(self, 'session_checks', None)
+                if session_checks:
+                    session_checks.before(row, receipt)
                 for step in row['steps']:
                     self.execute_step(step, receipt['results'])
+                if session_checks:
+                    session_checks.after(row, receipt)
                 status = self.passed_status(receipt)
                 self.consecutive_failures, self._last_failed_row = 0, None
                 if self.scales_used:

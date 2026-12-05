@@ -45,13 +45,19 @@ def retrieve(ftp, path, destination, size):
 def run(a):
     receipt = json.loads(a.baseline.read_text())
     expected = {PurePosixPath(op["args"][0]).name: (op["sha256"], op["bytes"])
-                for op in receipt["commands"] if op.get("op") == "copy-from-card"
+                for op in receipt.get("commands", []) if op.get("op") == "copy-from-card"
                 and str(PurePosixPath("/" + op["args"][0]).parent) == PLUGINS}
+    if "files" in receipt:
+        require(receipt.get("phase") == "verified" and not expected, "ambiguous baseline inventory")
+        expected = {name: (entry["sha256"], entry["bytes"]) for name, entry in receipt["files"].items()}
+    require(all(re.fullmatch(r"[A-Za-z0-9_.-]+\.nro", name) and re.fullmatch(r"[0-9a-f]{64}", sha)
+                and isinstance(size, int) and size > 0 for name, (sha, size) in expected.items()),
+            "invalid baseline plugin")
     require(len(expected) == 20 and NAME not in expected, "baseline must contain the original twenty plugins")
     tr = "libtraining_rooms.nro"
     bridge_sha = getattr(a, "bridge_sha", None) or SHA
     require(bridge_sha in (SHA, CANDIDATE_SHA), "unknown installed bridge")
-    if bridge_sha != SHA:
+    if bridge_sha != SHA and a.mode != "add":
         require(a.current and a.mode in ("remove", "bridge-swap"), "need verified current bridge journal")
     if a.mode in ("replace", "remove", "bridge-swap") and a.current:
         prior = json.loads(a.current.read_text())
@@ -75,7 +81,7 @@ def run(a):
         require(a.new_size == SIZE and a.source.stat().st_size == SIZE, "bridge length mismatch")
         require(hashlib.sha256(a.source.read_bytes()).hexdigest() == a.new_sha, "bridge source hash mismatch")
     if a.mode == "add":
-        require(a.source and a.source.stat().st_size == SIZE and hashlib.sha256(a.source.read_bytes()).hexdigest() == SHA,
+        require(a.source and a.source.stat().st_size == SIZE and hashlib.sha256(a.source.read_bytes()).hexdigest() == bridge_sha,
                 "bridge source mismatch")
     a.out.mkdir(parents=True, exist_ok=False)
     journal = []
@@ -107,18 +113,19 @@ def run(a):
             with_bridge = dict(expected, **{NAME: (bridge_sha, SIZE)})
             inventory(ftp, "before", with_bridge if a.mode in ("replace", "remove", "bridge-swap") else expected)
             if a.mode == "add":
-                parent = str(PurePosixPath(STAGE).parent)
-                require(PurePosixPath(STAGE).name not in listing(ftp, parent), "stage already exists")
-                mark("uploading", path=STAGE)
+                stage = f"/ultimate/TrainingRooms/install/libssbu_hw_bridge-{bridge_sha[:16]}.stage"
+                parent = str(PurePosixPath(stage).parent)
+                require(PurePosixPath(stage).name not in listing(ftp, parent), "stage already exists")
+                mark("uploading", path=stage)
                 with a.source.open("rb") as stream:
-                    ftp.storbinary("STOR " + STAGE, stream)
-                require(retrieve(ftp, STAGE, a.out / "stage-readback.nro", SIZE) == SHA, "stage readback mismatch")
-                mark("stage-verified", path=STAGE, sha256=SHA)
+                    ftp.storbinary("STOR " + stage, stream)
+                require(retrieve(ftp, stage, a.out / "stage-readback.nro", SIZE) == bridge_sha, "stage readback mismatch")
+                mark("stage-verified", path=stage, sha256=bridge_sha)
                 require(listing(ftp, PLUGINS) == sorted(expected), "lineup changed before placement")
                 mark("placing", destination=PLUGINS + "/" + NAME)
-                ftp.rename(STAGE, PLUGINS + "/" + NAME)
-                require(retrieve(ftp, PLUGINS + "/" + NAME, a.out / "placed-readback.nro", SIZE) == SHA, "placed hash differs")
-                mark("placed-verified", sha256=SHA)
+                ftp.rename(stage, PLUGINS + "/" + NAME)
+                require(retrieve(ftp, PLUGINS + "/" + NAME, a.out / "placed-readback.nro", SIZE) == bridge_sha, "placed hash differs")
+                mark("placed-verified", sha256=bridge_sha)
                 inventory(ftp, "after", with_bridge)
             if a.mode == "replace":
                 stage = "/ultimate/TrainingRooms/install/tr-" + a.new_sha[:16] + ".stage"

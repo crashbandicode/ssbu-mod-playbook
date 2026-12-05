@@ -1,0 +1,162 @@
+{
+  "schema": 1,
+  "states": {
+    "close-software": [
+      {"reference": "rig/cleanup-close-selected.png", "frame": [1280, 720], "roi": [560, 260, 1000, 524], "sha256": "39e8fcfe16adbf3ace5ce9d8d336848ac3a80b8c4ac22d1a1c0f456f8e544cb5", "tolerance": 4, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/shared-confirm-close.png", "frame": [1280, 720], "roi": [560, 260, 1000, 524], "sha256": "b86c554f460ee4b9ae52566be66ae288f6c4922fbaab721d662a866a8fe9783e", "tolerance": 4, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-0": [
+      {"reference": "rig/finalboot-dbi-open.png", "frame": [1280, 720], "roi": [20, 93, 560, 114], "sha256": "f3f37bbdb86c8547d6ddada87e32944a6b67719784d392040d24520f64a2cec1", "tolerance": 2, "source": "Dec 5 physical rig receipt"},
+      {"reference": "older/34-R5-open-dbi.png", "frame": [1280, 720], "roi": [20, 93, 560, 114], "sha256": "88a57e8b4ca25abdd76a8abfd6497cdeec60e091dde4191773a1a1e1ca77c1b8", "tolerance": 2, "source": "FTP r1 physical qualification"}
+    ],
+    "dbi-1": [
+      {"reference": "rig/dbi/shots/09-R6-down1.png", "frame": [1280, 720], "roi": [20, 125, 560, 146], "sha256": "0ee71947e94a07e445a315b1df53a54df51c48dcc218fbf03c554410459c2414", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-10": [
+      {"reference": "rig/dbi/shots/23-X2-down1.png", "frame": [1280, 720], "roi": [20, 333, 560, 354], "sha256": "2756e669731195ca44dea5c354096a216853c000ba0fbb1928284b0457341c52", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-11": [
+      {"reference": "rig/dbi/shots/24-X2-down2.png", "frame": [1280, 720], "roi": [20, 365, 560, 386], "sha256": "af6c2cab14fb05cdbe81ad230873f845724c7546c29443b248c9eaf3bed5b586", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-12": [
+      {"reference": "rig/dbi/shots/25-X2-down3.png", "frame": [1280, 720], "roi": [20, 381, 560, 402], "sha256": "36454e331a56205cb69aa29be083cd2fad001f902592b123293e76c768b7dc0d", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-13": [
+      {"reference": "rig/dbi/shots/26-X2-down4.png", "frame": [1280, 720], "roi": [20, 397, 560, 418], "sha256": "9062aa9bfb0011f46ab164b674b68a81878c99e543c6b629e30bec6463df1e16", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-2": [
+      {"reference": "rig/dbi/shots/10-R6-down2.png", "frame": [1280, 720], "roi": [20, 157, 560, 178], "sha256": "e92449b78f60f44bcb2249797f2e55c7ac987ed8e28d59f2138f5f1cb3b7f0b0", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-3": [
+      {"reference": "rig/dbi/shots/11-R6-down3.png", "frame": [1280, 720], "roi": [20, 189, 560, 210], "sha256": "5bb0a6630cee10d0b63b5ca4b4afbb1be90181941a476e8dfe80644b1b78503e", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-4": [
+      {"reference": "rig/dbi/shots/12-R6-down4.png", "frame": [1280, 720], "roi": [20, 205, 560, 226], "sha256": "066ed24325ca5d7d21b102216778bdfda6df9d099d188508877e1cab104a9dd6", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-5": [
+      {"reference": "rig/dbi/shots/13-R6-down5.png", "frame": [1280, 720], "roi": [20, 221, 560, 242], "sha256": "4d048bb234a78f8743a45e77b9dc6c276bebfecfa108de0966df1fdb7538cfcd", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-6": [
+      {"reference": "rig/dbi/shots/14-R6-down6.png", "frame": [1280, 720], "roi": [20, 253, 560, 274], "sha256": "00df9d10090a643cac0d0f8f6b42518fd0b9b56c2a7a989bfdd4ad3052330e59", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-7": [
+      {"reference": "rig/dbi/shots/15-R6-down7.png", "frame": [1280, 720], "roi": [20, 269, 560, 290], "sha256": "2c4d996786fb79b1ad898e035db0cf358eb32d8b4bd134aeccb579feabcba0ec", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-8": [
+      {"reference": "rig/dbi/shots/16-R6-down8.png", "frame": [1280, 720], "roi": [20, 301, 560, 322], "sha256": "b72ae387fc6ccf3495bbf98a6c1bcd4c5cc45ad590d3b3f4cdd5255a52a2fd66", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "dbi-9": [
+      {"reference": "rig/finalboot-ftp-entry.png", "frame": [1280, 720], "roi": [20, 317, 560, 338], "sha256": "ed2da766d94ff8059270943d5dca7746508b00138a024bb8a9785e3388dbd4bd", "tolerance": 2, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/cleanup-ftp-selected.png", "frame": [1280, 720], "roi": [20, 317, 560, 338], "sha256": "9333b6a26e912241be68c251758a6f423e21721b2f2aa20c5d7b86137a3dfaf2", "tolerance": 2, "source": "Dec 5 physical rig receipt"}
+    ],
+    "ftp-active": [
+      {"reference": "rig/finalboot-sd-ftp.png", "frame": [1280, 720], "roi": [300, 103, 445, 146], "sha256": "5a2461c8a1278e2d92b1df7b7b0306359c217fe55828d74c34e1e0b32c389524", "tolerance": 3, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/shared-endpoint.png", "frame": [1280, 720], "roi": [300, 103, 445, 146], "sha256": "aecebd20ecf297616c39dae614d1a6de2fbf74a7dbdbd04cbffde4d7522672c5", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "ftp-browse-sd": [
+      {"reference": "rig/finalboot-sd-gate.png", "frame": [1280, 720], "roi": [419, 215, 876, 519], "sha256": "3d4ee965481db59cc8d570ede2859b383f52857515a3ee94d029386401f8fea7", "tolerance": 3, "source": "Dec 5 physical rig receipt"},
+      {"reference": "older/47-R7b-down2.png", "frame": [1280, 720], "roi": [419, 215, 876, 519], "sha256": "fc1549d2a9d3743afa9880f94ba18a6273c1d2fc6419b02d553ba473aee97e50", "tolerance": 3, "source": "FTP r1 physical qualification"}
+    ],
+    "ftp-install-nand": [
+      {"reference": "older/46-R7b-down1.png", "frame": [1280, 720], "roi": [419, 215, 876, 519], "sha256": "2f28da0a3c3145d29d71b53f5d21198b8fa5038e0c270b927b4d5b34f303ec27", "tolerance": 3, "source": "FTP r1 physical qualification"}
+    ],
+    "ftp-install-sd": [
+      {"reference": "older/45-R7-start-ftp.png", "frame": [1280, 720], "roi": [419, 215, 876, 519], "sha256": "18ae857acc6195e681effc8aacb8da6e36017a2a319fa6db0fcac6c15f6764a4", "tolerance": 3, "source": "FTP r1 physical qualification"},
+      {"reference": "rig/shared-ftp-choices.png", "frame": [1280, 720], "roi": [419, 215, 876, 519], "sha256": "5d5045d98e7826028883e14dd5fd60ea216d4420d7bcd2f699f51ce4f39ad1e2", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "hb-1": [
+      {"reference": "older/26-R4-right1.png", "frame": [1280, 720], "roi": [475, 181, 685, 230], "sha256": "2c1d57424864cd99df096fd175525414a6a3b85baa79487561c3c0986b280bcd", "tolerance": 2.2, "source": "FTP r1 physical qualification"}
+    ],
+    "hb-2": [
+      {"reference": "older/27-R4-right2.png", "frame": [1280, 720], "roi": [475, 181, 685, 230], "sha256": "e4d76663332f0754e36ade31eb980249291ec701d094d2901ed42ea1075a2c02", "tolerance": 2.2, "source": "FTP r1 physical qualification"}
+    ],
+    "hb-3": [
+      {"reference": "older/28-R4-right3.png", "frame": [1280, 720], "roi": [110, 140, 910, 329], "sha256": "ebe8ab2858f6c9f0c1d6eeed07a84772c927de114f607b086646317dfdb52ed2", "tolerance": 4, "source": "FTP r1 physical qualification"}
+    ],
+    "hb-4": [
+      {"reference": "older/29-R4-right4.png", "frame": [1280, 720], "roi": [110, 140, 910, 329], "sha256": "ebb2431e7682fbacae09bddc39bf3cb5adf7d0748c98da0cceef3204ef677b18", "tolerance": 4, "source": "FTP r1 physical qualification"}
+    ],
+    "hb-5": [
+      {"reference": "older/30-R4-right5.png", "frame": [1280, 720], "roi": [110, 140, 910, 329], "sha256": "511e286b34834892e93a1082d1ad68742e81fe59c1ddf24b9f1e62d04f92f4e7", "tolerance": 4, "source": "FTP r1 physical qualification"}
+    ],
+    "hb-6": [
+      {"reference": "older/31-R4-right6.png", "frame": [1280, 720], "roi": [110, 140, 910, 329], "sha256": "12ff6d4aa39a5af451c04cb110ce780aa1470674dfae661b6b172b2d4c3d2768", "tolerance": 4, "source": "FTP r1 physical qualification"}
+    ],
+    "hb-dbi": [
+      {"reference": "rig/cleanup-dbi-exact.png", "frame": [1280, 720], "roi": [110, 140, 735, 329], "sha256": "9e81b155d706d2203fe60ac310104fb4e5d6d43a8b3c1cf7d7f0f961265c2c5f", "tolerance": 5, "source": "Dec 5 physical rig receipt"},
+      {"reference": "older/32-R4-dbi.png", "frame": [1280, 720], "roi": [110, 140, 735, 329], "sha256": "86f815a457183e6864a3f306d740b1f82344d56619cd08430d193fe2fe509611", "tolerance": 5, "source": "FTP r1 physical qualification"}
+    ],
+    "hb-goldleaf": [
+      {"reference": "rig/cleanup-hb-start.png", "frame": [960, 540], "roi": [356, 136, 514, 172], "sha256": "ec26e1f7b00f018c9fd39fd4f558bd9bd21a29c7106c64de0c6284bf1f629539", "tolerance": 2.2, "source": "Dec 5 physical rig receipt"},
+      {"reference": "older/25-R3-open-album.png", "frame": [1280, 720], "roi": [475, 181, 685, 230], "sha256": "1e1ae2ccb3e9e0d65f030f5acec7e2dcf36448f86ef3b5c51e5b6b17ec10a119", "tolerance": 2.2, "source": "FTP r1 physical qualification"}
+    ],
+    "home-album": [
+      {"reference": "rig/shared-album.png", "frame": [1280, 720], "roi": [485, 495, 640, 618], "sha256": "173fcd6a90a94c46f2040e516f209a8599794f8352aed13b566041b0d37daf61", "tolerance": 3, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/cleanup-dbi-exited.png", "frame": [1280, 720], "roi": [485, 495, 640, 618], "sha256": "c31baa6155b5c972bde6d3744c7d32e426b50c9db4542368b8249dff088787e2", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "home-eshop": [
+      {"reference": "rig/dbi/shots/03-R2-eshop.png", "frame": [1280, 720], "roi": [372, 511, 523, 619], "sha256": "b3edfe785e5f25cc17a79f2869eb2a681f32cdf1882e8c11b6231f184cf5b532", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "home-news": [
+      {"reference": "rig/dbi/shots/02-R2-news.png", "frame": [1280, 720], "roi": [316, 511, 453, 619], "sha256": "f91f683a3e7396fd414af8b5aa316ad307cacf1467c5aff65f612c71021ba42c", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "home-online": [
+      {"reference": "rig/dbi/shots/01-R1-down.png", "frame": [1280, 720], "roi": [143, 496, 373, 616], "sha256": "5f34dcb69b8e5270d1f710e2507351f5ed8d9c4fcbffb9dc4109bce7e5c32b2c", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "home-running": [
+      {"reference": "rig/cleanup-home-playing.png", "frame": [1280, 720], "roi": [129, 379, 355, 458], "sha256": "6648b469c14c2e530ef302159f3968108f8261a87334d7abe1f9396517906142", "tolerance": 4, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/shared-home-running.png", "frame": [1280, 720], "roi": [129, 379, 355, 458], "sha256": "ed4bb418dbc786a1784c70985179de78a0724acb2c98b6e5931cd24c3402c9aa", "tolerance": 4, "source": "Dec 5 physical rig receipt"}
+    ],
+    "home-smash": [
+      {"reference": "rig/ssbu-before-launch.png", "frame": [1280, 720], "roi": [92, 369, 389, 476], "sha256": "627f09fd17258d001e6a5ef8bd07ecb232fc2960694d3e5e8d5542d6afe7497b", "tolerance": 5, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/shared-home-settled.png", "frame": [960, 540], "roi": [69, 277, 292, 357], "sha256": "f80037cecc17d9be5d693c96d02d2adbe7d2f2dfce7e83560a14156184223365", "tolerance": 5, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/finalboot-launch.png", "frame": [1280, 720], "roi": [92, 369, 389, 476], "sha256": "2edb15a52f1b8faa9edb6a34cfbb1b01dd38a7ce07c07f4a418ef8ce245cb408", "tolerance": 5, "source": "Dec 5 physical rig receipt"}
+    ],
+    "home-wonder": [
+      {"reference": "rig/shared-smash-gate.png", "frame": [1280, 720], "roi": [260, 128, 639, 208], "sha256": "6b42809e3ecb06697880370ed1b83f4474a8c2ce96db0e726a5f9d9c1418816f", "tolerance": 3, "source": "Dec 5 physical rig receipt"},
+      {"reference": "older/59-X4-up-home.png", "frame": [1280, 720], "roi": [260, 128, 639, 208], "sha256": "e7fa8c1b631274366bd681b5353761e487c0c60eff3809e8b6ec3bec285416f2", "tolerance": 3, "source": "FTP r1 physical qualification"}
+    ],
+    "launch-user": [
+      {"reference": "rig/finalboot-launch-user.png", "frame": [1280, 720], "roi": [412, 366, 839, 520], "sha256": "71e54b9a8d6926b94cca248b91b81866cbbe919e54a211b7ddc412e4677acb7d", "tolerance": 4, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/shared-launch-gate.png", "frame": [1280, 720], "roi": [412, 366, 839, 520], "sha256": "ab4a0e88ec9870cdf61b55382185f55136b8626c815c5639bd62fc41973f6cdc", "tolerance": 4, "source": "Dec 5 physical rig receipt"}
+    ],
+    "leave-focus": [
+      {"reference": "rig/finalroom-leave-focus.png", "frame": [1280, 720], "roi": [26, 2, 290, 73], "sha256": "aea0d94b3b025eeae3b52bbd2d5919f47c17665ff82c2716516337caae8143a8", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "leave-no": [
+      {"reference": "rig/finalroom-close-room-prompt.png", "frame": [1280, 720], "roi": [209, 100, 1104, 692], "sha256": "0a336f61e88548516deca6797cd7f2d98429f482e79e9bb9c4557cbd83f24492", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "leave-yes": [
+      {"reference": "rig/finalroom-close-room-yes.png", "frame": [1280, 720], "roi": [209, 100, 1104, 692], "sha256": "4e3b6d70d7fb469f8923e7abe064b858e50250be1dcae39aa476116183f3e545", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+    ],
+    "room-list": [
+      {"reference": "rig/finalroom-list-gate.png", "frame": [960, 540], "roi": [22, 96, 586, 417], "sha256": "8c35af4af5087eeaf914d62dbfdc7fda7a7d5be11b4af1235fa8ebf8d9509601", "tolerance": 4, "source": "Dec 5 physical rig receipt"}
+    ],
+    "smash-main": [
+      {"reference": "rig/finalroom-main-positive.png", "frame": [960, 540], "roi": [9, 98, 442, 448], "sha256": "2f05f64ed963e472b4dad2078568758119468ddff6edc5fd163d732fdd5b6f50", "tolerance": 5, "source": "Dec 5 physical rig receipt"}
+    ],
+    "smash-title": [
+      {"reference": "rig/admission-v051-cold-title.png", "frame": [960, 540], "roi": [200, 101, 772, 459], "sha256": "cb6d928ba6387600bfba29ab108deb662f55fa9b4d3e763abeeac62d34070e3a", "tolerance": 4, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rig/cold-title.png", "frame": [960, 540], "roi": [200, 101, 772, 459], "sha256": "8cae2dd6fd03b09d1b6dba0782fe51487e5701ab32c2d7c68173fa4086dafd09", "tolerance": 4, "source": "Dec 5 physical rig receipt"}
+    ],
+    "smash-training": [
+      {"reference": "rig/training-loaded.png", "frame": [960, 540], "roi": [88, 446, 746, 534], "sha256": "a773ff35d1eecba63fdc7a2935fa53c110fce7753c11756635c62a6572fb7395", "tolerance": 4, "source": "Dec 5 physical rig receipt"}
+    ],
+    "join-unable": [
+      {"reference": "rows/v051-ldn-probe/membership-gate.png", "frame": [1280, 720], "roi": [525, 268, 759, 320], "sha256": "8078dfb463902fe477e23388cc137b084e76f81f3e26b58a91274e40ea95050d", "tolerance": 1.25, "source": "Dec 5 Local Wireless Unable to join / Close (04:37Z)", "confirm_roi": [416, 502, 869, 598]}
+    ],
+    "join-2618-0502": [
+      {"reference": "rows/v051-ldn-probe-wifi/membership-gate.png", "frame": [1280, 720], "roi": [302, 250, 532, 287], "sha256": "25b56ef6a3af9224b28db6363379cb8c1a86d16ebc9cbd7ad214e02ccbbb04a2", "tolerance": 0.9, "source": "Dec 5 Local Wireless system error 2618-0502 / OK (04:58Z)", "confirm_roi": [244, 442, 1035, 529]}
+    ],
+    "host-stage-hint": [
+      {"reference": "rows/v051-ldn-bridge-solo/solo-creation.png", "frame": [1280, 720], "roi": [374, 270, 921, 327], "sha256": "b9fad59863df8705698941cdddbf45e8649eee43c7d65801024ba7eac060fcdd", "tolerance": 1.25, "source": "Dec 5 Local Wireless first host-stage hint / OK (05:30Z)", "confirm_roi": [416, 505, 864, 601]}
+    ],
+    "join-rooms-list": [
+      {"reference": "rows/v051-ldn-probe/refusal-closed.png", "frame": [1280, 720], "roi": [109, 9, 468, 57], "sha256": "7144afb0e367a727990295a76d25589797f8007e5484fffa7ec8a84680ff7f09", "tolerance": 2.5, "source": "Dec 5 original post-dismiss Local Wireless Rooms List", "confirm_roi": [70, 141, 515, 257]},
+      {"reference": "rows/v051-ldn-probe-wifi/after-2618-ok.png", "frame": [1280, 720], "roi": [109, 9, 468, 57], "sha256": "9aebb0598767bce7ff52bd9beaffabf3aea0e8a447a16e6bfcd6ef33b327398f", "tolerance": 2.5, "source": "Dec 5 original post-dismiss Local Wireless Rooms List", "confirm_roi": [70, 141, 515, 257]}
+    ],
+    "stage-vote-ready": [
+      {"reference": "rows/v051-ldn-bridge-solo/stage-vote.png", "frame": [1280, 720], "roi": [117, 482, 324, 556], "sha256": "741cb97a7c5a2f8ae87e304826228012c54cd376677dbff6520495fefaf79655", "tolerance": 3.0, "source": "Dec 5 actual stage vote after first host-stage hint", "confirm_roi": [810, 16, 928, 54]}
+    ]
+  }
+}

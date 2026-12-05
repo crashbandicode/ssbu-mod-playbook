@@ -1,0 +1,134 @@
+"""Execute the same packet on a claimed Switch, with per-row file custody and bindings."""
+import hashlib
+import json
+from pathlib import Path
+
+import console_evidence
+import console_fixtures as files
+import console_mapping
+import runner
+from console_observe import Observations
+from physical_bridge import atomic_json
+
+
+def read(path, default=None):
+    path = Path(path)
+    return json.loads(path.read_bytes()) if path.exists() else default
+
+
+def footprint(row):
+    entries = row.get("footprint", [])
+    if not isinstance(entries, list):
+        raise ValueError(f"{row['id']}: footprint must be a list")
+    seen = set()
+    for item in entries:
+        name = item["path"]
+        files.components(name)
+        if name in seen:
+            raise ValueError(f"{row['id']}: duplicate footprint {name}")
+        seen.add(name)
+        if "requires_preclose" in item and not isinstance(item["requires_preclose"], str):
+            raise ValueError("cold read needs its setter row ID")
+        if item.get("restore") not in (None, "baseline", "remove-owned") or not (
+                "restore" in item or "requires_preclose" in item):
+            raise ValueError("footprint needs an original, an owned output, or a preceding cold pair")
+    return entries
+
+
+def native_owned(directory):
+    ledgers = [read(Path(directory) / name, {}) for name in ("parity-course-cleanup.json", "parity-owned-files.json")]
+    if ledgers[0].keys() & ledgers[1].keys():
+        raise RuntimeError("duplicate native output custody")
+    return {**ledgers[0], **ledgers[1]}
+
+
+class RowChecks:
+    def __init__(self, baseline, directory, observer, measure_after=(), tap=None):
+        self.baseline = Path(baseline)
+        self.observer = observer
+        self.directory = Path(directory)
+        self.measure_after = set(measure_after)
+        self.tap = tap
+        self.original = read(self.baseline / "baseline.json")["files"]
+        self.history_path = self.baseline / "row-hashes.json"
+
+    def before(self, row, receipt):
+        history = read(self.history_path, {})
+        for item in footprint(row):
+            name = item["path"]
+            if item.get("restore") == "baseline" and name not in self.original:
+                if name not in files.ROOT_BOOKKEEPING:
+                    raise runner.UnmetRecovery(f"baseline lacks {name}")
+                existing = self.observer.file_digest(name, allow_absent=True)
+                if existing:
+                    files.record_owned(self.baseline, row["id"] + ":before", name, existing)
+                receipt.setdefault("absent_at_checkout", {})[name] = existing
+            if item.get("restore") == "remove-owned" and name in self.original:
+                raise runner.UnmetRecovery(f"{name} belongs to the original fixture")
+            setter = item.get("requires_preclose")
+            if setter:
+                prior = history.get(setter, {}).get(name)
+                if (not prior or prior["boot"] == self.observer.boot
+                        or self.observer.file_digest(name) != prior["preclose_sha"]):
+                    raise runner.UnmetRecovery(f"{setter}/{name}: cold boot or preclose hash differs")
+
+    def after(self, row, receipt):
+        key = row["id"]
+        history = read(self.history_path, {})
+        outcomes = {}
+        for item in footprint(row):
+            if not item.get("restore"):
+                continue
+            name = item["path"]
+            digest = self.observer.file_digest(name)
+            if name not in self.original:
+                files.record_owned(self.baseline, key, name, digest)
+            outcomes[name] = {"preclose_sha": digest, "boot": self.observer.boot, "restore": item["restore"]}
+        for name, expected in native_owned(self.directory).items():
+            owned = read(self.baseline / "owned.json", {})
+            if owned.get(name, {}).get("sha256") == expected:
+                continue
+            digest = self.observer.file_digest(name)
+            if digest != expected:
+                raise RuntimeError("incomplete native course custody: " + name)
+            files.record_owned(self.baseline, key, name, digest)
+        if outcomes:
+            history[key] = outcomes
+            atomic_json(self.history_path, history)
+            receipt["preclose"] = outcomes
+        if key in self.measure_after:
+            path = self.observer.run / "control-mapping.json"
+            result = console_mapping.measure(self.observer, self.tap, path)
+            receipt["control_mapping"] = {"path": str(path), "boot": result["boot"], "bindings": result["bindings"]}
+
+
+def play_packet(spec, rig, baseline, directory):
+    manifest = Path(spec["manifest"]).resolve()
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    gate = runner.up_check(manifest)
+    if gate["errors"]:
+        raise RuntimeError("packet gate failed: " + repr(gate["errors"]))
+    atomic_json(directory / "packet-gate.json", {**gate["packet_gate"], "manifest_sha256": gate["manifest_sha256"]})
+    instance_bytes = (rig.run / "instances.json").read_bytes()
+    instances = json.loads(instance_bytes)
+    tool = runner.Runner(manifest, instances, directory, 15, client_factory=rig.runner_client,
+                         on_failure="stop", instances_sha256=hashlib.sha256(instance_bytes).hexdigest())
+    journal = read(rig.run / "journal.json")
+    observer = Observations(rig.run, journal["physical_identity"]["boot"])
+    def tap(button, ms):
+        tool.call("sw", "input.button", {"button": button, "state": "tap", "duration_ms": ms, "lease_ms": ms + 500})
+    tool.session_checks = RowChecks(baseline, directory.parent, observer, spec.get("measure_after", ()), tap)
+    try:
+        return tool.run(set(spec["rows"]) if "rows" in spec else None)
+    finally:
+        for client in tool.clients.values():
+            client.close()
+
+
+def certify_packet(spec, directory, stats_log=None):
+    rows = runner.expand_library(read(spec["manifest"]))["rows"]
+    if "rows" in spec:
+        rows = [row for row in rows if row["id"] in spec["rows"]]
+    directory.mkdir(parents=True, exist_ok=True)
+    return console_evidence.certify_session(directory, rows=rows, stats_log=stats_log)
