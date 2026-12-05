@@ -120,6 +120,17 @@ class ConsoleEvidenceTests(unittest.TestCase):
         report, _ = self.certify(rows)
         self.assertEqual(report['rows'][0]['clauses'][0]['grade'], 'PENDING-SETUP')
 
+    def test_one_positive_read_does_not_certify_pending_visual_captures(self):
+        self.recording()
+        still = self.out / "prompt.png"
+        still.write_bytes(b"reviewed prompt")
+        read = {"state": "read", "reader": "reviewer", "text": "prompt visible", "verdict": "PASS",
+                "still": str(still), "still_sha256": hashlib.sha256(still.read_bytes()).hexdigest()}
+        self.receipt(status="RAN-UNVERIFIED", visual_read=read,
+                     blockers=[{"kind": "visual", "capture": "after-cancel"}])
+        report, _ = self.certify([{"id": "test", "outcome": "visual"}])
+        self.assertEqual(report["rows"][0]["grade"], "PENDING-SETUP")
+
     def test_restarted_recording_does_not_bridge_either_attempt_boundary(self):
         self.recording(restart=True)
         self.receipt()
