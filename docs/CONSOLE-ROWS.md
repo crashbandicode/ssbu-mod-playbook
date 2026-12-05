@@ -53,8 +53,11 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | --- | --- | --- |
 | `boot` | PASS | The native title and pinned plugin lineup passed admission. |
 | `training` | PASS | Both expected fighters reached the requested Training stage. |
+| `v051-EF-SAV-03` | PASS | The 0% and 100% loads showed an empty and a full Limit gauge. The restored fighters, saved positions and original Pikachu selection all matched. |
 | `v051-EF-SAV-04` | PASS | Pad entry created the named setup, Restore here returned both fighters, and Save States Off showed its refusal without changing the setup or binding. |
 | `EF-SAV-01` | PASS | Consecutive mirrored loads moved Link to the opposite platform and back. Both poses and the original binding matched. |
+| `EF-SAV-02` | not repaired after two rounds | Default and saved damage were observed. The last run stopped before the jab at a 9.052955-unit gap, outside the 7 ± 2 setup range. Fixed and varied random damage remain unverified. |
+| `EF-SAV-05` | not repaired after two rounds | The lowest sample was the KO itself (status 181), so the row rejected the fall despite the bound Load five frames later. The unbound control did not run. |
 | `EF-SAV-06` | PASS | The quarter-speed badge appeared at 15.0 logic ticks/s and disappeared after restoring 59.98 ticks/s. |
 
 ## CPU behaviour and displays
@@ -68,10 +71,13 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | `cpu-close-jump` | PASS | Link remained idle when far away. Pikachu jumped up from below the platform, and Link rose 33.84 units with no attack. |
 | `cpu-sdi` | PASS | High Out increased separation by 15.39 units versus 11.59 in the control. The two hits dealt different damage. |
 | `cpu-clatter` | PASS | The grab lasted 92 observed frames with None and 21 with High. Both fighters separated without damage. |
+| `cpu-throw` | not repaired after two rounds | The CPU caught and back-threw P1. The first sampled catch and throw were 52 frames apart, outside the required 54–72, and the samples do not resolve the exact transition. |
+| `cpu-pummel` | PASS | Link caught Pikachu and dealt two separate pummel increments. The two flashes and settled damage were visible in the recording. |
 | `cpu-falling-aerial` | PASS | The first neutral aerial moved from 19 frames before the apex to five frames after it. |
 | `cpu-in-drift` | PASS | Forward Air moved zero units horizontally in the control and 14.20 units toward and past the opponent with In enabled. |
 | `cpu-hop-fastfall` | PASS | With matched starting damage, the CPU’s peak fell from 27.80 to 12.72 units and the observed airborne span fell from 41 to 14 frames. |
 | `cpu-crouch` | PASS | Link stood, crouched, then stood again. The native statuses were 0, 18 and 0. |
+| `cpu-hidden` | PASS | The matched visible and restored jabs each dealt 1.7%. The hidden-body control whiffed and left the CPU at 0%. |
 | `display-menu-cycle` | PASS | All five menu tabs appeared before the return to Training. |
 | `display-strip-exchange` | PASS | The first exchange showed startup, active, recovery and hitstun. Idle preserved it, then the second hit added new history. |
 | `display-save-notice` | PASS | The Save State notice appeared after the native Save chord and the original binding returned. |
@@ -79,14 +85,24 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | `display-jab-notice` | PASS | The jab displayed the independent −10 Frame Advantage notice while the strip was hidden. |
 | `display-hud` | PASS | Both portraits, percent panels and fighter pointers disappeared and returned. Training statistics and the strip stayed visible. |
 | `display-reset` | PASS | L+R+A cleared 1.7% damage and both history lanes. Both fighters were idle at zero damage on the same frame. |
+| `display-hit-hurt-grab` | PASS | The recording shows grey body volumes, pink-red Jab and violet Grab volumes, then clear fighters with the display Off. |
 | `display-fireball` | PASS | A pink overlay followed the fireball with Hitboxes On. With it Off, the projectile showed stock orange fire. |
+| `display-ganondorf` | not repaired after two rounds | Blue windboxes appeared only with the display On. The olive area and direction line were unresolved, and the trial spacing differed by 1.402495 units. |
+| `cpu-attack-angle` | PASS | With the same incoming jab, the CPU’s forward tilt stayed nearly level on Neutral and visibly angled upward on Up. |
+| `cpu-air-dodge` | not repaired after two rounds | Both trials produced Air Dodge and the Up trial rose higher, but the matched hit took damage to 57.7576 versus 57.6400 from the same 40% start. |
 | `cpu-tech-getup` | PASS | Link launched, landed and performed the sweeping getup attack. Seven samples confirmed grounded status 89. |
 | `display-taunts` | PASS | Taunt input left P1 idle with taunts disabled. With taunts enabled P1 entered Up Taunt. |
+| `display-scrollback` | PASS | R3 with Left and Right moved the visible history through 0, 15, 30, 15 and 0 frames. A fresh Jab appeared after release. |
+| `display-pilot-information` | PASS | The CPU page showed P1 control, CPU pilot plugin and the menu explanation. Settings matched after closing it. |
+| `display-olimar` | PASS | At reduced capture pace the film still shows outlined Pikmin and a moving grab volume with the display On. Both trials show a successful grab. |
 | `display-mario-wind` | needs a person | F.L.U.D.D. showed separate blue discs, but the Cape recording did not establish the olive volume and direction line. |
 | `display-mario-dodge` | PASS | Mario changed from grey to yellow during spot dodge and roll, then returned to grey. |
 | `display-direction-art` | PASS | DI showed blue art and Up ×1. SDI showed separate white art and Up ×1. |
+| `display-ridley-shape` | PASS | Both forward tilts hit for 16.3%. The linked tail volumes were visible only with Hitboxes On, including at the reduced capture pace. |
 | `display-samus-shape` | needs a person | The tether pulled its target. The added capsule could not be distinguished from the native tether effect in this recording. |
 | `fighters-give-items` | PASS | Pikachu held Daisy’s Bob-omb and Wario’s Bike. The thrown bike remained on the floor. |
+| `fighters-respawn` | not repaired after two rounds | The film shows both respawn outcomes. The Off sample missed the KO callback, so the required comparison of the two KO heights could not be made. |
+| `display-stick-directions` | PASS | The strip showed Left, Right and Down. A separate right-stick attack added the right arrow and attack chip with the left-stick lane empty. |
 | `display-action-chips` | PASS | Attack, special, jump and shield showed four distinct chips. Up-right appeared beside the attack chip. |
 
 ## Local Wireless
@@ -106,5 +122,4 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 
 These rows have no final Eden verdict yet.
 
-- hw-cpu-vis — `cpu-throw`, `cpu-pummel`, `cpu-hidden`, `display-hit-hurt-grab`, `display-ganondorf`, `cpu-attack-angle`, `cpu-air-dodge`, `cpu-di`, `cpu-tech-roll`, `cpu-tech-hide`, `display-scrollback`, `display-pilot-information`, `display-olimar`, `cpu-autonomous-rolls`, `display-ridley-shape`, `fighters-respawn`, `display-stick-directions`
-- hw-saves — `v051-EF-SAV-03`, `EF-SAV-02`, `EF-SAV-05`
+- hw-cpu-vis — `cpu-di`, `cpu-tech-roll`, `cpu-tech-hide`, `cpu-autonomous-rolls`
