@@ -46,8 +46,9 @@ class ProviderChecks(unittest.TestCase):
     @patch.object(smoke.routes, "reach_training")
     @patch.object(smoke.routes, "back_to_main")
     @patch.object(smoke.routes, "to_main", return_value={"screen": "main"})
-    def test_missing_fields_fail_only_after_safe_return_to_main(self, opening, to_main, training, snapshot):
-        stable = {"ui": state({}), "missing": []}
+    @patch.object(smoke.routes, "main_menu_step")
+    def test_missing_fields_fail_only_after_safe_return_to_main(self, step, opening, to_main, training, snapshot):
+        stable = {"ui": state({"screen.tab": "smash"}), "missing": []}
         snapshot.side_effect = [stable, {**stable, "missing": ["ssbu.ui.ldn.prompt.name"]}, stable]
         training.return_value = {"stage": 0}
         to_main.return_value = {"screen": "main"}
@@ -62,6 +63,42 @@ class ProviderChecks(unittest.TestCase):
         opening.assert_called_once()
         training.assert_called_once()
         to_main.assert_called_once()
+        step.assert_not_called()
+
+    @patch.object(smoke.routes, "to_main", return_value={"screen": "main"})
+    @patch.object(smoke.routes, "reach_training", return_value={"stage": 0})
+    @patch.object(smoke.routes, "back_to_main", return_value={"screen": "main"})
+    @patch.object(smoke.routes, "main_menu_step", return_value={"to_focus": "smash"})
+    @patch.object(smoke, "snapshot")
+    def test_checkout_checks_exact_main_focus_after_a_failed_smoke(self, snapshot, step, *_):
+        obs = Mock(boot=BOOT)
+        obs.positions.return_value = {
+            "boot": BOOT, "bodies": {0: {"frame": "1", "kind": "8"}, 1: {"frame": "1", "kind": "2"}}}
+        stable = {"ui": state({"screen.tab": "smash"}), "missing": []}
+        for tab, after, outcome, should_step in (
+                ("games_and_more", "smash", "FAILED", True),
+                ("games_and_more", "vault", "HELD", True),
+                ("vault", "smash", "HELD", False),
+                ("games_and_more", "smash", "PASS", False)):
+            with self.subTest(tab=tab, after=after), tempfile.TemporaryDirectory() as directory:
+                returned = {**stable, "ui": state({"screen.tab": tab})}
+                checked = {**stable, "ui": state({"screen.tab": after})}
+                missing = [] if outcome == "PASS" else ["ssbu.ui.ldn.prompt.name"]
+                snapshot.side_effect = [stable, {**stable, "missing": missing}, returned, checked]
+                path = Path(directory) / "probe.json"
+                ctx = Mock()
+                if outcome == "PASS":
+                    smoke.probe(ctx, obs, path, "a"*64)
+                else:
+                    with self.assertRaises(RuntimeError) as result:
+                        smoke.probe(ctx, obs, path, "a"*64)
+                    self.assertEqual(isinstance(result.exception, smoke.ProviderSmokeFailed), outcome == "FAILED")
+                self.assertEqual(session.load(path)["state"], outcome)
+                if should_step:
+                    step.assert_called_once_with(ctx, "left", "games_and_more", "smash")
+                else:
+                    step.assert_not_called()
+                step.reset_mock()
 
     @patch.object(smoke, "snapshot", side_effect=RuntimeError("unknown stock native dialog"))
     @patch.object(smoke.routes, "to_main", return_value={"screen": "main"})

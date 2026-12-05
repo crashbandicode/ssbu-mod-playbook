@@ -73,13 +73,20 @@ def probe(ctx, observer, path, sha):
             raise RuntimeError("provider smoke did not positively observe the same-frame Training actors")
         evidence["return"] = routes.back_to_main(ctx)
         evidence["main_return"] = snapshot(observer, "main")
+        missing = sorted({f"{scene}: {field}" for scene in ("main", "training", "main_return")
+                          for field in evidence[scene]["missing"]})
+        evidence["missing"] = missing
+        if missing:
+            checkout = evidence["main_return"]
+            if checkout["ui"]["values"].get("screen.tab") == "games_and_more":
+                evidence["checkout_focus"] = routes.main_menu_step(ctx, "left", "games_and_more", "smash")
+                checkout = evidence["checkout_main"] = snapshot(observer, "main")
+            if checkout["ui"]["values"].get("screen.tab") != "smash":
+                raise RuntimeError("failed provider smoke did not reach the known Smash checkout tab")
     except Exception as error:
-        physical_bridge.atomic_json(path, {**evidence, "state":"HELD", "reason":str(error)})
+        physical_bridge.atomic_json(path, {**evidence, "state": "HELD", "reason": str(error)})
         raise
-    missing = sorted({f"{scene}: {field}" for scene in ("main", "training", "main_return")
-                      for field in evidence[scene]["missing"]})
     evidence["state"] = "FAILED" if missing else "PASS"
-    evidence["missing"] = missing
     physical_bridge.atomic_json(path, evidence)
     if missing:
         raise ProviderSmokeFailed("; ".join(missing))
