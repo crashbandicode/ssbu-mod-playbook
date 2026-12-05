@@ -36,4 +36,22 @@ The release-relative `coverage.json` preserves the original PASS, PENDING-SETUP 
 
 Both the current release (`22126d5d`) and the earlier release (`ceea2a54`) showed the expected text before submission. Plus submitted the chain. A on OK submitted the combo. The release log does not expose the keyboard return value. On console, check the game-written files and their hashes before attempting the dependent playback or drill.
 
-Use `runner.py dry-run` on the materialized plan. Execute the rows in order on an admitted instance with a baseline. The runner records the original native Eden MP4 or physical-session marks for each take. Check actual footage and use `runner.py record-read` for the visual verdict. Select at most three timed crops for each picture-only claim; damage alone never proves a grade, a hidden strip or a keyboard label. FPS samples are tied to cues. Attribute sub-55 samples only when the host telemetry identifies a cause.
+## Grading the recordings
+
+Use the materialized plan and output directory from the console setup and session command linked above. Stock Training admission, popup roles, player replay, mash interruption and joint playback have machine verdicts. For the remaining rows, use the named native movie and its cue offsets. On Eden a take named `record-player` produces `record-player-1080p-capture.mp4`. On Switch use the corresponding named cut in the session recording.
+
+| Row | What to look for | Registered still name |
+| --- | --- | --- |
+| `recording-player-take` | In `record-player`, between `start-position` and `capture-ended`, check that the HUD identifies P1 while Pikachu records. At `reopened` the Player tab must show the new Pikachu macro and linked start save from `record-player-proof.json`. | `record-player-reopened` |
+| `recording-live-combo` (Switch) | In `live-jab-link` at `first-link`, the strip must label Mario’s Jab 1 → Jab 2 TRUE. In `save-live-combo` at `drill-ready`, confirm the helper shows the newly named one-link drill ready. | `save-live-combo-drill-ready` |
+| `recording-combo-grade` (Switch) | In `combo-grade`, compare `ready`, `clean-grade` (1/1, streak 1, best 1/1) and `late-grade` (0/1, missing follow-up, streak 0, best 1/1). Include the helper-toggle observations below in the same verdict. | `combo-grade-clean-grade` |
+| `recording-cpu-take` | In `record-cpu` check the CPU recording tint during Link’s three Up taunts between `start-position` and `capture-ended`. At `reopened` the CPU tab must show the new Link macro with its linked start save from `record-cpu-proof.json`. | `record-cpu-reopened` |
+| `recording-combo-grade` (Switch) | In `combo-helper-toggle`, compare `with-grade`, `grade-hidden-strip-remains` and `same-grade-restored`. The helper disappears while the strip stays, then the same grade returns. Include this in the combo-grade verdict. | `combo-grade-clean-grade` |
+| `recording-chain` (Switch) | In `chain-picker` at `ordered-two` the jab recording must precede the taunt recording. At `taunt-after-jabs` in `chain-playback`, P1 taunts with the first recording’s damage retained. At `eligible-recordings-only` the new chain must be absent from the next picker. | `chain-picker-ordered-two` |
+| `recording-mismatch` | In `mismatch-cancel`, at `strip-before`, `prompt-strip-hidden` and `strip-back`, confirm the timing strip is visible, disappears beneath Fighter Mismatch with Keep current fighter and Switch to recorded fighter, and returns after B. The hook checks both fighters after the choices. | `before-prompt`, `mismatch-cancel-prompt-strip-hidden`, `after-cancel` |
+
+For a row with passing gates and a pending picture verdict, look up the named capture’s PNG filename in the row receipt’s `captures` list. Run this command from the playbook root, replacing the placeholders with this run’s paths and using PASS or FAIL according to what you saw. Describe each required cue in `--text`. For the mismatch row, submit each of its three listed stills separately. A failed machine gate keeps its recorded failure.
+
+```text
+python3 tools/eden-runner/runner.py record-read <rows.json> --out <out> --rows <row-id> --reader "<name>" --verdict PASS --text "<what was visible at the named cues>" --still <out>/<row-id>/<capture-file.png>
+```

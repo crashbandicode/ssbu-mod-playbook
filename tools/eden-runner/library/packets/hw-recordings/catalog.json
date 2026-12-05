@@ -6,96 +6,96 @@
       "row": "recording-player-take",
       "coverage": "Measured walk, four mapped jabs, fresh macro/track/start, P1-only selection and native pop-up.",
       "physical": "hw-console/rows/v051-EF-REC-01/verdict.json",
-      "review": "P1 recording indication, new active macro and start association.",
-      "remaining": "New Eden execution and independent visual read."
+      "review": "In `record-player`, between `start-position` and `capture-ended`, check that the HUD identifies P1 while Pikachu records. At `reopened` the Player tab must show the new Pikachu macro and linked start save from `record-player-proof.json`. Submit record-player-reopened with record-read.",
+      "remaining": "The previous Eden picture verdict was PASS. Grade this run from its own named cues."
     },
     {
       "procedure": "v051-EF-REC-02",
       "row": "recording-player-replay",
       "coverage": "Loop 1 restores the named start; after observed movement a second Play stops before complete damage.",
       "physical": "hw-console/rows/v051-EF-REC-02/verdict.json",
-      "review": "Warp, P1 walk, Link damage and early stop.",
-      "remaining": "New Eden execution and independent visual read."
+      "review": "Machine verdict. A fresh warp to the named start and positive damage must precede completion. A second Play during walking must stop playback below the first pass\u2019s damage.",
+      "remaining": "Read player-replay-samples.json if this effect fails."
     },
     {
       "procedure": "v051-EF-REC-03",
       "row": "recording-player-replay",
       "coverage": "Compare independent one-pass damage with the second Loop 2 pass.",
       "physical": "hw-console/rows/v051-EF-REC-03/verdict.json",
-      "review": "First-pass damage retained at the boundary and increased after the second pass.",
-      "remaining": "New Eden execution and independent visual read."
+      "review": "Machine verdict. The second loop must reach the independent one-pass damage, retain it across the boundary and finish higher.",
+      "remaining": "Read two-pass-samples.json if this effect fails."
     },
     {
       "procedure": "v051-EF-REC-04",
       "row": "recording-joint",
       "coverage": "The same P1 take warps idle P1 and drives Link's walk and jab under CPU Play. One ZR+Left+Up report then drives both jabs with positive damage.",
       "physical": "hw-console/rows/v051-EF-REC-04/verdict.json",
-      "review": "Check idle P1 and native CPU alone, then the joint indicator and the two role actions. Frame-by-frame equality remains open.",
-      "remaining": "New Eden execution and independent visual read."
+      "review": "Machine verdict. CPU-only playback keeps P1 idle at the saved start while Link moves in the recorded direction and jabs. Joint playback must show both, both native jabs and positive Link damage. Per-frame input equality is outside this claim.",
+      "remaining": "Read both-role-effects.json if this effect fails."
     },
     {
       "procedure": "v051-EF-REC-06",
       "row": "recording-live-combo",
       "coverage": "Mario Jab 1\u2192Jab 2, positive Ryu damage, physical name entry, stored TRUE link and drill selection.",
       "physical": "hw-console/rows/v051-EF-REC-06/verdict.json",
-      "review": "TRUE link in the strip, keyboard and target-ready helper.",
-      "remaining": "New Eden execution and independent visual read."
+      "review": "In `live-jab-link` at `first-link`, the strip must label Mario\u2019s Jab 1 \u2192 Jab 2 TRUE. In `save-live-combo` at `drill-ready`, confirm the helper shows the newly named one-link drill ready. Submit save-live-combo-drill-ready with record-read.",
+      "remaining": "Console-only on the tested Eden release."
     },
     {
       "procedure": "v051-EF-REC-07",
       "row": "recording-combo-grade",
       "coverage": "Activate the saved Mario drill. Compare its two-tap grade with an event-qualified late second physical jab after Mario returns to idle.",
       "physical": "hw-console/rows/v051-EF-REC-07/verdict.json",
-      "review": "Read ready, clean grade and late fault/streak/best. Native damage and timestamps establish two actual contacts; the physical original has no exported exact late interpress time.",
-      "remaining": "New Eden execution and independent visual read."
+      "review": "In `combo-grade`, compare `ready`, `clean-grade` (1/1, streak 1, best 1/1) and `late-grade` (0/1, missing follow-up, streak 0, best 1/1). Include the helper-toggle observations below in the same verdict. Submit combo-grade-clean-grade with record-read.",
+      "remaining": "Console-only on the tested Eden release."
     },
     {
       "procedure": "v051-EF-REC-13",
       "row": "recording-mash-interrupt",
       "coverage": "Selected CPU taunt, mapped jab, positive damage, Jump/airborne then grounded idle, native playback clear.",
       "physical": "hw-console/rows/v051-EF-REC-13/verdict.json",
-      "review": "Check native Link taunt through impact and return.",
-      "remaining": "New Eden execution and independent visual read."
+      "review": "Machine verdict. A mapped attack during native CPU taunt must cause damage, then an airborne Jump, grounded idle and a cleared playback indicator.",
+      "remaining": "Read mash-sequence.json if this effect fails."
     },
     {
       "procedure": "v051-EF-REC-14",
       "row": "recording-cpu-take",
       "coverage": "Three mapped Up taunts recorded on Link using CPU role, start and position track; P1 selection retained.",
       "physical": "hw-console/rows/v051-EF-REC-14/verdict.json",
-      "review": "CPU recording tint and restored popup role.",
-      "remaining": "New Eden execution and independent visual read."
+      "review": "In `record-cpu` check the CPU recording tint during Link\u2019s three Up taunts between `start-position` and `capture-ended`. At `reopened` the CPU tab must show the new Link macro with its linked start save from `record-cpu-proof.json`. Submit record-cpu-reopened with record-read.",
+      "remaining": "The previous Eden picture verdict was PASS. Grade this run from its own named cues."
     },
     {
       "procedure": "v051-record-p1",
       "row": "recording-popup-roles",
       "coverage": "Physical #26 popup opens, switches both directions with ZR, closes with B and restores the initial role.",
       "physical": "hw-console/rows/v051-record-p1/p1-after-popup.json",
-      "review": "First role, second role and restored Training HUD.",
-      "remaining": "Native backend visual read. Historical R wording differs from this build's ZR."
+      "review": "Machine verdict. Opening reads the initial role. ZR must select the opposite role, and closing must restore the initial role and clear the popup.",
+      "remaining": "Read popup-role-receipts.json if this effect fails."
     },
     {
       "procedure": "v051-helper-toggle",
       "row": "recording-combo-grade",
       "coverage": "Toggle Combo helper Off and On on the same completed grade, preserving the frame strip and the stored drill.",
       "physical": "hw-console/rows/v051-helper-toggle/verdict.json",
-      "review": "At the three marked times read grade before, strip with helper Off, identical grade after.",
-      "remaining": "New Eden take and visual read. Shipping default remains outside the hardware proof."
+      "review": "In `combo-helper-toggle`, compare `with-grade`, `grade-hidden-strip-remains` and `same-grade-restored`. The helper disappears while the strip stays, then the same grade returns. Include this in the combo-grade verdict. Submit combo-grade-clean-grade with record-read.",
+      "remaining": "Console-only on the tested Eden release."
     },
     {
       "procedure": "v051-EF-REC-12",
       "row": "recording-chain",
       "coverage": "Create a named chain from the two measured role fixtures, verify native stored order, first start, positive retained damage then P1 taunt. Reopen New chain and compare eligible count with native recording inventory.",
       "physical": "hw-console/rows/v051-EF-REC-12/verdict.json",
-      "review": "Ordered picker, no second warp and candidate count without the just-created chain.",
-      "remaining": "Current Eden flight and independent visual read."
+      "review": "In `chain-picker` at `ordered-two` the jab recording must precede the taunt recording. At `taunt-after-jabs` in `chain-playback`, P1 taunts with the first recording\u2019s damage retained. At `eligible-recordings-only` the new chain must be absent from the next picker. Submit chain-picker-ordered-two with record-read.",
+      "remaining": "Console-only on the tested Eden release."
     },
     {
       "procedure": "v051-mismatch-macro",
       "row": "recording-mismatch",
       "coverage": "Macro mismatch Cancel retains idle Link, Keep replays as Link, Switch replays as Pikachu with Player Swapping Off. Compare strip before, during and after the prompt.",
       "physical": "hw-console/rows/v051-mismatch-macro/verdict.json",
-      "review": "Read the same-screen header, strip visibility and independent fenced P1 fighters after the choices.",
-      "remaining": "Pending fresh Eden run/read. The different-fighter combo Drill clause of EF-REC-08 is still unproved."
+      "review": "In `mismatch-cancel`, at `strip-before`, `prompt-strip-hidden` and `strip-back`, confirm the timing strip is visible, disappears beneath Fighter Mismatch with Keep current fighter and Switch to recorded fighter, and returns after B. The hook checks both fighters after the choices. Use record-read once for each of before-prompt, mismatch-cancel-prompt-strip-hidden, after-cancel.",
+      "remaining": "The previous Eden picture verdict was PASS. Grade this run from its own named cues."
     }
   ]
 }
