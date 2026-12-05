@@ -183,7 +183,9 @@ class FilmTests(unittest.TestCase):
                     with self.assertRaises(SystemExit) as rejected:
                         film.main(args)
                     self.assertEqual(rejected.exception.code, 2)
-                    self.assertIn(f"invalid choice: '{args[0]}'", stderr.getvalue())
+                    self.assertIn(args[0], stderr.getvalue())
+                    self.assertIn("built-in MP4 recorder", stderr.getvalue())
+                    self.assertIn("film:record", stderr.getvalue())
                 for effect in (process, ffmpeg):
                     effect.assert_not_called()
                 self.assertEqual(list(self.root.iterdir()), [spec_path])

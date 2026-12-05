@@ -131,9 +131,10 @@ the game alone.
 | Ally `film-native-ally-1` | `mf:AMDh264Encoder (hardware)` | 1 | 595 | 59, 57, 58, then 60 |
 | | | 2 | 600 | 60 in every second |
 
-Take 1 started straight after the full-screen switch; take 2 had full screen
-already on. Take 1 lost five frames in its first three seconds on both hosts;
-the 3 s wait after the switch was added afterwards and has not been flown.
+Take 1 started straight after the full-screen switch and recorded 595 of the
+nominal 600 frames on both hosts. Take 2 began in full screen. The 3 s wait
+was added after these takes. The later Yoga run `dlx-109-y1` recorded
+`settled_s: 3.0` in `deluxe-system-fonts.json` before its native MP4 take.
 This run pair did not exercise the enlarged-picture refusal or the
 older-build refusal. The XPS and Surface were outside this run pair. See
 [tools/PROVENANCE.md](../tools/PROVENANCE.md).
