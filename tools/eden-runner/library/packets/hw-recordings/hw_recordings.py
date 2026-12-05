@@ -55,13 +55,15 @@ def take(ctx, name, cap):
     try:
         film.fullscreen(ctx)
         with film.take(ctx, name, cap=cap, stop_after_body=True, backend="native") as mark:
-            def cue(label):
+            def cue(label, *, still=False):
                 mark(label)
                 if not routes.on_switch(ctx):
                     status = ctx.call("status", {})
                     samples.append({"cue": label, "utc_ns": time.time_ns(),
                                     "game_fps": status["game_fps"], "stats_age_ms": status.get("stats_age_ms"),
                                     "emulation_speed":status.get("emulation_speed"),"frame_time_ms":status.get("frame_time_ms")})
+                if still:
+                    ctx.shot(name + "-" + label)
             yield cue
     finally:
         if samples:
@@ -88,7 +90,7 @@ def popup(ctx):
         cue("initial-role")
         try:
             other = set_role(ctx, opposite)
-            cue("other-role")
+            cue("other-role", still=True)
         finally:
             set_role(ctx, role)
             ctx.press("b", 88)

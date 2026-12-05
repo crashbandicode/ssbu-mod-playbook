@@ -62,7 +62,11 @@ def active(ctx, identifier, target_role="player"):
 def toggle(ctx, page, label, key, enabled):
     before = json.loads(routes._fetch_settings(ctx))["menu"][key]
     if bool(before[0]) != enabled:
-        routes.tr_goto(ctx, page=page, path=[{"row":label}])
+        if page == "recording":
+            from recording_inputs import focus_option
+            focus_option(ctx, key)
+        else:
+            routes.tr_goto(ctx, page=page, path=[{"row":label}])
         menu(ctx, row_id=key)
         ctx.press("a", 88)
         routes.tr_close(ctx)
@@ -96,7 +100,7 @@ def make(ctx):
         for key in expected:
             at(ctx, "recording/picker", eligible.index(key))
             ctx.press("a", 88)
-        cue("ordered-two")
+        cue("ordered-two", still=True)
         ctx.press("x", 88)
         cue("name")
     cursor = keyboard_cursor(ctx)

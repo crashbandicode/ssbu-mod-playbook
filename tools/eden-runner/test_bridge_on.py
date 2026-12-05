@@ -336,6 +336,27 @@ class BridgeOnTests(unittest.TestCase):
         self.assertEqual(self.ctx.runner.instances['offline']['bridge_log'], str(run / 'bridge.log'))
         json.dumps(receipt)
 
+    def append_old_boot_prefix(self):
+        history = "\n".join((FAIL_BOOT, FAIL_READY, TRANSPORT, FAIL_ON)) + "\n"
+        self.events.write_text(history + self.events.read_text())
+
+    def test_trace_boot_ignores_previous_install_toggle_and_transport(self):
+        self.append_old_boot_prefix()
+        receipt = self.invoke(port=6979)
+        self.assertEqual(receipt["chord"]["event"], ON)
+        self.assertEqual(receipt["listening"], LISTENING)
+        self.assertEqual(sum(name == "input.button" and args["state"] == "press"
+                             for name, args in self.calls), 4)
+
+    def test_stub_boot_ignores_previous_install_toggle_and_transport(self):
+        self.configure_stub()
+        self.append_old_boot_prefix()
+        receipt = self.invoke(port=6980)
+        self.assertEqual(receipt["chord"]["event"], STUB_EVENTS[-1])
+        self.assertEqual(receipt["chord"]["pre_chord"]["install"], STUB_EVENTS[0])
+        self.assertEqual(sum(name == "input.button" and args["state"] == "press"
+                             for name, args in self.calls), 4)
+
     def test_default_greeting_timeout_is_still_sixty_seconds(self):
         self.configure_stub()
         self.stub_preamble = ''

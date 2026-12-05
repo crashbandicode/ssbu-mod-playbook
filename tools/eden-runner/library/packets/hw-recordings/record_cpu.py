@@ -46,6 +46,12 @@ def role_ids(ctx):
     return selected
 
 
+def cpu_moved_with_recorded_stick(previous_x, body, stick, start_damage):
+    return (int(body["situation"]) == 0 and int(body["status"]) != 39
+            and same_f32(body["dmg"], start_damage)
+            and (float(body["x"]) - previous_x) * stick > 0)
+
+
 def joint(ctx):
     training(ctx)
     selected = role_ids(ctx)
@@ -67,19 +73,25 @@ def joint(ctx):
             cue("cpu-playing")
             cpu_samples = []
             until = time.monotonic()+7
-            walked = waited_at_start = jabbed = False
+            previous_x = float(start["cpu"]["x"])
+            stick = next(frame["lstick_x"] for frame in macro["frames"] if frame["lstick_x"])
+            moved = waited_at_start = jabbed = False
             while time.monotonic() < until:
                 sample = pair(ctx)
                 cpu_samples.append(sample)
                 left,right = (sample["positions"][i] for i in (0,1))
-                waited_at_start |= (int(left["status"]) == 0 and same_f32(left["x"],start["player"]["x"])
-                                    and same_f32(left["y"],start["player"]["y"]))
-                walked |= int(right["status"]) == 1
-                jabbed |= int(right["status"]) == 39
-                if waited_at_start and walked and jabbed:
+                idle_at_start = (int(left["status"]) == 0 and same_f32(left["x"], start["player"]["x"])
+                                 and same_f32(left["y"], start["player"]["y"]))
+                waited_at_start |= idle_at_start
+                if idle_at_start:
+                    moved |= cpu_moved_with_recorded_stick(previous_x, right, stick, start["cpu"]["percent"])
+                    jabbed |= moved and int(right["status"]) == 39
+                previous_x = float(right["x"])
+                if jabbed:
                     break
-            if not (waited_at_start and walked and jabbed):
-                raise RuntimeError("Did not observe idle P1 restored to start while CPU walked and jabbed")
+            save(ctx, "cpu-only-native-samples", cpu_samples)
+            if not (waited_at_start and moved and jabbed):
+                raise RuntimeError("Missing restored idle P1 or grounded CPU movement in the recorded direction followed by its jab")
             menu(ctx, **{"playback.indicator":""})
             cue("cpu-ended")
         with take(ctx, "joint-native-play", 55) as cue:
@@ -100,7 +112,7 @@ def joint(ctx):
             else:
                 raise RuntimeError("Joint playback lacked both native jabs and positive Link damage")
             menu(ctx, **{"playback.indicator":""})
-            cue("ended")
+            cue("ended", still=True)
         return save(ctx, "both-role-effects", {"macro":p1,"cpu_before":cpu_before,"cpu_indicator":cpu_indicator,
                     "cpu_samples":cpu_samples,"both_before":before,"both":both,"both_samples":samples})
     finally:
@@ -147,7 +159,7 @@ def interruption(ctx):
             else:
                 raise RuntimeError(f"Missing ordered taunt, impact, jump, landing; last phase {phase}")
             ended = menu(ctx, **{"playback.indicator":""})
-            cue("landed-and-stopped")
+            cue("landed-and-stopped", still=True)
         return save(ctx, "mash-sequence", {"selected":selected,"playing":indicator,"samples":samples,"ended":ended})
     finally:
         checkboxes(ctx, "Mash Triggers", "mash_triggers", menu_before["mash_triggers"])

@@ -101,7 +101,7 @@ def saved(ctx):
                     or links[0]["verdict"]["kind"] != "true"):
                 raise RuntimeError(f"New combo did not capture one TRUE Jab 1 to Jab 2: {links}")
             routes.tr_close(ctx)
-            cue("drill-ready")
+            cue("drill-ready", still=True)
             batch.remember(ctx, "combo", key)
         return save(ctx, "saved-combo", {"id":key, "contact":contact, "drill":state["drill"], "links":links})
     finally:
@@ -136,7 +136,7 @@ def grade(ctx):
             cue("ready")
             clean = positive_contact(ctx, controls(ctx)["attack"], "two-jabs")
             time.sleep(.65)
-            cue("clean-grade")
+            cue("clean-grade", still=True)
             late = late_contact(ctx, controls(ctx)["attack"])
             time.sleep(.65)
             cue("late-grade")

@@ -83,6 +83,15 @@
           "run": "hw_hitbox_choice.py:training",
           "args": {},
           "check": true
+        },
+        {
+          "run": "routes:measure_gameplay",
+          "args": {
+            "actions": [
+              "attack"
+            ]
+          },
+          "check": true
         }
       ],
       "footprint": [

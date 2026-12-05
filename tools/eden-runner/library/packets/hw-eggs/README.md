@@ -1,5 +1,7 @@
 # Eggs-ercise
 
+Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. For example, the XPS card profile assigned R to Jump and X, Y and A to Attack. The packet records the observed bindings in `control-mapping.json`.
+
 Run this family on an admitted offline Battlefield with Pikachu and Link. The same rows and button holds drive both backends. Materialize with `tr-smoke/materialize.py --packet hw-eggs` and the admitted 21-plugin roster, then use the canonical runner. The ordinary session owns the terminal cleanup of `settings.json`. Its original byte snapshot must exist before the first menu edit. Each revision uses a fresh bridge file transfer with length and SHA verification.
 
 | Rows | Read from the game | Review in the row’s original |

@@ -332,8 +332,9 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
             if sample_game:
                 mark['utc_ns'] = time.time_ns()
                 live = ctx.call('status', {})
-                mark.update(game_fps=live['game_fps'], emulation_speed=live['emulation_speed'],
-                            stats_age_ms=live.get('stats_age_ms'), frame_time_ms=live.get('frame_time_ms'))
+                mark.update(game_fps=live['game_fps'], system_fps=live.get('system_fps'),
+                            emulation_speed=live.get('emulation_speed'), stats_age_ms=live.get('stats_age_ms'),
+                            frame_time_ms=live.get('frame_time_ms'))
         if sample_game:
             cue('take-start')
         time.sleep(before)

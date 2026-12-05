@@ -4241,25 +4241,50 @@ def _wait_writer(ctx, cursor, until):
     return line
 
 
+def _control_observer(ctx):
+    from console_observe import Observations
+    io = BridgePickerIO(ctx)
+    try:
+        boot = io.read("ssbu.ui", 5).block["boot"]
+    finally:
+        io.cursor.close()
+    log = instance_path(ctx, "bridge_log")
+    observer = Observations(log.parent, boot)
+    observer.log = log
+    return observer
+
+
+def measure_gameplay(ctx, actions):
+    """Observe the active tag's assigned buttons using isolated pad holds during idle Training."""
+    import console_mapping
+    import film
+    observer = _control_observer(ctx)
+    path = observer.run / "control-mapping.json"
+    if path.is_file():
+        prior = json.loads(path.read_bytes())
+        if (prior.get("boot") == observer.boot and prior.get("fighter") is not None
+                and all(name in prior.get("bindings", {}) for name in actions)):
+            return {name: console_mapping.qualified_button(prior, observer.boot, name) for name in actions}
+
+    def tap(button, ms):
+        ctx.call("input.button", {"button": button, "state": "tap", "duration_ms": ms, "lease_ms": ms + 500})
+
+    film.fullscreen(ctx)
+    with film.take(ctx, "active-tag-controls", cap=120, stop_after_body=True, sample_game=True) as cue:
+        cue("Isolated active-tag button trials")
+        observed = console_mapping.measure(observer, tap, path, required=tuple(actions))
+        cue("Completed active-tag button trials")
+    return {name: console_mapping.qualified_button(observed, observer.boot, name) for name in actions}
+
+
 def gameplay_button(ctx, action):
-    """Resolve a fighter action on the current controller; menu buttons remain physical."""
-    # Default Pro Controller on the nominated Eden Training profile.
-    stock = {"attack": "a", "jump": "x", "shield": "zr", "grab": "r"}
-    if action not in stock:
-        raise ValueError(f"Unknown fighter action: {action}")
-    if not on_switch(ctx):
-        return stock[action]
-    path = instance_path(ctx, "bridge_log").parent / "control-mapping.json"
-    mapping = json.loads(path.read_bytes())
-    ui = BridgePickerIO(ctx).read("ssbu.ui", 5).block
-    if not ui.get("boot") or ui["boot"] != mapping["boot"]:
-        raise RuntimeError("Gameplay bindings belong to a different console boot")
+    """Use the pad binding qualified against fighter callbacks on the current boot."""
+    import console_mapping
+    observer = _control_observer(ctx)
+    mapping = json.loads((observer.run / "control-mapping.json").read_bytes())
     if mapping.get("fighter") is None:
-        raise RuntimeError("Fighter control measurement lacks its native fighter identity")
-    button = mapping["bindings"][action]
-    if mapping["buttons"][button]["action"] != action:
-        raise RuntimeError(f"No corresponding physical {action} trial")
-    return button
+        raise RuntimeError("Gameplay bindings lack the observed fighter identity")
+    return console_mapping.qualified_button(mapping, observer.boot, action)
 
 
 def fenced_positions(ctx, entries=(0, 1), cap=8, *, after_arm=None):
@@ -4410,8 +4435,13 @@ def _bridge_on_arm_opening(ctx):
 
 
 def _bridge_on_events(ctx):
+    """Return this boot's event suffix from the append-only SD journal."""
     path = instance_path(ctx, "bridge_events")
-    return path.read_text().splitlines() if path.is_file() else []
+    lines = path.read_text().splitlines() if path.is_file() else []
+    for index in range(len(lines) - 1, -1, -1):
+        if "toggle=off reason=boot_default" in lines[index]:
+            return lines[index:]
+    return lines
 
 
 def _bridge_on_listener_owner(port):
@@ -7633,8 +7663,6 @@ def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
         if (admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21
                 or admission.get("plugins") != pins):
             raise RuntimeError("Physical admission differs from the packet release or plugin lineup")
-        ready = bridge_alive(ctx)
-        main = switch_boot(ctx)
     else:
         profile = Path(ctx.instance["profile"])
         root = profile/"user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
@@ -7655,6 +7683,15 @@ def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
         if str(ctx.call("settings.get",{"key":"core.volume"})["value"]) != "0":
             raise RuntimeError("Volume 0 did not persist before boot")
         load_game(ctx,gdb_port=gdb,cap=420,min_fps=1)
+    return parity_training_loaded(ctx, after_main=after_main)
+
+
+def parity_training_loaded(ctx, *, after_main=None):
+    """Continue an admitted loaded title from its native opening through stock Training."""
+    if on_switch(ctx):
+        ready = bridge_alive(ctx)
+        main = switch_boot(ctx)
+    else:
         bridge_on(ctx)
         ready = bridge_alive(ctx)
         main = to_main(ctx)

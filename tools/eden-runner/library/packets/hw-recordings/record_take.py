@@ -56,7 +56,6 @@ def record(ctx, role):
     if initial_index is None:
         paths.append("recording-index.json")
     label = f"record-{role}"
-    batch.reserve(ctx, label, paths, originals)
     settings_before = routes._fetch_settings(ctx)
     original_trim = None
     try:
@@ -67,6 +66,7 @@ def record(ctx, role):
         set_popup_role(ctx, role)
         with take(ctx, label, 65) as cue:
             cue("start-position")
+            batch.reserve(ctx, label, paths, originals)
             ctx.play("record-" + role, among=("record-player","record-cpu"))
             try:
                 capture = read(ctx, "tr.menu", {"recording.capture.role": role}, cap=2)
@@ -107,7 +107,7 @@ def record(ctx, role):
             batch.remember(ctx, role, key)
             ctx.play("record-popup")
             reopened = menu(ctx, **{"recording.popup.open": "1", "recording.popup.role": role})
-            cue("reopened")
+            cue("reopened", still=True)
             ctx.press("b", 88)
             menu(ctx, **{"recording.popup.open": "0"})
         return save(ctx, label + "-proof", {"id": key, "start_id": start, "role": capture, "before": before["active"],

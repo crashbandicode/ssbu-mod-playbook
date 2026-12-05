@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 RUNNER = HERE.parents[2]
-sys.path[:0] = [str(HERE), str(RUNNER)]
+sys.path[:0] = [str(HERE), str(HERE.parent / "hw-roster"), str(HERE.parent / "tr-smoke"), str(RUNNER)]
 import hw_recordings as hw
 import recording_batch as batch
 import record_take
@@ -120,6 +120,53 @@ class RecordingRows(unittest.TestCase):
             read([err.replace("514","516")])
         with self.assertRaises(RuntimeError):
             read(["[Bridge] file_data name=macros/p.json seq=0 b64=MTIz",err])
+
+    def test_failed_contact_setup_leaves_no_output_reservation(self):
+        closed = {"recording.popup.role": "player", "recording.popup.open": "0"}
+        with patch.object(record_take, "training", return_value=closed), \
+             patch.object(record_take, "file_bytes", return_value=None), \
+             patch.object(record_take, "menu", return_value=closed), \
+             patch.object(routes, "_fetch_settings", return_value=b"{}"), \
+             patch.object(record_take, "contact_setup", side_effect=RuntimeError("No contact")), \
+             patch.object(batch, "reserve") as reserve:
+            with self.assertRaisesRegex(RuntimeError, "No contact"):
+                record_take.record(self.ctx, "player")
+        reserve.assert_not_called()
+        self.assertFalse(batch.journal(self.ctx).exists())
+
+    def test_recording_toggle_uses_native_library_groups_before_checkbox(self):
+        import record_chain
+        ctx = SimpleNamespace(press=lambda button, ms: self.assertEqual((button, ms), ("a", 88)))
+        data = [b'{"menu":{"fighter_prompt":[1]}}', b'{"menu":{"fighter_prompt":[0]}}']
+        with patch.object(routes, "_fetch_settings", side_effect=data), \
+             patch("recording_inputs.focus_option") as focus, patch.object(routes, "tr_goto") as generic, \
+             patch.object(record_chain, "menu"), patch.object(routes, "tr_close"):
+            self.assertTrue(record_chain.toggle(ctx, "recording", "Ask before switching fighter", "fighter_prompt", False))
+        focus.assert_called_once_with(ctx, "fighter_prompt")
+        generic.assert_not_called()
+
+    def test_cpu_playback_motion_uses_displacement_during_grounded_turn_before_jab(self):
+        from record_cpu import cpu_moved_with_recorded_stick as moved
+        turn = {"x": "40.209473", "situation": "0", "status": "6", "dmg": "0"}
+        self.assertTrue(moved(40.0, turn, 73, 0))
+        self.assertFalse(moved(40.0, turn, -73, 0))
+        self.assertFalse(moved(float(turn["x"]), turn, 73, 0))
+        self.assertFalse(moved(40.0, {**turn, "status": "39"}, 73, 0))
+        self.assertFalse(moved(40.0, {**turn, "situation": "1"}, 73, 0))
+        self.assertFalse(moved(40.0, {**turn, "dmg": "1"}, 73, 0))
+
+    def test_selected_film_cue_registers_a_row_still(self):
+        shots = []
+        marks = []
+        self.ctx.shot = shots.append
+        with patch.object(hw.film, "fullscreen"), \
+             patch.object(hw.film, "take", return_value=contextlib.nullcontext(marks.append)), \
+             patch.object(routes, "on_switch", return_value=True):
+            with hw.take(self.ctx, "popup", 10) as cue:
+                cue("initial")
+                cue("other-role", still=True)
+        self.assertEqual(marks, ["initial", "other-role"])
+        self.assertEqual(shots, ["popup-other-role"])
 
     def test_failed_role_observation_still_restores_initial_role_and_closes_popup(self):
         live = {"recording.popup.role":"player", "recording.popup.open":"0","open":"0"}

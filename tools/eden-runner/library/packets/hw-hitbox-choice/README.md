@@ -1,5 +1,7 @@
 # Hitbox choice on Battlefield
 
+Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. For example, the XPS card profile assigned R to Jump and X, Y and A to Attack. The packet records the observed bindings in `control-mapping.json`.
+
 Run the family before another game records on this boot. The setup uses native Training with Pikachu and Link. The session admits the complete card, preserves the original settings and layout inventory, and supplies the default eight-poll ZR + D-pad Down Record binding. All scored actions use the pad. Both backends run the same hook.
 
 | Row | Native evidence | Review from the original movie |
