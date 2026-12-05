@@ -1,5 +1,7 @@
 
 # Recording, playback and combo drills
+Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. For example, the XPS card profile assigned R to Jump and X, Y and A to Attack. The packet records the observed bindings in `control-mapping.json`.
+
 
 Materialize this packet with `tr-smoke/materialize.py --packet <hw-recordings>`, the admitted source tree/commit, the NRO SHA and the full card pins. The same rows and pad segments run on Eden and on the physical controller. `routes:parity_training` enters stock Battlefield Training as Pikachu and Link. The reserved XPS recording flight uses release `22126d5d`; the December 5 console receipts used release `ceea2a54`. The catalog identifies each source receipt.
 

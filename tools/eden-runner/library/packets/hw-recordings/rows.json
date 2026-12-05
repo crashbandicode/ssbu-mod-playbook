@@ -140,6 +140,16 @@
         {
           "run": "routes:parity_training",
           "check": true
+        },
+        {
+          "run": "routes:measure_gameplay",
+          "args": {
+            "actions": [
+              "jump",
+              "attack"
+            ]
+          },
+          "check": true
         }
       ]
     },

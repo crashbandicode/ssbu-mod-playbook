@@ -74,6 +74,15 @@
         {
           "run": "routes:parity_training",
           "check": true
+        },
+        {
+          "run": "routes:measure_gameplay",
+          "args": {
+            "actions": [
+              "attack"
+            ]
+          },
+          "check": true
         }
       ]
     },
@@ -289,6 +298,15 @@
       "steps": [
         {
           "run": "hw_eggs.py:cold_admission",
+          "check": true
+        },
+        {
+          "run": "routes:measure_gameplay",
+          "args": {
+            "actions": [
+              "attack"
+            ]
+          },
           "check": true
         }
       ]

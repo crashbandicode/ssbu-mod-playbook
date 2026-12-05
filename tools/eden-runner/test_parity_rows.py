@@ -48,6 +48,23 @@ class ParityRows(unittest.TestCase):
         witness=json.loads((self.ctx.row_dir/"physical-witness.json").read_text())
         self.assertTrue(witness["capture"]["film_complete"])
 
+    def test_eden_uses_the_jump_observed_for_its_active_tag_and_boot(self):
+        import routes
+        self.ctx.instance["hardware"] = False
+        mapping = {"boot": "tag1", "fighter": "8", "bindings": {"jump": "r", "attack": "x"},
+                   "buttons": {"x": {"action": "attack"}, "r": {"action": "jump"}}}
+        (self.ctx.row_dir / "control-mapping.json").write_text(json.dumps(mapping))
+        io = Mock()
+        io.read.return_value.block = {"boot": "tag1"}
+        with patch.object(routes, "on_switch", return_value=False), \
+             patch.object(routes, "BridgePickerIO", return_value=io), \
+             patch.object(routes, "instance_path", return_value=self.ctx.row_dir / "bridge.log"):
+            self.assertEqual(routes.gameplay_button(self.ctx, "jump"), "r")
+            self.assertEqual(routes.gameplay_button(self.ctx, "attack"), "x")
+            io.read.return_value.block = {"boot": "tag2"}
+            with self.assertRaisesRegex(RuntimeError, "boot"):
+                routes.gameplay_button(self.ctx, "jump")
+
     def test_stock_main_witness_rejects_demo_and_records_main(self):
         from contextlib import nullcontext
         import routes
