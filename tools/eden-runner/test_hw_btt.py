@@ -1,0 +1,256 @@
+"""Fast checks for BTT packet ownership, exact anchors and pad-only settings."""
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+RUNNER = Path(__file__).resolve().parent
+PACKETS = RUNNER / "library" / "packets"
+SOURCE = PACKETS / "hw-btt"
+SHARED = PACKETS / "tr-smoke"
+sys.path[:0] = [str(RUNNER), str(SHARED), str(SOURCE)]
+
+import btt_effects
+import course_io
+import native_settings
+import smoke_common
+
+spec = importlib.util.spec_from_file_location("project_hw_btt", SOURCE / "materialize.py")
+packet = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(packet)
+
+
+class BttPacket(unittest.TestCase):
+    def test_catalog_and_state_chain_use_real_effects(self):
+        project = packet.project(json.loads((SHARED / "rows.json").read_bytes()), "sw")
+        rows = {row["id"]: row for row in project["rows"]}
+        self.assertEqual(len(rows), len(project["rows"]))
+        current = "admitted"
+        for row in rows.values():
+            self.assertEqual((row["on"], row["start"]), ("sw", current))
+            current = row["end"]
+            for step in row["steps"]:
+                file, _ = step["run"].split(":")
+                self.assertTrue((SHARED / file).is_file() or (SOURCE / file).is_file(), step)
+        self.assertEqual(current, "training-after-solo-room")
+        catalog = json.loads((SOURCE / "catalog.json").read_bytes())
+        procedure_ids = set()
+        for item in catalog["procedures"]:
+            self.assertNotIn(item["id"], procedure_ids)
+            procedure_ids.add(item["id"])
+            self.assertTrue(set(item["rows"]) <= rows.keys())
+            self.assertTrue(item["effect"] or item["uncovered"])
+        self.assertFalse({"e1-requirements", "e2-review"} & rows.keys())
+
+    def test_two_exact_release_plugins_in_full_lineup(self):
+        pins = json.loads((SOURCE / "card-pins.json").read_bytes())["plugins"]
+        baseline = json.loads((SHARED / "card-pins.json").read_bytes())["plugins"]
+        self.assertEqual(len(pins), 21)
+        self.assertEqual(pins["libtraining_rooms.nro"], packet.TRAINING_ROOMS)
+        self.assertEqual(pins["libssbu_hw_bridge.nro"], packet.BRIDGE)
+        other = set(pins) - {"libtraining_rooms.nro", "libssbu_hw_bridge.nro"}
+        self.assertEqual({name: pins[name] for name in other},
+                         {name: baseline[name] for name in other})
+
+    def test_saved_anchors_use_native_f32_and_reject_one_ulp_or_duplicates(self):
+        point = [24.119, 0]
+        base = {"schema_version": 4, "stage": 0, "targets": [[24.118999481201172, 0]],
+                "paths": [{"slot": 0, "via": [[122, 0]]}], "purple": []}
+        self.assertEqual(btt_effects.course_paths({"layout": base}, [point], [0])[0]["slot"], 0)
+        for change in ({"targets": [[24.119001388549805, 0]]},
+                       {"purple": [0]}, {"stage": 1}, {"paths": base["paths"] * 2}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                btt_effects.course_paths({"layout": base | change}, [point], [0])
+
+    def test_flagged_eden_and_all_physical_never_use_settings_setter(self):
+        for physical, flagged in ((False, True), (True, False)):
+            ctx = SimpleNamespace(runner=SimpleNamespace(plan={"native_settings_only": flagged}))
+            with patch.object(smoke_common.routes, "on_switch", return_value=physical), patch.object(
+                    smoke_common.routes, "tr_settings", side_effect=AssertionError("Bridge setter")), patch.object(
+                    native_settings, "apply", return_value={"native_menu": True}) as native:
+                self.assertEqual(smoke_common.configure_settings(ctx, {"hud": [1, 0]}), {"native_menu": True})
+                native.assert_called_once_with(ctx, {"hud": [1, 0]})
+
+    def test_setting_route_checks_native_label_and_handled_value(self):
+        snapshot = lambda label: SimpleNamespace(values={"row_id": "practice_cpu", "list.value": label})
+        ctx = object()
+        with patch.object(native_settings.routes, "tr_goto") as goto, patch.object(
+                native_settings.menu_steps, "go_menu", return_value=snapshot("< Hide >")), patch.object(
+                native_settings.menu_steps, "press", return_value=snapshot("< Show >")) as press, patch.object(
+                native_settings.routes, "tr_close"):
+            result = native_settings.change(ctx, "practice_cpu", [0, 1])
+            goto.assert_called_once_with(ctx, page="fighters_stages",
+                                         path=["game.2", "btt_run_settings", "practice_cpu"])
+            self.assertEqual(press.call_args.args[1], "main-menu-right")
+            self.assertEqual(result["after"]["list.value"], "< Show >")
+            press.return_value = snapshot("< Hide >")
+            with self.assertRaisesRegex(RuntimeError, "failed to reach Show"):
+                native_settings.change(ctx, "practice_cpu", [0, 1])
+
+
+    def test_room_stage_stock_default_uses_all_then_normal_battlefield(self):
+        ctx = object()
+        original = {"menu": {"lobby_stages": [0, 1, 0, 0, 0]}}
+        switched = {"menu": {"lobby_stages": [0, 0, 1, 0, 0]}}
+        sample = lambda cell: SimpleNamespace(values={"row_id": "lobby_stages", "editor.sel": str(cell)})
+        with patch.object(native_settings.routes, "_current_settings",
+                          side_effect=[original, switched]), patch.object(
+                native_settings.routes, "tr_goto"), patch.object(
+                native_settings.menu_steps, "go_menu", return_value=sample(-1)), patch.object(
+                native_settings.menu_steps, "press",
+                side_effect=[sample(0), sample(0), sample(1), sample(2), sample(3), sample(3)]) as press, patch.object(
+                native_settings.routes, "tr_close"):
+            result = native_settings.lobby_battlefield(ctx)
+        self.assertEqual([call.args[1] for call in press.call_args_list],
+                         ["tap-a1", "tap-a1", "main-menu-right", "main-menu-right", "main-menu-right", "tap-a1"])
+        self.assertEqual(result["after"], switched["menu"]["lobby_stages"])
+
+    def test_face_observation_matches_crc_and_picker_clock(self):
+        import smoke_face_slide
+        import state_gate
+        import zlib
+
+        parts = ["wizard.x=-72.0", "wizard.y=3.5"]
+        crc = f"{zlib.crc32(chr(10).join(parts).encode()):08x}"
+        lines = [f"[Bridge] state begin name=tr.practice schema=tr.practice/1 rev=6 boot=ABC lines=2 filtered=0",
+                 *[f"[Bridge] state.{i} {line}" for i, line in enumerate(parts)],
+                 f"[Bridge] state end name=tr.practice rev=6 crc={crc}"]
+        lines = [line + " frame=101 wall=387" for line in lines]
+        block = state_gate.blocks(chr(10).join(lines), "tr.practice")[0] | {"frame": 101, "wall": 387}
+        with patch.object(smoke_face_slide.editor, "placement", return_value=block), patch.object(
+                smoke_face_slide.placement, "input_lines", return_value=lines):
+            result = smoke_face_slide.observed_block(object(), Path("/fixture/log"), 0, "ABC")
+            self.assertEqual((result["state_frame"], result["xy"]), (101, [-72., 3.5]))
+            block["frame"] = 100
+            with self.assertRaisesRegex(smoke_face_slide.Unqualified, "does not match"):
+                smoke_face_slide.observed_block(object(), Path("/fixture/log"), 0, "ABC")
+
+    def test_hardware_keeps_the_measured_actions_but_not_unrelated_save_setup(self):
+        project = packet.project(json.loads((SHARED / "rows.json").read_bytes()), "sw", hardware=True)
+        rows = {row["id"]: row for row in project["rows"]}
+        self.assertEqual(rows["training"]["steps"][1]["args"], {"fixture_save": False})
+        for row_id in ("training", "c1-solid", "c3-edges", "solo-room-motion"):
+            self.assertIn({"path": "settings.json", "restore": "baseline"}, rows[row_id]["footprint"])
+        self.assertFalse(any(item["path"] == "save_states.json"
+                             for row in rows.values() for item in row.get("footprint", [])))
+
+        ctx = Mock()
+        with patch.object(smoke_common.routes, "on_switch", return_value=True), patch.object(
+                smoke_common, "mapped_button", side_effect=lambda _, action: {"attack": "x", "special": "y"}[action]):
+            from unittest.mock import call
+            smoke_common.attack_jab(ctx)
+            smoke_common.attack_thunder(ctx)
+            self.assertEqual(ctx.mock_calls, [
+                call.press("x", 133),
+                call.call("input.stick", {"stick": "left", "x": 0, "y": -1, "lease_ms": 700}),
+                call.press("y", 133),
+                call.call("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100}),
+            ])
+
+    def test_physical_mapping_requires_measured_trial_and_same_boot(self):
+        import console_mapping
+        valid = {"boot": "0x12", "bindings": {"attack": "x"}, "buttons": {"x": {"action": "attack"}}}
+        self.assertEqual(console_mapping.qualified_button(valid, "0x12", "attack"), "x")
+        with self.assertRaisesRegex(RuntimeError, "different physical boot"):
+            console_mapping.qualified_button(valid, "0x13", "attack")
+        with self.assertRaisesRegex(RuntimeError, "no measured physical binding"):
+            console_mapping.qualified_button(valid | {"buttons": {}}, "0x12", "attack")
+
+    def test_missing_layout_on_horizon_requires_the_exact_result_code(self):
+        name = "layouts/layout-1-battlefield.json"
+        prefix = f"[Bridge] req file result=error reason=read name={name} error="
+        ctx = object()
+        cursor = Mock()
+        for code, stamp, missing_ok, absent in (
+            (514, "frame=15282 wall=1481024754", True, True),
+            (514, "ev=41 frame=15282 wall=1481024754", True, True),
+            (514, "frame=15282 wall=1481024754", False, False),
+            (515, "frame=15282 wall=1481024754", True, False),
+            (5140, "frame=15282 wall=1481024754", True, False),
+        ):
+            with self.subTest(code=code, stamp=stamp, missing_ok=missing_ok), patch.object(
+                    course_io.routes, "instance_path", return_value=Path("/fixture/bridge.log")), patch.object(
+                    course_io.routes, "LogCursor", return_value=cursor), patch.object(
+                    course_io.routes, "_spool_file"), patch.object(
+                    course_io.routes, "_wait_bridge_lines",
+                    side_effect=lambda _, __, ___, match, ____:
+                    match(f"{prefix}Result code: {code} {stamp}")):
+                if absent:
+                    self.assertIsNone(course_io.file_bytes(ctx, name, missing_ok=missing_ok))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, f"Result code: {code}"):
+                        course_io.file_bytes(ctx, name, missing_ok=missing_ok)
+
+    def test_native_uses_literal_uppercase_toggle_labels(self):
+        before = SimpleNamespace(values={"row_id": "frame_advantage", "list.value": "[OFF]"})
+        after = SimpleNamespace(values={"row_id": "frame_advantage", "list.value": "[ON]"})
+        with patch.object(native_settings.routes, "tr_goto"), patch.object(
+                native_settings.menu_steps, "go_menu", return_value=before), patch.object(
+                native_settings.menu_steps, "press", return_value=after), patch.object(
+                native_settings.routes, "tr_close"):
+            self.assertEqual(native_settings.change(object(), "frame_advantage", [1, 0])["after"],
+                             after.values)
+
+
+
+    def test_open_side_residual_keeps_exact_face_penetration_and_tip_rules(self):
+        import c_predicates
+        import smoke_face_slide
+        import smoke_snap
+
+        raw = c_predicates.residual(4.91030e-6, 3.18665e-6)
+        self.assertAlmostEqual(raw["difference"], 1.72365e-6)
+        self.assertTrue(raw["accepted"])
+        self.assertGreater(raw["f32_steps"], 5)
+        self.assertFalse(c_predicates.residual(3.18665e-6, 4.91030e-6)["accepted"])
+        self.assertFalse(c_predicates.residual(.00008, .0)["accepted"])
+        sample = {"fraction": .5, "inward_depth": 0., "signed_outward": 4.91030e-6}
+        self.assertEqual(smoke_face_slide.check_contact(sample, 3.18665e-6), [])
+        self.assertIn("penetration", smoke_face_slide.check_contact(
+            sample | {"inward_depth": .001001, "signed_outward": -.001001}, 0.))
+        self.assertIn("outside the original finite face", smoke_face_slide.check_contact(
+            sample | {"fraction": 1.001}, 3.18665e-6))
+
+        tip = [-24.788997650146484, 24.118999481201172]
+        admitted = smoke_snap.measure(tip, "left")
+        self.assertTrue(admitted["projected"])
+        self.assertEqual((admitted["tip_residual"]["f32_steps"],
+                          admitted["tip_residual"]["actual"]), (1, tip[0]))
+        self.assertFalse(smoke_snap.measure([tip[0], 24.119001388549805], "left")["projected"])
+        self.assertFalse(smoke_snap.measure([tip[0] + .01, tip[1]], "left")["projected"])
+        self.assertFalse(smoke_snap.measure(tip, "top")["projected"])
+
+
+    def test_static_native_save_accepts_schema_one_with_exact_anchors(self):
+        saved = {"layout": {"schema_version": 1, "stage": 0, "targets": [[-29.69994, 39.01026]]}}
+        self.assertEqual(btt_effects.course_paths(saved, [[-29.69994, 39.01026]], []), {})
+        with self.assertRaisesRegex(RuntimeError, "anchor bits"):
+            btt_effects.course_paths(saved, [[-29.69994, 39.01026]], [0])
+        saved["layout"]["paths"] = [{"slot": 0, "via": [[12, 0]]}]
+        with self.assertRaisesRegex(RuntimeError, "anchor bits"):
+            btt_effects.course_paths(saved, [[-29.69994, 39.01026]], [])
+
+    def test_frame_speed_restore_releases_pen_ownership_before_input(self):
+        import smoke_c_battlefield
+        import smoke_one_frame
+
+        ctx = Mock()
+        data = {}
+        with patch.object(smoke_one_frame.editor, "cursor", return_value=[0, 0]), patch.object(
+                smoke_c_battlefield, "aim", return_value={"xy": [0, 65]}) as aim, patch.object(
+                smoke_one_frame, "speed") as speed:
+            smoke_one_frame.restore_speed(ctx, [[0, 0]], "restore", data)
+            aim.assert_called_once_with(ctx, (0, 65))
+            speed.assert_called_once_with(ctx, "right", "restore", data)
+            self.assertEqual(data["moved_from_targets"]["xy"], [0, 65])
+            speed.reset_mock()
+            aim.return_value = {"xy": [0, 0]}
+            with self.assertRaisesRegex(RuntimeError, "cursor is over a target"):
+                smoke_one_frame.restore_speed(ctx, [[0, 0]], "restore", {})
+            speed.assert_not_called()
+
+if __name__ == "__main__":
+    unittest.main()

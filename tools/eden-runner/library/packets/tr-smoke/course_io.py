@@ -28,7 +28,10 @@ def file_bytes(ctx, name, *, missing_ok=False):
 
     def match(line):
         if line.startswith(refused):
-            if missing_ok and ("os error 2)" in line or "entity not found" in line.lower()):
+            detail = line[len(refused):]
+            absent = ("os error 2)" in detail or "entity not found" in detail.lower() or
+                      re.fullmatch(r"Result code: 514(?: ev=\d+)? frame=\d+ wall=\d+", detail))
+            if missing_ok and absent:
                 return False
             raise RuntimeError(line)
         if line.startswith("[Bridge] req file result=error") and f"name={name} " in line:

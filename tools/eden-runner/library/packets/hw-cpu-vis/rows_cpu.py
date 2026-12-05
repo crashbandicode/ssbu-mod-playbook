@@ -1,0 +1,224 @@
+"""Executable CPU rows. Only native role and effect observations qualify the run."""
+from functools import partial
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from native import approach, observe, reset, restoring, roles, taking, tap_action, select_train
+import predicates as p
+
+YES_NO = ("Yes", "No", "Random")
+STRENGTH = ("None", "Normal", "Medium", "High")
+HITSTUN = (0,)
+
+
+def mash(set_value, action, trigger=HITSTUN):
+    set_value("mash_state", action)
+    set_value("mash_triggers", trigger)
+    set_value("follow_up", ())
+
+
+def quiet_options(set_value):
+    mash(set_value, ())
+    set_value("hide_cpu", (1,), "toggle")
+    set_value("crouch", (1,), "toggle")
+
+
+def jab_trial(ctx, proof, mark, label, read, *, seconds=2.5):
+    reset(ctx, read)
+    samples = proof["samples"][label] = [approach(ctx, read)]
+    mark(label)
+    tap_action(ctx, "attack", 60)
+    observe(ctx, samples, read, seconds)
+    return samples
+
+
+def followup(ctx):
+    with taking(ctx, "cpu-hitstun-followup", 135) as (proof, mark), restoring(ctx, proof) as set_value:
+        mash(set_value, (1,))
+        set_value("follow_up", (6,))
+        trial = jab_trial(ctx, proof, mark, "Jab; Jump then Neutral Air", partial(roles, ctx))
+        proof["gate"] = p.jab_air(trial)
+    return proof
+
+
+def always_dodge(ctx):
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-always-dodge", 135) as (proof, mark), restoring(ctx, proof) as set_value:
+        mash(set_value, (3,), (16,))
+        baseline = reset(ctx, read)
+        proof["samples"]["dodge"] = trial = [baseline]
+        mark("Hands off; stationary CPU spot dodge cycles")
+        observe(ctx, trial, read, 7)
+        proof["gate"] = p.repeated_dodge(trial)
+    return proof
+
+
+def close_jump(ctx):
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-close-jump", 135) as (proof, mark), restoring(ctx, proof) as set_value:
+        mash(set_value, (1,), (13,))
+        proof["samples"]["far"] = far = [reset(ctx, read)]
+        mark("Far control; hands off")
+        observe(ctx, far, read, 2.8)
+        mark("Walk into Close; no attack input")
+        ctx.stick(1, 0, 610)
+        ctx.stick(.55, 0, 240)
+        proof["samples"]["near"] = near = []
+        observe(ctx, near, read, 3)
+        proof["gate"] = p.distance_jump(far, near)
+    return proof
+
+
+def crouch(ctx):
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-crouch", 135) as (proof, mark), restoring(ctx, proof) as set_value:
+        quiet_options(set_value)
+        reset(ctx, read)
+        proof["samples"]["stationary"] = poses = []
+        for label, bit in (("Off; standing", 1), ("On; crouching", 0), ("Off; standing restored", 1)):
+            set_value("crouch", (bit,), "toggle")
+            mark(label)
+            poses.append(read())
+        proof["gate"] = p.crouch(poses)
+    return proof
+
+
+def hidden_cpu(ctx):
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-hide", 155) as (proof, mark), restoring(ctx, proof) as set_value:
+        quiet_options(set_value)
+        trials = []
+        for name, bit in (("Visible Jab", 1), ("Hidden Jab", 0), ("Restored visible Jab", 1)):
+            set_value("hide_cpu", (bit,), "toggle")
+            trials.append(jab_trial(ctx, proof, mark, name, read))
+        proof["gate"] = p.hide_contact(*trials)
+    return proof
+
+
+def sdi(ctx):
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-sdi", 200) as (proof, mark), restoring(ctx, proof) as adjust:
+        quiet_options(adjust)
+        trials = []
+        for name, direction, strength in (("No SDI", (), 0), ("High Out SDI", (0,), 3)):
+            adjust("sdi_state", direction, "direction")
+            adjust("sdi_strength", (strength,), "list", labels=STRENGTH)
+            reset(ctx, read)
+            proof["samples"][name] = trace = [approach(ctx, read)]
+            mark(name + "; ten released Jabs")
+            for _ in range(10):
+                tap_action(ctx, "attack", 60)
+                observe(ctx, trace, read, .16)
+            observe(ctx, trace, read, .9)
+            trials.append(trace)
+        proof["gate"] = p.sdi_comparison(*trials)
+        reset(ctx, read)
+    return proof
+
+
+def clatter(ctx):
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-clatter", 170) as (proof, mark), restoring(ctx, proof) as adjust:
+        quiet_options(adjust)
+        trials = []
+        for label, strength in (("Clatter None", 0), ("Clatter High", 3)):
+            adjust("clatter_strength", (strength,), "list", labels=STRENGTH)
+            reset(ctx, read)
+            proof["samples"][label] = trace = [approach(ctx, read, distance=7)]
+            mark(label + "; direct standing Grab")
+            tap_action(ctx, "grab", 120)
+            observe(ctx, trace, read, 3)
+            trials.append(trace)
+        proof["gate"] = p.clatter(*trials)
+        reset(ctx, read)
+    return proof
+
+
+def grab_response(ctx, response):
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-grab-" + response, 190) as (proof, mark), restoring(ctx, proof) as adjust:
+        quiet_options(adjust)
+        mash(adjust, (22,))
+        if response == "throw":
+            adjust("throw_state", (2,))
+            adjust("throw_delay", (12,))
+            adjust("pummel_delay", ())
+        else:
+            adjust("throw_state", (0,))
+            adjust("pummel_delay", (0,))
+        proof["gate"] = p.grab_response(jab_trial(ctx, proof, mark,
+            "Land Jab; CPU grabs and " + ("throws backward" if response == "throw" else "pummels"),
+            read, seconds=5), response)
+        reset(ctx, read)
+    return proof
+
+
+def aerial_pair(ctx, comparator):
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-aerial-" + comparator, 200) as (proof, mark), restoring(ctx, proof) as adjust:
+        quiet_options(adjust)
+        mash(adjust, {"falling": (6,), "drift": (7,), "hop": (1,)}[comparator])
+        trials = []
+        for enabled in (False, True):
+            lead = "Effect" if enabled else "Control"
+            if comparator == "falling":
+                adjust("falling_aerials", (0 if enabled else 1,), "list", labels=YES_NO)
+                label = lead + "; Neutral Air " + ("while falling" if enabled else "on the rise")
+            elif comparator == "drift":
+                adjust("aerial_drift", (1,) if enabled else ())
+                label = lead + "; Forward Air " + ("with In drift" if enabled else "without drift")
+            else:
+                adjust("full_hop", (1 if enabled else 0,), "list", labels=YES_NO)
+                adjust("fast_fall", (0 if enabled else 1,), "list", labels=YES_NO)
+                label = lead + ("; short hop and Fast Fall" if enabled else "; full hop without Fast Fall")
+            trials.append(jab_trial(ctx, proof, mark, label, read))
+        proof["gate"] = p.aerial_comparison(*trials, comparator)
+        reset(ctx, read)
+    return proof
+
+def attack_angle(ctx):
+    pair = ("Link", "Mario")
+    read = partial(roles, ctx, "Training", pair)
+    select_train(ctx, "Training", pair)
+    try:
+        with taking(ctx, "cpu-attack-angle", 155) as (proof, mark), restoring(ctx, proof) as adjust:
+            quiet_options(adjust)
+            mash(adjust, (19,))
+            proof["gate"] = {}
+            for label, setting in (("Neutral", 0), ("Up", 1)):
+                adjust("attack_angle", (setting,))
+                reset(ctx, read)
+                trial = proof["samples"][label] = [approach(ctx, read, distance=8)]
+                mark(f"Attack Angle {label}; Link Jab then CPU Mario forward tilt")
+                tap_action(ctx, "attack", 100)
+                observe(ctx, trial, read, 1.5)
+                proof["gate"][label] = p.angle_attack(trial)
+            proof["visual_review"] = "Compare CPU Forward Tilt geometry in the two native frame windows."
+    finally:
+        select_train(ctx)
+
+
+
+def autonomous_rolls(ctx):
+    pair = ("Mario", "Mario")
+    read = partial(roles, ctx, "Training", pair)
+    select_train(ctx, "Training", pair)
+    try:
+        with taking(ctx, "cpu-autonomous-rolls", 170) as (proof, mark), restoring(ctx, proof) as adjust:
+            quiet_options(adjust)
+            proof["gate"] = {}
+            for forwards, setting in ((True, 4), (False, 5)):
+                label = "Forwards" if forwards else "Backwards"
+                mash(adjust, ())
+                reset(ctx, read)
+                mash(adjust, (setting,), (16,))
+                trial = proof["samples"][label] = []
+                mark(f"CPU Roll {label} only; P1 does not input")
+                observe(ctx, trial, read, 8.3)
+                proof["gate"][label] = p.roll_cycles(trial, forwards)
+    finally:
+        select_train(ctx)
+    return proof

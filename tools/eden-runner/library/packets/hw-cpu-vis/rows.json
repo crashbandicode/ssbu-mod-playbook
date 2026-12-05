@@ -1,0 +1,1022 @@
+{
+  "game_id": "01006A800016E000",
+  "about": "Pad-only native Training CPU and visualization rows with original card parity.",
+  "start": "frontend",
+  "early_stop": false,
+  "target": {
+    "plugin": {
+      "tree": "",
+      "commit": "ceea2a5432b5149a0671c0ad7818e8c949f73f55",
+      "nro_sha256": "6ec21e7ecfe22ffcedef3c0bb9a78050063c7469964ec916cc6e9816096abad6"
+    },
+    "bridge_sha256": "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b",
+    "settings": "bindings.json",
+    "bridge": {
+      "tree": "",
+      "commit": "45d142daaabc51596fdac8402fca1baed774867b"
+    }
+  },
+  "segments": {
+    "cpu-smash-up": {
+      "file": "segments/cpu-smash-up.edenmacro.json",
+      "sha256": "e04075cda6167d757827da9454fbcc5c269b95aafe9aa687ca07a0b8d8d49423",
+      "cap": 8
+    },
+    "cpu-smash-right": {
+      "file": "segments/cpu-smash-right.edenmacro.json",
+      "sha256": "3f579719a0c5306c97a4dc9519eab2a497dfe13586d8b1c3e9a6ca08230145fd",
+      "cap": 8
+    }
+  },
+  "setup": [
+    {
+      "state": "Loaded, muted and exact-card admitted to Battlefield Pikachu versus Link",
+      "via": "hook",
+      "ref": "native.py:frontend"
+    }
+  ],
+  "rows": [
+    {
+      "id": "boot",
+      "on": "offline",
+      "role": "setup",
+      "start": "frontend",
+      "end": "admitted",
+      "on_failure": "stop",
+      "budget_min": 9,
+      "steps": [
+        {
+          "run": "native.py:frontend",
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "training",
+      "on": "offline",
+      "role": "setup",
+      "start": "admitted",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "native.py:admitted",
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "cpu-hitstun-followup",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:followup",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-always-dodge",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:always_dodge",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-close-jump",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:close_jump",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-sdi",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:sdi",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-clatter",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:clatter",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-throw",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:grab_response",
+          "args": {
+            "response": "throw"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-pummel",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:grab_response",
+          "args": {
+            "response": "pummel"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-falling-aerial",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:aerial_pair",
+          "args": {
+            "comparator": "falling"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-in-drift",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:aerial_pair",
+          "args": {
+            "comparator": "drift"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-hop-fastfall",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:aerial_pair",
+          "args": {
+            "comparator": "hop"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-crouch",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:crouch",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-hidden",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:hidden_cpu",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-menu-cycle",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:menu_cycle",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-strip-exchange",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:advantage",
+          "args": {
+            "variant": "strip"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-save-notice",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:save_notice",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-strip-toggle",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:input_display",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-jab-notice",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:advantage",
+          "args": {
+            "variant": "notice"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-hud",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:hud",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-reset",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:advantage",
+          "args": {
+            "variant": "reset"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-hit-hurt-grab",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:hit_grab",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-fireball",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:fireball",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-ganondorf",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:page",
+        "tr.menu:open",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:input.owner"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:ganondorf_wind",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-attack-angle",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:focus.id",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:attack_angle",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-air-dodge",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:focus.id",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_grid.py:grid_cpu",
+          "args": {
+            "comparator": "air-dodge"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-di",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 17,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:focus.id",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_grid.py:grid_cpu",
+          "args": {
+            "comparator": "di"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-tech-roll",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:focus.id",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_grid.py:grid_cpu",
+          "args": {
+            "comparator": "roll"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-tech-getup",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:focus.id",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_grid.py:grid_cpu",
+          "args": {
+            "comparator": "getup"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-tech-hide",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:focus.id",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_grid.py:grid_cpu",
+          "args": {
+            "comparator": "hide"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-taunts",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "tr.menu:list.value"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:taunts",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-scrollback",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "tr.menu:strip.scroll",
+        "tr.menu:strip.back_ms"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:scrollback",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-pilot-information",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:pilot_information",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-olimar",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:olimar",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-mario-wind",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:mario_legend",
+          "args": {
+            "comparator": "wind"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-mario-dodge",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:mario_legend",
+          "args": {
+            "comparator": "dodge"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-autonomous-rolls",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 13,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:autonomous_rolls",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-direction-art",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "tr.menu:depth"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:direction_art",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-ridley-shape",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 14,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:slow_grab_shape",
+          "args": {
+            "fighter": "Ridley"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-samus-shape",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 14,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:slow_grab_shape",
+          "args": {
+            "fighter": "Samus"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    }
+  ]
+}

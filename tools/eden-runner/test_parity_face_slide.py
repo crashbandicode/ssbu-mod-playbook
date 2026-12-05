@@ -68,7 +68,7 @@ class FaceSlide(unittest.TestCase):
                     end + f" frame={frame} wall=2"]
         genuine = lines(14,rows)
         provider = slide.state_gate.blocks(chr(10).join(genuine), "tr.practice")[0]
-        with patch.object(slide.editor, "placement", return_value=provider), \
+        with patch.object(slide.editor, "placement", return_value={**provider, "frame":14, "wall":2}), \
              patch.object(slide.placement, "input_lines", return_value=genuine+lines(19,rows[:2])):
             self.assertEqual(slide.observed_block(None,None,0,"0x1")["state_frame"],14)
             with self.assertRaises(slide.Unqualified):

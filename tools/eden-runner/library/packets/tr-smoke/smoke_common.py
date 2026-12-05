@@ -38,6 +38,42 @@ def save(ctx, name, data):
     return routes._save(ctx, name, data)
 
 
+def configure_settings(ctx, values):
+    if routes.on_switch(ctx) or ctx.runner.plan.get("native_settings_only"):
+        import native_settings
+        return native_settings.apply(ctx, values)
+    return routes.tr_settings(ctx, values=values)
+
+
+def mapped_button(ctx, action):
+    from console_mapping import qualified_button
+
+    run = routes.instance_path(ctx, "bridge_log").parent
+    journal = json.loads((run / "journal.json").read_bytes())
+    measurement = json.loads((run / "control-mapping.json").read_bytes())
+    boot = journal["physical_identity"]["boot"]
+    if editor.state(ctx, "ssbu.ui", cap=4)["boot"] != boot:
+        raise RuntimeError("live input owner is from a different physical boot")
+    return qualified_button(measurement, boot, action)
+
+
+def attack_jab(ctx):
+    if routes.on_switch(ctx):
+        return ctx.press(mapped_button(ctx, "attack"), 133)
+    return ctx.play("attack-jab")
+
+
+def attack_thunder(ctx):
+    if routes.on_switch(ctx):
+        button = mapped_button(ctx, "special")
+        ctx.call("input.stick", {"stick": "left", "x": 0, "y": -1, "lease_ms": 700})
+        try:
+            return ctx.press(button, 133)
+        finally:
+            ctx.call("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100})
+    return ctx.play("attack-thunder")
+
+
 def verify_menu(ctx):
     if any(row["id"] == "c-gamecube" for row in ctx.runner.plan["rows"]):
         from smoke_c_battlefield import snap_button
@@ -70,7 +106,7 @@ def verify_menu(ctx):
         native = routes._wait_tr_menu(io, deadline, opened=False)
         routes._wait_training_owner(io, native, deadline, "native")
         ctx.play("record-start")
-        ctx.play("attack-jab")
+        attack_jab(ctx)
         ctx.play("record-stop")
         data["native_frame_one"] = tape.trace_still(ctx, "first-native-recorded-frame")
         if data["native_frame_one"]["current"] != 0:
@@ -254,7 +290,7 @@ def controls(ctx, held_menu=False):
         data["neutral_after_last_pause"] = ready_zero(ctx, 1)
         cue("fresh neutral Jab starts the clock")
         ctx.call("input.reset", {})
-        ctx.play("attack-jab")
+        attack_jab(ctx)
         data["jab"] = playing(ctx, 1)
         data["jab_still"] = still(ctx, "jab-started")
         data["jab_retry"] = retry(ctx, 1)
@@ -289,15 +325,26 @@ def take(ctx, name, data, *, cap=180):
     receipt = data.get("capture", {})
     complete = (receipt.get("backend") == "obs" and receipt.get("film_complete") is True if film.physical_instance(ctx)
                 else receipt.get("capture_status") == 0)
-    if not complete or not receipt.get("film_probe"):
+    if not film.session_row_receipt(ctx, receipt) and (not complete or not receipt.get("film_probe")):
         raise RuntimeError(f"Missing verified row media: {name}")
 
 
-def start(ctx):
+def start(ctx, resume=False, fixture_save=True):
     """Use admitted physical Title/Main or an owned muted Eden frontend."""
     target = ctx.runner.plan["target"]["plugin"]
     pins = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
-    if routes.on_switch(ctx):
+    if resume:
+        if routes.on_switch(ctx) or not ctx.runner.plan.get("native_settings_only"):
+            raise RuntimeError("Only the owned, already-admitted Eden packet can resume Training")
+        pins_root = Path(ctx.instance["profile"]) / "user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
+        actual = {p.relative_to(pins_root).as_posix():course_io.digest(p.read_bytes()) for p in pins_root.rglob("*.nro")}
+        if actual != pins or len(actual) != 21:
+            raise RuntimeError("Installed pins changed before Training recovery")
+        ready = routes.bridge_alive(ctx)
+        main = None
+        if str(ctx.call("settings.get", {"key": "core.volume"})["value"]) != "0":
+            raise RuntimeError("Admitted Training is no longer muted")
+    elif routes.on_switch(ctx):
         admission = json.loads((Path(ctx.runner.out).parent/"journal.json").read_bytes())["lineup"]
         if (admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21
                 or admission.get("plugins") != pins):
@@ -328,7 +375,8 @@ def start(ctx):
         routes.bridge_on(ctx)
         ready = routes.bridge_alive(ctx)
         main = routes.to_main(ctx)
-    selection = routes.reach_training(ctx,p1="Pikachu",cpu="Link",stage="Battlefield",cap=245)
+    selection = {"same_boot_training_recovery": True} if resume else routes.reach_training(
+        ctx,p1="Pikachu",cpu="Link",stage="Battlefield",cap=245)
     native = routes.native_state(ctx,fresh=("scene","fighters"),cap=8)
     fighters = native["fighters"]
     if (native.get("stage") != 0 or native["scene"].get("class") != "training"
@@ -338,14 +386,18 @@ def start(ctx):
     opts = {**editor.QUIET, "practice_cpu":[1,0], "btt_start_save":[1,0],
             "input_record":[int(i in (7,9)) for i in range(16)],
             "recording_popup":[int(i in (7,11)) for i in range(16)]}
-    routes.tr_settings(ctx,values=opts)
+    if ctx.runner.plan.get("native_settings_only"):
+        # The BTT subset never records or opens the recording popup.
+        opts.pop("input_record")
+        opts.pop("recording_popup")
+    configure_settings(ctx, values=opts)
     stored = routes._current_settings(ctx,8)["menu"]
     if any(stored.get(key) != value for key,value in opts.items()):
         raise RuntimeError("Native settings readback differs from the requested bindings")
     routes.tr_close(ctx)
-    warp = fixture_warp(ctx)
+    warp = fixture_warp(ctx) if fixture_save else None
     from smoke_c_battlefield import SETTINGS, witness_settings
-    routes.tr_settings(ctx, values=SETTINGS)
+    configure_settings(ctx, values=SETTINGS)
     labelled = witness_settings(ctx)
     warm = []
     for _ in range(3):

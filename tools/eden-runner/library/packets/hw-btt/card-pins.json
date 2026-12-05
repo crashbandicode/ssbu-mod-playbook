@@ -1,0 +1,25 @@
+{
+  "plugins": {
+    "libarcropolis.nro": "94b354adeeebaa7b337a0602a43f0c7416d1bd6eb352c31560b86f4b55eb7070",
+    "libcss_preserve.nro": "82862d00139bfeaf67cc922c90b285fbe71378a78fedec7e6eeb6d4a7ef8d4f9",
+    "libelite_rematch.nro": "4f13fd146a0b87a288df7a63823966a49d1f08afa6d69fd6a37dbe0bf62618db",
+    "libelite_stages_counterpick.nro": "584a3699185e984324281f4d8518ea3a03830606a135889cea2daf6ba74f0db2",
+    "libgsp_visualizer.nro": "879ef69bb186f07b1c7be0b93fb570a92b81522fcfd9b5ee301984c82b64d348",
+    "libinstant_back.nro": "5f8d090b549533b7af3f8d2e202a525b957582ce0538c457029a47c08233d176",
+    "libmemory_guard.nro": "203ffd6f0b137bb117028ad20ef00dd5e2ce931f840bcdb4af25daefee0ca119",
+    "libparam_hook.nro": "3ed7a2945084176cbb7742d99878f1e8d3a0992feb0fef74be2cfbc68ac8fb88",
+    "libquickplay_cancel_fix.nro": "a73eb183b114d3cc6c80927bf111dd6e41881f67f8be1ca01f2c4260841ec134",
+    "libsmash_gamepad_overlay.nro": "7caead89a5a6f2eb544595464cd2073130395624dc09bb23033c72a597c34ce7",
+    "libsmash_replay_to_mp4.nro": "c3873f120e4c760df3bea051652daa20bd1d0cd3a9b319865f7e6ba507f429d0",
+    "libssbu_cpu_pilot.nro": "abd305e61d54179f030ec8813bcb95295e7c18a1c4beb79962a4bee4e12085c0",
+    "libssbu_desync_detector.nro": "36027bb7690114a91a1358133e503a58c73ce059139a33b60011b72e6e71aa6c",
+    "libssbu_no_attract.nro": "f9cf7da18998e2d522876a7b77ddbe44739d128bae6246b92c2d20234297c1ab",
+    "libssbu_online_deluxe_rewrite.nro": "39dc8b8c6934231b06a1e05716584571e74a5a332b3c289afb7028ec3bd3b1f5",
+    "libssbu_quiet_elite_switch.nro": "c65d9cc26d4d31c96dfb9022eee11ea4986c2cd6905bd34ba04e25d33a0954fd",
+    "libssbu_refresh_clock.nro": "1246f448fcd42092423ff9df51b7eaade806f95ec3da460ba51cf8f2576ff3c0",
+    "libssbu_stall_press_carry.nro": "749ed165c6b941dd6cd99a797bd1b987ec2b3dfd8ab7732afe6b53773d44c656",
+    "libssbu_tile_cursor.nro": "20b78d524aaca3d66ecf8411271dec6a911fa68e9dc86ad803f07e8cff11677d",
+    "libtraining_rooms.nro": "6ec21e7ecfe22ffcedef3c0bb9a78050063c7469964ec916cc6e9816096abad6",
+    "libssbu_hw_bridge.nro": "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b"
+  }
+}
