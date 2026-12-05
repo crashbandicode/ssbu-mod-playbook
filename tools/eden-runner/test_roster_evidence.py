@@ -104,6 +104,30 @@ class RosterEvidence(unittest.TestCase):
                 self.assertEqual(live[key], [0, 1])
                 self.assertEqual(live[other], [1, 0])
 
+    def test_climber_warm_comparison_accepts_only_its_new_serialized_off_flag(self):
+        def native(menu):
+            return json.dumps({"menu": menu}, indent=2).encode()
+
+        for seat, key in enumerate(roster.SOLO):
+            baseline = native({"solo_popo_original": [0, 1]})
+            menu = {"solo_popo_original": [0, 1], key: [0, 1]}
+            with self.subTest(seat=seat), patch.object(roster, "settled"):
+                receipt = {}
+                with patch.object(roster, "settings", return_value=native(menu)):
+                    roster.evidence_end(None, baseline, receipt, solo_seat=seat)
+                    self.assertEqual(receipt["settings_after_sha256"], roster.digest(native(menu)))
+                    self.assertEqual(receipt["serialized_default_off"], key)
+                    with self.assertRaisesRegex(RuntimeError, "original settings bytes"):
+                        roster.evidence_end(None, baseline, {})
+                for unexpected in (native({**menu, key: [1, 0]}),
+                                   native({**menu, key: [False, True]}),
+                                   native({**menu, roster.SOLO[1-seat]: [0, 1]}),
+                                   native({**menu, "solo_popo_original": [1, 0]}),
+                                   native(menu) + b"\n"):
+                    with self.subTest(unexpected=unexpected), patch.object(roster, "settings", return_value=unexpected):
+                        with self.assertRaisesRegex(RuntimeError, "original settings bytes"):
+                            roster.evidence_end(None, baseline, {}, solo_seat=seat)
+
     def test_cycle_solo_requires_the_explicit_toggle_write(self):
         with ExitStack() as stack:
             for name in ("roster_grid", "cell", "touch", "close_grid"):
