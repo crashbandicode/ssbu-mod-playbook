@@ -103,6 +103,10 @@
     "face-slide-underside-l1-poll": {
       "file": "segments/face-slide-underside-l1-poll.edenmacro.json",
       "sha256": "9b7794f6336a37535581ca15a72ea0fc65c1fa597ec36423e900f53ebe2a12b0"
+    },
+    "ready-plus-a-five-frames": {
+      "file": "segments/ready-plus-a-five-frames.edenmacro.json",
+      "sha256": "1a765a65dcbb4a1c084c0d4b0f4a9f4b6ce356c4af329d69cbcffc441b2c775f"
     }
   },
   "setup": [
@@ -308,10 +312,27 @@
       "outcome": "visual"
     },
     {
-      "id": "d-paths",
+      "id": "b-ready-pause-d03",
       "on": "offline",
       "role": "test",
       "start": "ready-control-proved",
+      "end": "d03-pause-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_pause.py:run",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "d-paths",
+      "on": "offline",
+      "role": "test",
+      "start": "d03-pause-proved",
       "end": "saved-moving-paths",
       "on_failure": "stop",
       "budget_min": 6,
