@@ -1539,8 +1539,12 @@ class Runner:
         blockers = []
         if row.get('outcome') == 'visual':
             for name in row.get('visual_captures', []):
-                blockers.append({'kind': 'visual', 'source': 'row', 'capture': name,
-                                 'text': f'visual read pending for {name}'})
+                blocker = {'kind': 'visual', 'source': 'row', 'capture': name,
+                           'text': f'visual read pending for {name}'}
+                reuse = row.get('visual_capture_sources', {}).get(name)
+                if reuse is not None:
+                    blocker['reuse_from'] = reuse
+                blockers.append(blocker)
             if not blockers:
                 blockers.append({'kind': 'visual', 'source': 'row', 'text': 'visual read pending'})
         blockers.extend({'kind': kind, 'source': spec, 'text': f'hook {spec}: {marker}'}
@@ -4395,10 +4399,16 @@ def record_read(manifest, out, row_id, reader, verdict, text, still, capture=Non
             raise ValueError(f"the capture {selected['row']}/{selected['file']} is not usable evidence: "
                              f"still file is {issue}")
         named = [item for item in visual if 'capture' in item]
-        matched = [item for item in named if selected['row'] == row_id and item['capture'] == selected['name']]
-        if named and not matched:
-            raise ValueError('the still does not match a pending named capture of this row')
-        cleared = [item for item in visual if 'capture' not in item] + matched
+        if selected['row'] != row_id:
+            source = f"{selected['row']}:{selected['name']}"
+            cleared = [item for item in named if item.get('reuse_from') == source]
+            if capture is None or len(cleared) != 1:
+                raise ValueError('cross-row evidence requires --capture and a declared source for one pending clause')
+        else:
+            matched = [item for item in named if item['capture'] == selected['name']]
+            if named and not matched:
+                raise ValueError('the still does not match a pending named capture of this row')
+            cleared = [item for item in visual if 'capture' not in item] + matched
         read['capture'] = selected
         previous = receipt.get('visual_read')
         history = list(receipt.get('visual_reads') or [])

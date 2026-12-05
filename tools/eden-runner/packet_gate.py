@@ -2056,6 +2056,15 @@ def _effects(plan, errors):
     judge = plan.get('judge')
     has_judge = isinstance(judge, dict) and bool(judge.get('cmd'))
     for row in plan.get('rows', []):
+        if 'visual_capture_sources' in row:
+            sources = row['visual_capture_sources']
+            names = row.get('visual_captures')
+            row_ids = {other.get('id') for other in plan.get('rows', [])}
+            if (not isinstance(sources, dict) or not isinstance(names, list) or
+                    any(clause not in names or not isinstance(ref, str) or not ref.partition(':')[2]
+                        or ref.partition(':')[0] not in row_ids or ref.partition(':')[0] == row.get('id')
+                        for clause, ref in sources.items()) or len(set(sources.values())) != len(sources)):
+                errors.append(f"G5 row {row.get('id', '?')}: declare a distinct other-row:capture source per named clause")
         if 'visual_captures' in row:
             names = row['visual_captures']
             if (row.get('outcome') != 'visual' or not isinstance(names, list) or not names

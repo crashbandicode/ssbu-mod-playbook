@@ -632,9 +632,11 @@ unverified. A verdict is taken only from a judge run that exited successfully
 and wrote it in that run. A new pass withdraws the previous verdict first; a
 pass that does not finish leaves the row unverified. Earlier results are kept
 as `verdict.attempt-<n>.json` and `done.attempt-<n>.json`.
-The still's own recorded path selects its capture; otherwise use
-`--capture <row>:<file>` to name its source, or omit it when the hash matches
-exactly one capture. An ambiguous hash is refused.
+The still's recorded path or a unique same-row hash selects its capture.
+To reuse another row's still, declare a named clause in `visual_captures`
+and map it to the source row and capture name, for example
+`"visual_capture_sources": {"return": "setup:after-cancel"}`. At review,
+supply `--capture setup:<recorded filename>`. This clears only the named clause.
 A judge, when configured, decides those rows instead.
 
 2026-11-27: shared hook modules include `routes:` ([ROUTES](ROUTES.md)),
