@@ -94,6 +94,42 @@
       "name": "hitbox",
       "family": "hw-hitbox-choice",
       "return_to_main": true
+    },
+    {
+      "name": "eggs-warm",
+      "family": "hw-eggs",
+      "rows": [
+        "eggs-training",
+        "eggs-admission",
+        "eggs-trace",
+        "eggs-selected",
+        "eggs-any",
+        "eggs-random",
+        "eggs-cpu",
+        "eggs-projectile",
+        "eggs-timed",
+        "eggs-cold-set"
+      ],
+      "return_to_main": true
+    },
+    {
+      "name": "eggs-cold",
+      "family": "hw-eggs",
+      "rows": [
+        "eggs-cold-admission",
+        "eggs-cold-read"
+      ],
+      "new_boot": true,
+      "carry": [
+        {
+          "packet": "eggs-warm",
+          "row": "eggs-cold-set",
+          "file": "departure.json"
+        }
+      ],
+      "measure_after": [
+        "eggs-cold-admission"
+      ]
     }
   ],
   "release": {

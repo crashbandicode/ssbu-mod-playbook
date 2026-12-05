@@ -15,7 +15,7 @@ FRESH_SECONDS = 2
 POLL_SECONDS = .25
 SHOT_WIDTH = 1280
 SHA256 = re.compile(r'[0-9a-f]{64}')
-DIALOG_CONTEXT = {'join-unable': 'join-request', 'join-2618-0502': 'join-request',
+DIALOG_CONTEXT = {'join-failure': 'join-request', 'join-unable': 'join-request', 'join-2618-0502': 'join-request',
                   'host-stage-hint': 'create-room', 'leave': 'ordered-leave'}
 
 
@@ -64,6 +64,7 @@ LEAVE_ROOM = {
     'leave-yes': ('a', ('room-list', 'smash-main')),
 }
 ROUTES = {
+    'observe-active-ftp': (('ftp-active',), ('ftp-active',), {}),
     'home-dbi-sd-ftp': (('home-smash', 'home-album'), ('ftp-active',), TO_DBI),
     'dbi-exit-launch-game': (('ftp-active', 'dbi-9', 'dbi-13', 'home-album'), ('smash-title',),
                              {**FROM_DBI, **LAUNCH_GAME}),
@@ -71,6 +72,8 @@ ROUTES = {
                                    ('ftp-active',), {**CLOSE_GAME, **TO_DBI}),
     'dbi-exit-home': (('ftp-active', 'dbi-9', 'dbi-13', 'home-album'), ('home-album',), FROM_DBI),
     'leave': (('leave-focus',), ('room-list', 'smash-main'), LEAVE_ROOM),
+    'join-failure': (('join-unable', 'join-2618-0502'), ('join-rooms-list',),
+                     {name: ('a', ('join-rooms-list',)) for name in ('join-unable', 'join-2618-0502')}),
     'join-unable': (('join-unable',), ('join-rooms-list',), {'join-unable': ('a', ('join-rooms-list',))}),
     'join-2618-0502': (('join-2618-0502',), ('join-rooms-list',),
                        {'join-2618-0502': ('a', ('join-rooms-list',))}),

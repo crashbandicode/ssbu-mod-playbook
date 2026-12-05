@@ -448,17 +448,23 @@ class RigAdapter:
 
     def _navigate(self, operation, route, *, context=None):
         self._healthy()
+        self._owned()
         self._active_recorder()
-        if self._pad is not None:
-            raise RuntimeError('close the row input client before native navigation')
         if self.state.get('navigation_stop'):
             raise RuntimeError('a native screen stop is awaiting operator handback')
+        def navigate(client):
+            return console_navigation.Navigator(client, self.config['navigation_profile'],
+                                                self.run).route(route, context=context)
         try:
-            with self._verified_pad() as pad:
-                result = console_navigation.Navigator(_Client(self, pad), self.config['navigation_profile'],
-                                                      self.run).route(route, context=context)
-                if pad.request('input.reset', {}).get('ok') is not True:
-                    raise RuntimeError('cannot verify the physical pad returned to neutral')
+            if self._pad is None:
+                with self._verified_pad() as pad:
+                    result = navigate(_Client(self, pad))
+                    if pad.request('input.reset', {}).get('ok') is not True:
+                        raise RuntimeError('cannot verify the physical pad returned to neutral')
+            elif route == 'join-failure' and context == 'join-request':
+                result = navigate(self._pad)
+            else:
+                raise RuntimeError('close the row input client before native navigation')
         except console_navigation.NavigationBlocked as blocked:
             self.state['navigation_stop'] = blocked.evidence
             self._save()
@@ -471,6 +477,11 @@ class RigAdapter:
         if console_navigation.DIALOG_CONTEXT.get(route) != context or not context:
             raise ValueError('native dialog route needs an authorized, explicitly ordered context')
         return self._navigate(route, route, context=context)
+
+    def join_failure(self, seat, reason):
+        if seat != 'sw' or not reason:
+            raise ValueError('join failure requires a physical guest and recorded reason')
+        return self.dismiss_dialog('join-failure', context='join-request')
 
     def open_dbi(self):
         return self._navigate('open_dbi', 'home-dbi-sd-ftp')
@@ -647,7 +658,7 @@ class RigAdapter:
             journal = _read_json(path)
             if (not isinstance(journal, list) or not journal or not isinstance(journal[-1], dict)
                     or journal[-1].get(field) != 'verified'
-                    or (key == 'plugins' and (not isinstance(journal[0], dict) or journal[0].get('mode') != 'remove'))):
+                    or (key == 'plugins' and (not isinstance(journal[0], dict) or journal[0].get('mode') not in ('remove', 'unchanged')))):
                 raise RuntimeError(f'checkout {key} transaction has no terminal verification')
         boot = self._boot()
         if (not boot.get('home') or boot.get('logger') or not self.state.get('obs', {}).get('finalized')

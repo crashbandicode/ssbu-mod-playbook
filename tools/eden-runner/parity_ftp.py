@@ -187,6 +187,15 @@ def run(a):
         raise
 
 
+def verify_inventory(ftp, expected, directory, prefix=""):
+    names = listing(ftp, PLUGINS)
+    require(names == sorted(expected), "unexpected recovery lineup")
+    for name in names:
+        item = expected[name]
+        digest = retrieve(ftp, PLUGINS + "/" + name, directory / (prefix + name), item["bytes"])
+        require(digest == item["sha256"], "recovery hash mismatch: " + name)
+
+
 def reconcile_session(ftp, folder, original, bridge_sha, mode):
     """Finish an interrupted session add/remove only when full readbacks prove its outcome."""
     import tempfile
@@ -207,13 +216,6 @@ def reconcile_session(ftp, folder, original, bridge_sha, mode):
             "mutation has no recorded intent")
     with tempfile.TemporaryDirectory(dir=folder, prefix="recover-") as scratch:
         directory = Path(scratch)
-        def verify(expected, label):
-            names = listing(ftp, PLUGINS)
-            require(names == sorted(expected), "unexpected recovery lineup")
-            for n in names:
-                item = expected[n]
-                digest = retrieve(ftp, PLUGINS+"/"+n, directory/(label+n), item["bytes"])
-                require(digest == item["sha256"], "recovery hash mismatch: "+n)
         names = listing(ftp, PLUGINS)
         stage = "/ultimate/TrainingRooms/install/libssbu_hw_bridge-"+bridge_sha[:16]+".stage"
         path = PurePosixPath(stage)
@@ -221,13 +223,13 @@ def reconcile_session(ftp, folder, original, bridge_sha, mode):
             present = path.name in listing(ftp, str(path.parent))
             require(present == (NAME not in names), "ambiguous staged bridge")
         if names == sorted(before):
-            verify(before,"before-")
+            verify_inventory(ftp, before, directory, "before-")
             if mode == "add":
                 require(retrieve(ftp, stage, directory/"stage", SIZE) == bridge_sha, "stage changed")
                 ftp.rename(stage, PLUGINS+"/"+NAME)
             else:
                 ftp.delete(PLUGINS+"/"+NAME)
-        verify(after,"after-")
+        verify_inventory(ftp, after, directory, "after-")
         if mode == "add":
             require(path.name not in listing(ftp,str(path.parent)), "stage remains after placement")
     journal.extend([{"phase":"after","files":after,"recovered":True},{"phase":"verified","recovered":True}])
