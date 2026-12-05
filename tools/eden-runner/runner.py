@@ -143,7 +143,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
@@ -3437,7 +3437,25 @@ class Runner:
             json.dumps(value, default=str)
         except (TypeError, ValueError):
             value = repr(value)
-        return {'run': step['run'], 'on': on, 'value': value}
+        result = {'run': step['run'], 'on': on, 'value': value}
+        capture = value.get('capture') if isinstance(value, dict) else None
+        if (isinstance(capture, dict) and capture.get('backend') == 'native'
+                and capture.get('capture_status') == 0 and isinstance(capture.get('source'), str)):
+            source = Path(capture['source'])
+            probe = capture.get('film_probe')
+            seconds = _film_duration(probe.get('duration')) if isinstance(probe, dict) else None
+            if (seconds is not None and not source.is_symlink() and source.is_file()
+                    and source.resolve().parent == self.row_dir.resolve()
+                    and self.session_attempt_started is not None):
+                try:
+                    stat = source.stat()
+                    if (stat.st_mtime >= self.session_attempt_started
+                            and str(stat.st_size) == str(probe.get('size'))):
+                        result['film'] = {'source': str(source.resolve()), 'backend': 'native',
+                                          'sha256': digest(source), 'duration_s': seconds}
+                except OSError:
+                    pass  # The optional picture remains ungraded if its original could not be registered.
+        return result
 
     def _step_call(self, on, step):
         # "@key" values come from instances.json, e.g. {"call": "game.load", "params": {"path": "@game"}}
@@ -3937,7 +3955,7 @@ class Runner:
     def _clip_record(self, f, path, finalized, note=None):
         """A closed file: hard-link it to <out>/<row>/clip.<ext> (a copy across file systems), put "clip" in the row's
         receipt and a "clip" event in recording.jsonl. The original is never moved or deleted."""
-        row, clip, error = f.get('row'), None, None
+        row, clip, clip_sha256, error = f.get('row'), None, None, None
         if row is not None:
             src = Path(path)
             target_dir = self.out / row
@@ -3952,6 +3970,8 @@ class Runner:
                 except OSError:
                     shutil.copy2(src, target)
                 clip = str(target)
+                if finalized is True:
+                    clip_sha256 = digest(target)
             except OSError as e:
                 error = repr(e)[:200]
             receipt_path = self.out / f'{row}.json'
@@ -3959,11 +3979,16 @@ class Runner:
                 receipt = json.loads(receipt_path.read_text())
                 receipt.update(clip=clip, clip_source=str(path), clip_rec_ms_base=f.get('file_rec_ms'),
                                clip_finalized=finalized)
+                receipt.pop('clip_sha256', None)
+                if clip_sha256 is not None:
+                    receipt['clip_sha256'] = clip_sha256
                 if len(f.get('rows') or []) > 1:
                     receipt['clip_spans_rows'] = f['rows']
                 receipt_path.write_text(json.dumps(receipt, indent=2, default=str) + '\n')
         record = {'event': 'clip', 'row': row, 'path': str(path), 'clip': clip, 'file_rec_ms': f.get('file_rec_ms'),
                   'rows': f.get('rows') or [], 'finalized': finalized, 'rec_ms': None}
+        if clip_sha256 is not None:
+            record['sha256'] = clip_sha256
         if note:
             record['note'] = note
         if error:
@@ -4315,7 +4340,108 @@ def record_command(mode, manifest, instances, name, on, start_gate=None, client_
     return {'recorded': name, 'sha256': seg['sha256'], 'rows_json': str(manifest)}
 
 
-def record_read(manifest, out, row_id, reader, verdict, text, still, capture=None):
+def _film_duration(value):
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
+
+
+def _film_source_matches(source, row, basename):
+    if not isinstance(source, str) or not source:
+        return False
+    original = PureWindowsPath(source) if '\\' in source else Path(source)
+    return original.name == basename and original.parent.name == row
+
+
+def _obs_film_read(out, row, receipt, media, plan, sha):
+    # Reuse the physical evidence index, including generation and split ownership.
+    from console_evidence import _json_lines, _recording_index, inspect_film
+    cfg = plan.get('session_recording') or {}
+    if (not cfg.get('per_row_files') or receipt.get('clip_finalized') is not True
+            or receipt.get('clip_spans_rows') or receipt.get('clip_sha256') != sha):
+        raise ValueError('the OBS film is not a finalized, digest-bound recording of only this row')
+    issues = []
+    records = _json_lines(out / cfg.get('log', 'recording.jsonl'), issues)
+    spans, films = _recording_index(records, [])
+    span = [s for s in spans.get(row, []) if s['start'].get('attempt_started') == receipt['started']]
+    if issues or len(span) != 1:
+        raise ValueError('the OBS film lacks an unambiguous recording span for this attempt')
+    span = span[0]
+    start, end = span['start'], span.get('end') or {}
+    split = start.get('split') or {}
+    path = receipt.get('clip_source')
+    closed = films.get(path, {}).get('clip_event') or {}
+    base = receipt.get('clip_rec_ms_base')
+    marks = receipt.get('rec_ms')
+    if (not span.get('uninterrupted') or span['path'] != path
+            or split.get('ok') is not True or split.get('late_paths')
+            or split.get('file') != path or split.get('file_rec_ms') != base
+            or closed.get('finalized') is not True or closed.get('row') != row or closed.get('rows') != [row]
+            or closed.get('file_rec_ms') != base or closed.get('sha256') != sha
+            or not _film_source_matches(closed.get('clip'), row, media.name)
+            or start.get('active') is not True or end.get('active') is not True
+            or marks != [start.get('rec_ms'), end.get('rec_ms')]
+            or not isinstance(base, (int, float)) or not math.isfinite(base)
+            or not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (marks or []))
+            or not 0 <= base == marks[0] < marks[1]):
+        raise ValueError('the OBS film does not match the closed file and active row marks')
+    probe = inspect_film(media)
+    if not probe.get('readable') or probe.get('sha256') != sha:
+        raise ValueError('the original OBS film failed media inspection')
+    return min(probe['duration_s'], (marks[1] - base) / 1000)
+
+
+def _record_film(manifest, plan, out, row, receipt, media, times):
+    from console_evidence import _json_lines, _number
+    manifest_sha = digest(manifest)
+    if (receipt.get('id') != row or receipt.get('manifest_sha256') != manifest_sha
+            or not isinstance(receipt.get('instances_sha256'), str)
+            or not re.fullmatch('[0-9a-f]{64}', receipt['instances_sha256'])
+            or not _number(receipt.get('started')) or receipt.get('not_executed')):
+        raise ValueError('the film receipt is not from this row, manifest and run instance')
+    issues = []
+    attempts = [item for item in _json_lines(out / 'attempts.jsonl', issues) if item.get('id') == row]
+    if (issues or not attempts or attempts[-1].get('started') != receipt['started']
+            or attempts[-1].get('manifest_sha256') != manifest_sha
+            or attempts[-1].get('status') != 'RAN-UNVERIFIED'):
+        raise ValueError('the film receipt does not match the current raw row attempt')
+    row_path = out / row
+    row_dir = row_path.resolve()
+    if (row_path.is_symlink() or row_dir.parent != out.resolve() or media.is_symlink() or not media.is_file()
+            or media.resolve().parent != row_dir or media.suffix.casefold() != '.mp4'):
+        raise ValueError('the original MP4 must be a file directly inside its own row folder')
+    media = media.resolve()
+    results = [item for item in receipt.get('results', []) if isinstance(item, dict)]
+    originals = [step.get('film') for step in results]
+    matching = [item for item in originals if isinstance(item, dict) and item.get('backend') == 'native'
+                and _film_source_matches(item.get('source'), row, media.name)]
+    obs = _film_source_matches(receipt.get('clip'), row, media.name)
+    if not matching and not obs:
+        for step in results:
+            value = step.get('value')
+            legacy = value.get('capture') if isinstance(value, dict) else None
+            if (isinstance(legacy, dict) and legacy.get('backend') == 'native'
+                    and _film_source_matches(legacy.get('source'), row, media.name)):
+                raise ValueError('the historical native receipt lists this film but has no original film SHA256')
+    if len(matching) + int(obs) != 1:
+        raise ValueError('the film is not registered unambiguously in this row receipt')
+    registered_sha = receipt.get('clip_sha256') if obs else matching[0].get('sha256')
+    if not isinstance(registered_sha, str) or not re.fullmatch('[0-9a-f]{64}', registered_sha):
+        raise ValueError('the row receipt has no original film SHA256')
+    sha = digest(media)
+    if sha != registered_sha:
+        raise ValueError('the film bytes differ from the original recorded for this row')
+    seconds = (_obs_film_read(out, row, receipt, media, plan, sha) if obs
+               else _film_duration(matching[0].get('duration_s')))
+    if seconds is None or any(not 0 <= t < seconds for t in times):
+        raise ValueError('each time must be within the original recorded row film')
+    return {'film': media.name, 'film_sha256': sha, 'at_s': times,
+            'media_backend': 'obs' if obs else 'native'}
+
+
+def record_read(manifest, out, row_id, reader, verdict, text, still=None, capture=None, *, film=None, at=None):
     plan = json.loads(manifest.read_text())
     if isinstance(plan.get('judge'), dict) and plan['judge'].get('cmd'):
         raise ValueError('the plan has a judge')
@@ -4323,15 +4449,27 @@ def record_read(manifest, out, row_id, reader, verdict, text, still, capture=Non
         raise ValueError('record-read needs exactly one row from the plan')
     if not text or not text.strip():
         raise ValueError('record-read needs non-empty text')
-    row_dir = (out / row_id).resolve()
-    still = still.resolve()
-    if row_dir.parent != out.resolve() or not still.is_file() or row_dir not in still.parents:
-        raise ValueError('the still must exist inside the row folder')
+    if not isinstance(reader, str) or not reader.strip() or verdict not in ('PASS', 'FAIL'):
+        raise ValueError('record-read needs a reader and PASS or FAIL')
+    if (still is None) == (film is None) or (film is not None and capture is not None):
+        raise ValueError('select either --still [--capture] or --film --at')
+    if film is not None:
+        if (not at or len(at) > 3 or any(type(t) not in (int, float) or not math.isfinite(t) for t in at)
+                or '\n' in text or '\r' in text):
+            raise ValueError('film grades need one to three finite times in seconds and a one-line observation')
+    elif at is not None:
+        raise ValueError('--at is only for --film')
     path = out / f'{row_id}.json'
     if not path.is_file():
         raise ValueError('the row receipt does not exist')
-    read = {'state': 'read', 'reader': reader, 'verdict': verdict, 'text': text, 'still': str(still),
-            'still_sha256': digest(still), 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+    read = {'state': 'read', 'reader': reader, 'verdict': verdict, 'text': text,
+            'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+    if still is not None:
+        still = still.resolve()
+        row_dir = (out / row_id).resolve()
+        if row_dir.parent != out.resolve() or not still.is_file() or row_dir not in still.parents:
+            raise ValueError('the still must exist inside the row folder')
+        read.update(still=str(still), still_sha256=digest(still))
 
     def update(receipt):
         if receipt.get('gates_status') != 'PASS' or receipt.get('status') != 'RAN-UNVERIFIED':
@@ -4341,6 +4479,36 @@ def record_read(manifest, out, row_id, reader, verdict, text, still, capture=Non
         if not visual:
             kinds = ', '.join(blocker.get('kind', '?') for blocker in blockers) or 'none'
             raise ValueError(f'the row has no pending visual read (blockers: {kinds})')
+        if film is not None:
+            if any('capture' in item for item in visual):
+                raise ValueError('this row requires its declared still capture')
+            read.update(_record_film(manifest, plan, out, row_id, receipt, film, list(at)))
+            receipt.update(raw_status=receipt['status'], raw_status_reason=receipt.get('status_reason'))
+            cleared = visual
+        else:
+            cleared = read_still(receipt, visual)
+        previous = receipt.get('visual_read')
+        history = list(receipt.get('visual_reads') or [])
+        if previous is not None:
+            history.append(previous)
+        receipt.update(visual_read=read, visual_reads=history)
+        if verdict == 'FAIL':
+            receipt.update(status='FAILED', status_reason=f'visual read by {reader}: {text}', review=False)
+            return
+        receipt['cleared'] = list(receipt.get('cleared') or []) + [
+            {**blocker, 'reader': reader, 'utc': read['utc']} for blocker in cleared]
+        remaining = [blocker for blocker in blockers if blocker not in cleared]
+        receipt['blockers'] = remaining
+        if remaining:
+            nonvisual = next((item for item in remaining if item['kind'] != 'visual'), None)
+            receipt.update(status='RAN-UNVERIFIED', review=True,
+                           review_kind='unverified' if nonvisual else 'visual',
+                           status_reason=(nonvisual or remaining[0])['text'])
+        else:
+            receipt.update(status='PASS', status_reason=f'visual read by {reader}: {text}', review=False)
+            receipt.pop('review_kind', None)
+
+    def read_still(receipt, visual):
         names = {row.get('id') for row in plan.get('rows', [])}
         captures = []
         for candidate in sorted(out.glob('*.json')):
@@ -4410,26 +4578,7 @@ def record_read(manifest, out, row_id, reader, verdict, text, still, capture=Non
                 raise ValueError('the still does not match a pending named capture of this row')
             cleared = [item for item in visual if 'capture' not in item] + matched
         read['capture'] = selected
-        previous = receipt.get('visual_read')
-        history = list(receipt.get('visual_reads') or [])
-        if previous is not None:
-            history.append(previous)
-        receipt.update(visual_read=read, visual_reads=history)
-        if verdict == 'FAIL':
-            receipt.update(status='FAILED', status_reason=f'visual read by {reader}: {text}', review=False)
-            return
-        receipt['cleared'] = list(receipt.get('cleared') or []) + [
-            {**blocker, 'reader': reader, 'utc': read['utc']} for blocker in cleared]
-        remaining = [blocker for blocker in blockers if blocker not in cleared]
-        receipt['blockers'] = remaining
-        if remaining:
-            nonvisual = next((item for item in remaining if item['kind'] != 'visual'), None)
-            receipt.update(status='RAN-UNVERIFIED', review=True,
-                           review_kind='unverified' if nonvisual else 'visual',
-                           status_reason=(nonvisual or remaining[0])['text'])
-        else:
-            receipt.update(status='PASS', status_reason=f'visual read by {reader}: {text}', review=False)
-            receipt.pop('review_kind', None)
+        return cleared
 
     return judge_queue.merge_receipt(path, update)
 
@@ -4457,19 +4606,24 @@ def main(argv=None):
     parser.add_argument('--segment', help='record-start/record-stop: the segment name')
     parser.add_argument('--on', help='record-start/record-stop: the instance key (default: the first)')
     parser.add_argument('--start-gate', help='record-stop: the gate that checks the segment\'s start screen')
-    parser.add_argument('--reader', help='record-read: person who read the still')
+    parser.add_argument('--reader', help='record-read: who reviewed the picture')
     parser.add_argument('--verdict', choices=('PASS', 'FAIL'), help='record-read: visual verdict')
-    parser.add_argument('--text', help='record-read: what the still shows')
-    parser.add_argument('--still', type=Path, help='record-read: still under the row folder')
-    parser.add_argument('--capture', help='record-read: source capture as <row>:<file>')
+    parser.add_argument('--text', help='record-read: a one-line picture observation')
+    media = parser.add_mutually_exclusive_group()
+    media.add_argument('--still', type=Path, help='record-read: still under the row folder')
+    media.add_argument('--film', type=Path, help='record-read: original registered MP4 under the row folder')
+    parser.add_argument('--at', type=float, action='append',
+                        help='record-read: elapsed seconds in the original film (up to three)')
+    parser.add_argument('--capture', help='record-read: source still as <row>:<file>')
     args = parser.parse_args(argv)
     if args.mode == 'record-read':
-        if not args.reader or not args.verdict or args.text is None or not args.still:
-            parser.error('record-read needs --rows, --reader, --verdict, --text and --still')
+        if not args.rows or not args.reader or not args.verdict or args.text is None or not (args.still or args.film):
+            parser.error('record-read needs --rows, --reader, --verdict, --text and --still or --film --at')
         manifest = args.manifest.resolve()
         out = (args.out or manifest.parent / 'out').resolve()
         try:
-            result = record_read(manifest, out, args.rows, args.reader, args.verdict, args.text, args.still, args.capture)
+            result = record_read(manifest, out, args.rows, args.reader, args.verdict, args.text,
+                                 args.still, args.capture, film=args.film, at=args.at)
         except (OSError, ValueError) as error:
             print(f'record-read: {error}', file=sys.stderr)
             return 1

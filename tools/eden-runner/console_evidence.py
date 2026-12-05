@@ -284,15 +284,28 @@ def _pick_span(row, attempt, spans, issues):
 def _visual_grade(out, receipt, sample):
     read = receipt.get('visual_read') or {}
     if not (receipt.get('gates_status') == 'PASS' and read.get('state') == 'read'
-            and read.get('verdict') in ('PASS', 'FAIL') and all(_text(read.get(k)) for k in ('reader', 'text', 'still'))):
+            and read.get('verdict') in ('PASS', 'FAIL') and all(_text(read.get(k)) for k in ('reader', 'text'))):
         return None, 'an actual visual effect read is pending'
     if read['verdict'] == 'PASS' and any(b.get('kind') == 'visual' for b in receipt.get('blockers', [])):
         return None, 'required visual captures still await review'
     if not sample or not sample['film']['certified'] or not sample['obs']['verified']:
         return None, 'reader needs certified native film and OBS boundaries'
+    grade = 'PASS' if read['verdict'] == 'PASS' else 'PRODUCT FAIL'
+    if read.get('media_backend') == 'obs':
+        certified = sample['film']
+        times = read.get('at_s')
+        clip = receipt.get('clip')
+        if (_text(clip) and Path(clip).name == read.get('film')
+                and certified['sha256'] == read.get('film_sha256') == receipt.get('clip_sha256')
+                and isinstance(times, list) and 1 <= len(times) <= 3
+                and all(_number(t) and certified['start_s'] <= t < certified['end_s'] for t in times)):
+            return grade, read['text']
+        return None, 'the reviewed time or film differs from the certified OBS row'
+    if not _text(read.get('still')):
+        return None, 'an actual visual effect read is pending'
     try:
         if _sha256(_local_path(out, read['still'])) == read.get('still_sha256'):
-            return 'PASS' if read['verdict'] == 'PASS' else 'PRODUCT FAIL', read['text']
+            return grade, read['text']
     except OSError:
         pass
     return None, 'the reviewed still is missing or differs from its receipt'
