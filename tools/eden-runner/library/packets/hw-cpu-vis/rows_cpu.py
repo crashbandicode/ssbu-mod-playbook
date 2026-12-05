@@ -280,7 +280,7 @@ def stock_level_behavior(ctx, expected, desired):
             focus = here["focus.id"]
             p.require(focus not in visited, "CPU Behavior missing from native pause")
             visited.add(focus)
-            tap(ctx, "down")
+            ctx.press("down", ms=88)
             def advanced(block):
                 values = block["values"]
                 return (not block["filtered"] and all(values.get(k) == v for k, v in panel.items())

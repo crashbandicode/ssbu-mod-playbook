@@ -634,19 +634,21 @@ def held_direction_freeze(ctx):
         routes.tr_close(ctx)
         state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no"})
         tap_action(ctx, "attack", 88)
-        with aimed(ctx, 0, -1, lease=15000):
+        hold_ms = 10_000
+        until = time.monotonic() + hold_ms / 1000
+        with aimed(ctx, 0, -1, lease=hold_ms):
             mark("Down begins after the attack")
             # strip.aims describes move directions. The held stick lane itself is visible on film.
             base = routes.fenced_positions(ctx)
             start = base["frame"]
-            until = time.monotonic() + 12
             for offset, label in ((35, "Down after the idle freeze"), (100, "Same columns while Down stays held")):
                 frame = start
                 while frame - start < offset and time.monotonic() < until:
                     ctx.check_stop()
                     sample = routes.fenced_positions(ctx)
                     frame = sample["frame"]
-                p.require(frame - start >= offset, "insufficient fighter frames during the held direction")
+                p.require(frame - start >= offset and time.monotonic() < until,
+                          "insufficient fighter frames within the stick lease")
                 mark(label)
                 proof["samples"][str(offset)] = sample
             with aimed(ctx, 1, 0, lease=2500):
