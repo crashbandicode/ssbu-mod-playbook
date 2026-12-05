@@ -19,7 +19,7 @@ def owned_json(ctx, owners, path):
 
 
 def file_display(ctx):
-    original_role = training(ctx)["recording.page.role"]
+    training(ctx)
     identifier = batch.load(ctx)["roles"]["player"]
     owners = batch.shared_owners(ctx)
     macro = owned_json(ctx, owners, f"macros/{identifier}.json")
@@ -30,7 +30,7 @@ def file_display(ctx):
     with take(ctx, "recording-file-indicators", 90) as cue:
         saves = section(ctx, 8, 0)
         cue("saves-count", still=True)
-        files = focus_macro(ctx, identifier, role="player")
+        files, original_role = focus_macro(ctx, identifier, role="player")
         cue("macros-count-footer", still=True)
         enter_macro(ctx)
         try:
