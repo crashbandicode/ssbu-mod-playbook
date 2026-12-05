@@ -362,6 +362,37 @@ class RosterEvidence(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "fresh guest"):
                 roster.observed_palette(ctx, [old], "p1", 0x53, 2, 1)
 
+    def test_prime_samples_the_five_seconds_from_dispatch_including_transient_ready(self):
+        now = [100.]
+        from threading import Event
+        calls = []
+        pressed = Event()
+        def press(ctx):
+            calls.append(now[0])
+            pressed.set()
+
+        def bodies(ctx):
+            pressed.wait()
+            now[0] += .5
+            return {"frame": int(now[0] * 60), "positions": {0: {"kind": "8"}, 1: {"kind": "6"}}}
+
+        def menu(ctx, **fields):
+            if now[0] == 104.5:
+                return {"notice.header": "Fighters", "notice.body": "Ready 8/8"}
+            return {"notice.header": "CPU Character", "notice.body": "CPU fighter applied"}
+
+        with patch.object(preload.time, "monotonic", side_effect=lambda: now[0]), \
+                patch.object(preload, "press_cpu", side_effect=press), \
+                patch.object(preload.routes, "fenced_positions", side_effect=bodies), \
+                patch.object(preload.roster, "menu", side_effect=menu):
+            trial = preload.prime_cpu(None, 6)
+        self.assertEqual(calls, [100.])
+        self.assertEqual(trial["press_monotonic"], 100.)
+        self.assertEqual(trial["samples"][-1]["elapsed_s"], 5.)
+        self.assertEqual([sample["elapsed_s"] for sample in trial["samples"]
+                          if preload.prepress_class(sample["notice"]) == "resident"], [4.5])
+        self.assertEqual(preload.prepress_class(trial["notice_after"]), "unconfirmed")
+
     def test_matched_presses_preserve_refill_cases(self):
         def notice(body):
             return {"notice.header": "Fighters", "notice.body": body}
@@ -374,7 +405,7 @@ class RosterEvidence(unittest.TestCase):
             stub(roster, "evidence_start", return_value=(json.dumps(base).encode(), {}))
             actions = []
             stub(roster, "parked_cpu", return_value=2)
-            for name in ("set_list", "pick", "cycle"):
+            for name in ("set_list", "pick"):
                 stub(roster, name, side_effect=lambda ctx, *args, method=name, **kwargs:
                      actions.append((method, *args)) or {"kind": args[-1]})
             for name in ("swapping", "settled", "restore_lists", "evidence_end"):
@@ -382,8 +413,14 @@ class RosterEvidence(unittest.TestCase):
             stub(preload, "slots", side_effect=lambda ctx, slots: actions.append(("slots", slots)))
             stub(preload, "loading_choice")
             first = stub(preload, "residence", return_value=notice("Ready 8/8"))
-            stub(roster, "menu", side_effect=[notice("Ready 8/8 · Ready Fighters 8/9: 1 stays cold")] * 6 + [notice(s) for s in (
-                "Ready 8/8", "Loading 7/8", "Loading 7/8", "Ready 8/8", "", "", "", "")])
+            primes = iter([notice("Ready 8/8 · Ready Fighters 8/9: 1 stays cold")] * 6 + [notice("Ready 8/8")])
+            def prime(ctx, kind):
+                actions.append(("cycle", 1, kind))
+                seen = next(primes)
+                return {"samples": [{"notice": seen}, {"notice": notice("")}], "notice_after": seen}
+            stub(preload, "prime_cpu", side_effect=prime)
+            stub(roster, "menu", side_effect=[notice(s) for s in (
+                "Loading 7/8", "Loading 7/8", "Ready 8/8", "", "", "", "")])
             stub(preload, "measured", side_effect=lambda ctx, previous, kind, cue:
                  {"expected": kind, "observed_upper_seconds": .3})
             stub(preload.film, "take", return_value=nullcontext(Mock()))
