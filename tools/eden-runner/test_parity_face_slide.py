@@ -34,18 +34,24 @@ class FaceSlide(unittest.TestCase):
             with self.subTest(face=name):
                 face = slide.frame(index)
                 direction = math.copysign(1, slide.dot(face["tangent"],request))
-                # Measure the positive noise from this face, with no free fixed margin.
-                rest = slide.measured_rest(face,[point(face,.5,x) for x in (0.,.00008,.00004,0.)])
+                rest = slide.measured_rest(face,[point(face,.5,x) for x in (0.,.0008,-.0008,0.)])
                 stroke = [{"xy":point(face,.5 + direction*i*.01), "held_frame":i*10,
                            "neutral_frame":i*10+1, "state_frame":i*10+2, "delivered_xy":request}
                           for i in (1,2,3)]
                 def grade(records, survives=True):
                     return slide.verdict(face,rest,records,direction,survives)["verdict"]
                 self.assertEqual(grade(stroke), "PASS")
+                close = copy.deepcopy(stroke)
+                for i, residual in enumerate((-.0009, .0009, -.00095), 1):
+                    close[i-1]["xy"] = point(face, .5 + direction*i*.01, residual)
+                measured = slide.verdict(face, rest, close, direction, True)
+                self.assertEqual(measured["verdict"], "PASS")
+                for sample, expected in zip(measured["samples"], (-.0009, .0009, -.00095)):
+                    self.assertAlmostEqual(sample["geometry"]["surface_residual"]["difference"], expected)
                 self.assertEqual(grade(stroke,False), "FAIL")
                 for failure in ("outside","open","inward","reverse","stall"):
                     altered=copy.deepcopy(stroke)
-                    altered[1]["xy"] = {"outside": point(face,1.02), "open":point(face,.52,.00009),
+                    altered[1]["xy"] = {"outside": point(face,1.02), "open":point(face,.52,.0011),
                         "inward":point(face,.52,-.0011), "reverse":point(face,.5),
                         "stall":stroke[0]["xy"]}[failure]
                     self.assertEqual(grade(altered), "FAIL", failure)

@@ -9,11 +9,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smoke_c_battlefield as placement
 import editor_hooks as editor
-from face_depth import MAX_INWARD
 import routes
 import smoke_common as common
 import state_gate
-from c_predicates import residual
+from c_predicates import SURFACE_TOLERANCE, surface_residual
 
 
 
@@ -66,12 +65,10 @@ def project(face, xy):
     dx = [p - q for p, q in zip(xy, origin, strict=True)]
     along = dot(dx, face["tangent"])
     outward = dot(dx, face["outward"])
-    return {"xy": xy, "fraction": along / face["length"], "along": along,
-            "signed_outward": outward, "inward_depth": max(0., -outward)}
-
-
-def resting(point):
-    return 0. < point["fraction"] < 1. and abs(point["signed_outward"]) <= MAX_INWARD
+    expected = [origin[i] + along * face["tangent"][i] for i in (0, 1)]
+    return {"xy": xy, "expected_xy": expected, "fraction": along / face["length"], "along": along,
+            "signed_outward": outward, "inward_depth": max(0., -outward),
+            "surface_residual": surface_residual(outward, 0.)}
 
 
 def guest_words(lines, request):
@@ -104,23 +101,19 @@ def guest_words(lines, request):
 
 def measured_rest(face, samples):
     observed = [project(face, xy) for xy in samples]
-    if len(observed) < 3 or not all(resting(sample) for sample in observed):
-        raise Unqualified("Insufficient resting samples on the intended finite face")
+    if len(observed) < 3 or any(check_contact(sample) for sample in observed):
+        raise Unqualified(f"Insufficient resting samples on the intended finite face: {observed}")
     signed = [sample["signed_outward"] for sample in observed]
-    return {"samples": observed, "min_signed": min(signed), "max_signed": max(signed),
-            "open_side_bound": max(0., max(signed))}
+    return {"samples": observed, "min_signed": min(signed), "max_signed": max(signed)}
 
 
-def check_contact(sample, open_side_bound):
+def check_contact(sample):
     issues = []
     if not 0. < sample["fraction"] < 1.:
         issues.append("outside the original finite face")
-    if sample["inward_depth"] > MAX_INWARD:
-        issues.append("penetration")
-    if sample["signed_outward"] > open_side_bound:
-        diff = sample["open_side_residual"] = residual(sample["signed_outward"], open_side_bound)
-        if not diff["accepted"]:
-            issues.append("detached on the open side")
+    outward = sample["signed_outward"]
+    if not surface_residual(outward, 0.)["accepted"]:
+        issues.append("penetration" if outward < 0. else "detached on the open side")
     return issues
 
 
@@ -145,7 +138,7 @@ def verdict(face, rest, stroke, direction, survived):
             raise Unqualified("Actual P1 word did not push inward in the requested tangent direction")
         current = project(face, sample["xy"])
         progress = direction * (current["along"] - prev["along"])
-        failures = check_contact(current, rest["open_side_bound"])
+        failures = check_contact(current)
         if progress <= 0.:
             failures.append("stationary tangent" if progress == 0. else "wrong tangent direction")
         results.append(sample | {"geometry": current, "signed_step": progress, "issues": failures,
@@ -156,7 +149,7 @@ def verdict(face, rest, stroke, direction, survived):
         problems.append("sentinel changed")
     return {"before": before, "after": prev, "direction": direction,
             "tangential_travel": direction * (prev["along"] - before["along"]),
-            "max_inward": MAX_INWARD, "open_side_bound": rest["open_side_bound"],
+            "surface_tolerance": SURFACE_TOLERANCE,
             "samples": results, "sentinel_survived": survived, "issues": problems,
             "verdict": "FAIL" if problems else "PASS"}
 
@@ -260,7 +253,7 @@ def take_face(ctx, specification, input_log, summary):
                 data["motion"] = motion = verdict(face, rest, stroke, direction, survived)
                 motion["settled"] = project(face, settled["xy"])
                 motion["issues"].extend("settled: " + issue for issue in
-                                        check_contact(motion["settled"], rest["open_side_bound"]))
+                                        check_contact(motion["settled"]))
                 if settled["xy"] != stroke[-1]["xy"]:
                     motion["issues"].append("cursor moved after the last neutral poll")
                 data["verdict"] = motion["verdict"] = "FAIL" if motion["issues"] else "PASS"

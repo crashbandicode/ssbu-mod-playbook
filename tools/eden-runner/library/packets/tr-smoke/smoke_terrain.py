@@ -55,20 +55,31 @@ def event(ctx, cursor, action, extra=""):
     return course_io.new_event(ctx, cursor, pattern)
 
 
+def preview_sample(ctx, count, data, *, baseline=False):
+    fields = {"wizard.step": "targets", "target.count": count}
+    if not baseline:
+        fields["attempt.frames"] = data["before_preview_clock"]["attempt.frames"]
+    observed = common.observe(ctx, game="btt", phase="placing", score=0, **fields)
+    if baseline and int(observed["attempt.frames"]) < 0:
+        raise RuntimeError(f"Invalid native editor attempt clock: {observed}")
+    return observed
+
+
 def preview_start(ctx, binding, count, data):
+    data["before_preview_clock"] = preview_sample(ctx, count, data, baseline=True)
     data["before_preview_modal"] = one_frame.modal(ctx, binding, 0)
     menu.action(ctx, "btt_paths", "btt_preview_course")
     data["paths_menu_still"] = common.still(ctx, "paths-preview-course-option")
     routes.play(ctx, "tap-a1")
     common.native_owner(ctx, "native")
     data["actual_preview_modal"] = one_frame.modal(ctx, binding, 1)
-    data["preview_clock"] = common.observe(ctx, game="btt", phase="placing", score=0, **{"wizard.step": "targets", "target.count": count})
+    data["preview_clock"] = preview_sample(ctx, count, data)
 
 
 def preview_back(ctx, binding, count, data):
     routes.play(ctx, "tap-b1")
     data["after_single_back_modal"] = one_frame.modal(ctx, binding, 0)
-    data["after_single_back_targets"] = one_frame.settled_placing(ctx, count)
+    data["after_single_back_targets"] = preview_sample(ctx, count, data)
     data["after_single_back_still"] = common.still(ctx, "native-placement-after-one-preview-back")
 
 
@@ -206,9 +217,45 @@ def load_saved_course(ctx, saved, data, cue):
     routes.tr_close(ctx)
 
 
-def load_retry(ctx):
+def author_load_retry_course(ctx):
+    """Create the two movers and genuine release events needed by isolated F."""
     data = {}
-    prior = common.read_prior(ctx, "d-paths", "slope-save-paths-preview-and-moving-break-witness")
+    with common.take(ctx, "native-load-retry-course-setup", data, cap=125) as cue:
+        body = data["grounded"] = ensure_floor(ctx)["grounded"]
+        common.empty_course(ctx)
+        anchors = [(body["x"] + 9.8 * body["lr"], body["y"] + 7), (0, 57.)]
+        data["drawn"] = []
+        for count, anchor in enumerate(anchors, 1):
+            placed = editor.place(ctx, anchor, count)
+            cue(f"Draw real moving target {count} for Load and Retry")
+            with editor.hold_r(ctx):
+                ctx.stick(.35 * body["lr"], 0, 34 if count == 1 else 110)
+            data["drawn"].append({"placed": placed, "tip": editor.cursor(ctx)})
+        data["saved"] = editor.save_native(ctx, "native-load-retry-moving-course")
+        doc = data["saved"]["layout"]
+        if (doc["stage"] != 0 or doc["schema_version"] != 4
+                or [path["slot"] for path in doc["paths"]] != [0, 1]):
+            raise RuntimeError(f"Expected both live-authored moving targets: {doc}")
+        editor.steer(ctx, data["drawn"][0]["placed"]["cursor"]["xy"])
+        binding = one_frame.modal_binding(ctx)
+        watcher = course_io.events(ctx)
+        preview_start(ctx, binding, 2, data)
+        data["preview_event"] = event(ctx, watcher, "path_preview")
+        preview_back(ctx, binding, 2, data)
+        data["ready"] = common.fresh_ready(ctx, 2)
+        cue("Pikachu Thunder breaks the close mover before the Load trial")
+        watcher = course_io.events(ctx)
+        common.attack_thunder(ctx)
+        data["score"] = common.observe(ctx, game="btt", phase="live", score=1, **{"target.count": 2})
+        data["break_event"] = event(ctx, watcher, "path_break", r" rule=any")
+        common.stop(ctx)
+    return data
+
+
+def load_retry(ctx, *, isolated=False):
+    data = {}
+    prior = (author_load_retry_course(ctx) if isolated else
+             common.read_prior(ctx, "d-paths", "slope-save-paths-preview-and-moving-break-witness"))
     saved = data["prior_save"] = prior["saved"]
     with common.take(ctx, "native-save-load-retry-and-release-event-ids", data, cap=130) as cue:
         if common.observe(ctx).get("phase") == "placing":
@@ -284,7 +331,7 @@ def opaque_dots(ctx):
         for i in range(5):
             time.sleep(.44)
             data["preview_stills"].append(common.still(ctx, f"long-routes-native-preview-{i + 1}"))
-        data["preview_clock_after_hold"] = common.observe(ctx, game="btt", phase="placing", score=0, **{"wizard.step": "targets", "target.count": 2})
+        data["preview_clock_after_hold"] = preview_sample(ctx, 2, data)
         preview_back(ctx, binding, 2, data)
         common.stop(ctx)
     return data

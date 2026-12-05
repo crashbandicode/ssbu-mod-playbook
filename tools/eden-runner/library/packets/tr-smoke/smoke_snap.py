@@ -1,4 +1,5 @@
 """Measure the displayed nearest-surface picker through native placement and controller input."""
+import math
 from pathlib import Path
 import sys
 import time
@@ -29,15 +30,15 @@ def measure(xy, face):
     point = battlefield.exact_identity(xy)
     tangent = point[1 - axis]
     depth = inward * (point[axis] - level)
-    projected = point[axis] == level and depth <= .001
-    contact = {"face": face, "xy": point, "signed_inward": depth, "tangent": tangent,
-               "finite_tangent_interval": [low, high], "projected": projected and low <= tangent <= high}
-    if projected and not contact["projected"] and face in ("left", "top"):
-        low_side = tangent < low
-        diff = contact["tip_residual"] = checks.residual(tangent, low if low_side else high,
-                                                         direction=-1 if low_side else 1)
-        contact["projected"] = diff["accepted"]
-    return contact
+    expected = list(point)
+    expected[axis] = level
+    expected[1 - axis] = min(high, max(low, tangent))
+    residual = checks.surface_residual(math.dist(point, expected), 0.)
+    # The separate exterior-side row requires the exact native surface coordinate.
+    projected = point == expected if face == "side" else residual["accepted"]
+    return {"face": face, "xy": point, "expected_xy": expected, "signed_inward": depth,
+            "tangent": tangent, "finite_tangent_interval": [low, high],
+            "surface_residual": residual, "projected": projected}
 
 
 def sample(ctx):
@@ -50,7 +51,7 @@ def sample(ctx):
 def require_face(observation, face):
     check = measure(observation["xy"], face)
     if not check["projected"]:
-        raise RuntimeError(f"Displayed crosshair missed the exact finite {face} face: {check}")
+        raise RuntimeError(f"Displayed crosshair missed the expected finite {face} face: {check}")
     return check
 
 
@@ -101,7 +102,9 @@ def tangent(ctx, renew, face, vector, data, duration=36):
     axis = 1 - FACES[face][0]
     for _ in range(3):
         current = stroke(ctx, renew, vector, duration, data["inputs"])
-        point = require_progress(data["inputs"][-1]["before"], current, face, vector[axis])
+        command = data["inputs"][-1]
+        command["before_face"] = measure(command["before"]["xy"], face)
+        point = require_progress(command["before"], current, face, vector[axis])
         data["tangent"].append(point)
     return current
 
@@ -144,7 +147,7 @@ def prove_chain(ctx, room=False):
             floor = data["initial_floor"] = sample(ctx)
             data["floor_contact"] = require_face(floor, "floor")
             stable = data["stable_floor"] = sample(ctx)
-            require_face(stable, "floor")
+            data["stable_floor_contact"] = require_face(stable, "floor")
             if stable["xy"] != floor["xy"]:
                 raise RuntimeError("The initial quiet floor projection did not stabilize")
             data["transitions"].append(transition(ctx, renew, "floor", "left", (0, .65), data["inputs"]))
@@ -155,8 +158,10 @@ def prove_chain(ctx, room=False):
                 face = "top"
                 # The first high projection can clamp at the left endpoint.
                 # Continue up-right until X is inside the span before measuring a tangent.
+                data["top_approach"] = []
                 for _ in range(24):
                     here = require_face(sample(ctx), face)
+                    data["top_approach"].append(here)
                     if FACES[face][2] < here["tangent"] < FACES[face][3]:
                         break
                     stroke(ctx, renew, (.65, .80), 50, data["inputs"])

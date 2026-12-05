@@ -5486,13 +5486,24 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
     return after
 
 
+# Costume group counts in the release's model/swap/choices.rs COSTUME_ROWS.
+ROSTER_FORM_COUNTS = {0x08: 2, 0x2B: 2, 0x30: 2, 0x32: 2, 0x38: 2, 0x3A: 8,
+                      0x3F: 2, 0x41: 2, 0x4B: 2, 0x53: 4, 0x56: 2, 0x58: 4}
+
+
 def _roster_value(settings, key, kind):
     catalog = tables()['roster_catalog']
     wanted = [int(item['kind'] == kind) for item in catalog]
     if sum(wanted) != 1:
         raise RuntimeError(f'fighter kind {kind} is absent or ambiguous in the TR roster catalog')
     actual = settings.get('menu', {}).get(key)
-    if actual != wanted:
+    # A native singleton is inherited at value 1, or form code + 1 for
+    # a costume group supported by this kind.
+    if (not isinstance(actual, list) or len(actual) != len(wanted)
+            or any(type(value) is not int
+                   or (not (1 <= value <= 1 + ROSTER_FORM_COUNTS.get(kind, 0))
+                       if selected else value != 0)
+                   for value, selected in zip(actual, wanted))):
         raise RuntimeError(f'settings menu.{key} is not the required one-hot fighter')
     return actual
 

@@ -129,17 +129,24 @@ def place_and_finish(ctx):
 
     data = {}
     common.stop(ctx)
-    initial_bytes = routes._fetch_settings(ctx)
-    with common.take(ctx, "placing-controls-and-one-target-finish", data) as cue:
+    baseline = routes._fetch_settings(ctx)
+    initial = json.loads(baseline)
+    pikachu = routes.fighter_entry("Pikachu")["kind"]
+
+    def change_player(fighter):
+        # Change stock CSS bodies without modifying the independent saved
+        # TrainingRooms fighter selection (which may include a costume form).
+        return routes.reach_training(ctx, p1=fighter, cpu="Link", stage="Battlefield")
+    with common.take(ctx, "placing-controls-and-one-target-finish", data, cap=355) as cue:
         before = common.place_editor(ctx)
         original_count = int(before["target.count"])
         if original_count:
             data["original"] = editor.save_native(ctx, "pre-Mario-course")
         common.stop(ctx)
         original_kind = int(routes.fenced_positions(ctx, entries=(0,))["positions"][0]["kind"])
-        if original_kind != routes.fighter_entry("Pikachu")["kind"]:
+        if original_kind != pikachu:
             raise RuntimeError("This route starts in the shared Pikachu Training fixture")
-        routes.set_player(ctx, "Mario")
+        data["entered_mario"] = change_player("Mario")
         try:
             common.empty_course(ctx)
             body = routes.fenced_positions(ctx, entries=(0, 1))["positions"]
@@ -176,7 +183,7 @@ def place_and_finish(ctx):
                                              "score":0, "attempt.frames":0, "target.count":1}, cap=10)
         finally:
             common.stop(ctx)
-            routes.set_player(ctx, "Pikachu")
+            data["returned_pikachu"] = change_player("Pikachu")
             if original_count:
                 smoke_terrain.load_saved_course(ctx, data["original"], data, cue)
                 common.place_editor(ctx)
@@ -184,8 +191,12 @@ def place_and_finish(ctx):
             else:
                 common.empty_course(ctx)
             common.stop(ctx)
-        if routes._fetch_settings(ctx) != initial_bytes:
-            raise RuntimeError("The original Pikachu selection and settings bytes were not restored")
+        restored = routes._fetch_settings(ctx)
+        after = json.loads(restored)
+        data["settings_before_sha256"] = hashlib.sha256(baseline).hexdigest()
+        data["settings_after_sha256"] = hashlib.sha256(restored).hexdigest()
+        if after != initial:
+            raise RuntimeError("Placement controls did not restore the original native settings")
     return data
 
 

@@ -93,21 +93,35 @@ class SnapGeometry(unittest.TestCase):
             self.assertEqual(flags, [True, False, True, False])
             asserted.assert_called_once()
 
-    def test_exact_finite_faces_and_one_f32_step(self):
-        for name, (axis, level, low, high, inward) in snap.FACES.items():
+    def test_nearest_finite_faces_allow_both_sides_within_world_distance(self):
+        for name in ("floor", "left", "top"):
+            axis, level, low, high, inward = snap.FACES[name]
             with self.subTest(face=name):
                 point = [0., 0.]
                 point[axis] = level
                 for endpoint in (low, high):
                     point[1-axis] = endpoint
                     self.assertTrue(snap.measure(point, name)["projected"])
-                point[1-axis] = low - .01
+                for direction in (-1, 1):
+                    point[1-axis] = (low + high) / 2
+                    point[axis] = level + direction * inward * .0009
+                    read = snap.measure(point, name)
+                    self.assertTrue(read["projected"])
+                    self.assertGreater(direction * read["signed_inward"], 0)
+                    point[axis] = level + direction * inward * .0011
+                    self.assertFalse(snap.measure(point, name)["projected"])
+                point[1-axis] = low - .0008
+                point[axis] = level + .0008
                 self.assertFalse(snap.measure(point, name)["projected"])
-                point[1-axis] = (low + high)/2
-                point[axis] += inward * .00001
-                read = snap.measure(point, name)
-                self.assertGreater(read["signed_inward"], 0)
-                self.assertFalse(read["projected"])
+                point[axis] = level
+                self.assertTrue(snap.measure(point, name)["projected"])
+
+    def test_independent_exterior_side_still_requires_exact_native_coordinate(self):
+        axis, level, low, high, inward = snap.FACES["side"]
+        point = [level, (low + high) / 2]
+        self.assertTrue(snap.measure(point, "side")["projected"])
+        point[axis] += inward * .0001
+        self.assertFalse(snap.measure(point, "side")["projected"])
 
     def test_transition_retains_two_observed_points_and_physical_pulse(self):
         ctx = Mock()

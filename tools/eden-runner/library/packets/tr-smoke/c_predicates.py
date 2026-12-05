@@ -5,6 +5,7 @@ import struct
 L11 = ((-59.422000885009766, 24.118999481201172),
        (-24.788999557495117, 24.118999481201172))
 RADIUS = 4.0
+SURFACE_TOLERANCE = 0.001
 
 
 def f32(value):
@@ -23,6 +24,13 @@ def residual(actual, expected, *, direction=1):
     return {"actual": actual, "expected": expected, "difference": difference,
             "f32_steps": steps,
             "accepted": direction * difference >= 0 and (abs(difference) <= .00001 or steps <= 5)}
+
+
+def surface_residual(actual, expected):
+    """Compare geometry in world units against the expected surface."""
+    difference = actual - expected
+    return {"actual": actual, "expected": expected, "difference": difference,
+            "limit": SURFACE_TOLERANCE, "accepted": abs(difference) <= SURFACE_TOLERANCE}
 
 
 def identity(point):

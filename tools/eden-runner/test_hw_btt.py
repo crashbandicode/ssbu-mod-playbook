@@ -1,4 +1,5 @@
 """Fast checks for BTT packet ownership, exact anchors and pad-only settings."""
+from contextlib import nullcontext
 import importlib.util
 import hashlib
 import json
@@ -7,7 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 RUNNER = Path(__file__).resolve().parent
 PACKETS = RUNNER / "library" / "packets"
@@ -22,6 +23,7 @@ import native_settings
 import room_controls
 import room_panel
 import smoke_common
+import smoke_terrain
 import step_control
 
 spec = importlib.util.spec_from_file_location("project_hw_btt", SOURCE / "materialize.py")
@@ -55,6 +57,65 @@ class BttPacket(unittest.TestCase):
             self.assertTrue(set(item["rows"]) <= materialized_rows, item["id"])
             self.assertTrue(item["effect"] or item["uncovered"])
         self.assertFalse({"e1-requirements", "e2-review"} & rows.keys())
+
+    def test_native_roster_accepts_ranked_singleton_only(self):
+        menu = {"player_character": [0, 2, 0]}
+        with patch.object(btt_effects.routes, "tables", return_value={"roster_catalog": [
+                {"kind": 0}, {"kind": 8}, {"kind": 2}]}):
+            self.assertEqual(btt_effects.routes._roster_value({"menu": menu}, "player_character", 8), [0, 2, 0])
+            for invalid in ([0, 0, 2], [1, 2, 0], [0, 0, 0], [0, True, 0], [0, -1, 0], [0, 4, 0], [0, 2]):
+                with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                    btt_effects.routes._roster_value({"menu": {"player_character": invalid}}, "player_character", 8)
+            for kind, actual in ((8, [0, 1, 0]), (8, [0, 3, 0]), (0, [1, 0, 0])):
+                self.assertEqual(btt_effects.routes._roster_value(
+                    {"menu": {"player_character": actual}}, "player_character", kind), actual)
+            with self.assertRaises(RuntimeError):
+                btt_effects.routes._roster_value({"menu": {"player_character": [2, 0, 0]}}, "player_character", 0)
+
+    def test_placing_finish_validates_settings_after_native_roster_return(self):
+        native = Mock()
+        reach_training = Mock()
+        baseline = b'{"menu":{"player_character":[0,2,0]}}'
+        restored = b'{"menu": {"player_character": [0, 2, 0]}}'
+        positions = [{"kind": 0, "status": 0, "situation": 0, "x": -40, "y": 0, "lr": 1},
+                     {"kind": 2}]
+        common = btt_effects.common
+        editor = btt_effects.editor
+        with (patch.multiple(common, stop=Mock(), place_editor=Mock(return_value={"target.count": 0}),
+                             empty_course=Mock(), take=Mock(return_value=nullcontext(Mock())),
+                             still=Mock(), ready_zero=Mock(), attack_jab=Mock(),
+                             observe=Mock(return_value={"attempt.frames": 3})),
+              patch.multiple(editor, steer=Mock(), placement=Mock(), state=Mock()),
+              patch.multiple(btt_effects.routes, _fetch_settings=Mock(side_effect=[baseline, restored]),
+                             fenced_positions=Mock(side_effect=[
+                                 {"positions": [{"kind": 8}]}, {"positions": positions}]),
+                             fighter_entry=Mock(return_value={"kind": 8}), reach_training=reach_training),
+              patch.object(btt_effects.time, "sleep")):
+            receipt = btt_effects.place_and_finish(native)
+        self.assertEqual(reach_training.call_args_list, [
+            call(native, p1="Mario", cpu="Link", stage="Battlefield"),
+            call(native, p1="Pikachu", cpu="Link", stage="Battlefield"),
+        ])
+        self.assertEqual(receipt["settings_before_sha256"], hashlib.sha256(baseline).hexdigest())
+        self.assertEqual(receipt["settings_after_sha256"], hashlib.sha256(restored).hexdigest())
+
+    def test_preview_hold_and_back_preserve_the_actual_placing_clock(self):
+        ctx = object()
+        modal = {"admitted": True}
+        data = {}
+        with (patch.object(smoke_terrain.one_frame, "modal", return_value=modal),
+              patch.object(smoke_terrain.menu, "action"),
+              patch.object(smoke_terrain.routes, "play"),
+              patch.object(smoke_common, "native_owner"),
+              patch.object(smoke_common, "still"),
+              patch.object(smoke_common, "observe", return_value={"attempt.frames": "114"}) as observed):
+            smoke_terrain.preview_start(ctx, {}, 2, data)
+            smoke_terrain.preview_sample(ctx, 2, data)
+            smoke_terrain.preview_back(ctx, {}, 2, data)
+        self.assertNotIn("attempt.frames", observed.call_args_list[0].kwargs)
+        self.assertEqual([call.kwargs.get("attempt.frames") for call in observed.call_args_list[1:]],
+                         ["114", "114", "114"])
+        self.assertEqual(data["after_single_back_targets"]["attempt.frames"], "114")
 
     def test_grouped_handback_checks_observed_overlap_then_neutral(self):
         def sample(word, frame, slot=0):
@@ -348,32 +409,32 @@ class BttPacket(unittest.TestCase):
 
 
 
-    def test_open_side_residual_keeps_exact_face_penetration_and_tip_rules(self):
+    def test_surface_residual_keeps_finite_face_and_wrong_face_checks(self):
         import c_predicates
         import smoke_face_slide
         import smoke_snap
 
-        raw = c_predicates.residual(4.91030e-6, 3.18665e-6)
-        self.assertAlmostEqual(raw["difference"], 1.72365e-6)
-        self.assertTrue(raw["accepted"])
-        self.assertGreater(raw["f32_steps"], 5)
-        self.assertFalse(c_predicates.residual(3.18665e-6, 4.91030e-6)["accepted"])
-        self.assertFalse(c_predicates.residual(.00008, .0)["accepted"])
-        sample = {"fraction": .5, "inward_depth": 0., "signed_outward": 4.91030e-6}
-        self.assertEqual(smoke_face_slide.check_contact(sample, 3.18665e-6), [])
+        for difference in (-.001, -.0009, .0009, .001):
+            raw = c_predicates.surface_residual(difference, 0.)
+            self.assertEqual(raw["difference"], difference)
+            self.assertTrue(raw["accepted"])
+        for difference in (-.00101, .00101):
+            self.assertFalse(c_predicates.surface_residual(difference, 0.)["accepted"])
+        sample = {"fraction": .5, "signed_outward": 4.91030e-6}
+        self.assertEqual(smoke_face_slide.check_contact(sample), [])
         self.assertIn("penetration", smoke_face_slide.check_contact(
-            sample | {"inward_depth": .001001, "signed_outward": -.001001}, 0.))
+            sample | {"signed_outward": -.001001}))
         self.assertIn("outside the original finite face", smoke_face_slide.check_contact(
-            sample | {"fraction": 1.001}, 3.18665e-6))
+            sample | {"fraction": 1.001}))
 
         tip = [-24.788997650146484, 24.118999481201172]
         admitted = smoke_snap.measure(tip, "left")
         self.assertTrue(admitted["projected"])
-        self.assertEqual((admitted["tip_residual"]["f32_steps"],
-                          admitted["tip_residual"]["actual"]), (1, tip[0]))
-        self.assertFalse(smoke_snap.measure([tip[0], 24.119001388549805], "left")["projected"])
+        self.assertEqual(admitted["expected_xy"], [-24.788999557495117, tip[1]])
+        self.assertEqual(admitted["surface_residual"]["difference"], 1.9073486328125e-6)
         self.assertFalse(smoke_snap.measure([tip[0] + .01, tip[1]], "left")["projected"])
         self.assertFalse(smoke_snap.measure(tip, "top")["projected"])
+
 
 
     def test_static_native_save_accepts_schema_one_with_exact_anchors(self):
