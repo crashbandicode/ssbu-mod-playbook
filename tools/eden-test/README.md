@@ -56,7 +56,7 @@ python3 -I -B tools/eden-test/eden_test.py all --from CONFIG.json --label second
 
 Once the run directory exists, its label is used, even if the dry run fails before Eden opens. Fix the reported issue, choose a fresh label and stage again for that label if required. A missing `--from` file is detected before directory creation.
 
-**To run a shared family on Eden**, use the `all` command above with `PACKET` set to the directory containing that family’s materialized `rows.json`. For rows that measure file changes, add `--fixture-session FIXTURE_DIR` with the prepared checkout for that session.
+**To run a shared family on Eden**, use the `all` command above with `PACKET` set to the directory containing that family’s materialized `rows.json`. Choose a fresh label each time. When the packet declares file changes, Eden snapshots its private profile before the first row and restores it at Down. Use `--fixture-session FIXTURE_DIR` to select a prepared checkout for the session.
 
 Each row’s entry states the claim and what to look for. If a receipt says `RAN-UNVERIFIED` and requests a picture grade, the person or assistant running the packet checks the named film or still and records the observation with `record-read`. Leave inconclusive evidence pending. [All eight families and how to record a grade](../../docs/CONSOLE-ROWS.md) · [Practice and roster grading cues](../../docs/PRACTICE-ROW-STATUS.md)
 
