@@ -6,7 +6,7 @@
       "row": "form-byleth-p1",
       "coverage": "Byleth picker wrap and applied palette [0, 1] on seat 0",
       "physical": "hw-console/rows/v051-form-byleth-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify male then female Byleth on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -14,7 +14,7 @@
       "row": "form-corrin-p1",
       "coverage": "Corrin picker wrap and applied palette [0, 1] on seat 0",
       "physical": "hw-console/rows/v051-form-corrin-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify male then female Corrin on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -22,7 +22,7 @@
       "row": "form-hero-p1",
       "coverage": "Hero picker wrap and applied palette [0, 1, 2, 3] on seat 0",
       "physical": "hw-console/rows/v051-form-hero-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify the four distinct Hero portraits in c00, c01, c02, c03 order on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -30,7 +30,7 @@
       "row": "form-ic-cpu",
       "coverage": "Ice Climbers picker wrap and applied palette [0, 4] on seat 1",
       "physical": "hw-console/rows/v051-form-ic-cpu/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify purple Popo leading, then red Nana leading on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -38,7 +38,7 @@
       "row": "form-ic-p1",
       "coverage": "Ice Climbers picker wrap and applied palette [0, 4] on seat 0",
       "physical": "hw-console/rows/v051-form-ic-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify purple Popo leading, then red Nana leading on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -46,7 +46,7 @@
       "row": "form-inkling-p1",
       "coverage": "Inkling picker wrap and applied palette [0, 1] on seat 0",
       "physical": "hw-console/rows/v051-form-inkling-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify Inkling Girl then blue-haired Inkling Boy on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -54,7 +54,7 @@
       "row": "form-koopalings-p1",
       "coverage": "Bowser Jr. picker wrap and applied palette [0, 1, 2, 3, 4, 5, 6, 7] on seat 0",
       "physical": "hw-console/rows/v051-form-koopalings-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify Bowser Jr., Larry, Roy, Wendy, Iggy, Morton, Lemmy and Ludwig on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -62,7 +62,7 @@
       "row": "form-olimar-cpu",
       "coverage": "Olimar picker wrap and applied palette [0, 4] on seat 1",
       "physical": "hw-console/rows/v051-form-olimar-cpu/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify Olimar then Alph on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -70,7 +70,7 @@
       "row": "form-olimar-p1",
       "coverage": "Olimar picker wrap and applied palette [0, 4] on seat 0",
       "physical": "hw-console/rows/v051-form-olimar-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify Olimar then Alph on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -78,7 +78,7 @@
       "row": "form-pikachu",
       "coverage": "Pikachu picker wrap and applied palette [0, 6] on seat 0",
       "physical": "hw-console/rows/v051-form-pikachu/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify male Pikachu then female Pikachu wearing the red Selene hat on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -86,7 +86,7 @@
       "row": "form-pikachu-cpu",
       "coverage": "Pikachu picker wrap and applied palette [0, 6] on seat 1",
       "physical": "hw-console/rows/v051-form-pikachu-cpu/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify male Pikachu then female Pikachu wearing the red Selene hat on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -94,7 +94,7 @@
       "row": "form-pokemon-p1",
       "coverage": "Shared picker wrap, live kind per member and unchanged CPU",
       "physical": "hw-console/rows/v051-form-pokemon-p1/verdict.json",
-      "review": "Observe the active member at the recorded marks.",
+      "review": "In native-shared-members watch the first picker visit return to its starting portrait after the full X sequence. At the active member cues verify Squirtle, Ivysaur and Charizard in order with CPU Link unchanged. Each member-<kind> still shows the committed body.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -102,7 +102,7 @@
       "row": "form-pyra-p1",
       "coverage": "Shared picker wrap, live kind per member and unchanged CPU",
       "physical": "hw-console/rows/v051-form-pyra-p1/verdict.json",
-      "review": "Observe the active member at the recorded marks.",
+      "review": "In native-shared-members watch the first picker visit return to its starting portrait after the full X sequence. At the active member cues verify Pyra and Mythra in order with CPU Link unchanged. Each member-<kind> still shows the committed body.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -110,7 +110,7 @@
       "row": "form-robin-p1",
       "coverage": "Robin picker wrap and applied palette [0, 1] on seat 0",
       "physical": "hw-console/rows/v051-form-robin-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify male then female Robin on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -118,7 +118,7 @@
       "row": "form-steve-p1",
       "coverage": "Steve picker wrap and applied palette [0, 1, 6, 7] on seat 0",
       "physical": "hw-console/rows/v051-form-steve-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify Steve, Alex, Zombie and Enderman on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -126,7 +126,7 @@
       "row": "form-villager-p1",
       "coverage": "Villager picker wrap and applied palette [0, 1] on seat 0",
       "physical": "hw-console/rows/v051-form-villager-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify Villager Boy then Girl on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -134,7 +134,7 @@
       "row": "form-wii-fit-p1",
       "coverage": "Wii Fit Trainer picker wrap and applied palette [0, 1] on seat 0",
       "physical": "hw-console/rows/v051-form-wii-fit-p1/verdict.json",
-      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "review": "Compare initial-picker and wrapped-picker for a return to the same portrait. At the applied and restored cues in native-palette, verify female then male Wii Fit Trainer on the chosen body and its HUD, then the initial costume again.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -142,47 +142,47 @@
       "row": "cycle-player-enabled",
       "coverage": "All with Player Swapping Off and On from Mario",
       "physical": "hw-console/rows/v051-EF-FS-01/verdict.json",
-      "review": "Verify fighter identity and cycle behavior on the native recording.",
-      "remaining": "Independent read of the new bounded take"
+      "review": "The shared hook grades the native settings, both fighter kinds and restoration. The numbered Solo cases also require two advancing callbacks with the expected partner state.",
+      "remaining": "No picture verdict required for the identity and cycle claim."
     },
     {
       "procedure": "v051-numbered-p1",
       "row": "cycle-player-numbered",
       "coverage": "Three red badges followed by the original stock Pikachu",
       "physical": "hw-console/rows/v051-numbered-p1/verdict.json",
-      "review": "Verify fighter identity and cycle behavior on the native recording.",
-      "remaining": "Independent read of the new bounded take"
+      "review": "The shared hook grades the native settings, both fighter kinds and restoration. The numbered Solo cases also require two advancing callbacks with the expected partner state.",
+      "remaining": "No picture verdict required for the identity and cycle claim."
     },
     {
       "procedure": "v051-EF-FS-05",
       "row": "cycle-cpu-singleton",
       "coverage": "Single blue badge followed by the same parked original twice",
       "physical": "hw-console/rows/v051-EF-FS-05/verdict.json",
-      "review": "Verify fighter identity and cycle behavior on the native recording.",
-      "remaining": "Independent read of the new bounded take"
+      "review": "The shared hook grades the native settings, both fighter kinds and restoration. The numbered Solo cases also require two advancing callbacks with the expected partner state.",
+      "remaining": "No picture verdict required for the identity and cycle claim."
     },
     {
       "procedure": "v051-EF-FS-06",
       "row": "cycle-cpu-solo",
       "coverage": "CPU S mark changes numbered climber pickup between solo and pair",
       "physical": "hw-console/rows/v051-EF-FS-06/verdict.json",
-      "review": "Verify fighter identity and cycle behavior on the native recording.",
-      "remaining": "Independent read of the new bounded take"
+      "review": "The shared hook grades the native settings, both fighter kinds and restoration. The numbered Solo cases also require two advancing callbacks with the expected partner state.",
+      "remaining": "No picture verdict required for the identity and cycle claim."
     },
     {
       "procedure": "v051-ic-warm-p1",
       "row": "cycle-player-solo",
       "coverage": "Direct P1 climber pair and numbered S-mark solo/pair control",
       "physical": "hw-console/rows/v051-ic-warm-p1/verdict.json",
-      "review": "Verify fighter identity and cycle behavior on the native recording.",
-      "remaining": "Independent read of the new bounded take"
+      "review": "The shared hook grades the native settings, both fighter kinds and restoration. The numbered Solo cases also require two advancing callbacks with the expected partner state.",
+      "remaining": "No picture verdict required for the identity and cycle claim."
     },
     {
       "procedure": "v051-EF-FS-02",
       "row": "cycle-six-preloaded",
       "coverage": "Six All CPU successors from Samus, with unchanged P1",
       "physical": "hw-console/rows/v051-EF-FS-02/verdict.json",
-      "review": "Measure visible empty frames and input-to-first-visible body per change. Compare each full-ready change with its matched Off change. Show refill cases separately.",
+      "review": "In cpu-preload locate each ZL+Left cue. Count recorded frames from input to the first visible new CPU body and frames its spot is empty; keep P1 Pikachu in view.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -190,7 +190,7 @@
       "row": "cycle-preload-comparison",
       "coverage": "Four named transitions with Preload 5 and Off from the same CPU",
       "physical": "hw-console/rows/v051-EF-FS-04/verdict.json",
-      "review": "Measure visible empty frames and input-to-first-visible body per change. Compare each full-ready change with its matched Off change. Show refill cases separately.",
+      "review": "In cpu-preload locate each ZL+Left cue. Count recorded frames from input to the first visible new CPU body and frames its spot is empty; keep P1 Pikachu in view. Compare the four identical Preload 5/Off transitions, separating fresh zero-cold Ready 8/8 from refill or unconfirmed cases.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -198,7 +198,7 @@
       "row": "cycle-preload-comparison",
       "coverage": "Qualified Ready 8/8 resident CPU changes and matched Off control",
       "physical": "hw-console/rows/v051-preload-five/matched-film.json",
-      "review": "First visible body, empty frame counts, ready/reload labels",
+      "review": "In cpu-preload locate each ZL+Left cue. Count recorded frames from input to the first visible new CPU body and frames its spot is empty; keep P1 Pikachu in view. Compare the four identical Preload 5/Off transitions, separating fresh zero-cold Ready 8/8 from refill or unconfirmed cases.",
       "remaining": "Independent read of the new bounded take"
     },
     {
@@ -206,7 +206,7 @@
       "row": "original-climbers-visible",
       "coverage": "Stock original Ice Climbers: c04 pair, solo, pair with held costume",
       "physical": "hw-console/rows/v051-original-ic-visible/verdict.json",
-      "review": "Read the c04 lead and HUD on paired, solo and returned bodies.",
+      "review": "In original-climbers compare c04-applied, c04-solo and c04-pair: the red Nana lead and her c04 HUD persist while the slate-blue partner disappears and returns.",
       "remaining": "Eden take and review",
       "historical_receipts": [
         "rows/v051-original-ic/verdict.json"
@@ -217,7 +217,7 @@
       "row": "original-climbers-owned",
       "coverage": "Stock original Ice Climbers: c04 pair, solo, pair with held costume and two fresh native refresh events",
       "physical": "hw-console/rows/v051-HW-IC-owned/verdict.json",
-      "review": "Read the c04 lead and HUD on paired, solo and returned bodies.",
+      "review": "In original-climbers compare c04-applied, c04-solo and c04-pair: the red Nana lead and her c04 HUD persist while the slate-blue partner disappears and returns.",
       "remaining": "Eden take and review"
     },
     {
@@ -225,7 +225,7 @@
       "row": "grey-mii",
       "coverage": "CPU grid Sora to All skips grey Mii Swordfighter without changing saved ranks; CPU Mario, Donkey Kong, Ness and stock original with P1 Pikachu",
       "physical": "hw-console/rows/v051-grey-mii/verdict.json",
-      "review": "Inspect the unbadged grey Swordfighter on the blue CPU grid and the 82/83/85/86 rightward sequence.",
+      "review": "At the CPU grid cue in grey-mii, inspect blue-mii-grid: the Swordfighter tile is grey and unnumbered between the available Brawler and Gunner; the cursor reaches All after the skip.",
       "remaining": "Bounded native Eden flight and independent review"
     }
   ]
