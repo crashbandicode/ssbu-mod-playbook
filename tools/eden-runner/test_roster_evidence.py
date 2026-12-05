@@ -16,6 +16,47 @@ import switch_hw
 
 
 class RosterEvidence(unittest.TestCase):
+    def test_root_row_waits_for_handled_navigation_before_detecting_wrap(self):
+        import fake_clock
+        import test_setup_blocks
+
+        with TemporaryDirectory() as tmp:
+            ctx = SimpleNamespace(runner=SimpleNamespace(setup_metrics=None), row_dir=tmp, on="offline",
+                                  instance={"bridge_log": str(Path(tmp) / "bridge.log")}, check_stop=lambda: None,
+                                  clock=fake_clock.install(self, roster.routes, roster.routes.native_picker))
+            io = test_setup_blocks.RowsIO(ctx)
+            names = ["player_character", "cpu_character", "player_roster", "solo_popo_original", "player_kirby_hats"]
+            io.page_rows = [(name, name.replace("_", " "), name) for name in names]
+            io.page_index = 1
+            io.update_focus()
+            io.menu["list.value"] = "fixture value"
+            read = io.read
+            pending = False
+
+            def send(direction, until=None):
+                nonlocal pending
+                if io.menu["row_id"] == "player_kirby_hats":
+                    pending = True
+                else:
+                    test_setup_blocks.RowsIO.send(io, direction, until)
+
+            def observe(provider, cap):
+                nonlocal pending
+                sample = read(provider, cap)
+                if provider == "tr.menu" and pending:
+                    pending = False
+                    test_setup_blocks.RowsIO.send(io, "main-menu-down")
+                return sample
+
+            io.send, io.read = send, observe
+            with patch.object(roster.routes, "BridgePickerIO", return_value=io), \
+                    patch.object(roster, "touch", side_effect=lambda *args: send("main-menu-down")), \
+                    patch.object(roster, "menu", side_effect=lambda *args, **kwargs: observe("tr.menu", 1).values):
+                result = roster.root_row(ctx, "player_character")
+            self.assertEqual(result["row_id"], "player_character")
+            self.assertEqual(result["list.value"], "fixture value")
+            self.assertEqual(io.actions, ["main-menu-down"] * 4)
+
     def test_singleton_uses_stock_css_seat_from_this_boot(self):
         with TemporaryDirectory() as tmp:
             setup = Path(tmp) / "roster-training"

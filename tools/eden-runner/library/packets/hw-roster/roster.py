@@ -28,17 +28,8 @@ def menu(ctx, **fields):
 
 
 def root_row(ctx, name):
-    routes.tr_open(ctx, page="fighters_stages")
-    seen = set()
-    while True:
-        current = menu(ctx, open=1, page="fighters_stages", depth=0)
-        if name in (current.get("row_id"), current.get("row")):
-            return current
-        key = (current["cursor"], current.get("focus"))
-        if key in seen:
-            raise RuntimeError(f"{name} did not occur on the Fighters & Stages page")
-        seen.add(key)
-        touch(ctx, "down")
+    routes.tr_goto(ctx, page="fighters_stages", path=[name])
+    return menu(ctx, open=1, page="fighters_stages", depth=0, row_id=name)
 
 
 def open_grid(ctx, row):
