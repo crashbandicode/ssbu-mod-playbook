@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -52,10 +54,17 @@ class Host:
         if (plugin["commit"], plugin["nro_sha256"], self.seat["app"]["sha256"]) != (
                 expected["source_commit"], expected["plugin_sha256"], expected["executable_sha256"]):
             raise ValueError("peer build or staged application differs")
+        source = subprocess.check_output(["git", "-C", plugin["tree"], "rev-parse", "--verify",
+                                          plugin["commit"] + "^{commit}"], text=True).strip()
+        if source != expected["source_commit"]:
+            raise ValueError("peer source pin does not resolve")
         if digest(Path(self.seat["app"]["path"])) != expected["executable_sha256"]:
             raise ValueError("staged Eden executable differs")
         self.tool = self.ctx = None
         self.claimed_here = False
+        self.paired_film = contextlib.ExitStack()
+        self.cue = None
+        self.archive = None
 
     def claim(self):
         state = read(self.run / "state/lifecycle.json")
@@ -82,8 +91,15 @@ class Host:
             raise ValueError("peer profile is outside its private work tree")
         folder = profile / "user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
         actual = {p.name: digest(p) for p in folder.glob("*.nro")}
-        if actual != read(self.run / "rows/card-pins.json")["plugins"] or actual["libtraining_rooms.nro"] != self.expected["plugin_sha256"]:
+        if (actual != read(self.run / "rows/card-pins.json")["plugins"]
+                or actual["libtraining_rooms.nro"] != self.expected["plugin_sha256"]
+                or actual["libssbu_hw_bridge.nro"] != self.expected["bridge_sha256"]):
             raise ValueError("peer's actual installed plugin set differs")
+        self.modules = {}
+        for name in ("libtraining_rooms.nro", "libssbu_hw_bridge.nro"):
+            with (folder / name).open("rb") as plugin_file:
+                plugin_file.seek(0x40)
+                self.modules[name] = plugin_file.read(32).hex()
         captures = [read(path) for path in (self.run / "out").glob("bridge-run*/capture.json")]
         capture, = [c for c in captures if c["instance"] == self.key and c["transport"] == "file"]
         log = Path(capture["bridge_log"])
@@ -103,6 +119,10 @@ class Host:
         self.claim()
         actual = self.reader.read("ssbu.ui", 5).block
         journal = read(Path(self.ctx.instance["control_log"]).parent / "run.json")
+        mounted = self.ctx.call("modules.list")["modules"]
+        if any(sum(m.get("build_id", "").lower() == pin for m in mounted) != 1
+               for pin in self.modules.values()):
+            raise RuntimeError("an owned peer runtime module differs from the installed pin")
         if actual["boot"] != boot or not any(live_pid(p) for p in journal["owned_pids"]):
             raise RuntimeError("peer process or bridge boot changed")
         return {"boot": boot, **{k: self.expected[k] for k in
@@ -112,15 +132,37 @@ class Host:
         if op == "start":
             return self.start()
         if op == "finish":
-            if self.tool:
-                for client in self.tool.clients.values():
-                    client.close()
-            if self.claimed_here:
-                eden_test.cmd_down(self.run)
+            try:
+                self.paired_film.close()
+            finally:
+                if self.tool:
+                    for client in self.tool.clients.values():
+                        close = getattr(client, "close", None)
+                        if close:
+                            close()
+                if self.claimed_here:
+                    eden_test.cmd_down(self.run)
+                    self.claimed_here = False
+            if (self.run / "out/down-cleanup.json").is_file():
                 result = read(self.run / "out/down-cleanup.json")
                 if result.get("skipped") or result.get("kept"):
                     raise RuntimeError("peer Down left a claim or private stage: " + str(result))
-            return {"closed": True}
+            if not self.tool:
+                return {"closed": True}
+            lifecycle = read(self.run / "state/lifecycle.json")
+            if not lifecycle.get("released"):
+                raise RuntimeError("peer archive requires verified Down")
+            self.archive = {"token": lifecycle["token"], "films": {
+                path.relative_to(self.run).as_posix(): digest(path)
+                for path in sorted((self.run / "out").rglob("*.mp4"))}}
+            return {"closed": True, "archive": self.archive}
+        if op == "archive-confirm":
+            if (self.archive is None or args != self.archive
+                    or self.run.parent != Path("/home/intpa/eden-runs")
+                    or read(self.run / "state/lifecycle.json")["token"] != self.archive["token"]):
+                raise ValueError("archive acknowledgement does not match this closed run")
+            shutil.rmtree(self.run)
+            return {"removed": str(self.run)}
         if not self.ctx:
             raise ValueError("peer has no admitted game")
         if op == "identity":
@@ -133,13 +175,16 @@ class Host:
         if op == "frame":
             return self.frames.read()
         if op == "host":
+            if self.cue is not None:
+                raise RuntimeError("peer is already filming its native room")
             import film
             self.claim()
             if self.ctx.call("ldn.status").get("configured_backend") != "ldn_mitm":
                 raise RuntimeError("peer native Local Wireless backend differs")
             with film.take(self.ctx, "owned-peer-room", 300, stop_after_body=True, backend="native") as cue:
                 cue("Owned Eden peer starts from Main")
-                route = routes.wireless_room(self.ctx, unpublished_create=args["unpublished_create"])
+                route = routes.wireless_room(self.ctx, unpublished_create=args["unpublished_create"],
+                                             fighter=args.get("fighter"))
                 ui = self.reader.read("ssbu.ui", 5).block
                 ldn = self.ctx.call("ldn.status")
                 values = ui["values"]
@@ -147,6 +192,9 @@ class Host:
                         != ("ldn.waiting", "host", "1/8") or ldn.get("peers") != 0 or ldn.get("role") != "host"):
                     raise RuntimeError("native empty host room was not observed")
                 cue("Native Waiting host 1/8")
+            self.cue = self.paired_film.enter_context(film.take(
+                self.ctx, "owned-peer-join-match", 1200, stop_after_body=True, backend="native", sample_game=True))
+            self.cue("Room available to guest")
             return {"route": route, "ui": ui, "ldn": ldn}
         if op != "control":
             raise ValueError("unknown peer request")
@@ -189,7 +237,8 @@ def serve(run):
                 except Exception as exc:
                     response = {"ok": False, "error": str(exc)}
                 print(json.dumps(response), file=output, flush=True)
-                if q.get("op") == "finish" and response["ok"]:
+                if response["ok"] and (q.get("op") == "archive-confirm" or
+                                       (q.get("op") == "finish" and not result.get("archive"))):
                     host = None
                     break
         finally:

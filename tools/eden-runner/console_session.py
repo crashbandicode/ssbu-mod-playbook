@@ -84,6 +84,10 @@ def prepare(config_path, out):
             args.append("--hardware")
             if packet.get("pair"):
                 args.extend(("--pair", path(packet["pair"])))
+            if packet.get("tile_tree"):
+                args.extend(("--tile-tree", path(packet["tile_tree"])))
+            if packet.get("unpublished_create"):
+                args.extend(("--unpublished-create", packet["unpublished_create"]))
             if packet.get("bridge_pin"):
                 args.extend(("--bridge-pin", path(packet["bridge_pin"])))
         subprocess.run(args, check=True)
@@ -117,6 +121,10 @@ def validate(config):
         name = packet["name"]
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name) or name in names:
             raise ValueError("invalid or duplicate packet name")
+        for item in packet.get("carry", []):
+            if (item.get("packet") not in names or not re.fullmatch(r"[A-Za-z0-9_-]+", item.get("row", ""))
+                    or not re.fullmatch(r"[A-Za-z0-9_-]+\.json", item.get("file", ""))):
+                raise ValueError("cold artifact must name an earlier packet and a row JSON")
         names.add(name)
         manifest = Path(packet["manifest"])
         plan = load(manifest)
@@ -131,8 +139,9 @@ def validate(config):
         if any(row.get("on") == "peer" for row in rows) or packet.get("managed_peer"):
             import console_peer
             console_peer.validate(config["peer"])
-            if config["peer"]["plugin_sha256"] != pins[parity_admission.TR]:
-                raise ValueError("owned peer and console must have the same TrainingRooms pin")
+            if (config["peer"]["plugin_sha256"] != pins[parity_admission.TR]
+                    or config["peer"]["bridge_sha256"] != pins[parity_ftp.NAME]):
+                raise ValueError("owned peer and console must have the same TrainingRooms and bridge pins")
             packet["managed_peer"] = True
         ids = {r["id"] for r in rows}
         selected = packet.get("rows", [r["id"] for r in rows])
@@ -215,13 +224,11 @@ class Console:
 
     def admission_config(self):
         original = load(self.baseline / "baseline.json")["files"]
-        owned = load(self.baseline / "owned.json")
-        active = {**original, **owned}
         spec = self.config["rig"]["parity_session"]
         spec = dict(spec) if isinstance(spec, dict) else load(spec)
         spec["file_inventory"] = {name: item["sha256"] for name, item in original.items()}
         for field, folder in (("layout_inventory", "layouts"), ("save_inventory", "saves")):
-            spec[field] = {name: item["sha256"] for name, item in active.items() if
+            spec[field] = {name: item["sha256"] for name, item in original.items() if
                            re.fullmatch(folder + r"/[^/]+\.json", name)}
         return spec
 
@@ -234,11 +241,13 @@ class Console:
                 peer.start()
                 self.rig.peer = peer
             if packet.get("new_boot"):
-                self.stage("cold-" + name, lambda: self.rig.cold_restart(parity_session=self.admission_config(),
-                                                                          card_receipt=self.out / "installed.json"))
+                self.stage("preclose-" + name, self.preclose, retry=True)
+                self.stage("cold-" + name, self.cold_restart)
+                self.stage("startup-" + name, self.startup_files)
             directory = self.rig.run / ("packet-" + name)
             index = self.out / "packet-paths.json"
             paths = load(index) if index.exists() else {}
+            console_rows.carry_observations(packet, paths, directory, self.baseline)
             paths[name] = str(directory)
             atomic_json(index, paths)
             def execute():
@@ -246,6 +255,24 @@ class Console:
                 if result != "DONE":
                     raise RuntimeError(f"{name}: runner ended {result}")
             self.stage("packet-" + name, execute)
+
+    def cold_restart(self):
+        previous = self.rig.run
+        verified = load(self.baseline / "preclose.json")
+        owned = load(self.baseline / "owned.json")
+        ledgers = {}
+        for filename in ("parity-course-cleanup.json", "parity-owned-files.json"):
+            entries = console_rows.read(previous / filename, {})
+            for path, digest in entries.items():
+                if verified.get(path) != digest or owned.get(path, {}).get("sha256") != digest:
+                    raise RuntimeError("cold boot file lacks verified ownership: " + path)
+            ledgers[filename] = entries
+        self.rig.cold_restart(parity_session=self.admission_config(), card_receipt=self.out / "installed.json")
+        if self.rig.run == previous:
+            raise RuntimeError("cold boot did not establish a separate run")
+        for filename, entries in ledgers.items():
+            if entries:
+                atomic_json(self.rig.run / filename, entries)
 
     def startup_files(self):
         from console_observe import Observations
@@ -284,11 +311,57 @@ class Console:
         with self.sd() as ftp:
             fixtures.restore(ftp, self.baseline, load(self.baseline / "preclose.json"))
 
+    def recover(self):
+        if not self.done("baseline") or not self.done("sd-only"):
+            raise RuntimeError("recovery needs the original verified data baseline and SD-only admission")
+        if self.done("released"):
+            return
+        self.rig.claim(existing=True)
+        if self.done("admitted"):
+            self.cleanup()
+            return
+        # Before launch, an interrupted rename may already have installed the exact
+        # original pin. Re-read the entire journaled inventory before removing it.
+        launched = any(e["stage"] == "launched" for e in self.history)
+        if not launched:
+            self.rig._navigate("verify_sd", "observe-active-ftp")
+            if (self.out / "bridge-add/journal.json").exists():
+                self.stage("bridge-added", lambda: self.transaction("add"), retry=True)
+            else:
+                # No install was dispatched. Account for the untouched plugin set.
+                import tempfile
+                actual = load(self.config["ftp"]["baseline"])["files"]
+                with self.sd() as ftp, tempfile.TemporaryDirectory(dir=self.out) as local:
+                    parity_ftp.verify_inventory(ftp, actual, Path(local))
+                directory = self.out / "bridge-remove"
+                directory.mkdir(exist_ok=True)
+                atomic_json(directory / "journal.json", [
+                    {"mode":"unchanged","phase":"before","files":actual},
+                    {"phase":"verified","files":actual}])
+                self.mark("bridge-removed", "verified", operation="no install dispatched")
+        elif self.done("bridge-added"):
+            self.stage("game-closed-sd-only", self.rig.close_to_dbi)
+        else:
+            raise RuntimeError("launch has no verified bridge-install receipt")
+        if not self.done("admitted"):
+            with self.sd() as ftp:
+                actual = fixtures.inventory(ftp)
+            original = load(self.baseline / "baseline.json")
+            if (actual["files"].keys() - original["files"].keys()
+                    or actual["directories"].keys() - original["directories"].keys()):
+                raise RuntimeError("failed admission left unknown files; retain card inventory for the owner")
+            atomic_json(self.baseline / "preclose.json", {})
+            self.stage("data-restored", self.restore, retry=True)
+            self.finish_checkout()
+
     def cleanup(self):
         self.stage("preclose", self.preclose, retry=True)
         self.stage("down", self.rig.down)
         self.stage("game-closed-sd-only", self.rig.close_to_dbi)
         self.stage("data-restored", self.restore, retry=True)
+        self.finish_checkout()
+
+    def finish_checkout(self):
         self.stage("bridge-removed", lambda: self.transaction("remove"), retry=True)
         self.stage("home", self.rig.finish_home)
         self.stage("obs-stopped", self.rig.stop_obs)
@@ -301,11 +374,11 @@ class Console:
         self.stage("recording", self.rig.start_obs)
         self.stage("sd-only", self.rig.open_dbi)
         self.stage("baseline", self.checkout)
-        self.stage("bridge-added", lambda: self.transaction("add"), retry=True)
-        self.rig.config.update(card_receipt=self.out / "installed.json", parity_session=self.admission_config())
-        self.stage("launched", self.rig.launch)
-        self.stage("admitted", self.rig.admit)
         try:
+            self.stage("bridge-added", lambda: self.transaction("add"), retry=True)
+            self.rig.config.update(card_receipt=self.out / "installed.json", parity_session=self.admission_config())
+            self.stage("launched", self.rig.launch)
+            self.stage("admitted", self.rig.admit)
             self.stage("startup-files", self.startup_files)
             self.packets()
         finally:
@@ -317,8 +390,10 @@ class Console:
                 if self.rig.state.get("navigation_stop"):
                     self.mark("handback", "stopped", reason="unrecognized native dialog",
                               observation=self.rig.state["navigation_stop"])
-                else:
+                elif self.done("admitted"):
                     self.cleanup()
+                else:
+                    self.recover()
 
 
 def report(config, out):
@@ -367,10 +442,7 @@ def main(argv=None):
     session = Console(config, out, rig)
     try:
         if args.mode == "restore-from-baseline":
-            if not session.done("baseline") or not session.done("bridge-added"):
-                raise RuntimeError("no verified session checkout and bridge-add receipt; inspect the transaction journal")
-            rig.claim(existing=True)
-            session.cleanup()
+            session.recover()
         else:
             session.run()
     finally:

@@ -51,7 +51,32 @@ def native_results(manifest, out):
     return effects
 
 
-def report(history, register, packets, proofs):
+def audited_results(index, root):
+    """Recheck the original row receipt and its unique, hashed runner invocation."""
+    def verified(relative, digest):
+        candidate = (root / relative).resolve()
+        if not candidate.is_relative_to(root.resolve()):
+            raise ValueError("audit path escapes campaign")
+        with candidate.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError("changed original artifact: " + str(candidate))
+        return candidate
+    for item in load(index)["rows"]:
+        receipt = verified(item["receipt"], item["receipt_sha256"])
+        row = load(receipt)
+        if (row.get("id") != item["row"] or row.get("not_executed")
+                or any(row.get(key) != item[key] for key in ("status","manifest_sha256","instances_sha256",
+                                                              "inputs_identity","plan_identity","started","ended"))):
+            raise ValueError("native receipt differs from the audited execution")
+        log, = item["matching_original_logs"]
+        invocation = verified(log["file"], log["sha256"])
+        yield item["family"], item["row"], {"grade":row["status"], "receipt":str(receipt),
+            "manifest_sha256":row["manifest_sha256"], "inputs_identity":row["inputs_identity"],
+            "plugin_sha256":log["target"]["nro_sha256"], "invocation":str(invocation),
+            "historical_execution":True}
+
+
+def report(history, register, packets, proofs, audited=()):
     prior = {r["row"]: r for r in history["rows"] if re.search(r"\b0\.5\.1\b", r["build"]) and r["grade"] == "PASS"}
     groups = defaultdict(list)
     for family, manifest in packets:
@@ -69,8 +94,11 @@ def report(history, register, packets, proofs):
     for family, manifest, out in proofs:
         for row, effect in native_results(manifest, out).items():
             qualified[family, row].append(effect)
-    def coverage(key):
-        mappings = groups[key]
+    for family, row, value in audited:
+        qualified[family, row].append(value)
+    def coverage(key, aliases=()):
+        mappings = [dict(mapping, catalog_procedure=name) for name in dict.fromkeys((key, *aliases))
+                    for mapping in groups[name]]
         linked = {(m["family"], row) for m in mappings for row in m["rows"]}
         passed = sorted((family, row) for family, row in linked if any(
             r["grade"] == "PASS" for r in qualified[family, row]))
@@ -82,9 +110,11 @@ def report(history, register, packets, proofs):
     for line in register.splitlines():
         match = re.match(r"^\| (EF-[A-Z]+-\d+) \| (.*?) \| (PASS|PARTIAL|PENDING-SETUP|PRODUCT FAIL|EXCLUDED|NOT PORTED) \|", line)
         if match:
-            november[match[1]] = match[3]
+            receipt = re.search(r"\[Physical receipt\]\(rows/([^/()]+)/verdict\.json\)", line)
+            aliases = [receipt[1]] if receipt and receipt[1] in prior else []
+            november[match[1]] = (match[3], aliases)
     priority = [dict(coverage(k), historical_receipt=v["receipt"]) for k,v in sorted(prior.items())]
-    rest = [dict(coverage(k), historical_grade=v) for k,v in sorted(november.items())]
+    rest = [dict(coverage(k, aliases), historical_grade=grade) for k,(grade, aliases) in sorted(november.items())]
     return {"priority": priority, "november":rest, "counts":{
         label: {"procedures":len(items), "mapped":sum(i["mapped"] for i in items),
                 "all_linked_rows_passed":sum(i["all_linked_rows_passed"] for i in items)}
@@ -97,10 +127,12 @@ def main():
     parser.add_argument("--register", required=True, type=Path)
     parser.add_argument("--packet", action="append", nargs=2, metavar=("FAMILY","ROWS_JSON"), required=True)
     parser.add_argument("--proof", action="append", nargs=3, metavar=("FAMILY","RUN_MANIFEST","OUT"), default=[])
+    parser.add_argument("--audited", action="append", nargs=2, metavar=("AUDIT_INDEX","CAMPAIGN_ROOT"), default=[])
     parser.add_argument("--out", required=True, type=Path)
     opts = parser.parse_args()
     result = report(load(opts.inventory), opts.register.read_text(), [(k,Path(p)) for k,p in opts.packet],
-                    [(k,Path(p),Path(o)) for k,p,o in opts.proof])
+                    [(k,Path(p),Path(o)) for k,p,o in opts.proof],
+                    (r for p,root in opts.audited for r in audited_results(Path(p),Path(root))))
     atomic_json(opts.out, result)
     print(json.dumps(result["counts"]))
 

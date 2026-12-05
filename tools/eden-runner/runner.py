@@ -4421,6 +4421,7 @@ def main(argv=None):
     parser.add_argument('--instances', type=Path, help='instances.json written at Up (run mode)')
     parser.add_argument('--out', type=Path, help='output folder (default: <manifest folder>/out)')
     parser.add_argument('--fixture', type=Path, help='replay: directory containing fixture.json')
+    parser.add_argument('--eden-peer', type=Path, help='run a paired rehearsal with a booked remote Eden host')
     parser.add_argument('--fixture-session', type=Path, help='run: baseline the owned Eden profile before load and verify declared cold pairs')
     parser.add_argument('--capture-fixtures', action='store_true',
                         help='save an offline fixture for each passing row')
@@ -4502,9 +4503,29 @@ def main(argv=None):
                 only.add(row['id'])
     elif args.rows:
         only = set(args.rows.split(','))
+    peer = None
     try:
+        factory = None
+        if args.eden_peer:
+            import console_peer
+            config = json.loads(args.eden_peer.read_bytes())
+            if (set(instances) != {"sw"} or instances["sw"].get("hardware")
+                    or str(instances["sw"]["socket"]).startswith(SWITCH_SCHEMES)):
+                raise ValueError("--eden-peer requires one owned Eden guest with instance key sw")
+            target = json.loads(manifest.read_bytes())["target"]
+            if (config["plugin_sha256"] != target["plugin"]["nro_sha256"]
+                    or config["bridge_sha256"] != target["bridge_sha256"]):
+                raise ValueError("the guest and peer TrainingRooms or bridge pins differ")
+            peer = console_peer.Peer(config, out / "peer")
+            peer.start()
+            local = default_client_factory()
+            instances = {**instances, "peer": {"socket":peer.endpoint,"managed_peer":True,"screenshot_target":"screen"}}
+            def factory(endpoint):
+                return peer if endpoint == peer.endpoint else local(endpoint)
         tool = Runner(manifest, instances, out, args.pace_minutes, on_failure=args.on_failure,
-                      instances_sha256=instances_sha256)
+                      client_factory=factory, instances_sha256=instances_sha256)
+        if peer:
+            peer.attach(tool)
         tool.capture_fixtures = bool(args.capture_fixtures or args.mode == 'capture-fixture')
         if args.fixture_session:
             import eden_checkout
@@ -4525,6 +4546,9 @@ def main(argv=None):
     except Exception as error:
         print(json.dumps({'status': 'FAILED', 'error': repr(error), 'stop_input': str(out / 'STOP-INPUT')}), flush=True)
         return 3
+    finally:
+        if peer is not None:
+            peer.finish()
     return 0
 
 

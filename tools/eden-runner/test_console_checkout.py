@@ -282,6 +282,60 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(timeline, ["claim","start_obs","open_dbi","checkout","add","launch","admit","startup_files","rows","preclose",
                                         "down","close_to_dbi","restore","remove","finish_home","stop_obs","release"])
 
+    def test_recovery_before_install_verifies_unchanged_inventory_without_install(self):
+        import contextlib
+        self.session.baseline.mkdir()
+        baseline = {"files": {}, "directories": {"": []}}
+        atomic_json(self.session.baseline / "baseline.json", baseline)
+        plugins = self.out / "original-plugins.json"
+        atomic_json(plugins, {"files":{"original.nro":{"bytes":1,"sha256":sha(b"x")}}})
+        self.session.config["ftp"] = {"baseline":str(plugins)}
+        for name in ("sd-only","baseline"):
+            self.session.mark(name, "verified")
+        with patch.object(self.session, "sd", side_effect=lambda: contextlib.nullcontext("ftp")), patch.object(
+                console_session.parity_ftp, "verify_inventory") as verify, patch.object(
+                fixtures, "inventory", return_value=baseline), patch.object(self.session, "restore"), patch.object(
+                self.session, "transaction", side_effect=AssertionError("unexpected plugin mutation")):
+            self.session.recover()
+        verify.assert_called_once()
+        self.assertTrue(self.session.done("released"))
+        self.rig._navigate.assert_called_once_with("verify_sd", "observe-active-ftp")
+
+    def test_recovery_after_failed_admission_preserves_unowned_file(self):
+        import contextlib
+        self.session.baseline.mkdir()
+        atomic_json(self.session.baseline / "baseline.json", {"files":{},"directories":{"":[]}})
+        for name in ("sd-only","baseline","bridge-added","launched"):
+            self.session.mark(name, "verified")
+        with patch.object(self.session,"sd", side_effect=lambda:contextlib.nullcontext("ftp")), patch.object(
+                fixtures,"inventory",return_value={"files":{"foreign":{}},"directories":{"":["foreign"]}}), patch.object(
+                self.session,"restore") as restore, self.assertRaisesRegex(RuntimeError,"unknown files"):
+            self.session.recover()
+        restore.assert_not_called()
+        self.rig.close_to_dbi.assert_called_once()
+
+    def test_cold_boot_preserves_distinct_file_ownership_and_verifies_hashes(self):
+        self.session.baseline.mkdir()
+        self.session.config["rig"]["parity_session"] = {}
+        previous = self.out / "old"
+        current = self.out / "new"
+        previous.mkdir()
+        current.mkdir()
+        self.rig.run = previous
+        name = "layouts/new.json"
+        atomic_json(self.session.baseline / "baseline.json", {"files":{}})
+        atomic_json(previous / "parity-course-cleanup.json", {name:sha(b"new")})
+        atomic_json(self.session.baseline / "owned.json", {name:{"sha256":sha(b"new")}})
+        atomic_json(self.session.baseline / "preclose.json", {name:sha(b"wrong")})
+        with self.assertRaisesRegex(RuntimeError,"verified ownership"):
+            self.session.cold_restart()
+        self.rig.cold_restart.assert_not_called()
+        atomic_json(self.session.baseline / "preclose.json", {name:sha(b"new")})
+        self.rig.cold_restart.side_effect = lambda **kwargs:setattr(self.rig,"run",current)
+        self.session.cold_restart()
+        self.assertEqual(console_rows.native_owned(current), {name:sha(b"new")})
+        self.assertEqual(self.session.admission_config()["layout_inventory"], {})
+
     def test_unresolved_mutation_does_not_run_again(self):
         with self.assertRaises(OSError):
             self.session.stage("move",lambda: (_ for _ in ()).throw(OSError("lost reply")))

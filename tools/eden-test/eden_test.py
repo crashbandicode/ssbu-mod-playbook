@@ -1492,7 +1492,7 @@ def set_aside(run, rows):
             (out / row).rename(out / f'{row}.rerun-{n}')
 
 
-def cmd_run(run, retry=False, rows=None, fixture_session=None):
+def cmd_run(run, retry=False, rows=None, fixture_session=None, eden_peer=None):
     code = sh([*_python(), str(RUNNER), 'up-check', str(run / 'rows' / 'rows.json'),
                '--out', str(run / 'out')], run / 'dry-run.log')
     if code:
@@ -1506,7 +1506,8 @@ def cmd_run(run, retry=False, rows=None, fixture_session=None):
     code = sh([*_python(), str(RUNNER), 'run', str(run / 'rows' / 'rows.json'),
                '--instances', str(run / 'state' / 'instances.json'), '--out', str(run / 'out'),
                *(['--rows', rows] if rows else []),
-               *(['--fixture-session', str(fixture_session)] if fixture_session else [])], run / 'runner.log')
+               *(['--fixture-session', str(fixture_session)] if fixture_session else []),
+                *(['--eden-peer', str(eden_peer)] if eden_peer else [])], run / 'runner.log')
     stamp(run, 'run_end')
     cmd_pace(run)  # informational after every run call; `pace` alone exits 2 when over budget
     return code
@@ -4110,6 +4111,7 @@ def main(argv=None):
                        help='allow pins inside another run folder')
     p = sub.add_parser('run')
     p.add_argument('run', type=Path)
+    p.add_argument('--eden-peer', type=Path, help='managed peer configuration for paired Eden rows')
     p.add_argument('--fixture-session', type=Path, help='use the session checkout for measured file effects')
     p.add_argument('--retry', action='store_true')
     p.add_argument('--rows', help='comma-separated row ids to run again in this boot, passed or failed; the earlier '
@@ -4166,7 +4168,7 @@ def _dispatch(args):
     elif args.mode == 'up':
         cmd_up(args.run.resolve(), args.skip_setup_plan, args.allow_volatile_pins)
     elif args.mode == 'run':
-        return cmd_run(args.run.resolve(), args.retry, args.rows, args.fixture_session)
+        return cmd_run(args.run.resolve(), args.retry, args.rows, args.fixture_session, args.eden_peer)
     elif args.mode == 'report':
         return cmd_report(args.run.resolve())
     elif args.mode == 'down':

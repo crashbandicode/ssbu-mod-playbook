@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shlex
 import subprocess
+import sys
 import threading
 
 import routes
@@ -23,7 +24,7 @@ def validate(config):
             raise ValueError("expected absolute owned peer path")
     if PurePosixPath(config["run"]).name != config["label"] or not config["owner"]:
         raise ValueError("peer label or owner differs")
-    for key, size in (("source_commit", 40), ("executable_sha256", 64), ("plugin_sha256", 64)):
+    for key, size in (("source_commit", 40), ("executable_sha256", 64), ("plugin_sha256", 64), ("bridge_sha256", 64)):
         if not re.fullmatch("[a-f0-9]{%d}" % size, config[key]):
             raise ValueError("invalid peer pin: " + key)
     if not config["boot_rows"] or not all(re.fullmatch(r"[\w.-]+", row) for row in config["boot_rows"]):
@@ -85,8 +86,8 @@ class Peer:
         tool.ldn_join_journal = self.out.parent / "rig/ldn-join-dispatched"
         tool.verify_ldn_peer = self.verify
         tool.peer_ui = lambda seat, cap: self.call("ui", cap=cap) if seat == "peer" else self.wrong_seat()
-        tool.host_ldn_peer = lambda seat, unpublished_create: self.call(
-            "host", unpublished_create=unpublished_create) if seat == "peer" else self.wrong_seat()
+        tool.host_ldn_peer = lambda seat, unpublished_create, fighter=None: self.call(
+            "host", unpublished_create=unpublished_create, fighter=fighter) if seat == "peer" else self.wrong_seat()
         tool.peer_native = self.native
         tool._frame_sources["peer"] = self
 
@@ -135,10 +136,34 @@ class Peer:
             return
         try:
             if self.process.poll() is None:
-                atomic_json(self.out / "down.json", self.call("finish"))
+                down = self.call("finish")
+                atomic_json(self.out / "down.json", down)
+                if archive := down.get("archive"):
+                    self.collect(archive)
         finally:
             self.process.stdin.close()
             self.process.stdout.close()
             self.process.wait()
             self.stderr.close()
             self.process = None
+
+    def collect(self, archive):
+        """Collect through Eden's normal exclusions and verify each native film before deleting the run."""
+        root = self.out / "collection"
+        label = self.config["label"]
+        ssh = self.config["ssh"]
+        cli = Path(__file__).resolve().parents[1] / "eden-test/eden_test.py"
+        subprocess.run([sys.executable, "-I", "-B", str(cli), "collect", "--films", "--label", label,
+                        "--host", ssh.rsplit("@", 1)[-1], "--ssh", ssh, "--to", str(root)], check=True)
+        collected = root / label
+        for relative, expected in archive["films"].items():
+            path = (collected / relative).resolve(strict=True)
+            if not path.is_relative_to((collected / "out").resolve()) or path.suffix != ".mp4":
+                raise ValueError("peer film path is outside the collected output")
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    raise RuntimeError("collected peer film differs: " + relative)
+        life = json.loads((collected / "state/lifecycle.json").read_bytes())
+        if not life.get("released") or life["token"] != archive["token"]:
+            raise RuntimeError("collected peer lifecycle differs from Down")
+        atomic_json(self.out / "archive-confirm.json", self.call("archive-confirm", **archive))

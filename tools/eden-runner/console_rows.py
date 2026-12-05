@@ -124,6 +124,37 @@ class RowChecks:
             receipt["control_mapping"] = {"path": str(path), "boot": result["boot"], "bindings": result["bindings"]}
 
 
+def carry_observations(packet, paths, destination, baseline):
+    """Copy only named evidence from this session's completed native setter."""
+    for item in packet.get("carry", []):
+        src = Path(paths[item["packet"]])
+        row, file = item["row"], item["file"]
+        import re
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", row) or not re.fullmatch(r"[A-Za-z0-9_-]+\.json", file):
+            raise ValueError("invalid cold artifact name")
+        setter = read(src / (row + ".json"))
+        if not setter or setter["id"] != row or setter.get("status") not in ("PASS", "RAN-UNVERIFIED"):
+            raise RuntimeError("cold artifact lacks a completed setter row: " + row)
+        history = read(Path(baseline) / "row-hashes.json", {}).get(row)
+        if not history or setter.get("preclose") != history:
+            raise RuntimeError("cold setter has no matching boot and file receipts")
+        prior = src / row / file
+        if prior.resolve() != prior:
+            raise ValueError("indirect cold artifact")
+        contents = prior.read_bytes()
+        json.loads(contents)
+        target = destination / row / file
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_file():
+            if target.read_bytes() != contents:
+                raise RuntimeError("copied cold artifact differs")
+        else:
+            with target.open("xb") as out:
+                out.write(contents)
+        atomic_json(destination / row / (file + ".origin.json"),
+                    {"from": str(prior), "sha256": hashlib.sha256(contents).hexdigest(), "preclose": history})
+
+
 def play_packet(spec, rig, baseline, directory):
     manifest = Path(spec["manifest"]).resolve()
     directory = Path(directory)
@@ -147,6 +178,7 @@ def play_packet(spec, rig, baseline, directory):
         tool.call("sw", "input.button", {"button": button, "state": "tap", "duration_ms": ms, "lease_ms": ms + 500})
     if peer:
         peer.attach(tool)
+        tool.ldn_join_dialog = rig.join_failure
     tool.require_row_recording = True
     tool.session_checks = RowChecks(baseline, directory.parent, observer, spec.get("measure_after", ()), tap)
     try:

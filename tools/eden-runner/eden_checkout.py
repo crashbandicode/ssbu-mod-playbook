@@ -239,14 +239,30 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("baseline", "restore-from-baseline"))
     parser.add_argument("session", type=Path)
-    parser.add_argument("--instances", type=Path, required=True)
-    parser.add_argument("--instance", required=True)
+    parser.add_argument("--instances", type=Path)
+    parser.add_argument("--instance")
     args = parser.parse_args(argv)
     data = args.session / "data"
+    if args.mode == "restore-from-baseline":
+        old = json.loads((data / "eden.json").read_bytes())
+        args.instance = args.instance or old["instance"]
+        args.instances = args.instances or Path(old["instances_path"])
+        run = args.instances.resolve().parent.parent
+        marker = run / "state/fixture-checkout.json"
+        if marker.is_file():
+            active = json.loads(marker.read_bytes())
+            if active["session"] != str(args.session.resolve()) or active["instance"] != args.instance:
+                raise ValueError("checkout is from another session")
+            if json.loads((run / "state/lifecycle.json").read_bytes()).get("phase") == "down":
+                restore_after_down(run)
+                return 0
+    elif not args.instances or not args.instance:
+        parser.error("baseline requires --instances and --instance")
     disk, identity = closed_profile(args.instances, args.instance)
     if args.mode == "baseline":
         manifest = fixtures.checkout(disk, data)
-        atomic_json(data / "eden.json", {**identity, "root_absent": disk.missing})
+        atomic_json(data / "eden.json", {**identity, "root_absent": disk.missing,
+                                       "instances_path": str(args.instances.resolve())})
         inventory = {path: info["sha256"] for path, info in manifest["files"].items()}
         spec = args.session / "parity-session.json"
         previous = json.loads(spec.read_bytes()) if spec.exists() else {}

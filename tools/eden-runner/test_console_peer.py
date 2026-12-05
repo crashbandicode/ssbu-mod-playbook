@@ -18,7 +18,7 @@ class PeerTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.config = {"run": "/home/test/runs/qa", "worktree": "/home/test/pb", "ssh": "test@xps",
                        "label": "qa", "owner": "operator", "source_commit": "c"*40,
-                       "plugin_sha256": "a"*64, "executable_sha256": "b"*64,
+                       "plugin_sha256": "a"*64, "executable_sha256": "b"*64, "bridge_sha256": "d"*64,
                        "screenshot_target": "screen", "boot_rows": ["pretitle", "main"]}
         self.peer = Peer(self.config, Path(self.tmp.name))
         self.peer.call = Mock()
