@@ -30,6 +30,19 @@ class JugglerWitnesses(unittest.TestCase):
         pair["positions"][1]["dmg"] = "60"
         self.assertFalse(positive_contact(live, after, pair))
 
+    def test_level_changes_inside_current_cpu_popup_and_returns_to_juggler(self):
+        ctx = Mock()
+        def option(level):
+            return {"file": {"menu": {"juggle_cpu_level": [int(i == level) for i in range(1, 10)]}}}
+        with (patch.object(hw_juggler, "settings", side_effect=[option(9), option(1)]),
+              patch.object(hw_juggler, "focus"), patch.object(hw_juggler, "menu") as observed,
+              patch.object(hw_juggler.routes, "tr_close")):
+            self.assertEqual(hw_juggler.level(ctx, 1), 9)
+        self.assertEqual([call.args for call in ctx.press.call_args_list],
+                         [("a", 88), ("a", 88), ("x", 88), ("b", 88), ("b", 88)])
+        self.assertEqual([call.kwargs.get("editor.sel_key") for call in observed.call_args_list],
+                         ["", "CPU 9", "CPU 1", "", None])
+
     def test_both_rows_admit_the_original_settings_and_measured_pad_controls(self):
         raw = b'{"menu":{"juggle_cpu_fighter":[1],"juggle_attempts":[1],"juggle_difficulty":[1]}}'
         bindings = {"jump": "x", "attack": "a"}

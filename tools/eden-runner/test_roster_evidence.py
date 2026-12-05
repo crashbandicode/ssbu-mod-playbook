@@ -68,6 +68,51 @@ class RosterEvidence(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "boot"):
                 roster.parked_cpu(ctx, "different")
 
+    def test_cycle_solo_uses_the_native_default_for_each_untouched_role(self):
+        for seat, key in enumerate(roster.SOLO):
+            with self.subTest(seat=seat), ExitStack() as stack:
+                ctx = Mock()
+                other = roster.SOLO[1 - seat]
+                live = {other: [1, 0], "trio_practice": [0, 1]}
+                original = json.dumps({"menu": live}).encode()
+
+                def press(_ctx, button):
+                    self.assertEqual(button, "y")
+                    live[key] = [0, 1] if live.get(key) == [1, 0] else [1, 0]
+
+                def stub(obj, name, **kwargs):
+                    return stack.enter_context(patch.object(obj, name, **kwargs))
+
+                for name in ("set_list", "swapping", "pick", "partner", "partner_pair",
+                             "cycle", "restore_lists", "cell", "close_grid", "evidence_end"):
+                    stub(roster, name)
+                stub(roster, "settings", side_effect=lambda _ctx: json.dumps({"menu": live}).encode())
+                stub(roster, "evidence_start", return_value=(original, {}))
+                grid = stub(roster, "roster_grid")
+                buttons = stub(roster, "touch", side_effect=press)
+                stub(roster.routes, "fighter_entry", return_value={"kind": 75, "tile": 15})
+                stub(roster.film, "take", return_value=nullcontext(Mock()))
+                stub(roster.routes, "_save", side_effect=lambda ctx, name, value: value)
+
+                roster.solo(ctx, seat, False)
+                grid.assert_not_called()
+                result = roster.climber_cycle(ctx, seat)
+                self.assertEqual([case["marked"] for case in result["cases"]], [True, False])
+                self.assertEqual([call.args[1] for call in grid.call_args_list], [seat, seat])
+                self.assertEqual(buttons.call_count, 2)
+                self.assertEqual(live[key], [0, 1])
+                self.assertEqual(live[other], [1, 0])
+
+    def test_cycle_solo_requires_the_explicit_toggle_write(self):
+        with ExitStack() as stack:
+            for name in ("roster_grid", "cell", "touch", "close_grid"):
+                stack.enter_context(patch.object(roster, name))
+            stack.enter_context(patch.object(roster.routes, "fighter_entry", return_value={"tile": 15}))
+            stack.enter_context(patch.object(roster, "settings", side_effect=[
+                b'{"menu":{"solo_popo_cpu":[1,0]}}', b'{"menu":{}}']))
+            with self.assertRaisesRegex(RuntimeError, "Solo mark did not change"):
+                roster.solo(Mock(), 1, False)
+
     def test_solo_requires_the_climber_on_the_selected_seat(self):
         with patch.object(roster.routes, "native_state", return_value={
                 "roster": {1: {"kind": 2, "nana": False}}, "roster_frames": {1: 362245}}):
@@ -85,6 +130,53 @@ class RosterEvidence(unittest.TestCase):
         samples = [{"roster": {1: body}, "roster_frames": {1: frame}} for frame in (363986, 363986, 364045)]
         with patch.object(roster.routes, "native_state", side_effect=samples):
             self.assertEqual([s["frame"] for s in roster.partner_pair(object(), 1, True)], [363986, 364045])
+
+    def test_preload_choice_walks_clamped_options_in_both_directions(self):
+        for key, choices in preload.CHOICES.items():
+            cases = [(len(choices) - 1, 0), (0, len(choices) - 1)]
+            if key == "cycle_preload_ready_fighters":
+                cases.append((choices.index("10"), choices.index("8")))
+            for start, target in cases:
+                with self.subTest(key=key, start=start, target=target), ExitStack() as mocks:
+                    rows = list(preload.CHOICES)
+                    row = -2   # Respawn, Loading group header, then its expanded rows.
+                    index = start
+                    ack = 438
+                    actions = []
+                    replies = []
+
+                    def touch(_ctx, button):
+                        nonlocal row, index, ack
+                        if button == "down":
+                            row += 1
+                        else:
+                            self.assertEqual(rows[row], key)
+                            actions.append(button)
+                            index = max(0, min(len(choices)-1, index + {"left": -1, "right": 1}[button]))
+                        ack += 1
+
+                    def menu(_ctx, **expected):
+                        observed = {"open": "1", "depth": "0", "page": "fighters_stages", "ack": str(ack),
+                                    "ack.result": "handled", "row_id": rows[row] if row >= 0 else "",
+                                    "focus": "fighters_stages/-/20/row" if row == -1 else f"row/{row}",
+                                    "list.value": f"<  {choices[index]}  >"}
+                        for name, wanted in expected.items():
+                            self.assertEqual(observed.get(name), str(wanted))
+                        if "ack" in expected:
+                            replies.append((expected["ack"], expected.get("ack.result")))
+                        return observed
+
+                    def settings(_ctx):
+                        return json.dumps({"menu": {key: [int(i == index) for i in range(len(choices))]}}).encode()
+
+                    for fn, effect in (("touch", touch), ("menu", menu), ("settings", settings)):
+                        mocks.enter_context(patch.object(roster, fn, side_effect=effect))
+                    mocks.enter_context(patch.object(roster, "root_row"))
+                    mocks.enter_context(patch.object(preload.routes, "tr_close"))
+                    preload.loading_choice(Mock(), key, target)
+                    self.assertEqual(index, target)
+                    self.assertEqual(actions, ["left" if target < start else "right"] * abs(target - start))
+                    self.assertEqual(replies, [(n, "handled") for n in range(ack-len(actions)+1, ack+1)])
 
     def test_preload_grades_actual_prepress_cohort(self):
         for header, body, expected in [("Fighters", "Ready 8/8", "resident"),
