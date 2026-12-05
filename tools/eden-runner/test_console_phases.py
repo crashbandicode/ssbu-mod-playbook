@@ -98,7 +98,7 @@ class ConsolePhasesTests(unittest.TestCase):
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(output):
             code = console_phases.execute(phase, self.run)
-        return code, output.getvalue()
+        return code, output.getvalue().replace(os.linesep, '\n')
 
     def wait_for(self, condition):
         deadline = time.monotonic() + 8
