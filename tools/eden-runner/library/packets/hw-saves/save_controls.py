@@ -1,6 +1,7 @@
 """Numbered-save and real-time speed controls flown on the December 4 Switch."""
 from contextlib import contextmanager
 import json
+import re
 from pathlib import Path
 import sys
 import time
@@ -218,16 +219,23 @@ def game_speed(ctx):
     return proof
 
 
-def ko_effect(pairs, saved, bound):
+def ko_effect(pairs, saved, bound, loads=()):
     bodies = [pair[0] for pair in pairs]
     lowest = min(range(len(bodies)), key=lambda i: bodies[i]["y"])
-    respawn = next((i for i, a in enumerate(bodies) if i >= lowest and a["status"] in (181,182)), None)
-    require(bodies[lowest]["y"] < 0 and respawn is not None, "the recorded run did not witness a KO and respawn")
-    after = bodies[respawn+1:]
-    require(after and after[-1]["situation"] == 0 and after[-1]["status"] == 0, "P1 did not settle after respawn")
+    low = bodies[lowest]
+    settled = bodies[-1]
+    require(low["y"] < 0 and settled["situation"] == 0 and settled["status"] == 0,
+            "P1 did not fall below the stage and settle")
     if bound:
-        return {"lowest":bodies[lowest], "respawn":bodies[respawn], "settled":after[-1],
+        require(low["situation"] == 2 and len(loads) == 1
+                and low["frame"] < loads[0] <= settled["frame"],
+                "the fall did not trigger one native load before P1 settled")
+        return {"lowest":low, "loaded_frame":loads[0], "settled":settled,
                 "residuals":[near_pose(a,b) for a,b in zip(pairs[-1],expected_pair(saved,False))]}
+    require(not loads, "a native load occurred without a bound Save")
+    respawn = next((i for i, a in enumerate(bodies) if i >= lowest and a["status"] in (181,182)), None)
+    require(respawn is not None and respawn < len(bodies)-1, "stock KO and respawn were not observed")
+    after = bodies[respawn+1:]
     require(all(a["x"] != saved["player"]["x"] for a in after) and after[-1]["x"] == 0,
             "unbound P1 did not take the stock Battlefield respawn route")
     return {"lowest":bodies[lowest],"respawn":bodies[respawn],"settled":after[-1]}
@@ -260,8 +268,14 @@ def auto_load(ctx):
                 if not bound:
                     cloud.binding(ctx,records,name,False)
                 cue("Bound KO" if bound else "Unbound KO")
-                samples = walk_off(ctx)
+                cursor = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
+                try:
+                    samples = walk_off(ctx)
+                    loads = [int(m[1]) for line in cursor.read()
+                             if (m := re.match(r"\[TrainingRooms\] save_state loaded .*?\bframe=(\d+)\b", line))]
+                finally:
+                    cursor.close()
                 proof["samples"]["bound" if bound else "unbound"] = {
-                    "trace":samples,"effect":ko_effect(samples,records[name],bound)}
+                    "trace":samples,"effect":ko_effect(samples,records[name],bound,loads)}
         native.reset(ctx,lambda:native.roles(ctx))
     return proof

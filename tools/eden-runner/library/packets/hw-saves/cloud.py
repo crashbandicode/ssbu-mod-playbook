@@ -149,7 +149,9 @@ def run(ctx):
     name = f"saves/{scratch}.json"
     reserve(ctx,name)
     with native.taking(ctx,"cloud-limit-on-load",420) as (proof,cue):
-        routes.set_player(ctx,"Cloud")
+        proof["picker_before"] = native.settings(ctx)["player_character"]
+        selected = routes.set_player(ctx,"Cloud")
+        proof["picker_cloud"] = selected["verified"]["one_hot"]
         read = lambda: native.roles(ctx,pair=("Cloud",pair[1]))
         read()
         original = json.loads(observed_file(ctx,"settings.json"))["menu"]
@@ -201,6 +203,7 @@ def run(ctx):
                 else:
                     binding(ctx,docs,scratch,False)
             native.set_option(ctx,"saves","save_state_enable","toggle",original["save_state_enable"])
-            routes.set_player(ctx,pair[0])
+            returned = routes.set_player(ctx,pair[0])
+            proof["picker_return"] = returned["verified"]["one_hot"]
             native.roles(ctx,pair=pair)
     return proof

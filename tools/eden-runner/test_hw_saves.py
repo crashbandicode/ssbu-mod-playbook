@@ -164,7 +164,13 @@ class StockSaves(unittest.TestCase):
         saved = {role: {"fighter_kind":a["kind"],"situation_kind":0,"lr":a["lr"],
                         "x":a["x"],"y":a["y"]} for role,a in (("player",p),("cpu",cpu))}
         trace = [(dict(p,x=-168.39375,y=-145.30588,status=181),cpu),(dict(p,x=0,y=170,status=182),cpu)]
-        self.assertEqual(controls.ko_effect(trace+[(p,cpu)],saved,True)["settled"],p)
+        fall = dict(p, x=-158.00078, y=-126.70585, frame=60351, situation=2, status=14)
+        recovered = dict(p, frame=60378)
+        bound_trace = [(fall,cpu),(recovered,cpu)]
+        self.assertEqual(controls.ko_effect(bound_trace,saved,True,[60369])["settled"],recovered)
+        for loads in ([], [60350], [60379], [60369,60370]):
+            with self.subTest(loads=loads), self.assertRaises(ValueError):
+                controls.ko_effect(bound_trace,saved,True,loads)
         self.assertEqual(controls.ko_effect(trace+[(dict(p,x=0,y=47.199),cpu)],saved,False)["settled"]["x"],0)
         with self.assertRaises(ValueError):
             controls.ko_effect(trace+[(p,cpu)],saved,False)
