@@ -92,7 +92,8 @@ class RepositoryEvidence(unittest.TestCase):
 
     def test_missing_handoff_and_generic_mentions_do_not_pass(self):
         for declaration in ('', 'Do not add a handoff file here.', 'External handoff: pending.',
-                            'Handoff lives outside the repository.', 'External handoff: docs/HANDOFF.md'):
+                            'Handoff lives outside the repository.', 'External handoff: docs/HANDOFF.md',
+                            '<!-- External handoff: ../obsolete/HANDOFF.md -->'):
             with self.subTest(declaration=declaration):
                 self.assertEqual(self.result({'AGENTS.md': declaration}, 'handoff file present')[0], 'fail')
 

@@ -375,10 +375,12 @@ def qualified_trace_evidence(trace, names, metadata):
            for name in names):
         return ['explicit test evidence needs a named test'], []
 
-    links = []
+    links, local_names = [], set()
+    pinned_receipt = False
     for target, body, pin in trace_linked_receipts(trace, metadata['receipt']):
         if pin is not None:
-            if len(commit) in (40, 64) or pin.startswith(commit):
+            if pin.startswith(commit):
+                pinned_receipt = True
                 links.append(f'{repository}@{commit} [pinned HTTPS receipt]({target})')
         elif not trace_receipt_pins_match(body, repository, commit):
             return [f'local receipt does not corroborate {repository}@{commit}'], []
@@ -386,9 +388,15 @@ def qualified_trace_evidence(trace, names, metadata):
             for name in names:
                 if trace_receipt_refutes(body, name):
                     return [f'local receipt records `{name}` as failed or untested'], []
-            links.append(f'{repository}@{commit} [local receipt](<{target}>)')
+            matched = {name for name in names if re.search(rf'(?<![\w]){re.escape(name)}(?![\w])', body)}
+            if matched:
+                local_names.update(matched)
+                links.append(f'{repository}@{commit} [local receipt](<{target}>)')
     if not links:
-        return ['explicit test evidence needs a linked local receipt or immutable HTTPS permalink'], []
+        return ['explicit test evidence needs a linked receipt naming the test or a matching immutable HTTPS permalink'], []
+    missing = [name for name in names if name not in local_names]
+    if missing and not pinned_receipt:
+        return [f'no linked receipt names `{name}`' for name in missing], []
     return [], links
 
 
@@ -769,7 +777,7 @@ def handoff_location(repo):
     if (repo / 'HANDOFF.md').is_file():
         return 'HANDOFF.md'
     # Check the declaration itself: a prohibition on committing the handoff names no location.
-    instructions = read(repo / 'AGENTS.md')
+    instructions = re.sub(r'<!--.*?(?:-->|\Z)', '', read(repo / 'AGENTS.md'), flags=re.S)
     pattern = r'\b(?:external\s+)?handoff(?:\s+file)?(?:\s*:\s*|\s+(?:lives|is kept|is stored)\s+(?:at|in|under)\s+)'
     for paragraph in re.split(r'\n\s*\n', instructions):
         for match in re.finditer(pattern, ' '.join(paragraph.split()), re.I):

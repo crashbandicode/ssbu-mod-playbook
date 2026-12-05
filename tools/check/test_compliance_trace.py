@@ -91,8 +91,12 @@ class ExternalDesignTrace(unittest.TestCase):
                               '| equal capitals | \x60test_glyph_height\x60 |\n')
         self.assertEqual(self.trace_row()[2], 'fail')
 
-    def test_aggregate_receipt_can_cover_multiple_named_tests(self):
+    def test_aggregate_count_without_test_names_is_not_evidence(self):
         self.write_receipt('host tests: 9 passed, 0 failed\n')
+        self.assertEqual(self.grade()[2], 'fail')
+
+    def test_one_suite_can_name_all_its_passing_tests(self):
+        self.write_receipt('test_glyph_height: PASS\ntest_source_em: PASS\n')
         row = self.grade(tests='\x60test_glyph_height\x60, \x60test_source_em\x60')
         self.assertEqual(row[2], 'pass', row)
         self.assertIn('cross-repository', row[3])
@@ -112,7 +116,7 @@ class ExternalDesignTrace(unittest.TestCase):
         local = self.plugin / 'tests'
         local.mkdir()
         (local / 'font.rs').write_text('#[test]\nfn test_local_font() {}\n')
-        self.write_receipt('host tests: 9 passed, 0 failed\n')
+        self.write_receipt('test_glyph_height: PASS\n')
         self.grade()
         self.trace.write_text(self.trace.read_text()
                               + '| local resizing | font | \x60test_local_font\x60 | | | |\n')
@@ -120,6 +124,14 @@ class ExternalDesignTrace(unittest.TestCase):
         self.trace.write_text('| Operator clause | Test | Receipt |\n| --- | --- | --- |\n'
                               '| local resizing | \x60test_local_font\x60 | [old receipt](missing.md) |\n')
         self.assertEqual(self.trace_row()[2:], ('pass', '1 clause(s), every test found'))
+
+    def test_nonempty_unrelated_receipt_and_missing_test_fail(self):
+        self.write_receipt('A revised installation guide.\n')
+        self.assertEqual(self.grade()[2], 'fail')
+        self.write_receipt('test_glyph_height: PASS\n')
+        row = self.grade(tests='\x60test_glyph_height\x60, \x60test_source_em\x60')
+        self.assertEqual(row[2], 'fail')
+        self.assertIn('no linked receipt names `test_source_em`', row[3])
 
     def test_only_supplied_link_is_resolved(self):
         self.write_receipt('test_glyph_height: PASS\n')
@@ -140,10 +152,11 @@ class ExternalDesignTrace(unittest.TestCase):
         self.assertEqual(row[2], 'pass', row)
         self.assertIn(permalink, row[3])
         self.assertIn('linked evidence', row[3])
-        for mutable in ('https://git.example.test/imgui/fork/src/branch/main/evidence/green.txt',
-                        'https://git.example.test/imgui/fork/blob/main/evidence/green.txt'):
-            with self.subTest(mutable=mutable):
-                self.assertEqual(self.grade(receipt=f'[Host receipt]({mutable})')[2], 'fail')
+        mismatched = 'https://git.example.test/imgui/fork/src/commit/' + 'e' * 40 + '/evidence/green.txt'
+        for invalid in ('https://git.example.test/imgui/fork/src/branch/main/evidence/green.txt',
+                        'https://git.example.test/imgui/fork/blob/main/evidence/green.txt', mismatched):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.grade(receipt=f'[Host receipt]({invalid})')[2], 'fail')
 
     def test_explicitly_untested_named_prose_is_not_evidence(self):
         self.write_receipt('The test_glyph_height test was not run on this device.\n')

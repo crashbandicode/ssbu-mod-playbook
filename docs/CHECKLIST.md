@@ -72,7 +72,8 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   exists. The design report is a working file beside the handoff; the README and shipped docs still carry no operator
   quotes. For a test in another repository, add `Repository`, `Commit` and `Receipt` columns. Give
   the external repository, Git revision, exact test name in the Test column, and a link to its
-  receipt. The report labels these references cross-repository. Evidence: `compliance.py --trace <design report>`.
+  receipt. A local receipt names the tests it covers. An immutable HTTPS permalink identifies the recorded
+  commit. The report labels these references cross-repository. Evidence: `compliance.py --trace <design report>`.
 
 ## Hook safety
 
