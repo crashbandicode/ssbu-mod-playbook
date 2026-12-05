@@ -52,6 +52,10 @@ def prepare(config_path, out):
         rig[field] = path(rig[field])
     if isinstance(rig["parity_session"], str):
         rig["parity_session"] = path(rig["parity_session"])
+    for gate in ("cold_title", "post_chord_main"):
+        if isinstance(rig["parity_session"], dict) and gate in rig["parity_session"]:
+            spec = rig["parity_session"][gate]
+            spec["reference"] = path(spec["reference"])
     for field in ("baseline", "source"):
         config["ftp"][field] = path(config["ftp"][field])
     for packet in config["packets"]:
@@ -65,8 +69,20 @@ def prepare(config_path, out):
         dest = out / "materialized" / packet["name"]
         args = [sys.executable, str(builder), str(dest), "--instance", "sw", "--hardware",
                 "--tree", path(config["source_tree"])]
-        if family == "hw-cpu-vis":
+        if family in ("hw-cpu-vis", "hw-saves"):
             args += ["--bridge-tree", path(config["bridge_tree"]), "--pins", rig["pins"]]
+        if not builder.exists() and (builder.parent/"dependencies.json").is_file():
+            target = config["release"]
+            shared = builder.parent.parent/"tr-smoke"/"materialize.py"
+            args = [sys.executable, str(shared), str(dest), "--packet", str(builder.parent),
+                    "--instance", "sw", "--hardware", "--tree", path(config["source_tree"]),
+                    "--commit", target["commit"], "--nro-sha256", target["sha256"], "--pins", rig["pins"]]
+        if family == "hw-ldn":
+            args = [sys.executable, str(builder), str(dest), "--mode", packet["mode"],
+                    "--tree", path(config["source_tree"]), "--bridge-tree", path(config["bridge_tree"]),
+                    "--pins", rig["pins"]]
+            if packet.get("pair"):
+                args.extend(("--pair", path(packet["pair"])))
         subprocess.run(args, check=True)
         packet["manifest"] = str(dest / "rows.json")
     return config
@@ -109,6 +125,12 @@ def validate(config):
         if load(manifest.parent / "card-pins.json")["plugins"] != pins:
             raise ValueError(f"{name}: packet plugin set differs")
         rows = runner.expand_library(plan)["rows"]
+        if any(row.get("on") == "peer" for row in rows) or packet.get("managed_peer"):
+            import console_peer
+            console_peer.validate(config["peer"])
+            if config["peer"]["plugin_sha256"] != pins[parity_admission.TR]:
+                raise ValueError("owned peer and console must have the same TrainingRooms pin")
+            packet["managed_peer"] = True
         ids = {r["id"] for r in rows}
         selected = packet.get("rows", [r["id"] for r in rows])
         if (not selected or len(set(selected)) != len(selected) or not set(selected) <= ids
@@ -171,8 +193,12 @@ class Console:
         current = self.out / "bridge-add" / "journal.json"
         if out.exists():
             prior = load(out / "journal.json")
-            if prior[0].get("mode") != mode or prior[-1]["phase"] != "verified":
-                raise RuntimeError(f"{out}: incomplete FTP transaction; retain the rig and all readbacks")
+            if prior[-1]["phase"] != "verified":
+                with self.sd() as connection:
+                    parity_ftp.reconcile_session(connection, out, load(ftp["baseline"])["files"],
+                                                 self.pins["plugins"][parity_ftp.NAME], mode)
+            if prior[0].get("mode") != mode:
+                raise RuntimeError("existing transaction belongs to a different operation")
         else:
             parity_ftp.run(SimpleNamespace(mode=mode, host=ftp["host"], port=ftp["port"], out=out,
                             baseline=Path(ftp["baseline"]), source=Path(ftp["source"]), current=current if mode=="remove" else None,
@@ -199,6 +225,11 @@ class Console:
     def packets(self):
         for packet in self.config["packets"]:
             name = packet["name"]
+            if packet.get("managed_peer") and not getattr(self.rig, "peer", None):
+                import console_peer
+                peer = console_peer.Peer(self.config["peer"], self.out / "peer")
+                peer.start()
+                self.rig.peer = peer
             if packet.get("new_boot"):
                 self.stage("cold-" + name, lambda: self.rig.cold_restart(parity_session=self.admission_config(),
                                                                           card_receipt=self.out / "installed.json"))
@@ -213,6 +244,12 @@ class Console:
                     raise RuntimeError(f"{name}: runner ended {result}")
             self.stage("packet-" + name, execute)
 
+    def startup_files(self):
+        from console_observe import Observations
+        boot = load(self.rig.run / "journal.json")["physical_identity"]["boot"]
+        obs = Observations(self.rig.run, boot)
+        fixtures.startup_files(self.baseline, boot, obs.file_digest)
+
     def preclose(self):
         from console_observe import Observations
         journal = load(self.rig.run / "journal.json")
@@ -226,8 +263,13 @@ class Console:
                     raise RuntimeError("unverified native output: " + name)
                 fixtures.record_owned(self.baseline, "native-course", name, digest)
         owned = load(self.baseline / "owned.json")
+        for name in sorted(owned.keys() & fixtures.APPEND_LOGS):
+            digest = obs.file_digest(name)
+            fixtures.preclose_log(self.baseline, name, obs.run / "bridge/files" / name, digest)
+        owned = load(self.baseline / "owned.json")
         named = {name for changes in console_rows.read(self.baseline / "row-hashes.json", {}).values() for name in changes}
-        current = {name: obs.file_digest(name) for name in sorted(named | owned.keys())}
+        current = {name: owned[name]["sha256"] if name in owned and name in fixtures.APPEND_LOGS
+                   else obs.file_digest(name) for name in sorted(named | owned.keys())}
         if any(current[n] != entry["sha256"] for n, entry in owned.items()):
             raise RuntimeError("run-owned output changed after the final row")
         atomic_json(self.baseline / "preclose.json", current)
@@ -259,12 +301,19 @@ class Console:
         self.stage("launched", self.rig.launch)
         self.stage("admitted", self.rig.admit)
         try:
+            self.stage("startup-files", self.startup_files)
             self.packets()
         finally:
-            if self.rig.state.get("navigation_stop"):
-                self.mark("handback", "stopped", reason="unrecognized native dialog", observation=self.rig.state["navigation_stop"])
-            else:
-                self.cleanup()
+            try:
+                if self.config.get("peer") and getattr(self.rig, "peer", None):
+                    self.rig.peer.finish()
+            finally:
+                self.rig.peer = None
+                if self.rig.state.get("navigation_stop"):
+                    self.mark("handback", "stopped", reason="unrecognized native dialog",
+                              observation=self.rig.state["navigation_stop"])
+                else:
+                    self.cleanup()
 
 
 def report(config, out):

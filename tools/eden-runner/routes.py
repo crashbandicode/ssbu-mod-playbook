@@ -2780,6 +2780,8 @@ def native_state(ctx, fresh=(), cap=6.0, *, roster_entries=()):
     """The bridge's native reads (ssbu-hw-bridge; `switch_hw.py up --bridge-host` or an Eden bridge capture): the newest
     frame/wall, both bodies' `state pos`, stage, roster, items, speed and status ids (`switch_hw.bridge_state`).
     `fresh` (pos, speed, roster, status) are asked for first. Needs the instance's `bridge_log`."""
+    if getattr(ctx, 'instance', {}).get('managed_peer') is True:
+        return ctx.runner.peer_native(ctx.on, fresh, cap, roster_entries)
     options = {'roster_entries': roster_entries} if roster_entries else {}
     state = _switch_hw().bridge_state(instance_path(ctx, 'bridge_log').parent, tuple(fresh), cap, **options)
     metrics = getattr(getattr(ctx, 'runner', None), 'setup_metrics', None)

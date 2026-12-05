@@ -1,0 +1,78 @@
+"""Fresh file receipts and restore comparisons shared by native Save and Setup rows."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hashlib
+import json
+
+from console_fixtures import components
+from console_observe import Observations
+from physical_bridge import atomic_json
+from c_predicates import f32, residual
+import routes
+
+
+def observed_file(ctx, name, allow_absent=False):
+    log = routes.instance_path(ctx, "bridge_log")
+    boot = routes.BridgePickerIO(ctx).read("ssbu.ui", 6).block["boot"]
+    obs = Observations(log.parent, boot)
+    obs.log = log
+    digest = obs.file_digest(name, allow_absent=allow_absent)
+    if digest is None:
+        return None
+    raw = (log.parent/"bridge"/"files"/name).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise RuntimeError("native file changed after read: "+name)
+    return raw
+
+
+def session_path(ctx, name):
+    return Path(ctx.runner.out).parent/name
+
+
+def ledger(ctx, name):
+    path = session_path(ctx, name)
+    return json.loads(path.read_bytes()) if path.exists() else {}
+
+
+def reserve(ctx, name):
+    parts = components(name)
+    if len(parts) != 2 or parts[0] not in ("saves","setups") or not parts[1].endswith(".json"):
+        raise ValueError("expected a named save or setup")
+    original = json.loads(session_path(ctx, "parity-session.json").read_bytes())["file_inventory"]
+    reserved = ledger(ctx,"parity-file-intents.json")
+    if (name in original or name in reserved or name in ledger(ctx,"parity-owned-files.json")
+            or observed_file(ctx,name,allow_absent=True) is not None):
+        raise RuntimeError("name is already occupied: "+name)
+    reserved[name] = {"row":Path(ctx.row_dir).name,"was_absent":True}
+    atomic_json(session_path(ctx,"parity-file-intents.json"), reserved)
+
+
+def claim(ctx, name, raw):
+    if not raw or len(raw) > 32768:
+        raise ValueError("expected a small, complete native save")
+    if ledger(ctx,"parity-file-intents.json").get(name,{}).get("row") != Path(ctx.row_dir).name:
+        raise RuntimeError("no absence receipt for this row and name")
+    if observed_file(ctx,name) != raw:
+        raise RuntimeError("native file differs from its creation receipt")
+    digest = hashlib.sha256(raw).hexdigest()
+    owned = ledger(ctx,"parity-owned-files.json")
+    owned[name] = digest
+    atomic_json(session_path(ctx,"parity-owned-files.json"), owned)
+    return digest
+
+
+def near_pose(actual, saved):
+    """Compare one role's restored native pose and retain measured f32 residuals."""
+    if (int(actual["kind"]) != saved["fighter_kind"] or int(actual["situation"]) != saved["situation_kind"]
+            or float(actual["lr"]) != saved["lr"]):
+        raise RuntimeError("restored fighter, grounded state or facing differs")
+    result = {}
+    for key in ("x","y"):
+        expected = f32(saved[key])
+        observed = f32(float(actual[key]))
+        value = residual(observed,expected,direction=1 if observed >= expected else -1)
+        if not value["accepted"]:
+            raise RuntimeError(f"restored {key} differs: {value}")
+        result[key] = value
+    return result

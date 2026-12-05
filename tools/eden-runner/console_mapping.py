@@ -30,17 +30,26 @@ def classify(samples):
 def measure(observer, tap, path, *, required=("jump", "attack", "shield", "grab"), clock=time.monotonic):
     def ready():
         ui = observer.state("ssbu.ui")["values"]
-        if (ui.get("screen") != "training" or ui.get("pause.open") not in (None, "0", "no")
+        if ui.get("screen") == "training":
+            entries = (0, 1)
+        elif (ui.get("screen") == "ldn.waiting" and ui.get("ldn.role") == "host"
+              and ui.get("ldn.net.nodes") == "1/8" and ui.get("observation.active") == "yes"
+              and ui.get("ldn.request_pending") == "no"):
+            entries = (0, 4)
+        else:
+            raise RuntimeError("measure controls in Training or an admitted solo local room")
+        if (ui.get("pause.open") not in (None, "0", "no")
                 or observer.state("tr.menu")["values"].get("open") != "0"
                 or observer.state("tr.practice")["values"].get("phase") != "idle"):
-            raise RuntimeError("measure controls in idle stock Training with both menus closed")
-    ready()
+            raise RuntimeError("measure controls with the drill idle and both menus closed")
+        return entries
+    entries = ready()
     trials, bindings = {}, {}
     identity = None
     for button in BUTTONS:
         deadline = clock() + 8
         while True:
-            pose = observer.positions()["bodies"][0]
+            pose = observer.positions(entries)["bodies"][0]
             if identity is None:
                 identity = pose["kind"]
             if pose["kind"] != identity:
@@ -50,9 +59,9 @@ def measure(observer, tap, path, *, required=("jump", "attack", "shield", "grab"
             if clock() >= deadline:
                 raise RuntimeError("fighter did not settle before isolated " + button)
         deadline = clock() + 1.45
-        samples = [pose, observer.positions(after_arm=lambda: tap(button, 155))["bodies"][0]]
+        samples = [pose, observer.positions(entries, after_arm=lambda: tap(button, 155))["bodies"][0]]
         while clock() < deadline:
-            samples.append(observer.positions()["bodies"][0])
+            samples.append(observer.positions(entries)["bodies"][0])
         if any(body["kind"] != identity for body in samples):
             raise RuntimeError("fighter changed during control measurement")
         trial = classify(samples)
@@ -62,8 +71,9 @@ def measure(observer, tap, path, *, required=("jump", "attack", "shield", "grab"
             bindings.setdefault(trial["action"], button)
         if len(bindings) == len(STATUS):
             break
-    ready()
-    receipt = {"boot": observer.boot, "fighter": identity, "bindings": bindings, "buttons": trials}
+    if ready() != entries:
+        raise RuntimeError("native scene changed during control measurement")
+    receipt = {"boot": observer.boot, "fighter": identity, "entries": entries, "bindings": bindings, "buttons": trials}
     atomic_json(path, receipt)
     if missing := set(required) - bindings.keys():
         raise RuntimeError("control mapping lacks a witnessed " + ", ".join(sorted(missing)))

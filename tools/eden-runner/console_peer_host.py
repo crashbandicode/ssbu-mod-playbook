@@ -1,0 +1,203 @@
+"""Run one owned Linux Eden peer for a mixed console packet over SSH stdio."""
+import argparse
+import base64
+import contextlib
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "eden-test")]
+import eden_test
+import routes
+import runner
+import still_fresh
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def live_pid(process):
+    pid = process["pid"]
+    if type(pid) is not int or pid <= 0:
+        return False
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return (Path("/proc/sys/kernel/random/boot_id").read_text().strip() == process["boot"]
+                and fields[0] != "Z" and fields[19] == str(process["start"]))
+    except (FileNotFoundError, IndexError):
+        return False
+
+
+class Host:
+    def __init__(self, run, expected):
+        self.run = run.resolve(strict=True)
+        self.config = config = read(run / "config.json")
+        if (self.run != run or run.name != expected["label"] or config["label"] != run.name
+                or config["owner"] != expected["owner"] or len(config["instances"]) != 1):
+            raise ValueError("peer run, owner or seat differs from the nominated claim")
+        self.seat, = config["instances"]
+        self.key = self.seat["key"]
+        self.expected = expected
+        self.manifest = run / "rows/rows.json"
+        plugin = read(self.manifest)["target"]["plugin"]
+        if (plugin["commit"], plugin["nro_sha256"], self.seat["app"]["sha256"]) != (
+                expected["source_commit"], expected["plugin_sha256"], expected["executable_sha256"]):
+            raise ValueError("peer build or staged application differs")
+        if digest(Path(self.seat["app"]["path"])) != expected["executable_sha256"]:
+            raise ValueError("staged Eden executable differs")
+        self.tool = self.ctx = None
+        self.claimed_here = False
+
+    def claim(self):
+        state = read(self.run / "state/lifecycle.json")
+        token = state.get("token")
+        if not token or not state.get("claimed") or state.get("released"):
+            raise RuntimeError("peer lifecycle claim is absent")
+        lines = eden_test._open_claims(self.run, self.config)
+        if not any(re.search(r"(?<![\w-])lifecycle=" + re.escape(token) + r"(?![\w-])", line) for line in lines):
+            raise RuntimeError("host ledger no longer contains this peer claim")
+        return token
+
+    def start(self):
+        if (self.run / "state/lifecycle.json").exists():
+            raise RuntimeError("peer label must be fresh before Up")
+        eden_test.cmd_up(self.run)
+        self.claimed_here = True
+        self.claim()
+        if eden_test.cmd_run(self.run, rows=",".join(self.expected["boot_rows"])):
+            raise RuntimeError("peer pretitle or Main row failed")
+        instances = read(self.run / "state/instances.json")
+        entry = instances[self.key]
+        profile = Path(entry["profile"])
+        if not profile.resolve().is_relative_to(self.run / "work") or profile.resolve() != profile:
+            raise ValueError("peer profile is outside its private work tree")
+        folder = profile / "user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
+        actual = {p.name: digest(p) for p in folder.glob("*.nro")}
+        if actual != read(self.run / "rows/card-pins.json")["plugins"] or actual["libtraining_rooms.nro"] != self.expected["plugin_sha256"]:
+            raise ValueError("peer's actual installed plugin set differs")
+        captures = [read(path) for path in (self.run / "out").glob("bridge-run*/capture.json")]
+        capture, = [c for c in captures if c["instance"] == self.key and c["transport"] == "file"]
+        log = Path(capture["bridge_log"])
+        if log.resolve() != log or not log.is_relative_to(self.run / "out"):
+            raise ValueError("peer capture belongs to a different run")
+        entry["bridge_log"] = str(log)
+        entry["screenshot_target"] = self.expected["screenshot_target"]
+        self.tool = runner.Runner(self.manifest, instances, self.run/"out", 15)
+        self.tool.row_dir = self.run / "out/mixed-peer"
+        self.tool.row_dir.mkdir(exist_ok=True)
+        self.ctx = runner.StepContext(self.tool, self.key)
+        self.frames = still_fresh.FrameSource(log)
+        self.reader = routes.BridgePickerIO(self.ctx)
+        return self.identity(self.reader.read("ssbu.ui", 5).block["boot"])
+
+    def identity(self, boot):
+        self.claim()
+        actual = self.reader.read("ssbu.ui", 5).block
+        journal = read(Path(self.ctx.instance["control_log"]).parent / "run.json")
+        if actual["boot"] != boot or not any(live_pid(p) for p in journal["owned_pids"]):
+            raise RuntimeError("peer process or bridge boot changed")
+        return {"boot": boot, **{k: self.expected[k] for k in
+                ("owner", "label", "source_commit", "plugin_sha256", "executable_sha256")}}
+
+    def request(self, op, args):
+        if op == "start":
+            return self.start()
+        if op == "finish":
+            if self.tool:
+                for client in self.tool.clients.values():
+                    client.close()
+            if self.claimed_here:
+                eden_test.cmd_down(self.run)
+                result = read(self.run / "out/down-cleanup.json")
+                if result.get("skipped") or result.get("kept"):
+                    raise RuntimeError("peer Down left a claim or private stage: " + str(result))
+            return {"closed": True}
+        if not self.ctx:
+            raise ValueError("peer has no admitted game")
+        if op == "identity":
+            return self.identity(args["boot"])
+        if op == "ui":
+            return self.reader.read("ssbu.ui", args["cap"]).block
+        if op == "native":
+            return routes.native_state(self.ctx, fresh=tuple(args["fresh"]), cap=args["cap"],
+                                       roster_entries=tuple(args["roster_entries"]))
+        if op == "frame":
+            return self.frames.read()
+        if op == "host":
+            import film
+            self.claim()
+            if self.ctx.call("ldn.status").get("configured_backend") != "ldn_mitm":
+                raise RuntimeError("peer native Local Wireless backend differs")
+            with film.take(self.ctx, "owned-peer-room", 300, stop_after_body=True, backend="native") as cue:
+                cue("Owned Eden peer starts from Main")
+                route = routes.wireless_room(self.ctx, unpublished_create=args["unpublished_create"])
+                ui = self.reader.read("ssbu.ui", 5).block
+                ldn = self.ctx.call("ldn.status")
+                values = ui["values"]
+                if ((values.get("screen"), values.get("ldn.role"), values.get("ldn.net.nodes"))
+                        != ("ldn.waiting", "host", "1/8") or ldn.get("peers") != 0 or ldn.get("role") != "host"):
+                    raise RuntimeError("native empty host room was not observed")
+                cue("Native Waiting host 1/8")
+            return {"route": route, "ui": ui, "ldn": ldn}
+        if op != "control":
+            raise ValueError("unknown peer request")
+        method, params = args["method"], args["params"]
+        if method == "ui.screenshot":
+            path = self.ctx.shot("physical-peer")
+            picture = Path(path)
+            record = self.tool.still_records[str(picture)]
+            if record["status"] not in ("same", "fresh"):
+                raise RuntimeError("remote screenshot failed native freshness")
+            return {"png": base64.b64encode(picture.read_bytes()).decode(), "record": record}
+        if method == "macro.play":
+            path, sha, _ = routes.macro_file("ready-start")
+            if params != {"sha256": sha}:
+                raise ValueError("unqualified peer macro")
+            params = {"path": str(path)}
+        elif method not in {"status", "ldn.status", "input.button", "input.stick", "input.reset",
+                            "macro.status", "macro.stop", "jobs.get"}:
+            raise ValueError("unsupported peer control: " + method)
+        return self.tool.clients[self.key].request(method, params)
+
+
+def serve(run):
+    host = None
+    output = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            for line in sys.stdin:
+                q = {}
+                try:
+                    q = json.loads(line)
+                    if host is None:
+                        if q["op"] != "configure":
+                            raise ValueError("configure the peer first")
+                        host = Host(run, q["args"])
+                        result = {"configured": True}
+                    else:
+                        result = host.request(q["op"], q["args"])
+                    response = {"ok": True, "value": result}
+                except Exception as exc:
+                    response = {"ok": False, "error": str(exc)}
+                print(json.dumps(response), file=output, flush=True)
+                if q.get("op") == "finish" and response["ok"]:
+                    host = None
+                    break
+        finally:
+            if host is not None and host.claimed_here:
+                host.request("finish", {})
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    serve(parser.parse_args().run)

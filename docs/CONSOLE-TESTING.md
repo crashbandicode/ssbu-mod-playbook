@@ -6,7 +6,7 @@ Use the shared runner to execute the same native rows on a physical Switch and i
 
 1. Select the rows and variants for this release. Use the checked-in packet and its qualified starting fixtures, build pins, recorded inputs and shared route gates. Name screen or fixture dependencies so another owner can tell which rows can continue after a stop. The [native smoke packet](../tools/eden-runner/library/packets/tr-smoke/README.md) shows the shared row structure. Run backend dry-runs and retain the actual Eden row receipts for new shared procedures.
 2. Stage the exact game/update, plugin SHA-256s, expected card inventory and bridge version/ABI/guard mask. Prepare an independent local copy and hash inventory of every original file and directory the rows can alter. Declare the temporary bridge, any run-owned names and the restoration scope. Existing backups, unlisted paths and other card content stay outside the transaction. Pin the pad firmware and mode, the Skyline log source, the bridge endpoint, and the OBS Switch scene, program and output volume.
-3. Prepare the private session file and dry-run it before handover. Set `rig.navigation_profile` to the copied profile with its pinned native images. Keep those images and rig addresses private. The example lists the native states, reference hashes and compared image regions. The dry-run verifies the declared contract, reference bytes and selected packet offline. Use separate fresh output directories for dry-run and live run. [Navigation profile format](../tools/eden-runner/library/console-navigation.example.json)
+3. Prepare the private session file and dry-run it before handover. Set `rig.navigation_profile` to the copied profile with its pinned native images. Keep those images and rig addresses private. The example lists the native states, reference hashes and compared image regions. The dry-run verifies the declared contract, reference bytes and selected packet offline. Use separate fresh output directories for dry-run and live run. [Session configuration](../tools/eden-runner/library/console-session.example.json) · [Navigation profile](../tools/eden-runner/library/console-navigation.example.json)
 4. The operator confirms one rig handover and the authorized card scope before the live command. The user connects and disconnects the Switch, confirms the initial HOME screen and available DBI SD access, and handles physical reseating or manual recovery. Keep credentials out of the session file, handoff and evidence.
 
 ```powershell
@@ -15,6 +15,8 @@ Use the shared runner to execute the same native rows on a physical Switch and i
 ```
 
 Use the required [host shell and resource limits](WORKFLOW.md) for these commands. The session uses the canonical runner internally. Keep the live output directory, the session configuration and the journals together. Inspect the last acknowledged phase and observed screen after a stop. Reconcile an ambiguous transaction or action before issuing another write or pad input.
+
+For an Eden rehearsal with a declared file effect, pass `--fixture-session SESSION_DIRECTORY` to `eden_test.py run` before the packet loads the game. Keep the same session directory and private profile across a cold setter/reader pair. Down stops the owned guest, verifies the restored data against the original inventory and retains evidence before pruning. A checkout failure leaves the private profile available for inspection. [Eden fixture checkout](../tools/eden-runner/eden_checkout.py)
 
 ## Admission and rows
 

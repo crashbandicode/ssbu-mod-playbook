@@ -1492,7 +1492,7 @@ def set_aside(run, rows):
             (out / row).rename(out / f'{row}.rerun-{n}')
 
 
-def cmd_run(run, retry=False, rows=None):
+def cmd_run(run, retry=False, rows=None, fixture_session=None):
     code = sh([*_python(), str(RUNNER), 'up-check', str(run / 'rows' / 'rows.json'),
                '--out', str(run / 'out')], run / 'dry-run.log')
     if code:
@@ -1505,7 +1505,8 @@ def cmd_run(run, retry=False, rows=None):
     stamp(run, 'run_start')
     code = sh([*_python(), str(RUNNER), 'run', str(run / 'rows' / 'rows.json'),
                '--instances', str(run / 'state' / 'instances.json'), '--out', str(run / 'out'),
-               *(['--rows', rows] if rows else [])], run / 'runner.log')
+               *(['--rows', rows] if rows else []),
+               *(['--fixture-session', str(fixture_session)] if fixture_session else [])], run / 'runner.log')
     stamp(run, 'run_end')
     cmd_pace(run)  # informational after every run call; `pace` alone exits 2 when over budget
     return code
@@ -3925,6 +3926,12 @@ def cmd_down(run, keep_state=False, forced_over_runner=None):
             keep(f'{path.relative_to(run)}/', path, reason)
         # An unknown peer vetoes the prune itself, even when no copy is visible to this scan.
         stop = guard.blocked or ('a copy of this run is kept' if held else None)
+        if not stop and (run / "state/fixture-checkout.json").is_file():
+            # Down has stopped this guest, retained its private profile and checked the ledger.
+            # Preserve that profile and the restore journal if any byte cannot be accounted for.
+            sys.path.insert(0, str(RUNNER.parent))
+            from eden_checkout import restore_after_down
+            restore_after_down(run)
         if not stop:
             sizes = [(path, _path_bytes(path)) for path in copies]
             prune_code = lifecycle(run, 'down', *evidence)
@@ -4103,6 +4110,7 @@ def main(argv=None):
                        help='allow pins inside another run folder')
     p = sub.add_parser('run')
     p.add_argument('run', type=Path)
+    p.add_argument('--fixture-session', type=Path, help='use the session checkout for measured file effects')
     p.add_argument('--retry', action='store_true')
     p.add_argument('--rows', help='comma-separated row ids to run again in this boot, passed or failed; the earlier '
                                   'receipt is kept as out/<id>.rerun-<n>.json')
@@ -4158,7 +4166,7 @@ def _dispatch(args):
     elif args.mode == 'up':
         cmd_up(args.run.resolve(), args.skip_setup_plan, args.allow_volatile_pins)
     elif args.mode == 'run':
-        return cmd_run(args.run.resolve(), args.retry, args.rows)
+        return cmd_run(args.run.resolve(), args.retry, args.rows, args.fixture_session)
     elif args.mode == 'report':
         return cmd_report(args.run.resolve())
     elif args.mode == 'down':

@@ -4072,6 +4072,10 @@ class Runner:
             try:
                 self.session_start()
                 start_mark = self.session_mark('row-start', row['id'])
+                if getattr(self, 'require_row_recording', False):
+                    split = (start_mark or {}).get('split') or {}
+                    if not (split.get('ok') and split.get('file') and isinstance(split.get('file_rec_ms'), (int, float))):
+                        raise StopRun(f"{row['id']}: no verified start of its dedicated OBS file")
             except StopRun as error:  # never run a row unrecorded: stopped before any of its input
                 self.captures = None
                 receipt.update(status='FAILED', error=repr(error), ended=time.time(), not_executed=True)
@@ -4417,6 +4421,7 @@ def main(argv=None):
     parser.add_argument('--instances', type=Path, help='instances.json written at Up (run mode)')
     parser.add_argument('--out', type=Path, help='output folder (default: <manifest folder>/out)')
     parser.add_argument('--fixture', type=Path, help='replay: directory containing fixture.json')
+    parser.add_argument('--fixture-session', type=Path, help='run: baseline the owned Eden profile before load and verify declared cold pairs')
     parser.add_argument('--capture-fixtures', action='store_true',
                         help='save an offline fixture for each passing row')
     parser.add_argument('--rows', '--only', dest='rows',
@@ -4501,6 +4506,11 @@ def main(argv=None):
         tool = Runner(manifest, instances, out, args.pace_minutes, on_failure=args.on_failure,
                       instances_sha256=instances_sha256)
         tool.capture_fixtures = bool(args.capture_fixtures or args.mode == 'capture-fixture')
+        if args.fixture_session:
+            import eden_checkout
+            if len(instances) != 1 and not args.on:
+                parser.error("--fixture-session needs --on for a multi-instance packet")
+            eden_checkout.bind(tool, args.fixture_session, args.instances, args.on or next(iter(instances)))
         result = tool.run(only)
         if result == 'REVIEW':
             return 4

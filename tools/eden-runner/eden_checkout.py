@@ -17,9 +17,10 @@ class ProfileFiles:
     """Local private SD tree with the same counted reads and checked writes as DBI."""
     private_profile = True
 
-    def __init__(self, root):
+    def __init__(self, root, *, allow_missing=False):
         self.root = Path(root)
-        if self.root.resolve() != self.root or not self.root.is_dir():
+        self.missing = allow_missing and not self.root.exists()
+        if self.root.resolve() != self.root or not (self.root.is_dir() or self.missing):
             raise ValueError("private data root must be an actual directory")
 
     def file(self, remote):
@@ -39,6 +40,8 @@ class ProfileFiles:
     def retrlines(self, cmd, receive):
         if cmd != "LIST":
             raise ValueError(cmd)
+        if self.missing and self.directory == self.root and not self.root.exists():
+            return
         for path in self.directory.iterdir():
             if path.is_symlink() or not (path.is_dir() or path.is_file()):
                 raise ValueError("indirect or special file in the profile")
@@ -69,13 +72,18 @@ class ProfileFiles:
 
 
 def closed_profile(instances_path, instance):
+    instances_path = Path(instances_path)
     instances = json.loads(instances_path.read_bytes())
     entry = instances[instance]
-    if entry.get("hardware") or "profile" not in entry or not entry.get("pid"):
+    if entry.get("hardware") or "profile" not in entry or not entry.get("control_log"):
         raise ValueError("an owned Eden instance from Up is required")
     profile = Path(entry["profile"])
     if not profile.is_absolute() or profile.is_symlink():
         raise ValueError("invalid private Eden profile")
+    journal = json.loads((Path(entry["control_log"]).parent / "run.json").read_bytes())
+    owned = journal["owned_pids"]
+    if not owned or not all(type(item.get("pid")) is int and item["pid"] > 0 for item in owned):
+        raise ValueError("missing owned process receipt")
     client = runner.default_client_factory()(entry["socket"])
     try:
         reply = client.request("status", {})
@@ -83,9 +91,99 @@ def closed_profile(instances_path, instance):
             raise RuntimeError("fresh status must show the game is closed before checkout")
     finally:
         client.close()
-    return ProfileFiles(profile / "user/sdmc/ultimate/TrainingRooms"), {
-        "profile": str(profile), "instance": instance, "pid": entry["pid"],
+    return ProfileFiles(profile / "user/sdmc/ultimate/TrainingRooms", allow_missing=True), {
+        "profile": str(profile), "instance": instance, "owned_pids": owned,
         "instances_sha256": hashlib.sha256(instances_path.read_bytes()).hexdigest()}
+
+
+class EdenRowChecks:
+    """The boot and bridge spool become available after the packet's native launch row."""
+    def __init__(self, tool, session, instance):
+        self.tool, self.session, self.instance = tool, session, instance
+
+    def checks(self):
+        import console_rows
+        from console_observe import Observations
+        import routes
+        ctx = runner.StepContext(self.tool, self.instance)
+        boot = routes.BridgePickerIO(ctx).read("ssbu.ui", 6).block["boot"]
+        log = routes.instance_path(ctx, "bridge_log")
+        obs = Observations(log.parent, boot)
+        obs.log = log
+        data = self.session / "data"
+        marker = data / "startup-boot.json"
+        if console_rows.read(marker, {}).get("boot") != boot:
+            fixtures.startup_files(data, boot, obs.file_digest)
+            atomic_json(marker, {"boot": boot})
+        return console_rows.RowChecks(data, Path(self.tool.out).parent, obs)
+
+    def before(self, row, receipt):
+        if row.get("footprint"):
+            self.checks().before(row, receipt)
+
+    def after(self, row, receipt):
+        from console_rows import native_owned
+        if self.tool.instances[self.instance].get("bridge_log"):
+            check = self.checks()
+            if row.get("footprint") or native_owned(Path(self.tool.out).parent):
+                check.after(row, receipt)
+            from console_rows import read
+            for name in sorted(read(check.baseline / "owned.json", {}).keys() & fixtures.APPEND_LOGS):
+                digest = check.observer.file_digest(name)
+                fixtures.preclose_log(check.baseline, name, check.observer.run / "bridge/files" / name, digest)
+
+
+def bind(tool, session, instances_path, instance):
+    session = Path(session).resolve()
+    if not (session/"data"/"baseline.json").exists():
+        main(["baseline", str(session), "--instances", str(instances_path), "--instance", instance])
+    identity = json.loads((session/"data"/"eden.json").read_bytes())
+    entry = tool.instances[instance]
+    if entry.get("hardware") or identity["profile"] != entry.get("profile") or identity["instance"] != instance:
+        raise ValueError("fixture checkout belongs to another Eden run")
+    run = Path(instances_path).resolve().parent.parent
+    marker = run / "state/fixture-checkout.json"
+    token = json.loads((run / "state/lifecycle.json").read_bytes()).get("token")
+    if not token:
+        raise ValueError("missing lifecycle token for fixture checkout")
+    record = {"session": str(session), "instance": instance, "token": token}
+    if marker.exists() and json.loads(marker.read_bytes()) != record:
+        raise RuntimeError("fixture session changed within this owned run")
+    atomic_json(marker, record)
+    tool.session_checks = EdenRowChecks(tool, session, instance)
+
+
+def restore_private(run, session, instance):
+    data = session / "data"
+    old = json.loads((data / "eden.json").read_bytes())
+    instances = json.loads((run / "state/instances.json").read_bytes())
+    profile = Path(instances[instance]["profile"])
+    if (profile.resolve() != profile or not profile.is_relative_to(run.resolve() / "work")
+            or str(profile) != old["profile"] or instance != old["instance"]):
+        raise RuntimeError("closed profile does not belong to this fixture checkout")
+    disk = ProfileFiles(profile / "user/sdmc/ultimate/TrainingRooms", allow_missing=old.get("root_absent", False))
+    from console_rows import native_owned, read
+    for name, digest in native_owned(run).items():
+        if read(data / "owned.json", {}).get(name, {}).get("sha256") != digest:
+            fixtures.record_owned(data, "native-game", name, digest)
+    owned = read(data / "owned.json", {})
+    fixtures.restore(disk, data, {n: entry["sha256"] for n, entry in owned.items()})
+    if old.get("root_absent") and disk.root.exists():
+        disk.root.rmdir()  # Only an empty directory can return to its original absence.
+    atomic_json(data / "restored-profile.json", {"profile": str(profile), "instance": instance})
+
+
+def restore_after_down(run):
+    marker = run / "state/fixture-checkout.json"
+    if not marker.is_file():
+        return
+    record = json.loads(marker.read_bytes())
+    journal = json.loads((run / "state/lifecycle.json").read_bytes())
+    if (journal.get("token") != record["token"] or not record["token"] or journal.get("phase") != "down"
+            or journal.get("cleanup_failures") or journal.get("release_pending")
+            or not (journal.get("released") or journal.get("claimed") is False)):
+        raise RuntimeError("lifecycle did not confirm this private guest stopped")
+    restore_private(run, Path(record["session"]), record["instance"])
 
 
 def main(argv=None):
@@ -99,7 +197,7 @@ def main(argv=None):
     disk, identity = closed_profile(args.instances, args.instance)
     if args.mode == "baseline":
         manifest = fixtures.checkout(disk, data)
-        atomic_json(data / "eden.json", identity)
+        atomic_json(data / "eden.json", {**identity, "root_absent": disk.missing})
         inventory = {path: info["sha256"] for path, info in manifest["files"].items()}
         spec = args.session / "parity-session.json"
         previous = json.loads(spec.read_bytes()) if spec.exists() else {}
@@ -111,11 +209,7 @@ def main(argv=None):
         old = json.loads((data / "eden.json").read_bytes())
         if identity["profile"] != old["profile"] or identity["instance"] != old["instance"]:
             raise RuntimeError("fresh instance does not own this baseline's profile")
-        from console_rows import native_owned, read
-        for name, digest in native_owned(args.session).items():
-            fixtures.record_owned(data, "native-game", name, digest)
-        owned = read(data / "owned.json")
-        fixtures.restore(disk, data, {name: entry["sha256"] for name, entry in owned.items()})
+        restore_private(args.instances.resolve().parent.parent, args.session, args.instance)
     return 0
 
 
