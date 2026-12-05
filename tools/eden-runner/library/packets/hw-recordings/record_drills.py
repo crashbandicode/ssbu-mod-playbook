@@ -41,6 +41,33 @@ def positive_contact(ctx, attack, segment):
     raise RuntimeError("Mapped jab input did not damage Ryu")
 
 
+def late_contact(ctx, attack):
+    start = contact_setup(ctx, ("Mario", "Ryu"), left_facing=True)
+    samples = []
+    ctx.call("input.button", {"button":attack, "state":"tap", "duration_ms":50, "lease_ms":550})
+    until = time.monotonic() + 5
+    first_damage = None
+    while time.monotonic() < until:
+        snap = pair(ctx)
+        samples.append(snap)
+        mario,ryu = (snap["positions"][i] for i in (0,1))
+        damage = float(ryu["dmg"])
+        if first_damage is None and damage > 0:
+            first_damage = damage
+        elif first_damage is not None and int(mario["status"]) == int(mario["situation"]) == 0:
+            break
+    else:
+        raise RuntimeError("Missing first hit and native return to idle before the intentionally late second attack")
+    ctx.press(attack, 50)
+    until = time.monotonic() + 4
+    while time.monotonic() < until:
+        snap = pair(ctx)
+        samples.append(snap)
+        if float(snap["positions"][1]["dmg"]) > first_damage:
+            return {"start":start, "first_damage":first_damage, "samples":samples}
+    raise RuntimeError("The late second input did not make a second contact")
+
+
 def saved(ctx):
     training(ctx)
     change(ctx, 0, "Mario", routes.fighter_entry("Link")["kind"])
@@ -109,14 +136,17 @@ def grade(ctx):
             cue("ready")
             clean = positive_contact(ctx, controls(ctx)["attack"], "two-jabs")
             time.sleep(.65)
-            cue("grade")
+            cue("clean-grade")
+            late = late_contact(ctx, controls(ctx)["attack"])
+            time.sleep(.65)
+            cue("late-grade")
         with take(ctx, "combo-helper-toggle", 90) as cue:
             cue("with-grade")
             option(ctx, "combo_helper", "OFF")
             cue("grade-hidden-strip-remains")
             option(ctx, "combo_helper", "ON")
             cue("same-grade-restored")
-        return save(ctx, "combo-grade", {"id":key, "contact":clean,
+        return save(ctx, "combo-grade", {"id":key, "clean_contact":clean, "late_contact":late,
                "review":"Read ready then actual link count, fault/streak/best in the original. Contact alone does not attest a grade."})
     finally:
         option(ctx, "combo_after", after_attempt)

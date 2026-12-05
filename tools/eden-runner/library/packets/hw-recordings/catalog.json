@@ -28,9 +28,9 @@
     {
       "procedure": "v051-EF-REC-04",
       "row": "recording-joint",
-      "coverage": "Single ZR+Left+Up report, both indicators, distinct authored P1/CPU actions.",
+      "coverage": "The same P1 take warps idle P1 and drives Link's walk and jab under CPU Play. One ZR+Left+Up report then drives both jabs with positive damage.",
       "physical": "hw-console/rows/v051-EF-REC-04/verdict.json",
-      "review": "Compare joint Pikachu jab and Link taunt with the CPU-only row. Per-frame equality is outstanding.",
+      "review": "Check idle P1 and native CPU alone, then the joint indicator and the two role actions. Frame-by-frame equality remains open.",
       "remaining": "New Eden execution and independent visual read."
     },
     {
@@ -44,9 +44,9 @@
     {
       "procedure": "v051-EF-REC-07",
       "row": "recording-combo-grade",
-      "coverage": "Active Mario/Ryu drill produces a fresh live attempt and grade.",
+      "coverage": "Activate the saved Mario drill. Compare its two-tap grade with an event-qualified late second physical jab after Mario returns to idle.",
       "physical": "hw-console/rows/v051-EF-REC-07/verdict.json",
-      "review": "Read ready and actual grade with streak/best. The archived later-second-press fault is a separate witness.",
+      "review": "Read ready, clean grade and late fault/streak/best. Native damage and timestamps establish two actual contacts; the physical original has no exported exact late interpress time.",
       "remaining": "New Eden execution and independent visual read."
     },
     {

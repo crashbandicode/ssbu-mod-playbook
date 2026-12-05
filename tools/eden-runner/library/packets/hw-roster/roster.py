@@ -294,7 +294,7 @@ def swapping(ctx, enabled):
 def cycle(ctx, seat, expected, duration=88):
     name = f"cycle-{'cpu' if seat else 'player'}-{duration}"
     stamp = time.monotonic()
-    ctx.play(name)
+    ctx.play(name, among=("cycle-player-88", "cycle-cpu-88", "cycle-cpu-100"))
     after = settled(ctx, seat_kinds(seat, expected))
     return {"expected": expected, "chord_ms": duration, "press_monotonic": stamp,
             "observed_upper_seconds": time.monotonic() - stamp, "sample": after}

@@ -1,4 +1,5 @@
 """Measure the same CPU changes with and without preload on the admitted roster."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import sys
@@ -12,7 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import roster
 
 
-def slots(ctx, count):
+CHOICES = {
+    "cycle_preload_slots": ["Off", "1", "2", "3", "4", "5"],
+    "cycle_preload_sources": ["Fighters", "Hats", "Both"],
+    "cycle_preload_ready_fighters": [str(n) for n in range(2, 13)],
+}
+
+
+def loading_choice(ctx, key, selected):
+    target = CHOICES[key][selected]
+    menu = json.loads(roster.settings(ctx))["menu"]
+    if menu[key].index(1) == selected:
+        return
     roster.root_row(ctx, "respawn_invincibility")
     roster.touch(ctx, "down")
     header = roster.menu(ctx, focus="fighters_stages/-/20/row")
@@ -26,24 +38,37 @@ def slots(ctx, count):
         roster.menu(ctx, focus=header["focus"])
         roster.touch(ctx, "a")
         roster.touch(ctx, "down")
-    target = str(count) if count else "Off"
+    visited = set()
+    while (following := roster.menu(ctx, open=1, depth=0)).get("row_id") != key:
+        if following["focus"] in visited:
+            raise RuntimeError(f"Loading group has no {key} setting")
+        visited.add(following["focus"])
+        roster.touch(ctx, "down")
     visited = set()
     while True:
-        current = roster.menu(ctx, row_id="cycle_preload_slots")["list.value"].strip(" <>[]")
+        current = roster.menu(ctx, row_id=key)["list.value"].strip(" <>[]")
         if current.casefold() == target.casefold():
             break
         if current in visited:
-            raise RuntimeError(f"Cycle Preload has no {target} setting")
+            raise RuntimeError(f"{key} has no {target} setting")
         visited.add(current)
         roster.touch(ctx, "right")
     if collapsed:
-        roster.touch(ctx, "up")
-        roster.menu(ctx, focus=header["focus"])
+        visited = set()
+        while (current := roster.menu(ctx, open=1, depth=0))["focus"] != header["focus"]:
+            if current["focus"] in visited:
+                raise RuntimeError("Could not return to the Loading group header")
+            visited.add(current["focus"])
+            roster.touch(ctx, "up")
         roster.touch(ctx, "a")
     routes.tr_close(ctx)
-    setting = json.loads(roster.settings(ctx))["menu"]["cycle_preload_slots"]
-    if setting.count(1) != 1 or setting.index(1) != count:
-        raise RuntimeError(f"Cycle Preload readback differs: {setting}")
+    setting = json.loads(roster.settings(ctx))["menu"][key]
+    if setting.count(1) != 1 or setting.index(1) != selected:
+        raise RuntimeError(f"{key} readback differs: {setting}")
+
+
+def slots(ctx, count):
+    loading_choice(ctx, "cycle_preload_slots", count)
 
 
 def ready(current):
@@ -66,21 +91,39 @@ def residence(ctx):
     raise RuntimeError(f"No fresh full-ready, zero-cold notice before the press: {current}")
 
 
+def press_cpu(ctx):
+    ctx.play("cycle-cpu-100")
+
+
 def measured(ctx, previous, target, cue):
+    # The pad call waits through its neutral gap. Observe in parallel so its return
+    # time cannot be mistaken for the first native change on a warm swap.
     cue(f"ZL+Left {previous} to {target}")
-    trial = roster.cycle(ctx, 1, target, duration=100)
-    second = roster.settled(ctx, [8, target])
-    if int(second["positions"][1]["frame"]) <= int(trial["sample"]["positions"][1]["frame"]):
-        raise RuntimeError("The second CPU observation did not advance")
-    trial.update(previous=previous, confirmed=second)
-    return trial
-
-
-def original_preload(ctx, baseline):
-    menu = json.loads(baseline)["menu"]
-    if menu["cycle_preload_sources"] != [0, 0, 1] or menu["cycle_preload_ready_fighters"].index(1) != 6:
-        raise RuntimeError("The physical comparison requires Preload Both and Ready Fighters 8")
-    return menu["cycle_preload_slots"].index(1), menu["trio_practice"][0] == 1
+    samples = []
+    stamp = time.monotonic()
+    deadline = stamp + 28
+    with ThreadPoolExecutor(max_workers=1) as controller:
+        press = controller.submit(press_cpu, ctx)
+        while time.monotonic() < deadline:
+            frame = routes.fenced_positions(ctx, cap=min(8, deadline - time.monotonic()))
+            observed = time.monotonic() - stamp
+            kinds = roster.kinds(frame)
+            if kinds[0] != 8 or kinds[1] not in (previous, target):
+                raise RuntimeError(f"Unexpected native bodies during the CPU cycle: {kinds}")
+            if kinds[1] == target:
+                if not samples or int(frame["positions"][1]["frame"]) > int(samples[-1]["sample"]["positions"][1]["frame"]):
+                    samples.append({"upper_seconds": observed, "sample": frame})
+                if len(samples) == 2:
+                    break
+            elif samples:
+                raise RuntimeError("CPU returned to the previous fighter before the second confirmation")
+            if press.done():
+                press.result()
+        press.result()
+    if len(samples) != 2:
+        raise RuntimeError(f"CPU transition {previous} to {target} did not settle")
+    return {"previous": previous, "expected": target, "chord_ms": 100, "press_monotonic": stamp,
+            "observed_upper_seconds": samples[0]["upper_seconds"], "observations": samples}
 
 
 def clearance(ctx):
@@ -100,10 +143,12 @@ def clearance(ctx):
 
 def run(ctx, matched=False):
     baseline, result = roster.evidence_start(ctx)
-    previous_slots, was_swapping = original_preload(ctx, baseline)
+    initial = json.loads(baseline)["menu"]
     names = ["Dark Samus", "Yoshi", "Kirby", "Fox"]
     with film.take(ctx, "cpu-preload", cap=720, stop_after_body=True) as cue:
         slots(ctx, 0)
+        loading_choice(ctx, "cycle_preload_sources", 2)  # Both
+        loading_choice(ctx, "cycle_preload_ready_fighters", 6)  # Ready Fighters 8
         roster.swapping(ctx, False)
         roster.set_list(ctx, 0, ["Pikachu"] if matched else ["All"])
         roster.set_list(ctx, 1, names if matched else ["All"])
@@ -141,7 +186,13 @@ def run(ctx, matched=False):
         result["series"] = series
         roster.pick(ctx, 1, "Link")
         roster.restore_lists(ctx, baseline)
-        slots(ctx, previous_slots)
-        roster.swapping(ctx, was_swapping)
+        for key in ("cycle_preload_ready_fighters", "cycle_preload_sources", "cycle_preload_slots"):
+            loading_choice(ctx, key, initial[key].index(1))
+        roster.swapping(ctx, initial["trio_practice"][0] == 1)
         roster.evidence_end(ctx, baseline, result)
+    if matched:
+        result["native_pairs"] = [
+            {"kind": warm["expected"], "ready": warm["ready_before_press"],
+             "warm_upper_seconds": warm["observed_upper_seconds"], "off_upper_seconds": cold["observed_upper_seconds"]}
+            for warm, cold in zip(*result["series"], strict=True)]
     return routes._save(ctx, "preload-comparison", result)
