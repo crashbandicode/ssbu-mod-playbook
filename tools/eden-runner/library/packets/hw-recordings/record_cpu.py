@@ -9,9 +9,9 @@ from pathlib import Path
 import routes
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
-from hw_recordings import index, menu, pair, save, take, training
+from hw_recordings import file_bytes, index, menu, pair, save, take, training
 from recording_inputs import controls, option
-from record_playback import loop
+from record_playback import displaced, loop, same_f32
 
 
 def flags(ctx, key):
@@ -49,30 +49,65 @@ def role_ids(ctx):
 def joint(ctx):
     training(ctx)
     selected = role_ids(ctx)
+    from record_chain import active, toggle
+    p1 = selected["player"]
+    macro = json.loads(file_bytes(ctx, f"macros/{p1}.json"))
+    start = json.loads(file_bytes(ctx, "saves/" + macro["start_save"] + ".json"))
     pc, cc = loop(ctx, "player", 1), loop(ctx, "cpu", 1)
+    prompt = toggle(ctx,"recording","Ask before switching fighter","fighter_prompt",False)
+    old_interrupt = option(ctx, "playback_mash", "OFF")
+    old_mash = flags(ctx, "mash_state")
     try:
+        checkboxes(ctx, "Mash", "mash_state", [0]*len(old_mash))
+        active(ctx, p1, "cpu")
+        with take(ctx, "cpu-only-native-play", 50) as cue:
+            cpu_before = displaced(ctx,start)
+            ctx.play("play-cpu")
+            cpu_indicator = menu(ctx, **{"playback.indicator":"cpu"})
+            cue("cpu-playing")
+            cpu_samples = []
+            until = time.monotonic()+7
+            walked = waited_at_start = jabbed = False
+            while time.monotonic() < until:
+                sample = pair(ctx)
+                cpu_samples.append(sample)
+                left,right = (sample["positions"][i] for i in (0,1))
+                waited_at_start |= (int(left["status"]) == 0 and same_f32(left["x"],start["player"]["x"])
+                                    and same_f32(left["y"],start["player"]["y"]))
+                walked |= int(right["status"]) == 1
+                jabbed |= int(right["status"]) == 39
+                if waited_at_start and walked and jabbed:
+                    break
+            if not (waited_at_start and walked and jabbed):
+                raise RuntimeError("Did not observe idle P1 restored to start while CPU walked and jabbed")
+            menu(ctx, **{"playback.indicator":""})
+            cue("cpu-ended")
         with take(ctx, "joint-native-play", 55) as cue:
-            ctx.play("quick-reset")
-            before = pair(ctx)
+            before = displaced(ctx,start)
             ctx.play("play-both")
             both = menu(ctx, **{"playback.indicator":"both"})
             cue("both-indicated")
             samples = []
-            seen_player = seen_cpu = False
-            until = time.monotonic() + 7
-            while time.monotonic() < until:
-                s = pair(ctx)
-                samples.append(s)
-                seen_player |= int(s["positions"][0]["status"]) == 39
-                seen_cpu |= int(s["positions"][1]["status"]) == 471
-                if seen_player and seen_cpu:
+            seen = [False,False]
+            until = time.monotonic()+7
+            while time.monotonic()<until:
+                sample = pair(ctx)
+                samples.append(sample)
+                for i in (0,1):
+                    seen[i] |= int(sample["positions"][i]["status"]) == 39
+                if all(seen) and float(sample["positions"][1]["dmg"]) > 0:
                     break
-            if not (seen_player and seen_cpu):
-                raise RuntimeError("Did not observe both authored signatures, Pikachu jab and Link taunt")
+            else:
+                raise RuntimeError("Joint playback lacked both native jabs and positive Link damage")
             menu(ctx, **{"playback.indicator":""})
             cue("ended")
-        return save(ctx, "both-role-effects", {"active":selected,"before":before,"both":both,"samples":samples})
+        return save(ctx, "both-role-effects", {"macro":p1,"cpu_before":cpu_before,"cpu_indicator":cpu_indicator,
+                    "cpu_samples":cpu_samples,"both_before":before,"both":both,"both_samples":samples})
     finally:
+        active(ctx, selected["cpu"], "cpu")
+        checkboxes(ctx, "Mash", "mash_state", old_mash)
+        option(ctx, "playback_mash", old_interrupt)
+        toggle(ctx,"recording","Ask before switching fighter","fighter_prompt",prompt)
         loop(ctx, "cpu", cc)
         loop(ctx, "player", pc)
         batch.index_receipt(ctx, "recording-joint")

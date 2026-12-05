@@ -2,14 +2,15 @@
 import json
 from pathlib import Path
 import sys
+import threading
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 PACKETS = HERE / "library/packets"
 sys.path.insert(0, str(PACKETS / "tr-smoke"))
+import course_io
 import materialize
 import routes
 
@@ -44,6 +45,56 @@ class PositionFence(unittest.TestCase):
                        "[Bridge] req pos result=ok entries=0x3 frame=52"]):
             with self.subTest(lines=lines), self.assertRaises(RuntimeError):
                 self.reply(lines)
+
+
+class MirroredFile(unittest.TestCase):
+    def test_514_only_establishes_absence_before_file_data(self):
+        name = "layouts/layout-1-battlefield.json"
+        missing = f"[Bridge] req file result=error reason=read name={name} error=Result code: 514 frame=12 wall=13"
+        chunk = f"[Bridge] file_data name={name} seq=0 b64=YQ=="
+        for lines in ([missing], [chunk, missing], [missing.replace("514", "5140")]):
+            ctx = Mock()
+            cursor = Mock(rotations=0)
+            cursor.read.side_effect = [lines]
+            with (self.subTest(lines=lines), patch.object(routes, "LogCursor", return_value=cursor),
+                  patch.object(routes, "instance_path", return_value=Path("bridge.log")),
+                  patch.object(routes, "_spool_file")):
+                if lines == [missing]:
+                    self.assertIsNone(course_io.file_bytes(ctx, name, missing_ok=True))
+                else:
+                    with self.assertRaises(RuntimeError):
+                        course_io.file_bytes(ctx, name, missing_ok=True)
+                cursor.close.assert_called_once()
+
+
+class PreloadObservation(unittest.TestCase):
+    def test_warm_change_is_sampled_while_pad_waits_for_release(self):
+        sys.path.insert(0, str(PACKETS / "hw-roster"))
+        self.addCleanup(sys.path.pop, 0)
+        import preload
+        started, observed = threading.Event(), threading.Event()
+        ctx = Mock()
+
+        def press(segment):
+            self.assertEqual(segment, "cycle-cpu-100")
+            started.set()
+            if not observed.wait(2):
+                raise AssertionError("polling began only after pad completion")
+
+        frame = 10
+
+        def positions(ctx, cap):
+            nonlocal frame
+            self.assertTrue(started.wait(2))
+            frame += 1
+            observed.set()
+            return {"frame": frame, "positions": {0: {"kind": "8", "frame": str(frame)},
+                                                  1: {"kind": "4", "frame": str(frame)}}}
+
+        ctx.play.side_effect = press
+        with patch.object(routes, "fenced_positions", side_effect=positions):
+            trial = preload.measured(ctx, 3, 4, lambda cue: None)
+        self.assertEqual([x["sample"]["frame"] for x in trial["observations"]], [11, 12])
 
 
 class FamilyBinding(unittest.TestCase):
