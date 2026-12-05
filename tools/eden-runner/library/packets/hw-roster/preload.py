@@ -284,4 +284,5 @@ def capacity_help(ctx):
             routes.tr_close(ctx)
             loading_choice(ctx, "cycle_preload_ready_fighters", original)
     roster.evidence_end(ctx, baseline, result)
+    result["capture"] = json.loads((Path(ctx.row_dir) / "swap-capacity-help-take.json").read_bytes())
     return routes._save(ctx, "capacity-help-evidence", result)
