@@ -48,6 +48,8 @@ def prepare(config_path, out):
     def path(value):
         return str((config_path.resolve().parent / value).resolve())
     rig = config["rig"]
+    if isinstance(config.get("peer"), str):
+        config["peer"] = load(path(config["peer"]))
     for field in ("pins", "navigation_profile"):
         rig[field] = path(rig[field])
     if isinstance(rig["parity_session"], str):
@@ -69,6 +71,9 @@ def prepare(config_path, out):
         dest = out / "materialized" / packet["name"]
         args = [sys.executable, str(builder), str(dest), "--instance", "sw", "--hardware",
                 "--tree", path(config["source_tree"])]
+        if family == "hw-btt" and packet.get("cold"):
+            for field in ("cold", "cold_layout", "cold_save", "cold_control_save"):
+                args.extend(("--" + field.replace("_", "-"), packet[field]))
         if family in ("hw-cpu-vis", "hw-saves"):
             args += ["--bridge-tree", path(config["bridge_tree"]), "--pins", rig["pins"]]
         if not builder.exists() and (builder.parent/"dependencies.json").is_file():
@@ -84,18 +89,28 @@ def prepare(config_path, out):
             args.append("--hardware")
             if packet.get("pair"):
                 args.extend(("--pair", path(packet["pair"])))
+            if packet.get("guest_course"):
+                args.append("--guest-course")
             if packet.get("tile_tree"):
                 args.extend(("--tile-tree", path(packet["tile_tree"])))
             if packet.get("unpublished_create"):
                 args.extend(("--unpublished-create", packet["unpublished_create"]))
             if packet.get("bridge_pin"):
                 args.extend(("--bridge-pin", path(packet["bridge_pin"])))
+        if family in ("hw-cpu-vis", "hw-saves", "hw-btt", "hw-ldn"):
+            target = config["release"]
+            args.extend(("--commit", target["commit"], "--nro-sha256", target["sha256"]))
+            if family == "hw-btt":
+                args.extend(("--pins", rig["pins"]))
         subprocess.run(args, check=True)
         packet["manifest"] = str(dest / "rows.json")
     return config
 
 
-def validate(config):
+EDEN_JOIN_BRIDGE = ("5b2d254ad491c1bcc2a1f906c0d69661b77671e816c3d82b650bf08380f4836b", 393216)
+
+
+def validate(config, *, dry_run=False):
     if config.get("schema") != 1 or not config.get("packets"):
         raise ValueError("session needs schema 1 and a packet order")
     rig = config["rig"]
@@ -108,8 +123,10 @@ def validate(config):
     pins = load(rig["pins"])["plugins"]
     base = load(ftp["baseline"])
     bridge = pins[parity_ftp.NAME]
-    if (bridge not in (parity_ftp.SHA, parity_ftp.CANDIDATE_SHA)
-            or Path(ftp["source"]).stat().st_size != parity_ftp.SIZE or hash_file(ftp["source"]) != bridge):
+    admitted_bridges = {(parity_ftp.SHA, parity_ftp.SIZE), (parity_ftp.CANDIDATE_SHA, parity_ftp.SIZE)}
+    if dry_run:
+        admitted_bridges.add(EDEN_JOIN_BRIDGE)
+    if (bridge, Path(ftp["source"]).stat().st_size) not in admitted_bridges or hash_file(ftp["source"]) != bridge:
         raise ValueError("bridge source differs from the approved pin")
     baseline = base.get("files", {})
     if base.get("phase") != "verified" or len(baseline) != 20 or len(pins) != 21 or {
@@ -428,7 +445,7 @@ def main(argv=None):
         out = args.out.resolve()
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
         config = prepare(args.session, out)
-        plan = validate(config)
+        plan = validate(config, dry_run=args.mode == "dry-run")
         atomic_json(out / "session.json", config)
         atomic_json(out / "dry-run.json", plan)
         if args.mode == "dry-run":

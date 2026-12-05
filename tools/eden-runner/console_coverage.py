@@ -70,6 +70,25 @@ def audited_results(index, root):
             raise ValueError("native receipt differs from the audited execution")
         log, = item["matching_original_logs"]
         invocation = verified(log["file"], log["sha256"])
+        original = invocation.read_text(encoding="utf-8")
+        headers = []
+        for start in re.finditer(r'(?m)^\{\s*\n\s*"manifest":', original):
+            header, _ = json.JSONDecoder().raw_decode(original[start.start():])
+            gate = header.get("packet_gate", {})
+            if (header.get("manifest_sha256") == row["manifest_sha256"]
+                    and gate.get("inputs_identity") == row["inputs_identity"]
+                    and gate.get("plan_identity") == row["plan_identity"]
+                    and gate.get("result") == "OK" and not gate["errors"]
+                    and gate.get("target", {}).get("plugin") == log["target"]
+                    and gate.get("gate_sha256") == log["gate_sha256"]
+                    and gate.get("packet_sha256") == log["packet_sha256"]):
+                headers.append(header)
+        lines = [json.loads(line) for line in original.splitlines() if line.startswith('{"row":')]
+        printed = log["printed_row"]
+        if (len(headers) != 1 or lines.count(printed) != 1 or printed["row"] != row["id"]
+                or (printed.get("status") != row["status"] and
+                    (printed.get("status"), row["status"]) != ("RAN-UNVERIFIED", "PASS"))):
+            raise ValueError("original invocation does not substantiate the indexed receipt")
         yield item["family"], item["row"], {"grade":row["status"], "receipt":str(receipt),
             "manifest_sha256":row["manifest_sha256"], "inputs_identity":row["inputs_identity"],
             "plugin_sha256":log["target"]["nro_sha256"], "invocation":str(invocation),
@@ -84,12 +103,21 @@ def report(history, register, packets, proofs, audited=()):
         for claim in claims:
             key = claim.get("procedure") or claim["id"]
             ids = claim.get("rows", [claim["row"]] if claim.get("row") else [])
+            if "cold_rows" in claim:
+                ids = [*ids, *claim["cold_rows"]]
             if isinstance(ids, str):
                 raise ValueError("expected a list of procedure rows")
-            groups[key].append({"family":family, "rows":[i for i in ids if i in rows],
+            mapped = {"family":family, "rows":[i for i in ids if i in rows],
                                 "missing_rows":[i for i in ids if i not in rows],
                                 "covered":claim.get("coverage", claim.get("effect")),
-                                "remaining":claim.get("uncovered") or claim.get("remaining")})
+                                "remaining":claim.get("uncovered") or claim.get("remaining")}
+            groups[key].append(mapped)
+            for reference in claim.get("historical_receipts", []):
+                matched = re.fullmatch(r"rows/([^/]+)/verdict\.json", reference)
+                if not matched or matched[1] not in prior:
+                    raise ValueError("historical mapping does not identify a recorded priority receipt: " + reference)
+                if matched[1] != key:
+                    groups[matched[1]].append(mapped)
     qualified = defaultdict(list)
     for family, manifest, out in proofs:
         for row, effect in native_results(manifest, out).items():
