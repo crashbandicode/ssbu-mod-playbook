@@ -1904,7 +1904,7 @@ def wireless_room_list(ctx, ready_cap=60):
     })
 
 
-def wireless_room(ctx, ready_cap=60, unpublished_create='refuse', idle_cap=15.0):
+def wireless_room(ctx, ready_cap=60, unpublished_create='refuse', idle_cap=15.0, fighter=None):
     """Reach the Local Wireless waiting room as host from an observed route screen."""
     if unpublished_create not in ('refuse', 'allow'):
         raise RuntimeError(f'wireless_room: invalid unpublished_create {unpublished_create!r}')
@@ -1912,6 +1912,7 @@ def wireless_room(ctx, ready_cap=60, unpublished_create='refuse', idle_cap=15.0)
         raise RuntimeError(f'wireless_room: ready_cap must be positive, got {ready_cap!r}')
     if not isinstance(idle_cap, (int, float)) or not math.isfinite(idle_cap) or idle_cap <= 0:
         raise RuntimeError(f'wireless_room: idle_cap must be positive, got {idle_cap!r}')
+    named = fighter_entry(fighter) if fighter is not None else None
     started, screens = time.monotonic(), []
     confirm_retry_wait, revalidate_cap = 20.0, 4.5
     io = BridgePickerIO(ctx)
@@ -2038,8 +2039,19 @@ def wireless_room(ctx, ready_cap=60, unpublished_create='refuse', idle_cap=15.0)
         return (css(obs) and _wireless_picker_ready(obs['ui']) and tile.get('screen') == 'css' and tile.get('p1.token') == 'held'
                 and hovered(tile) and not _wireless_placed(tile))
 
+    def named_at(obs):
+        ui, tile = obs['ui'], obs['tile'] or {}
+        return (css(obs) and _wireless_picker_ready(ui)
+                and (ui.get('input.owner'), ui.get('dialog')) == ('native', 'none')
+                and tile.get('screen') == 'css' and tile.get('local.token') in ('held', 'placed'))
+
     def placed(obs):
-        return css(obs) and _wireless_placed(obs['tile'] or {})
+        tile = obs['tile'] or {}
+        if named is None:
+            return css(obs) and _wireless_placed(tile)
+        return (named_at(obs) and tile.get('local.token') == 'placed' and tile.get('carried') == 'none'
+                and (tile.get('placed.kind'), tile.get('placed.name'), tile.get('placed.form')) ==
+                (str(named['kind']), named['name'], 'default'))
 
     def waiting(obs):
         return (active(obs, 'ldn.waiting') and obs['ui'].get('ldn.role') == 'host')
@@ -2061,12 +2073,15 @@ def wireless_room(ctx, ready_cap=60, unpublished_create='refuse', idle_cap=15.0)
         closed_loop.Step('stage-a', stage_at, lambda o: local(o, 'css.smash'), 'lobby-a',
                          cap=60, ready_cap=20, lost_after=6, target=lambda o: (o['tile'] or {}).get('at'),
                          screen=lambda o: local(o, 'stage_select')),
-        closed_loop.Step('css-hand', hand_at, lambda o: placed(o) or place_at(o), 'lobby-first-tile',
-                         cap=5, ready_cap=30, lost_after=3, before_send=fence_chord,
-                         target=lambda o: ((o['tile'] or {}).get('at'), (o['tile'] or {}).get('hovered')),
-                         screen=lambda o: local(o, 'css.smash')),
-        closed_loop.Step('place', place_at, placed, 'lobby-a', cap=8, lost_after=4,
-                         target=lambda o: (o['tile'] or {}).get('at')),
+        *([closed_loop.Step('named-fighter', named_at, placed, 'lobby-a', cap=60, ready_cap=30,
+                            sends=1, lost_after=60, screen=lambda o: local(o, 'css.smash'))] if named else [
+            closed_loop.Step('css-hand', hand_at, lambda o: placed(o) or place_at(o), 'lobby-first-tile',
+                             cap=5, ready_cap=30, lost_after=3, before_send=fence_chord,
+                             target=lambda o: ((o['tile'] or {}).get('at'), (o['tile'] or {}).get('hovered')),
+                             screen=lambda o: local(o, 'css.smash')),
+            closed_loop.Step('place', place_at, placed, 'lobby-a', cap=8, lost_after=4,
+                             target=lambda o: (o['tile'] or {}).get('at')),
+        ]),
         closed_loop.Step('ready', lambda o: placed(o) and _wireless_picker_ready(o['ui']), waiting, 'lobby-ready', cap=ready_wait_cap,
                          lost_after=ready_wait_cap + 1, sends=1,
                          target=lambda o: ((o['tile'] or {}).get('p1.placed.at'),
@@ -2074,6 +2089,11 @@ def wireless_room(ctx, ready_cap=60, unpublished_create='refuse', idle_cap=15.0)
     ]
 
     def send(macro):
+        if state['current'] == 'named-fighter':
+            result = pick_local_fighter(ctx, fighter, take_back=True, expected_context='local_wireless')
+            state['named_fighter'] = result
+            state['place_presses'] += 1
+            return
         io.send(macro)
         if state['current'] == 'confirm-create':
             state['confirm_presses'] += 1
@@ -4341,6 +4361,15 @@ def _current_settings_observation(ctx, cap):
 
 def _current_settings(ctx, cap):
     return _current_settings_observation(ctx, cap)[0]
+
+
+def room_options_observation(ctx, cap):
+    settings, source, data = _current_settings_observation(ctx, cap)
+    keys = ("lobby_practice", "lobby_items", "lobby_stages", "cpu_level",
+            "input_display_strip", "frame_advantage")
+    menu = settings["menu"]
+    return {"source": source, "sha256": hashlib.sha256(data).hexdigest(),
+            "menu": {key: menu[key] for key in keys if key in menu}}
 
 
 _BRIDGE_ON_TITLE_MOVIE_READ = 0x1865104

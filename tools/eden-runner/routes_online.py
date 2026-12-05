@@ -88,8 +88,22 @@ def start_both(ctx, instances=('a', 'b')):
     return out
 
 
-def ldn_join(ctx, host="peer", guest="sw", cap=25):
+def ldn_join(ctx, host="peer", guest="sw", cap=25, guest_fighter=None, native_film=False):
     """Send one shared Join only to a verified own peer using fresh native bridge reads."""
+    if native_film:
+        import film
+
+        if ctx.on != guest or film.physical_instance(ctx):
+            raise ValueError("Eden Join film needs the local guest's native recorder")
+        with film.take(ctx, "owned-guest-native-join", cap + 15, stop_after_body=True, backend="native") as cue:
+            cue("Native Rooms List before the only guest request")
+            result = _ldn_join(ctx, host, guest, cap, guest_fighter)
+            cue("Both native Waiting roles confirmed after approval")
+        return result
+    return _ldn_join(ctx, host, guest, cap, guest_fighter)
+
+
+def _ldn_join(ctx, host, guest, cap, guest_fighter):
     import ldn_admission
 
     if (not callable(getattr(getattr(ctx, 'runner', None), 'verify_ldn_peer', None))
@@ -97,12 +111,26 @@ def ldn_join(ctx, host="peer", guest="sw", cap=25):
         raise RuntimeError("Local Wireless Join is disabled without a separate verified owned peer")
     if type(cap) not in (int, float) or not 1 <= cap <= 60:
         raise ValueError("Local Wireless Join cap must be 1 to 60 seconds")
+    if guest_fighter is not None and (type(guest_fighter) is not int or guest_fighter < 0):
+        raise ValueError("Local Wireless guest fighter must be an exact native kind")
     io = ldn_admission.BridgeJoin(ctx, host, guest)
+    ready_guest = None
+    if guest_fighter is not None:
+        io.routes.fighter_entry(guest_fighter)
+        def ready_guest(before, approved_host):
+            return io.ready_guest(guest_fighter, before, approved_host)
     start = io.now()
     try:
-        result = ldn_admission.run(io, cap=cap)
+        result = ldn_admission.run(io, cap=cap, ready_guest=ready_guest)
     except RuntimeError as error:
-        io.save("stopped", {"reason": str(error), "elapsed_s": round(io.now() - start, 3)})
+        reason = str(error)
+        io.save("stopped", {"reason": reason, "elapsed_s": round(io.now() - start, 3)})
+        try:
+            recovery = io.close_known_guest_dialog(reason)
+        except RuntimeError as cleanup_error:
+            recovery = {"error": str(cleanup_error), "evidence": getattr(cleanup_error, "evidence", None)}
+        if recovery is not None:
+            io.save("known-dialog-recovery", recovery)
         raise
     result["elapsed_s"] = round(io.now() - start, 3)
     io.save("completed", result)

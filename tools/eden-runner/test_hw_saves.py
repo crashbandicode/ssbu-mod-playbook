@@ -1,0 +1,106 @@
+import copy
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+PACKETS = Path(__file__).resolve().parent / "library/packets"
+sys.path[:0] = [str(PACKETS/p) for p in ("hw-saves","hw-cpu-vis","tr-smoke")]
+import cloud
+from runner import StepContext
+import save_controls as controls
+import save_support
+
+
+class StockSaves(unittest.TestCase):
+
+    def test_numbered_chord_holds_zl_until_the_entire_tap_is_done(self):
+        for direction in ("down", "up"):
+            with self.subTest(direction=direction):
+                clock = [0.0]
+                events = []
+                def call(method, params):
+                    self.assertEqual(method, "input.button")
+                    events.append((clock[0], params))
+                ctx = SimpleNamespace(call=call)
+                ctx.press = lambda button, ms: StepContext.press(ctx, button, ms)
+                with patch("runner.time.sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
+                    cloud.chord(ctx, direction)
+                armed, tap, released = events
+                self.assertEqual((armed[1]["button"], armed[1]["state"]), ("zl", "press"))
+                self.assertEqual((tap[1]["button"], tap[1]["state"], tap[1]["duration_ms"]),
+                                 (direction, "tap", 120))
+                self.assertEqual((released[1]["button"], released[1]["state"]), ("zl", "release"))
+                self.assertGreaterEqual(tap[0], armed[0])
+                self.assertGreaterEqual(released[0] - tap[0], 0.120)
+                self.assertLess(released[0] - armed[0], armed[1]["lease_ms"] / 1000)
+
+
+    def test_unchanged_absence_intent_can_be_replayed_only_by_its_own_row(self):
+        with TemporaryDirectory() as base:
+            root = Path(base)
+            file = "saves/save-1.json"
+            own = root / "parity-file-intents.json"
+            (root / "parity-session.json").write_text('{"file_inventory":{}}')
+            own.write_text(json.dumps({file: {"row": "original", "was_absent": True}}))
+            ctx = SimpleNamespace(row_dir=root / "out/original", runner=SimpleNamespace(out=root / "out"))
+            with patch.object(save_support, "observed_file", return_value=None) as live:
+                save_support.reserve(ctx, file)
+                live.assert_called_once_with(ctx, file, allow_absent=True)
+                ctx.row_dir = root / "out/different"
+                with self.assertRaisesRegex(RuntimeError, "already occupied"):
+                    save_support.reserve(ctx, file)
+            ctx.row_dir = root / "out/original"
+            with patch.object(save_support, "observed_file", return_value=b"newly present"):
+                with self.assertRaisesRegex(RuntimeError, "already occupied"):
+                    save_support.reserve(ctx, file)
+
+    def test_first_free_number_and_stem_collision(self):
+        data = {"save-2":{"name":"Renamed"}, "saved":{"name":"Save 1"}, "save-2-2":{"name":"Other"}}
+        self.assertEqual(cloud.next_save(data), "save-2-3")
+        self.assertEqual(cloud.order(data, ["unknown","saved","saved"]), ["saved","save-2-2","save-2"])
+
+    def test_cloud_natural_reads_absent_and_short_role_arrays(self):
+        self.assertEqual(cloud.cloud_code({}), 0)
+        self.assertEqual(cloud.cloud_code({"player_buffs":[2]}), 0)
+        self.assertEqual(cloud.cloud_code({"player_buffs":[0]*6+[101]}), 101)
+
+    def test_native_limit_steps_from_and_back_to_natural(self):
+        get_menu = lambda value: {"menu":{"player_buffs":[0]*6 + [value]+[0]*64,"unrelated":[2]}}
+        for old,new in ((0,1),(1,101),(101,0)):
+            with self.subTest(old=old,new=new):
+                menu = SimpleNamespace(values={"editor.sel":"1"})
+                with patch.object(cloud,"observed_file",side_effect=[json.dumps(get_menu(v)).encode() for v in (old,new)]), \
+                     patch.object(cloud.routes,"tr_goto"), patch.object(cloud.routes,"tr_close"), \
+                     patch.object(cloud.routes,"fighter_entry",return_value={"tile":1}), \
+                     patch.object(cloud.native,"menu",return_value=menu), \
+                     patch.object(cloud.native,"tap_menu",return_value=menu), patch.object(cloud,"press",return_value=menu) as press:
+                    cloud.cloud_value(None,new)
+                self.assertEqual([call.args[2] for call in press.call_args_list],
+                                 ["up" if new>old else "down"]*abs(new-old))
+
+    def test_original_mirror_coordinates_and_half_percent_native_range(self):
+        body = {"x":32,"y":24.129,"lr":-1}
+        saved = {"player":body,"cpu":dict(body,x=-40,lr=1)}
+        before = copy.deepcopy(saved)
+        self.assertEqual([p["x"] for p in controls.expected_pair(saved,True)],[-32,40])
+        self.assertEqual([p["lr"] for p in controls.expected_pair(saved,True)],[1,-1])
+        self.assertEqual(controls.units([80,86,1,0]), [161,172])
+        self.assertEqual(controls.units([80,86]), [160,172])
+        self.assertEqual(saved,before)
+
+    def test_ko_requires_native_respawn_and_separates_binding_control(self):
+        p = {"kind":8,"x":31.46796,"y":24.129,"lr":1,"situation":0,"status":0}
+        cpu = dict(p,kind=2,x=40,lr=-1)
+        saved = {role: {"fighter_kind":a["kind"],"situation_kind":0,"lr":a["lr"],
+                        "x":a["x"],"y":a["y"]} for role,a in (("player",p),("cpu",cpu))}
+        trace = [(dict(p,x=-168.39375,y=-145.30588,status=181),cpu),(dict(p,x=0,y=170,status=182),cpu)]
+        self.assertEqual(controls.ko_effect(trace+[(p,cpu)],saved,True)["settled"],p)
+        self.assertEqual(controls.ko_effect(trace+[(dict(p,x=0,y=47.199),cpu)],saved,False)["settled"]["x"],0)
+        with self.assertRaises(ValueError):
+            controls.ko_effect(trace+[(p,cpu)],saved,False)
+        with self.assertRaises(ValueError):
+            controls.ko_effect([(p,cpu)],saved,True)

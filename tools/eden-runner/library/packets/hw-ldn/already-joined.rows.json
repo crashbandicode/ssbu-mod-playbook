@@ -27,7 +27,27 @@
       "end": "same-room-return",
       "on_failure": "stop",
       "budget_min": 17,
-      "reads": [],
+      "reads": [
+        "ssbu.ui:screen",
+        "ssbu.ui:observation.active",
+        "ssbu.ui:input.owner",
+        "ssbu.ui:input.ready",
+        "ssbu.ui:dialog",
+        "ssbu.ui:ldn.role",
+        "ssbu.ui:ldn.request_pending",
+        "ssbu.ui:ldn.net.key",
+        "ssbu.ui:ldn.net.nodes",
+        "ssbu.ui:ldn.net.bssid",
+        "ssbu.ui:ldn.net.session",
+        "ssbu.ui:room.go",
+        "tr.practice:cpu.1.ai_thinks",
+        "tr.practice:cpu.2.ai_thinks",
+        "tr.practice:cpu.3.ai_thinks",
+        "tr.practice:cpu.4.ai_thinks",
+        "tr.practice:cpu.5.ai_thinks",
+        "tr.practice:cpu.6.ai_thinks",
+        "tr.practice:cpu.7.ai_thinks"
+      ],
       "outcome": "visual",
       "steps": [
         {

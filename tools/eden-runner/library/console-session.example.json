@@ -96,6 +96,34 @@
       "return_to_main": true
     },
     {
+      "name": "btt-set",
+      "return_to_main": true,
+      "cold": "set",
+      "family": "hw-btt",
+      "cold_layout": "layouts/layout-6-battlefield.json",
+      "cold_save": "save-2",
+      "cold_control_save": "save-3"
+    },
+    {
+      "name": "btt-read",
+      "new_boot": true,
+      "cold": "read",
+      "measure_after": [
+        "training"
+      ],
+      "carry": [
+        {
+          "packet": "btt-set",
+          "row": "cold-btt-set",
+          "file": "cold-btt-set.json"
+        }
+      ],
+      "family": "hw-btt",
+      "cold_layout": "layouts/layout-6-battlefield.json",
+      "cold_save": "save-2",
+      "cold_control_save": "save-3"
+    },
+    {
       "name": "eggs-warm",
       "family": "hw-eggs",
       "rows": [

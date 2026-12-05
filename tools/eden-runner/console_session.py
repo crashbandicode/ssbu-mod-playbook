@@ -48,14 +48,18 @@ def prepare(config_path, out):
     def path(value):
         return str((config_path.resolve().parent / value).resolve())
     rig = config["rig"]
+    if isinstance(config.get("peer"), str):
+        config["peer"] = load(path(config["peer"]))
     for field in ("pins", "navigation_profile"):
         rig[field] = path(rig[field])
+    gate_root = config_path.resolve().parent
     if isinstance(rig["parity_session"], str):
-        rig["parity_session"] = path(rig["parity_session"])
+        parity_path = Path(path(rig["parity_session"]))
+        gate_root = parity_path.parent
+        rig["parity_session"] = load(parity_path)
     for gate in ("cold_title", "post_chord_main"):
-        if isinstance(rig["parity_session"], dict) and gate in rig["parity_session"]:
-            spec = rig["parity_session"][gate]
-            spec["reference"] = path(spec["reference"])
+        spec = rig["parity_session"][gate]
+        spec["reference"] = str((gate_root / spec["reference"]).resolve())
     for field in ("baseline", "source"):
         config["ftp"][field] = path(config["ftp"][field])
     for packet in config["packets"]:
@@ -69,6 +73,9 @@ def prepare(config_path, out):
         dest = out / "materialized" / packet["name"]
         args = [sys.executable, str(builder), str(dest), "--instance", "sw", "--hardware",
                 "--tree", path(config["source_tree"])]
+        if family == "hw-btt" and packet.get("cold"):
+            for field in ("cold", "cold_layout", "cold_save", "cold_control_save"):
+                args.extend(("--" + field.replace("_", "-"), packet[field]))
         if family in ("hw-cpu-vis", "hw-saves"):
             args += ["--bridge-tree", path(config["bridge_tree"]), "--pins", rig["pins"]]
         if not builder.exists() and (builder.parent/"dependencies.json").is_file():
@@ -84,23 +91,37 @@ def prepare(config_path, out):
             args.append("--hardware")
             if packet.get("pair"):
                 args.extend(("--pair", path(packet["pair"])))
+            if packet.get("guest_course"):
+                args.append("--guest-course")
             if packet.get("tile_tree"):
                 args.extend(("--tile-tree", path(packet["tile_tree"])))
             if packet.get("unpublished_create"):
                 args.extend(("--unpublished-create", packet["unpublished_create"]))
             if packet.get("bridge_pin"):
                 args.extend(("--bridge-pin", path(packet["bridge_pin"])))
+        if family in ("hw-cpu-vis", "hw-saves", "hw-btt", "hw-ldn"):
+            target = config["release"]
+            args.extend(("--commit", target["commit"], "--nro-sha256", target["sha256"]))
+            if family == "hw-btt":
+                args.extend(("--pins", rig["pins"]))
         subprocess.run(args, check=True)
         packet["manifest"] = str(dest / "rows.json")
     return config
 
 
-def validate(config):
+EDEN_JOIN_BRIDGE = ("5b2d254ad491c1bcc2a1f906c0d69661b77671e816c3d82b650bf08380f4836b", 393216)
+
+
+def validate(config, *, dry_run=False):
     if config.get("schema") != 1 or not config.get("packets"):
         raise ValueError("session needs schema 1 and a packet order")
     rig = config["rig"]
     from console_navigation import validate_profile
     validate_profile(rig["navigation_profile"])
+    spec = rig["parity_session"] if isinstance(rig["parity_session"], dict) else load(rig["parity_session"])
+    gates = {name: [spec[name]] for name in ("cold_title", "post_chord_main")}
+    base = Path(rig["parity_session"]).parent if isinstance(rig["parity_session"], str) else None
+    validate_profile({"schema":1,"states":gates}, base=base, required_states=set(gates))
     ftp = config["ftp"]
     if (ftp["host"].casefold() != rig["bridge_host"].rpartition(":")[0].casefold()
             or not 1 <= int(ftp["port"]) <= 65535):
@@ -108,8 +129,10 @@ def validate(config):
     pins = load(rig["pins"])["plugins"]
     base = load(ftp["baseline"])
     bridge = pins[parity_ftp.NAME]
-    if (bridge not in (parity_ftp.SHA, parity_ftp.CANDIDATE_SHA)
-            or Path(ftp["source"]).stat().st_size != parity_ftp.SIZE or hash_file(ftp["source"]) != bridge):
+    admitted_bridges = {(parity_ftp.SHA, parity_ftp.SIZE), (parity_ftp.CANDIDATE_SHA, parity_ftp.SIZE)}
+    if dry_run:
+        admitted_bridges.add(EDEN_JOIN_BRIDGE)
+    if (bridge, Path(ftp["source"]).stat().st_size) not in admitted_bridges or hash_file(ftp["source"]) != bridge:
         raise ValueError("bridge source differs from the approved pin")
     baseline = base.get("files", {})
     if base.get("phase") != "verified" or len(baseline) != 20 or len(pins) != 21 or {
@@ -279,6 +302,7 @@ class Console:
         boot = load(self.rig.run / "journal.json")["physical_identity"]["boot"]
         obs = Observations(self.rig.run, boot)
         fixtures.startup_files(self.baseline, boot, obs.file_digest)
+        console_rows.verify_owned_logs(self.baseline, obs)
 
     def preclose(self):
         from console_observe import Observations
@@ -293,10 +317,7 @@ class Console:
                 if observed != digest:
                     raise RuntimeError("unverified native output: " + name)
                 fixtures.record_owned(self.baseline, "native-course", name, digest)
-        owned = load(self.baseline / "owned.json")
-        for name in sorted(owned.keys() & fixtures.APPEND_LOGS):
-            digest = obs.file_digest(name)
-            fixtures.preclose_log(self.baseline, name, obs.run / "bridge/files" / name, digest)
+        console_rows.verify_owned_logs(self.baseline, obs)
         owned = load(self.baseline / "owned.json")
         named = {name for changes in console_rows.read(self.baseline / "row-hashes.json", {}).values()
                  for name, measurement in changes.items() if measurement["preclose_sha"]}
@@ -309,7 +330,11 @@ class Console:
     def restore(self):
         # The terminal directory and every original byte are independently checked via DBI.
         with self.sd() as ftp:
-            fixtures.restore(ftp, self.baseline, load(self.baseline / "preclose.json"))
+            journal = console_rows.read(self.rig.run / "journal.json", {}) if self.done("admitted") else {}
+            boot = journal.get("physical_identity", {}).get("boot")
+            preclose = fixtures.closed_native_outputs(ftp, self.baseline, boot, load(self.baseline / "preclose.json"))
+            atomic_json(self.baseline / "preclose.json", preclose)
+            fixtures.restore(ftp, self.baseline, preclose)
 
     def recover(self):
         if not self.done("baseline") or not self.done("sd-only"):
@@ -317,8 +342,19 @@ class Console:
         if self.done("released"):
             return
         self.rig.claim(existing=True)
+        self.rig.resume_checkout()
         if self.done("admitted"):
-            self.cleanup()
+            if self.done("preclose") or not any(e["stage"] == "preclose" for e in self.history):
+                self.cleanup()
+            else:
+                # A lost provider can prevent the final live read. Recover only from
+                # the same owned boot, verified software Close, and positive file custody.
+                self.stage("down", self.rig.down, retry=True)
+                if not self.done("game-closed-sd-only"):
+                    self.stage("game-closed-sd-only", self.rig.close_to_dbi)
+                self.stage("closed-file-custody", self.closed_file_custody, retry=True)
+                self.stage("data-restored", self.restore, retry=True)
+                self.finish_checkout()
             return
         # Before launch, an interrupted rename may already have installed the exact
         # original pin. Re-read the entire journaled inventory before removing it.
@@ -353,6 +389,28 @@ class Console:
             atomic_json(self.baseline / "preclose.json", {})
             self.stage("data-restored", self.restore, retry=True)
             self.finish_checkout()
+
+    def closed_file_custody(self):
+        if not self.done("game-closed-sd-only"):
+            raise RuntimeError("offline custody requires witnessed software Close")
+        with self.sd() as ftp:
+            live = fixtures.inventory(ftp)["files"]
+        class ClosedRead:
+            def file_digest(self, name, *, allow_absent=False):
+                item = live.get(name)
+                if item is None and not allow_absent:
+                    raise RuntimeError("missing native file: " + name)
+                return item["sha256"] if item else None
+        observer = ClosedRead()
+        console_rows.reconcile_file_intents(self.baseline, self.rig.run, observer)
+        for name, digest in console_rows.native_owned(self.rig.run).items():
+            if observer.file_digest(name) != digest:
+                raise RuntimeError("closed output differs from native write receipt: " + name)
+            fixtures.record_owned(self.baseline, "native-course", name, digest)
+        owned = load(self.baseline / "owned.json")
+        atomic_json(self.baseline / "preclose.json", {name: v["sha256"] for name,v in owned.items()})
+        atomic_json(self.baseline / "closed-custody.json", {"source":"SD readback after witnessed Close",
+                    "live":live, "claimed":owned, "missing_live_preclose":True})
 
     def cleanup(self):
         self.stage("preclose", self.preclose, retry=True)
@@ -428,7 +486,7 @@ def main(argv=None):
         out = args.out.resolve()
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
         config = prepare(args.session, out)
-        plan = validate(config)
+        plan = validate(config, dry_run=args.mode == "dry-run")
         atomic_json(out / "session.json", config)
         atomic_json(out / "dry-run.json", plan)
         if args.mode == "dry-run":

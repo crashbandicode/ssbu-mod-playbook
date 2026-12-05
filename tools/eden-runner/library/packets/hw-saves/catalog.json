@@ -11,5 +11,33 @@
     "row": "v051-EF-SAV-04",
     "physical": "PASS",
     "review": "Named Setup restores both grounded fighters and leaves the binding alone; Save States Off refuses"
+  },
+  {
+    "procedure": "EF-SAV-01",
+    "row": "EF-SAV-01",
+    "physical": "PASS",
+    "review": "Named and numbered save, restoration of both poses, consecutive alternating mirrored loads",
+    "physical_receipt": "hw-console/rows/EF-SAV-01/verdict.json"
+  },
+  {
+    "procedure": "EF-SAV-02",
+    "row": "EF-SAV-02",
+    "physical": "PASS",
+    "review": "Saved damage, Default, fixed and varied Random Value CPU damage on Load",
+    "physical_receipt": "hw-console/rows/EF-SAV-02/verdict.json"
+  },
+  {
+    "procedure": "EF-SAV-05",
+    "row": "EF-SAV-05",
+    "physical": "PASS",
+    "review": "Two KOs with the same inputs: compare bound restore and unbound respawn",
+    "physical_receipt": "hw-console/rows/EF-SAV-05/verdict.json"
+  },
+  {
+    "procedure": "EF-SAV-06",
+    "row": "EF-SAV-06",
+    "physical": "PASS",
+    "review": "Physical quarter-speed and normal-speed controls, measured native CPU cadence and visual stopwatch",
+    "physical_receipt": "hw-console/rows/EF-SAV-06/verdict.json"
   }
 ]

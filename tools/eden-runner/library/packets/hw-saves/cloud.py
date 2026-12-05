@@ -95,10 +95,19 @@ def press(ctx, menu, button):
     raise RuntimeError("Cloud menu did not acknowledge "+button)
 
 
+# The published Buffs::decode pads missing role cells with Natural.
+CLOUD_CELL = 6
+BUFF_CELLS = 71
+
+
+def cloud_code(menu):
+    cells = menu.get("player_buffs", [])
+    return cells[CLOUD_CELL] if len(cells) > CLOUD_CELL else 0
+
+
 def cloud_value(ctx, wanted):
     before = json.loads(observed_file(ctx,"settings.json"))
-    cells = before["menu"]["player_buffs"]
-    old = cells[6]
+    old = cloud_code(before["menu"])
     if old == wanted:
         return
     require(0 <= old <= 101 and 0 <= wanted <= 101,"invalid Limit code")
@@ -112,10 +121,13 @@ def cloud_value(ctx, wanted):
     menu = native.tap_menu(ctx, menu, "tap-a1")
     for _ in range(abs(wanted - old)):
         menu = press(ctx, menu, "up" if wanted > old else "down")
+    menu = native.tap_menu(ctx, menu, "tap-a1")
     native.tap_menu(ctx, menu, "tap-b1")
     routes.tr_close(ctx)
     expected = copy.deepcopy(before["menu"])
-    expected["player_buffs"][6] = wanted
+    cells = expected.setdefault("player_buffs", [])
+    cells.extend([0] * (BUFF_CELLS - len(cells)))
+    cells[CLOUD_CELL] = wanted
     require(json.loads(observed_file(ctx,"settings.json"))["menu"] == expected,
             "Cloud change did not read back in exactly the Player cell")
 
@@ -123,7 +135,7 @@ def cloud_value(ctx, wanted):
 def chord(ctx, direction):
     ctx.call("input.button",{"button":"zl","state":"press","lease_ms":650})
     try:
-        native.tap(ctx,direction,120)
+        ctx.press(direction, 120)
     finally:
         ctx.call("input.button",{"button":"zl","state":"release","lease_ms":100})
 
@@ -141,45 +153,54 @@ def run(ctx):
         read = lambda: native.roles(ctx,pair=("Cloud",pair[1]))
         read()
         original = json.loads(observed_file(ctx,"settings.json"))["menu"]
-        native.set_option(ctx,"saves","save_state_enable","toggle",[1,0])
-        require(original["save_state_mirroring"] == [1,0,0],"Cloud control requires mirrored placement Off")
-        if original_binding:
-            binding(ctx,docs,original_binding,False)
-        require(not index(ctx).get("bound_save"),"a numbered save is still bound")
-        chord(ctx,"down")
-        deadline = time.monotonic()+8
-        while time.monotonic() < deadline and index(ctx).get("bound_save") != scratch:
-            time.sleep(.08)
-        require(index(ctx).get("bound_save")==scratch,"the native Save selected an unexpected file")
-        raw = observed_file(ctx,name)
-        proof["save_sha256"] = claim(ctx,name,raw)
-        stored = docs[scratch] = json.loads(raw)
-        for value in (1,101):
-            cloud_value(ctx,value)
-            pose = read()
-            ctx.stick(.82 if pose[0]["x"] < 0 else -.82,0,540)
-            require(abs(read()[0]["x"]-stored["player"]["x"])>3,"Cloud did not move away")
-            require(index(ctx).get("bound_save")==scratch,"Load binding changed")
-            chord(ctx,"up")
+        try:
+            native.set_option(ctx,"saves","save_state_enable","toggle",[1,0])
+            require(original["save_state_mirroring"] == [1,0,0],"Cloud control requires mirrored placement Off")
+            if original_binding:
+                binding(ctx,docs,original_binding,False)
+            require(not index(ctx).get("bound_save"),"a numbered save is still bound")
+            chord(ctx,"down")
             deadline = time.monotonic()+8
-            while True:
-                restored = read()
-                try:
-                    differences = [near_pose(actor,stored[role]) for actor,role in zip(restored,("player","cpu"))]
-                    break
-                except RuntimeError:
-                    if time.monotonic() >= deadline:
-                        raise
-            proof["samples"][str(value-1)] = {"pair":restored,"restore":differences}
-            cue(f"Cloud Limit {value-1}% after Load")
-            time.sleep(1)
-        cloud_value(ctx,original["player_buffs"][6])
-        if original_binding:
-            binding(ctx,docs,original_binding,True)
-        else:
-            binding(ctx,docs,scratch,False)
-        native.set_option(ctx,"saves","save_state_enable","toggle",original["save_state_enable"])
-        routes.set_player(ctx,pair[0])
-        native.roles(ctx,pair=pair)
-        require(observed_file(ctx,name)==raw,"the disposable Save changed")
+            while time.monotonic() < deadline and index(ctx).get("bound_save") != scratch:
+                time.sleep(.08)
+            require(index(ctx).get("bound_save")==scratch,"the native Save selected an unexpected file")
+            raw = observed_file(ctx,name)
+            proof["save_sha256"] = claim(ctx,name,raw)
+            stored = docs[scratch] = json.loads(raw)
+            for value in (1,101):
+                cloud_value(ctx,value)
+                pose = read()
+                ctx.stick(.82 if pose[0]["x"] < 0 else -.82,0,540)
+                require(abs(read()[0]["x"]-stored["player"]["x"])>3,"Cloud did not move away")
+                require(index(ctx).get("bound_save")==scratch,"Load binding changed")
+                chord(ctx,"up")
+                deadline = time.monotonic()+8
+                while True:
+                    restored = read()
+                    try:
+                        differences = [near_pose(actor,stored[role]) for actor,role in zip(restored,("player","cpu"))]
+                        break
+                    except RuntimeError:
+                        if time.monotonic() >= deadline:
+                            raise
+                proof["samples"][str(value-1)] = {"pair":restored,"restore":differences}
+                cue(f"Cloud Limit {value-1}% after Load")
+                time.sleep(1)
+            require(observed_file(ctx,name)==raw,"the disposable Save changed")
+        finally:
+            # Only resume from this row's qualified Training menu or native idle.
+            native.state(ctx, "tr.menu", {"keyboard":"0"})
+            native.state(ctx, "ssbu.ui", {"screen":"training","pause.open":"no"})
+            cloud_value(ctx,cloud_code(original))
+            bound = index(ctx).get("bound_save")
+            if bound not in (original_binding, scratch, None):
+                raise RuntimeError("another Save owns the binding during Cloud checkout")
+            if bound != original_binding:
+                if original_binding:
+                    binding(ctx,docs,original_binding,True)
+                else:
+                    binding(ctx,docs,scratch,False)
+            native.set_option(ctx,"saves","save_state_enable","toggle",original["save_state_enable"])
+            routes.set_player(ctx,pair[0])
+            native.roles(ctx,pair=pair)
     return proof

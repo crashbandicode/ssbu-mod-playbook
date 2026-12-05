@@ -19,7 +19,7 @@ import smoke_terrain as terrain
 SPEED_CHORD = [int(i in (5, 8)) for i in range(16)]
 
 
-def speed(ctx, direction, label, data):
+def speed(ctx, direction, label, data, *, steps=4):
     held = []
     try:
         for button in ("r", "up"):
@@ -28,7 +28,7 @@ def speed(ctx, direction, label, data):
             held.append(button)
         time.sleep(.240)
         data["popup_before"] = common.still(ctx, label + "-opening-value")
-        for _ in range(4):
+        for _ in range(steps):
             ctx.press(direction, 108)
         data["popup_after"] = common.still(ctx, label + "-selected-value")
         time.sleep(.35)

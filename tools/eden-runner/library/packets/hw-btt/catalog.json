@@ -77,10 +77,10 @@
       "id": "v051-smoke-a",
       "physical_receipt": "rows/v051-smoke-a/verdict.json",
       "rows": [
-        "b-controls"
+        "b-grouped-handback"
       ],
-      "effect": "Core TrainingRooms held inputs and owner/Ready discipline.",
-      "uncovered": "Grouped Preview held-Plus/B and matched new B after these placements require distinct rows."
+      "effect": "Real B and Plus+B from the TrainingRooms page and grouped Preview, with phase/count while held and after release, exact saved anchors, and separate fresh B removing one.",
+      "uncovered": "Shared reproduction is gated offline and has not flown; the established result is the physical receipt."
     },
     {
       "id": "v051-smoke-b",
@@ -134,7 +134,7 @@
         "d-target-options"
       ],
       "effect": "Menu Draw and active B cancellation.",
-      "uncovered": "The original chooser B before A is distinct; do not grade it from B during Draw."
+      "uncovered": "Chooser B before A is separately asserted in the new source. Earlier Yoga qualified only B during Draw."
     },
     {
       "id": "v051-target-options",
@@ -143,7 +143,7 @@
         "d-target-options"
       ],
       "effect": "ZR Target N, per-path Speed/direction, B from Preview, retrace, Undo and Remove persisted.",
-      "uncovered": "Paths→Edit target path way into Target N not exercised here."
+      "uncovered": "Both ZR and Paths → Target options are now driven. Alternate Paths entry still needs a live read."
     },
     {
       "id": "v051-path-load",
@@ -168,16 +168,22 @@
     {
       "id": "v051-F-step-control",
       "physical_receipt": "rows/v051-F-step-control/verdict.json",
-      "rows": [],
-      "effect": "",
-      "uncovered": "Ten neutral and ten freshly pending Preview adoptions with paired fighter and CPU stamps require distinct fixture."
+      "rows": [
+        "f-step-control"
+      ],
+      "effect": "Authored three-target fixture, ordinary-speed no-ZL control, ten independently armed idle steps and ten independently queued Preview steps with paired fighter stamps and CPU deltas.",
+      "uncovered": "Shared repeat has not flown; old physical counts remain separately sourced."
     },
     {
       "id": "v051-COLD-BTT-READ",
       "physical_receipt": "rows/v051-COLD-BTT-READ/verdict.json",
       "rows": [],
-      "effect": "",
-      "uncovered": "Must cross a fresh title boot with previously authored red/purple paths and different binding."
+      "effect": "Native two-boot SET/READ on the owned checkout, authored two colors and routes, selected Pikachu Jab, separate Save poses, checked binding switch, Off/On control.",
+      "uncovered": "Requires the separately materialized cold SET and READ manifests with preclose custody. An empty private profile uses naturally assigned Save and Layout IDs; historical Layout 6 stays separately attributed. Shared repeat is unflown.",
+      "cold_rows": [
+        "cold-btt-set",
+        "cold-btt-read"
+      ]
     },
     {
       "id": "v051-bridge-main-after-leave",
@@ -235,23 +241,29 @@
     {
       "id": "v051-solo-LDN-62",
       "physical_receipt": "rows/v051-solo-LDN-62/verdict.json",
-      "rows": [],
-      "effect": "",
-      "uncovered": "Natural item appearing and then clearing via Lobby Items Off requires separate matched interval."
+      "rows": [
+        "solo-room-items"
+      ],
+      "effect": "Identifies an actual natural in-room ItemManager object before Off; requires empty manager at the same native room/positions and throughout 31.61 seconds.",
+      "uncovered": "Shared route not flown; native movie must identify the visible natural item and same-view disappearance."
     },
     {
       "id": "v051-solo-LDN-panel",
       "physical_receipt": "rows/v051-solo-LDN-panel/verdict.json",
-      "rows": [],
-      "effect": "",
-      "uncovered": "Native Plus partner menu, hide/restore, TRUE exchange and controlled stock reset require separate fixture."
+      "rows": [
+        "solo-room-panel"
+      ],
+      "effect": "Reads the stock panel glyphs, switches 1/Stop to 2/Attack and takes a native exchange; verifies the open-panel Reset control and restored normal Reset.",
+      "uncovered": "Shared repeat not flown. Native visuals must confirm the TRUE exchange and strip/combo bar suppression."
     },
     {
       "id": "v051-solo-LDN-speed",
       "physical_receipt": "rows/v051-solo-LDN-speed/verdict.json",
-      "rows": [],
-      "effect": "",
-      "uncovered": "All five waiting-room speeds and native CPU counter deltas need an admitted solo CPU fixture."
+      "rows": [
+        "solo-room-speed"
+      ],
+      "effect": "Measures entry-4 CPU rate at each native speed including frozen One Frame and confirms restored ×1.",
+      "uncovered": "Shared route not flown; physical solo speed and paired-room speed remain distinct."
     },
     {
       "id": "v051-LDN-67",

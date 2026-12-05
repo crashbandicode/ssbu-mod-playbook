@@ -1,7 +1,9 @@
 """Fast checks for BTT packet ownership, exact anchors and pad-only settings."""
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import sys
 import unittest
@@ -14,9 +16,13 @@ SHARED = PACKETS / "tr-smoke"
 sys.path[:0] = [str(RUNNER), str(SHARED), str(SOURCE)]
 
 import btt_effects
+import cold_btt
 import course_io
 import native_settings
+import room_controls
+import room_panel
 import smoke_common
+import step_control
 
 spec = importlib.util.spec_from_file_location("project_hw_btt", SOURCE / "materialize.py")
 packet = importlib.util.module_from_spec(spec)
@@ -44,6 +50,147 @@ class BttPacket(unittest.TestCase):
             self.assertTrue(set(item["rows"]) <= rows.keys())
             self.assertTrue(item["effect"] or item["uncovered"])
         self.assertFalse({"e1-requirements", "e2-review"} & rows.keys())
+
+    def test_grouped_handback_checks_observed_overlap_then_neutral(self):
+        def sample(word, frame, slot=0):
+            return f"input slot={slot} src=npad buttons=0x{word:x} lx=0 ly=0 frame={frame} wall={frame}"
+
+        before_after = [sample(0, 10), sample(0x400, 11), sample(2, 14), sample(0, 16)]
+        with self.assertRaisesRegex(RuntimeError, "Missing native P1"):
+            btt_effects.handback_words(before_after, 0x402)
+        overlap = before_after[:2] + [sample(0x402, 13)] + before_after[2:]
+        self.assertEqual(btt_effects.handback_words(overlap, 0x402)["frames_to_neutral"], 3)
+        with self.assertRaisesRegex(RuntimeError, "Missing native P1"):
+            btt_effects.handback_words(overlap[:-1] + [sample(0, 17, slot=1)], 0x402)
+
+    def test_eden_inventory_allows_only_exact_new_native_owned_files(self):
+        original = {"layouts/layout-1-battlefield.json": "1" * 64}
+        claimed = {"layouts/layout-2-battlefield.json": "2" * 64}
+        pending = {"layouts/layout-3-battlefield.json": "pending-native-save"}
+        observed = original | claimed
+        self.assertEqual(btt_effects.checked_inventory(original, observed, claimed | pending), claimed)
+        for arguments in ((original, observed, {}),
+                          (original, observed | pending, claimed | pending),
+                          (original, original, original),
+                          (original, observed, {name: "3" * 64 for name in claimed})):
+            with self.assertRaisesRegex(RuntimeError, "inventory|inventories"):
+                btt_effects.checked_inventory(*arguments)
+
+    def test_inventory_reentry_preserves_original_and_checks_prior_native_layout_and_save(self):
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            profile = directory / "profile"
+            root = profile / "user/sdmc/ultimate/TrainingRooms"
+            files = {"layouts/layout-1-battlefield.json": b"original",
+                     "layouts/layout-2-battlefield.json": b"owned-layout",
+                     "saves/save-1.json": b"owned-save"}
+            digest = {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}
+            for name, raw in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(raw)
+            original = {"layout_inventory": {"layouts/layout-1-battlefield.json":
+                                             digest["layouts/layout-1-battlefield.json"]},
+                        "save_inventory": {}, "marker": "immutable"}
+            baseline = directory / "parity-session.json"
+            baseline.write_text(json.dumps(original), encoding="utf-8")
+            for ledger, name in (("parity-course-cleanup.json", "layouts/layout-2-battlefield.json"),
+                                 ("parity-owned-files.json", "saves/save-1.json")):
+                (directory / ledger).write_text(json.dumps({name: digest[name]}), encoding="utf-8")
+            ctx = SimpleNamespace(instance={"profile": str(profile)},
+                                  runner=SimpleNamespace(out=directory / "out"))
+            with (patch.object(btt_effects.routes, "on_switch", return_value=False),
+                  patch.object(btt_effects.common, "save", side_effect=lambda _ctx, _name, data: data)):
+                receipt = btt_effects.private_inventory(ctx)
+                self.assertEqual(receipt["baseline"], original)
+                self.assertEqual(receipt["owned"]["save_inventory"], {"saves/save-1.json": digest["saves/save-1.json"]})
+                self.assertEqual(receipt["layout_inventory"], {name: digest[name] for name in tuple(files)[:2]})
+                self.assertEqual(json.loads(baseline.read_bytes()), original)
+                (root / "saves/save-1.json").write_bytes(b"wrong")
+                with self.assertRaisesRegex(RuntimeError, "original and run-owned digests"):
+                    btt_effects.private_inventory(ctx)
+
+    def test_f_step_preview_requeues_before_every_physical_step_and_b(self):
+        trace = []
+        practice = {"practice": {"values": {"cpu.1.ai_thinks": "31"}}}
+        ctx = SimpleNamespace(press=lambda *args: trace.append(args))
+        with (patch.object(step_control.menu, "action",
+                           side_effect=lambda _ctx, *args: trace.append(("action", *args))),
+              patch.object(step_control.common, "native_owner"),
+              patch.object(step_control, "passive", return_value=practice),
+              patch.object(step_control.one, "modal",
+                           side_effect=lambda _ctx, _binding, wanted: trace.append(("modal", wanted))),
+              patch.object(step_control.routes, "fenced_positions",
+                           side_effect=lambda _ctx, after_arm: after_arm())):
+            for index in (1, 2):
+                self.assertEqual(step_control.adopt(ctx, "boot-a", {}, index)["cpu_delta"], 0)
+        one_pass = [("action", "btt_paths", "btt_preview_course"), ("a", 88),
+                    ("modal", 0), ("zl", 78), ("modal", 1), ("b", 76), ("modal", 0)]
+        self.assertEqual(trace, one_pass * 2)
+
+    def test_cold_pair_has_distinct_manifests_and_preclose_for_all_retained_files(self):
+        original = json.loads((SHARED / "rows.json").read_bytes())
+        names = ("layouts/layout-1-battlefield.json", "save-1", "save-2")
+        warm = packet.cold_project(packet.project(original, "sw"), "sw", "set", *names)
+        cold = packet.cold_project(packet.project(json.loads((SHARED / "rows.json").read_bytes()),
+                                                  "sw"), "sw", "read", *names)
+        self.assertEqual(warm["rows"][-1]["id"], "cold-btt-set")
+        self.assertEqual(cold["rows"][-1]["id"], "cold-btt-read")
+        self.assertEqual({item["path"] for item in cold["rows"][-1]["footprint"]
+                          if item.get("requires_preclose") == "cold-btt-set"},
+                         {names[0], "saves/save-1.json", "saves/save-2.json"})
+        self.assertIn("btt_effects.py:private_inventory",
+                      [step["run"] for step in cold["rows"][-2]["steps"]])
+
+    def test_cold_check_rejects_different_start_binding_and_course_options(self):
+        path = "layouts/layout-1-battlefield.json"
+        saved = {"path": path, "layout": {"schema_version": 4, "stage": 0, "name": "Layout 1 · Battlefield",
+                 "targets": [[0, 3], [8, 3]], "purple": [1], "start_save": "save-1",
+                 "precision": {"selections": [{"key": {"kind": 8, "motion": 41277334910,
+                     "slot": 0, "ordinal": 1}}]}, "paths": [
+                     {"slot": 0, "via": [[1, 4]], "speed": 512, "back_and_forth": True},
+                     {"slot": 1, "via": [[9, 4]], "speed": 2048, "back_and_forth": False}]}}
+        cold_btt.check_layout(saved, path, "save-1")
+        with self.assertRaisesRegex(RuntimeError, "fixture"):
+            cold_btt.check_layout(saved, path, "save-2")
+        saved["layout"]["name"] = "Layout 2 · Battlefield"
+        with self.assertRaisesRegex(RuntimeError, "fixture"):
+            cold_btt.check_layout(saved, path, "save-1")
+        saved["layout"]["name"] = "Layout 1 · Battlefield"
+        saved["layout"]["paths"][1]["back_and_forth"] = True
+        with self.assertRaisesRegex(RuntimeError, "distinct"):
+            cold_btt.check_layout(saved, path, "save-1")
+
+    def test_cold_start_off_compares_both_canonical_native_positions(self):
+        before = {0: {"x": "-40.0", "y": "24.119"}, 1: {"x": "40.0", "y": "24.119"}}
+        same = {entry: {"x": pose["x"], "y": "24.118999481201172"} for entry, pose in before.items()}
+        self.assertEqual(cold_btt.preserved(before, same), {0: {"x": 0, "y": 0}, 1: {"x": 0, "y": 0}})
+        same[1]["y"] = "24.119001388549805"
+        with self.assertRaisesRegex(RuntimeError, "Off changed"):
+            cold_btt.preserved(before, same)
+
+    def test_solo_rate_separates_a_live_quarter_speed_and_a_frozen_counter(self):
+        def sample(value):
+            return {"values": {"cpu.4.ai_thinks": str(value)}}
+        ctx = object()
+        with (patch.object(room_controls, "identity"),
+              patch.object(room_controls.time, "sleep"),
+              patch.object(room_controls, "callback_count",
+                           side_effect=[(30., sample(90)), (32.4, sample(126)),
+                                        (33., sample(126)), (35.4, sample(126)),
+                                        (36., sample(126)), (38.4, sample(127))])):
+            self.assertAlmostEqual(room_controls.measured_rate(ctx, {})["callbacks_per_second"], 15)
+            self.assertEqual(room_controls.measured_rate(ctx, {})["delta"], 0)
+            self.assertEqual(room_controls.measured_rate(ctx, {})["delta"], 1)
+        def measurement(rate):
+            return {"callbacks_per_second": rate, "delta": rate * 2.4}
+        ordered = [measurement(rate) for rate in (60.05, 40.07, 29.45, 14.67, 0)]
+        room_controls.verify_speed_series(ordered, measurement(58))
+        slower = [measurement(rate) for rate in (44, 29, 21, 11, 0)]
+        room_controls.verify_speed_series(slower, measurement(43))
+        for wrong in (ordered[:-1] + [measurement(.4)], [ordered[0], ordered[0], *ordered[2:]]):
+            with self.assertRaisesRegex(RuntimeError, "Expected ordered live CPU rates"):
+                room_controls.verify_speed_series(wrong, measurement(58))
 
     def test_two_exact_release_plugins_in_full_lineup(self):
         pins = json.loads((SOURCE / "card-pins.json").read_bytes())["plugins"]

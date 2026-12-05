@@ -39,7 +39,11 @@
       ],
       "seats": 2,
       "effect": "From both named fighters visibly Ready in one independently matched native visit, qualified L+R enters an initialized native match on both sides, then returns both to Ready in the same room.",
-      "uncovered": "Local Wireless is distinct from Internet Quickplay, zero practice-callback instrumentation, and game-speed parity."
+      "uncovered": "Local Wireless is distinct from Internet Quickplay, zero practice-callback instrumentation, and game-speed parity.",
+      "historical_receipts": [
+        "rows/v051-LDN-NATIVE-MATCH/verdict.json",
+        "rows/v051-LDN-67/verdict.json"
+      ]
     },
     {
       "id": "LDN-TWO-PLAYERS",
@@ -49,7 +53,34 @@
       ],
       "seats": 2,
       "effect": "One independent pad probe per seat moves only that named native fighter; both active entries and unchanged other fighter are checked.",
-      "uncovered": "This does not exercise two controllers attached to one Switch or CPU Control."
+      "uncovered": "This does not exercise two controllers attached to one Switch or CPU Control.",
+      "historical_receipts": [
+        "rows/v051-LDN-TWO-PLAYERS/verdict.json"
+      ]
+    },
+    {
+      "id": "LDN-JOINED-COURSE",
+      "mode": "paired-session",
+      "option": "--guest-course",
+      "rows": [
+        "ldn-joined-course"
+      ],
+      "seats": 2,
+      "effect": "The admitted guest uses native BTT to save one red target, remove it, load the journalled layout and verify that the same target is restored before the stock match.",
+      "uncovered": "Requires the same confirmed paired visit and an empty on-stage layout inventory. New-pin execution is pending."
+    },
+    {
+      "id": "LDN-PAIRED-SESSION",
+      "mode": "paired-session",
+      "rows": [
+        "ldn-peer-host",
+        "ldn-rooms-list",
+        "ldn-native-join",
+        "ldn-already-joined"
+      ],
+      "seats": 2,
+      "effect": "On the same two admitted Eden boots and root bridge pin, host a native room, discover it, perform one accepted native Join, ready the bound fighters, start one native match and verify independent movement and same-room return.",
+      "uncovered": "Ordered two-Eden Leave/Main and new-pin runtime execution still need separate evidence."
     }
   ]
 }

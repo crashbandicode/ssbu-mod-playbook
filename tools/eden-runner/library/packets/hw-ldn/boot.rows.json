@@ -1,0 +1,76 @@
+{
+  "game_id": "01006A800016E000",
+  "about": "Owned muted native Local Wireless pretitle and verified Main",
+  "start": "frontend",
+  "early_stop": false,
+  "native_settings_only": true,
+  "target": {
+    "plugin": {
+      "tree": "",
+      "commit": "ceea2a5432b5149a0671c0ad7818e8c949f73f55",
+      "nro_sha256": "6ec21e7ecfe22ffcedef3c0bb9a78050063c7469964ec916cc6e9816096abad6"
+    },
+    "bridge": {
+      "tree": "",
+      "commit": "45d142daaabc51596fdac8402fca1baed774867b"
+    },
+    "bridge_sha256": "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b",
+    "settings": "bindings.json"
+  },
+  "gates": {
+    "frontend-ready": {
+      "library": "frontend-ready"
+    }
+  },
+  "segments": {},
+  "setup": [
+    {
+      "state": "native-pretitle",
+      "via": "hook",
+      "ref": "boot.py:pretitle"
+    }
+  ],
+  "rows": [
+    {
+      "id": "pretitle",
+      "on": "",
+      "role": "setup",
+      "start": "frontend",
+      "end": "native-pretitle",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "gates": [
+        "frontend-ready"
+      ],
+      "reads": [],
+      "steps": [
+        {
+          "run": "boot.py:pretitle",
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "stock-main",
+      "on": "",
+      "role": "setup",
+      "start": "native-pretitle",
+      "end": "native-main",
+      "on_failure": "stop",
+      "budget_min": 11,
+      "reads": [
+        "ssbu.ui:screen",
+        "ssbu.ui:observation.active",
+        "ssbu.ui:input.owner",
+        "ssbu.ui:dialog",
+        "ssbu.ui:input.ready"
+      ],
+      "steps": [
+        {
+          "run": "boot.py:reach_main",
+          "check": true
+        }
+      ]
+    }
+  ]
+}

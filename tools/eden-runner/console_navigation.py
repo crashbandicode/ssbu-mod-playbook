@@ -64,6 +64,8 @@ LEAVE_ROOM = {
     'leave-yes': ('a', ('room-list', 'smash-main')),
 }
 ROUTES = {
+    'observe-checkout-screen': (('smash-main', 'smash-training', 'smash-title', 'ftp-active'),
+                                ('smash-main', 'smash-training', 'smash-title', 'ftp-active'), {}),
     'observe-active-ftp': (('ftp-active',), ('ftp-active',), {}),
     'home-dbi-sd-ftp': (('home-smash', 'home-album'), ('ftp-active',), TO_DBI),
     'dbi-exit-launch-game': (('ftp-active', 'dbi-9', 'dbi-13', 'home-album'), ('smash-title',),

@@ -1,0 +1,16 @@
+{
+  "ssh": "operator@owned-eden.invalid",
+  "owner": "EXACT_OWNER_FROM_PREPARED_CONFIG",
+  "label": "console-parity-peer",
+  "run": "/home/intpa/eden-runs/console-parity-peer",
+  "worktree": "/home/intpa/eden-runs/_eden-test/stage/console-parity-peer",
+  "source_commit": "22126d5dd8f106ebde0d182f5f6eb87785bdd336",
+  "plugin_sha256": "2847b32cef2d5805073781175dac8c4dcbad0cf8ff9daeb6d489ea44e494f2e1",
+  "bridge_sha256": "5b2d254ad491c1bcc2a1f906c0d69661b77671e816c3d82b650bf08380f4836b",
+  "executable_sha256": "3e8cc80061912e13fe2f3e877589879f1f4454c0feafe33f19d055af23f59e8c",
+  "boot_rows": [
+    "pretitle",
+    "stock-main"
+  ],
+  "screenshot_target": "screen"
+}

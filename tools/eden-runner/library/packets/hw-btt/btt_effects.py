@@ -1,7 +1,9 @@
 """Native BTT assertions that supplement the shared smoke hooks."""
+from contextlib import ExitStack
 import hashlib
 import json
 import math
+import re
 import struct
 import sys
 import time
@@ -16,6 +18,17 @@ import smoke_common as common
 GROUP = ("start.2", "btt_place", "btt_paths", "btt_hitboxes", "btt_layouts", "btt_run_settings")
 
 
+def checked_inventory(original, live, claimed):
+    if not isinstance(original, dict) or not isinstance(claimed, dict) or original.keys() & claimed.keys():
+        raise RuntimeError("Invalid or overlapping original and run-owned fixture inventories")
+    owned = {name: digest for name, digest in claimed.items() if digest != "pending-native-save"}
+    if any(not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) for digest in owned.values()):
+        raise RuntimeError("Native ownership ledger contains an invalid digest")
+    if live != original | owned:
+        raise RuntimeError("Private fixture inventory differs from its original and run-owned digests")
+    return owned
+
+
 def private_inventory(ctx):
     """Pin the exact preflight input inventory before the first native input."""
     base = Path(ctx.runner.out).parent / "parity-session.json"
@@ -24,6 +37,8 @@ def private_inventory(ctx):
         if not all(isinstance(document.get(field), dict) for field in ("layout_inventory", "save_inventory")):
             raise RuntimeError("The physical coordinator must record both fixture inventories")
         return common.save(ctx, "btt-fixture-inventory", document)
+    from console_rows import native_owned
+
     root = Path(ctx.instance["profile"]) / "user/sdmc/ultimate/TrainingRooms"
     inventories = {}
     for field, folder in (("layout_inventory", "layouts"), ("save_inventory", "saves")):
@@ -35,12 +50,20 @@ def private_inventory(ctx):
             raise RuntimeError(f"Unexpected indirect private fixture file: {files}")
         inventories[field] = {f"{folder}/{file.name}": hashlib.sha256(file.read_bytes()).hexdigest()
                               for file in files}
+    native = native_owned(base.parent)
+    claimed = {field: {name: value for name, value in native.items() if name.startswith(folder + "/")}
+               for field, folder in (("layout_inventory", "layouts"), ("save_inventory", "saves"))}
     if base.exists():
-        if json.loads(base.read_bytes()) != inventories:
-            raise RuntimeError("Previously admitted private fixture inventory has changed")
+        declared = json.loads(base.read_bytes())
+        owned = {field: checked_inventory(declared.get(field), actual, claimed[field])
+                 for field, actual in inventories.items()}
     else:
+        if any(claimed.values()):
+            raise RuntimeError("Owned fixture files require a pre-input baseline")
+        inventories["file_inventory"] = inventories["layout_inventory"] | inventories["save_inventory"]
         base.write_text(json.dumps(inventories, indent=2) + "\n", encoding="utf-8")
-    return common.save(ctx, "btt-fixture-inventory", inventories)
+        declared, owned = inventories, {}
+    return common.save(ctx, "btt-fixture-inventory", {**inventories, "baseline": declared, "owned": owned})
 
 
 def footer_menu(ctx):
@@ -100,22 +123,98 @@ def hover_remove(ctx):
     return data
 
 
+def handback_words(lines, expected):
+    from smoke_pause import NPAD
+
+    polls = [(int(match[1], 16), int(match[2])) for line in lines if (match := NPAD.search(line))]
+    for i, (mask, down) in enumerate(polls):
+        if mask == expected:
+            for up_mask, up in polls[i + 1:]:
+                if up_mask == 0 and up > down:
+                    return {"mask": mask, "press_frame": down, "neutral_frame": up,
+                            "frames_to_neutral": up - down}
+    raise RuntimeError(f"Missing native P1 button mask {expected:#x} and subsequent neutral: {polls}")
+
+
+def grouped_handback(ctx):
+    from smoke_c_battlefield import input_lines, input_watch
+    from smoke_one_frame import modal, modal_binding, settled_placing
+
+    log = routes.instance_path(ctx, "bridge_log")
+    data = {"cases": {}, "visual_check": ["TrainingRooms page and grouped Preview both close while B is held.",
+                                        "Placement remains at 2 targets until a separately pressed B."]}
+    common.stop(ctx)
+    with common.take(ctx, "grouped-preview-and-page-held-back", data, cap=170) as cue:
+        common.empty_course(ctx)
+        placed = [editor.place(ctx, (x, 39), i) for i, x in enumerate((-29, 31), 1)]
+        anchors = [value["cursor"]["xy"] for value in placed]
+        data["before"] = editor.save_native(ctx, "grouped-handback-two-native-anchors")
+        course_paths(data["before"], anchors, ())
+        editor.steer(ctx, (0, 53))
+        binding = modal_binding(ctx)
+        with input_watch(ctx, log):
+            for owner in ("menu", "preview"):
+                for buttons, mask in ((("b",), 2), (("plus", "b"), 0x402)):
+                    label = owner + "-" + "-".join(buttons)
+                    case = data["cases"][label] = {"buttons": buttons}
+                    settled_placing(ctx, 2)
+                    if owner == "preview":
+                        common.choose(ctx, "btt_paths", "btt_preview_course")
+                        case["modal_before"] = modal(ctx, binding, 1)
+                    else:
+                        routes.tr_open(ctx, page="fighters_stages")
+                        case["menu_before"] = common.menu_state(ctx, open=1)
+                    case["before_still"] = common.still(ctx, label + "-before")
+                    cue(f"{owner}: hold {' + '.join(buttons)} through return to Placement")
+                    mark = log.stat().st_size
+                    with ExitStack() as held:
+                        for button in buttons:
+                            held.enter_context(editor.hold_button(ctx, button))
+                        common.menu_state(ctx, open=0)
+                        if owner == "preview":
+                            case["modal_after"] = modal(ctx, binding, 0)
+                        case["held"] = settled_placing(ctx, 2)
+                        case["held_still"] = common.still(ctx, label + "-held")
+                    time.sleep(.25)
+                    case["released"] = settled_placing(ctx, 2)
+                    case["raw_input"] = input_lines(log, mark)
+                    case["observed_buttons"] = handback_words(case["raw_input"], mask)
+                    common.save(ctx, "grouped-handback-progress", data)
+            data["after_all"] = editor.save_native(ctx, "grouped-handback-both-original-anchors")
+            course_paths(data["after_all"], anchors, ())
+            cue("Now press a fresh B over clear air; exactly one target is removed.")
+            mark = log.stat().st_size
+            ctx.press("b", 72)
+            data["after_fresh_b"] = settled_placing(ctx, 1)
+            time.sleep(.25)
+            data["fresh_input"] = input_lines(log, mark)
+            data["observed_fresh_b"] = handback_words(data["fresh_input"], 2)
+            data["remaining"] = editor.save_native(ctx, "grouped-handback-original-left-only")
+            course_paths(data["remaining"], anchors[:1], ())
+        common.stop(ctx)
+    return data
+
+
 def tap(ctx, button):
     ctx.press(button, 66)
     time.sleep(.25)
 
 
-def draw_start(ctx, anchor, data, label):
-    menu.action(ctx, "btt_paths", "btt_trace_path")
+def open_path_chooser(ctx, action, data, label, anchor):
+    menu.action(ctx, "btt_paths", action)
     before = menu.go_menu(ctx)
-    if before.values.get("action") != "btt_trace_path" or before.values.get("open") != "1":
-        raise RuntimeError("Native Paths action is not focused")
+    if before.values.get("action") != action or before.values.get("open") != "1":
+        raise RuntimeError(f"Native Paths action is not focused: {action}")
     after = routes._tr_input(routes.BridgePickerIO(ctx), before, "tap-a1",
                              time.monotonic() + 9, opened=False)
     time.sleep(.65)
     data[label] = {"menu_before": before.values, "menu_after": after.values,
                    "chooser_still": common.still(ctx, label + "-chooser"),
                    "aim": editor.steer(ctx, anchor)}
+
+
+def draw_start(ctx, anchor, data, label):
+    open_path_chooser(ctx, "btt_trace_path", data, label, anchor)
     tap(ctx, "a")
     data[label]["draw_still"] = common.still(ctx, label + "-latched")
 
@@ -151,7 +250,7 @@ def unchanged(expected, observed, label):
 
 
 def target_options(ctx):
-    data = {"visual_check": "Read native chooser, latched draw, Target 1 options and Target 2 Undo/Remove."}
+    data = {"visual_check": "Read native chooser, B before choice, latched draw, Target 1 options via ZR and Paths, and Target 2 Undo/Remove."}
     common.stop(ctx)
     with common.take(ctx, "two-menu-drawn-routes-and-target-options", data, cap=360) as cue:
         common.empty_course(ctx)
@@ -173,6 +272,13 @@ def target_options(ctx):
             path_tip(original[slot], tip)
             unchanged((1024, True), (original[slot]["speed"], original[slot]["back_and_forth"]),
                       "New route defaults")
+
+        cue("B before choosing a target must close the chooser without changing either route.")
+        open_path_chooser(ctx, "btt_trace_path", data, "cancel-before-choice", anchors[1])
+        tap(ctx, "b")
+        data["placement_after_chooser_b"] = common.still(ctx, "ordinary-placement-after-chooser-b")
+        data["after_chooser_cancel"] = editor.save_native(ctx, "native-after-chooser-cancel")
+        unchanged(original, course_paths(data["after_chooser_cancel"], anchors, (0, 1)), "Chooser B before A")
 
         draw_start(ctx, anchors[1], data, "t2-cancel")
         data["cancel_draft"] = horizontal_stroke(ctx, -54)
@@ -228,6 +334,16 @@ def target_options(ctx):
             tap(ctx, button)
         data["removed"] = editor.save_native(ctx, "native-t2-path-removed")
         unchanged({0: edited[0]}, course_paths(data["removed"], anchors, (0,)), "Remove path")
+        cue("Open Target options from Paths, choose the existing moving T1, then B back.")
+        import smoke_one_frame as one
+        binding = one.modal_binding(ctx)
+        open_path_chooser(ctx, "btt_path_options", data, "options-from-paths", anchors[0])
+        tap(ctx, "a")
+        data["options_from_paths_modal"] = one.modal(ctx, binding, 1)
+        data["options_from_paths_still"] = common.still(ctx, "actual-target-one-options-from-paths")
+        tap(ctx, "b")
+        data["paths_options_back_modal"] = one.modal(ctx, binding, 0)
+        data["paths_options_back_still"] = common.still(ctx, "ordinary-placement-from-target-options")
         data["final_placement"] = editor.placement(ctx, 2)
         common.stop(ctx)
     return data

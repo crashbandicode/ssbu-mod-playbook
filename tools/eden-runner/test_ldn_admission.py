@@ -97,6 +97,32 @@ class JoinTests(TestCase):
         self.assertEqual(data["room"]["boots"], {"host": HOST, "guest": GUEST})
         self.assertEqual([x[0] for x in io.evidence][-1], "joined")
 
+    def test_approved_native_css_is_readied_once_under_the_same_host_and_room(self):
+        css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                                "input.owner": "native", "input.ready": "yes", "dialog": "none"})
+        for enable in (True, False):
+            io = IO(hosts=[host(), host(2), prompt(), prompt(8), host(11, size="2/8"), host(12, size="2/8"), host(14, size="2/8")],
+                    guests=[guest(), guest(4), css, membership(15)])
+            picked = []
+            ready = lambda native_before, check: picked.append((native_before, check()))
+            if enable:
+                self.assertEqual(join.run(io, cap=6, ready_guest=ready)["guest"]["frame"], 15)
+                self.assertEqual(picked, [(css, True)])
+            else:
+                with self.assertRaisesRegex(RuntimeError, "unexpected native guest screen"):
+                    join.run(io, cap=6)
+                self.assertFalse(picked)
+            self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
+    def test_other_mode_or_modal_css_never_authorizes_fighter_input(self):
+        for fields in ({"screen.context": "training"}, {"dialog": "unknown"}, {"input.owner": "tr.menu"}):
+            values = {"screen": "css.smash", "screen.context": "local_wireless", "input.owner": "native",
+                      "input.ready": "yes", "dialog": "none", **fields}
+            io = IO(guests=[guest(), guest(4), block(GUEST, 10, **values)])
+            with self.subTest(fields=fields), self.assertRaisesRegex(RuntimeError, "unexpected native guest screen"):
+                join.run(io, cap=6, ready_guest=lambda *_: self.fail("unqualified CSS authorized input"))
+            self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
     def test_changed_selected_name_key_generation_count_or_ownership_sends_no_a(self):
         changes = {"focus.label": "Neighbor", "ldn.room.key": "76543210", "ldn.scan.generation": "12",
                    "ldn.room.key.count": "2", "input.owner": "popup", "focus.index": "2",
@@ -163,6 +189,17 @@ class JoinTests(TestCase):
             join.run(io, cap=6)
         self.assertEqual(len(io.inputs), 2)
 
+    def test_expected_room_is_not_confirmed_by_pre_dispatch_fenced_frames(self):
+        for hosts, guests in (
+            ([host(), host(2), prompt(), prompt(8), host(7, size="2/8")], [guest(), guest(4), membership()]),
+            ([host(), host(2), prompt(), prompt(8), host(11, size="2/8")], [guest(), guest(4), membership(4)]),
+        ):
+            with self.subTest(host_frame=hosts[-1]["frame"], guest_frame=guests[-1]["frame"]):
+                io = IO(hosts=hosts, guests=guests)
+                with self.assertRaisesRegex(RuntimeError, "newer"):
+                    join.run(io, cap=6)
+                self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
     def test_moves_from_the_verified_create_row_to_single_owned_peer(self):
         create = guest(3, **{"focus.id": "ldn.create_room", "focus.index": "0",
                              "focus.label": "Create Room", "ldn.room.key": "unknown",
@@ -192,6 +229,15 @@ class JoinTests(TestCase):
         join.run(io, cap=6)
         self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
 
+    def test_named_pending_prompt_can_wait_for_independent_sdk_poll_without_approving_early(self):
+        first = prompt(6)
+        first["values"]["ldn.net.nodes"] = "1/8"
+        io = IO(hosts=[host(), host(2), first, prompt(), prompt(8), host(11, size="2/8")])
+        join.run(io, cap=6)
+        accepted = next(data for key, data in io.evidence if key == "approved")
+        self.assertEqual(accepted["frame"], 8)
+        self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
     def test_known_exact_prompt_can_settle_and_close_without_another_press(self):
         opening = prompt(6, **{"ldn.prompt.ready": "no", "ldn.prompt.focus": "unknown"})
         closing = prompt(9, **{"dialog": "unknown", "input.owner": "unknown",
@@ -204,6 +250,32 @@ class JoinTests(TestCase):
 
 
 class ManagedAdmissionTests(TestCase):
+    def test_only_an_issued_guest_request_can_close_one_known_failure_dialog(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        calls = []
+        handler = lambda seat, reason: calls.append((seat, reason)) or {"state": "join-unable"}
+        with TemporaryDirectory() as root:
+            runner = SimpleNamespace(instances={"sw": {}, "peer": {}}, out=Path(root), row_dir=Path(root),
+                                     ldn_join_dialog=handler)
+            context = SimpleNamespace(runner=runner, check_stop=Mock())
+            with patch("routes.BridgePickerIO"):
+                bridge = join.BridgeJoin(context, "peer", "sw")
+            actions = []
+            for role, seat in bridge.seats.items():
+                seat.press = lambda button, ms, role=role: actions.append((role, button, ms))
+            self.assertIsNone(bridge.close_known_guest_dialog("selection was not committed"))
+            bridge.send("guest", "down", 35)
+            self.assertIsNone(bridge.close_known_guest_dialog("before ordinary Join A"))
+            bridge.send("guest", "a", 100)
+            self.assertEqual(bridge.close_known_guest_dialog("host timed out"), {"state": "join-unable"})
+            self.assertIsNone(bridge.close_known_guest_dialog("second recovery is forbidden"))
+            self.assertEqual(calls, [("sw", "host timed out")])
+            self.assertEqual(actions, [("guest", "down", 35), ("guest", "a", 100)])
+
     def test_managed_host_uses_remote_bridge_and_same_marker_across_runner_outputs(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
