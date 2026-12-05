@@ -1,5 +1,7 @@
 import base64
 import hashlib
+import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -10,6 +12,146 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from console_peer import Peer, validate
 from console_peer_host import Host
+
+
+
+class LedgerTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.identity = {"path": str(self.root / "ledger.md"), "host": "xps", "owner": "Codex test/qa",
+                         "label": "qa", "exclusive_host": False}
+        self.token = "a" * 32
+        self.zero = "0" * 32
+        self.ledger = Mock()
+        self.ledger.operate.side_effect = lambda op, *args: {"op": op}
+        self.ledger.inspect.return_value = {"op": "read"}
+        self.factory = Mock(return_value=self.ledger)
+        from console_peer import LedgerCustody
+        self.custody = LedgerCustody(self.identity, self.factory)
+
+    def request(self, operation, token=None, admission=None, **changed):
+        return {**self.identity, "operation": operation, "token": token or self.token,
+                "stale_claim_hours": None, "admission": admission, **changed}
+
+    def test_canonical_claim_and_release_share_owned_token_and_pass_all_admission(self):
+        allocation = {"host": "xpsbox", "token": self.token, "instances": {"peer": {"gdb": 12400,
+                      "bridge": 12401, "display": ":187"}}}
+        admission = {"port_allocation": allocation, "foreign_processes": [], "max_eden": 3}
+        self.assertEqual(self.custody.serve("start", self.request("read", self.zero)), {"op": "read"})
+        self.assertEqual(self.custody.serve("start", self.request("claim", admission=admission)), {"op": "claim"})
+        self.factory.assert_called_with(self.identity["path"], "xps", "Codex test/qa", self.token,
+                                        label="qa", exclusive_host=False)
+        self.ledger.operate.assert_called_with("claim", None, admission)
+        self.assertEqual(self.custody.serve("identity", self.request("read")), {"op": "read"})
+        self.assertEqual(self.custody.serve("finish", self.request("release")), {"op": "release"})
+
+    def test_real_authority_writes_one_exact_claim_and_port_record_then_releases(self):
+        import eden_test
+        from console_peer import LedgerCustody
+        authority = Path(self.identity["path"])
+        authority.write_text("# coordination\n")
+        journal = self.root / "operations.jsonl"
+        custody = LedgerCustody(self.identity, eden_test._lifecycle_module.Ledger, journal)
+        allocation = {"host": "xpsbox", "token": self.token, "instances": {"peer": {"gdb": 12400,
+                      "bridge": 12401, "display": ":187"}}}
+        admission = {"port_allocation": allocation, "foreign_processes": [], "max_eden": 3}
+        before = custody.serve("start", self.request("read", self.zero))
+        self.assertFalse(before["owned_claim"])
+        custody.serve("start", self.request("claim", admission=admission))
+        again = custody.serve("start", self.request("claim", admission=admission))
+        self.assertTrue(again["already_claimed"])
+        claim = custody.serve("identity", self.request("read"))
+        self.assertTrue(claim["owned_claim"])
+        self.assertEqual(len(claim["open"]), 1)
+        self.assertEqual(len(claim["port_records"]), 1)
+        self.assertIn(json.dumps(allocation, sort_keys=True, separators=(",", ":")), claim["port_records"][0])
+        custody.serve("finish", self.request("release"))
+        after = custody.serve("finish", self.request("read"))
+        self.assertFalse(after["owned_claim"])
+        self.assertTrue(after["owned_release"])
+        self.assertEqual(after["port_records"], [])
+        rows = [json.loads(line) for line in journal.read_text().splitlines()]
+        self.assertEqual({row["token"] for row in rows}, {self.token})
+        self.assertEqual([(row["operation"], row["status"]) for row in rows],
+                         [("claim", "dispatch"), ("claim", "returned"), ("claim", "dispatch"),
+                          ("claim", "returned"), ("release", "dispatch"), ("release", "returned")])
+
+    def test_cross_run_or_phase_or_unbound_mutations_refuse_without_operation(self):
+        good = {"port_allocation": {"host": "xpsbox", "token": self.token, "instances": {
+            "peer": {"gdb": 12400, "bridge": 12401, "display": ":187"}}}}
+        changes = [
+            ("start", self.request("claim", admission=good, host="yoga")),
+            ("start", self.request("claim", admission=good, owner="stranger")),
+            ("start", self.request("claim", admission=good, path="/tmp/equivalent")),
+            ("start", self.request("claim", admission=good, label="sibling")),
+            ("start", self.request("claim", admission=good, exclusive_host=True)),
+            ("identity", self.request("claim", admission=good)),
+            ("finish", self.request("release")),
+            ("start", self.request("reserve")),
+            ("start", self.request("claim", self.zero, good)),
+            ("start", self.request("claim", admission={"port_allocation": {"token": "b"*32}})),
+        ]
+        for outer, event in changes:
+            with self.subTest(outer=outer, event=event), self.assertRaises(ValueError):
+                self.custody.serve(outer, event)
+        self.factory.assert_not_called()
+        self.custody.serve("start", self.request("claim", admission=good))
+        with self.assertRaises(ValueError):
+            self.custody.serve("finish", self.request("release", "b"*32))
+        with self.assertRaises(ValueError):
+            self.custody.serve("identity", self.request("release"))
+        self.ledger.operate.assert_called_once_with("claim", None, good)
+
+    def test_claim_interleaves_over_the_owned_protocol_then_returns_original_result(self):
+        caller = object.__new__(Peer)
+        import threading
+        caller.lock = threading.Lock()
+        caller.custody = self.custody
+        question = json.dumps({"ledger_request": self.request("read", self.zero)}) + "\n"
+        response = json.dumps({"ok": True, "value": {"boot": "current"}}) + "\n"
+        caller.process = Mock(stdin=io.StringIO(), stdout=io.StringIO(question + response))
+        self.assertEqual(caller.call("identity", boot="current"), {"boot": "current"})
+        sent = [json.loads(line) for line in caller.process.stdin.getvalue().splitlines()]
+        self.assertEqual(sent, [{"op": "identity", "args": {"boot": "current"}},
+                                {"ledger_reply": {"result": {"op": "read"}}}])
+
+    def test_host_uses_same_stream_for_canonical_read_and_refuses_disconnect(self):
+        import eden_test
+        host = object.__new__(Host)
+        host.run = self.root
+        host.config = {"ledger": self.identity["path"], "host": "xps", "owner": self.identity["owner"],
+                       "label": "qa", "state_dir": str(self.root / "state"), "ledger_ssh": "tr-yoga"}
+        host.ledger_identity = self.identity
+        written = io.StringIO()
+        controller = io.StringIO(json.dumps({"ledger_reply": {"result": {"open": ["actual peer"]}}}) + "\n")
+        with host.ledger_transport(written, controller):
+            self.assertEqual(eden_test._open_claims(self.root, host.config), ["actual peer"])
+            with self.assertRaisesRegex(RuntimeError, "managed ledger connection closed"):
+                eden_test._open_claims(self.root, host.config)
+        for line in written.getvalue().splitlines():
+            self.assertEqual(json.loads(line), {"ledger_request": self.request("read", self.zero)})
+
+    def test_managed_eden_test_uses_real_dispatch_and_ledger_for_one_owned_run(self):
+        import eden_test
+        conf = {"ledger": self.identity["path"], "host": "xps", "owner": self.identity["owner"],
+                "label": "qa", "state_dir": str(self.root / "state"), "ledger_ssh": "tr-yoga"}
+        (self.root / "config.json").write_text(json.dumps(conf))
+        def dispatch(mode, config, execute, keep_state, evidence_dir):
+            self.assertEqual((mode, config, execute, keep_state, evidence_dir),
+                             ("down", conf, True, True, str(self.root / "out")))
+            return eden_test._lifecycle_module.Ledger(config["ledger"], "xps", config["owner"],
+                                                     self.token, "tr-yoga").inspect()
+        bridge = Mock(return_value={"open": ["canonical open entry"]})
+        with patch.object(eden_test._lifecycle_module, "dispatch", side_effect=dispatch), \
+             eden_test.managed_peer_ledger(self.root, conf, bridge):
+            self.assertEqual(eden_test.lifecycle(self.root, "down", "--keep-state", "--evidence-dir",
+                                                 str(self.root / "out")), 0)
+            self.assertEqual(eden_test._open_claims(self.root, conf), ["canonical open entry"])
+            with self.assertRaisesRegex(ValueError, "foreign"):
+                eden_test._open_claims(self.root, {**conf, "owner": "foreign"})
+        self.assertEqual(bridge.call_count, 2)
 
 
 class PeerTests(unittest.TestCase):

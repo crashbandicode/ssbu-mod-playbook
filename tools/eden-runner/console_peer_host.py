@@ -48,6 +48,16 @@ class Host:
         self.seat, = config["instances"]
         self.key = self.seat["key"]
         self.expected = expected
+        self.ledger_identity = expected.get("ledger_authority")
+        if self.ledger_identity is not None:
+            identity = {"path": config["ledger"], "host": config["host"], "owner": config["owner"],
+                        "label": config["label"], "exclusive_host": config.get("exclusive_host", False)}
+            if (not expected.get("ledger_local") or self.ledger_identity != identity
+                    or config["host"] != "xps" or self.key != "peer" or not config.get("ledger_ssh")
+                    or run.parent != Path.home() / "eden-runs" or Path(config["state_dir"]) != run / "state"):
+                raise ValueError("peer does not match the configured ledger authority")
+        elif expected.get("ledger_local"):
+            raise ValueError("ledger-local peer lacks its authority")
         self.manifest = run / "rows/rows.json"
         plugin = read(self.manifest)["target"]["plugin"]
         if (plugin["commit"], plugin["nro_sha256"], self.seat["app"]["sha256"]) != (
@@ -64,10 +74,29 @@ class Host:
         self.cue = None
         self.archive = None
 
+    def ledger_transport(self, output, source):
+        if self.ledger_identity is None:
+            return contextlib.nullcontext()
+
+        def relay(operation, token, stale_claim_hours, admission):
+            request = {**self.ledger_identity, "operation": operation, "token": token,
+                       "stale_claim_hours": stale_claim_hours, "admission": admission}
+            print(json.dumps({"ledger_request": request}), file=output, flush=True)
+            line = source.readline()
+            if not line:
+                raise RuntimeError("managed ledger connection closed")
+            answer = json.loads(line)["ledger_reply"]
+            if set(answer) != {"result"}:
+                raise RuntimeError(answer.get("error", "invalid managed ledger reply"))
+            return answer["result"]
+
+        return eden_test.managed_peer_ledger(self.run, self.config, relay)
+
     def claim(self):
         state = read(self.run / "state/lifecycle.json")
         token = state.get("token")
-        if not token or not state.get("claimed") or state.get("released"):
+        if (not token or state.get("phase") != "up" or state.get("owner") != self.config["owner"]
+                or not state.get("claimed") or state.get("released")):
             raise RuntimeError("peer lifecycle claim is absent")
         lines = eden_test._open_claims(self.run, self.config)
         if not any(re.search(r"(?<![\w-])lifecycle=" + re.escape(token) + r"(?![\w-])", line) for line in lines):
@@ -77,7 +106,14 @@ class Host:
     def start(self):
         if (self.run / "state/lifecycle.json").exists():
             raise RuntimeError("peer label must be fresh before Up")
-        eden_test.cmd_up(self.run)
+        try:
+            eden_test.cmd_up(self.run)
+        finally:
+            if self.ledger_identity is not None:
+                state = self.run / "state/lifecycle.json"
+                life = read(state) if state.is_file() else {}
+                self.claimed_here = not life.get("released") and bool(
+                    life.get("claimed") or life.get("release_pending") or life.get("cleanup_failures"))
         self.claimed_here = True
         self.claim()
         if eden_test.cmd_run(self.run, rows=",".join(self.expected["boot_rows"])):
@@ -237,9 +273,10 @@ def serve(run):
                         host = Host(run, q["args"])
                         result = {"configured": True}
                     else:
-                        result = host.request(q["op"], q["args"])
+                        with host.ledger_transport(output, sys.stdin):
+                            result = host.request(q["op"], q["args"])
                     response = {"ok": True, "value": result}
-                except Exception as exc:
+                except (Exception, SystemExit) as exc:
                     response = {"ok": False, "error": str(exc)}
                 print(json.dumps(response), file=output, flush=True)
                 if response["ok"] and (q.get("op") == "archive-confirm" or
@@ -247,7 +284,7 @@ def serve(run):
                     host = None
                     break
         finally:
-            if host is not None and host.claimed_here:
+            if host is not None and host.claimed_here and host.ledger_identity is None:
                 host.request("finish", {})
 
 

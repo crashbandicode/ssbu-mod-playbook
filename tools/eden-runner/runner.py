@@ -4558,7 +4558,7 @@ def main(argv=None):
             if (config["plugin_sha256"] != target["plugin"]["nro_sha256"]
                     or config["bridge_sha256"] != target["bridge_sha256"]):
                 raise ValueError("the guest and peer TrainingRooms or bridge pins differ")
-            peer = console_peer.Peer(config, out / "peer")
+            peer = console_peer.Peer(config, out / "peer", guest_run=args.instances.parent.parent)
             peer.start()
             local = default_client_factory()
             instances = {**instances, "peer": {"socket":peer.endpoint,"managed_peer":True,"screenshot_target":"screen"}}

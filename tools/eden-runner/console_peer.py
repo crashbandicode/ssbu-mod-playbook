@@ -1,10 +1,12 @@
 """A session-owned Eden Local Wireless host, controlled through a single SSH stdio channel."""
 import base64
+from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import threading
@@ -31,15 +33,99 @@ def validate(config):
         raise ValueError("peer requires pinned native pretitle and Main rows")
     if config.get("screenshot_target") != "screen":
         raise ValueError("peer needs the qualified dedicated screen capture")
+    if type(config.get("ledger_local", False)) is not bool or "ledger_authority" in config:
+        raise ValueError("invalid managed ledger selection")
+
+
+class LedgerCustody:
+    """Relay only this managed peer's canonical request to the authoritative Ledger."""
+
+    def __init__(self, identity, factory, receipt=None):
+        self.identity = dict(identity)
+        self.factory = factory
+        self.receipt = receipt
+        self.token = None
+
+    def record(self, operation, token, status):
+        if self.receipt is not None:
+            row = {"utc": datetime.now(UTC).isoformat(), **self.identity, "operation": operation,
+                   "token": token, "status": status}
+            with self.receipt.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(row) + "\n")
+
+    def serve(self, outer, event):
+        fields = set(self.identity) | {"operation", "token", "stale_claim_hours", "admission"}
+        if not isinstance(event, dict) or set(event) != fields or any(
+                event[name] != value for name, value in self.identity.items()):
+            raise ValueError("foreign managed ledger identity")
+        operation, token = event["operation"], event["token"]
+        stale, admission = event["stale_claim_hours"], event["admission"]
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token):
+            raise ValueError("invalid managed lifecycle token")
+        if operation == "claim":
+            allocation = admission.get("port_allocation") if isinstance(admission, dict) else None
+            if (outer != "start" or token == "0" * 32 or self.token not in (None, token)
+                    or not isinstance(allocation, dict) or allocation.get("token") != token
+                    or not isinstance(allocation.get("instances"), dict)
+                    or set(allocation["instances"]) != {"peer"}):
+                raise ValueError("foreign managed claim or port allocation")
+            self.token = token  # A lost response can follow a committed ledger append.
+        elif operation == "release":
+            if outer not in ("start", "finish") or token != self.token or admission is not None:
+                raise ValueError("foreign or unbound managed release")
+        elif operation == "read":
+            own_or_inspect = token in ("0" * 32, self.token)
+            unclaimed_start = outer == "start" and self.token is None
+            if admission is not None or not (own_or_inspect or unclaimed_start):
+                raise ValueError("foreign managed claim read")
+        else:
+            raise ValueError("unsupported managed ledger operation")
+        owned = self.factory(self.identity["path"], self.identity["host"], self.identity["owner"], token,
+                             label=self.identity["label"], exclusive_host=self.identity["exclusive_host"])
+        if operation == "read":
+            return owned.inspect()
+        self.record(operation, token, "dispatch")
+        result = owned.operate(operation, stale, admission)
+        self.record(operation, token, "returned")
+        return result
+
+
+def local_ledger_custody(config, guest_run, receipt):
+    """Admit the real ledger-local Yoga controller, using its owned lifecycle configuration."""
+    if not config.get("ledger_local", False):
+        return None
+    import eden_test
+    guest = json.loads((guest_run / "config.json").read_bytes())
+    state = json.loads((guest_run / "state/lifecycle.json").read_bytes())
+    path = Path(guest["ledger"])
+    if (guest_run.resolve() != guest_run or guest_run.parent != Path.home() / "eden-runs"
+            or guest_run.name != guest["label"] or guest.get("ledger_ssh") is not None
+            or guest["host"] != "yoga" or guest["hostname"].casefold() != socket.gethostname().casefold()
+            or tuple(state.get(key) for key in ("host", "label", "owner", "phase")) != (
+                "yoga", guest["label"], guest["owner"], "up")
+            or not state.get("claimed") or state.get("released")
+            or state.get("config", {}).get("ledger") != guest["ledger"]
+            or not re.fullmatch(r"[0-9a-f]{32}", str(state.get("token")))
+            or not path.is_absolute() or path.resolve(strict=True) != path):
+        raise ValueError("managed peer needs the owned guest on the authoritative local ledger")
+    factory = eden_test._lifecycle_module.Ledger
+    if not factory(path, guest["host"], guest["owner"], state["token"]).inspect()["owned_claim"]:
+        raise ValueError("the authoritative local ledger does not hold the guest claim")
+    identity = {"path": str(path), "host": "xps", "owner": config["owner"], "label": config["label"],
+                "exclusive_host": False}
+    return LedgerCustody(identity, factory, receipt)
 
 
 class Peer:
     endpoint = "peer://owned-eden"
 
-    def __init__(self, config, out):
+    def __init__(self, config, out, *, guest_run=None):
         validate(config)
         self.config = config
         self.out = Path(out)
+        if config.get("ledger_local", False) and guest_run is None:
+            raise ValueError("ledger-local peer requires the owned Eden guest run")
+        self.custody = local_ledger_custody(config, guest_run, self.out / "ledger-custody.jsonl")
         self.lock = threading.Lock()
         self.process = self.stderr = None
 
@@ -47,10 +133,22 @@ class Peer:
         with self.lock:
             self.process.stdin.write(json.dumps({"op": op, "args": args}) + "\n")
             self.process.stdin.flush()
-            data = self.process.stdout.readline()
-        if not data:
-            raise RuntimeError("peer SSH channel closed during " + op)
-        reply = json.loads(data)
+            while True:
+                data = self.process.stdout.readline()
+                if not data:
+                    raise RuntimeError("peer SSH channel closed during " + op)
+                reply = json.loads(data)
+                if "ledger_request" not in reply:
+                    break
+                custody = self.custody
+                try:
+                    if custody is None:
+                        raise ValueError("managed ledger is unconfigured")
+                    answer = {"result": custody.serve(op, reply["ledger_request"])}
+                except Exception as error:
+                    answer = {"error": str(error)}
+                self.process.stdin.write(json.dumps({"ledger_reply": answer}) + "\n")
+                self.process.stdin.flush()
         if not reply["ok"]:
             raise RuntimeError(f"peer {op}: {reply['error']}")
         return reply["value"]
@@ -65,7 +163,8 @@ class Peer:
             self.process = subprocess.Popen(["ssh", "-T", "-oBatchMode=yes", c["ssh"], remote],
                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
                                             text=True, encoding="utf-8")
-            self.call("configure", **c)
+            extra = {"ledger_authority": self.custody.identity} if self.custody else {}
+            self.call("configure", **c, **extra)
             identity = self.call("start")
             self.verify("peer", identity["boot"])
             atomic_json(self.out / "admitted.json", identity)

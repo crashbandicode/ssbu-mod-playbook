@@ -31,6 +31,7 @@ import argparse
 import base64
 from copy import deepcopy
 from contextlib import contextmanager
+from contextvars import ContextVar
 import ctypes
 from datetime import datetime, timezone
 try:
@@ -669,6 +670,23 @@ def foreign_edens(admission):
     return [p for p in admission['foreign_processes'] if str(p.get('name', '')).lower() in EDEN_INSTANCE_NAMES]
 
 
+def ledger_identity(config):
+    return (str(config['ledger']), config['host'], config['owner'])
+
+
+_MANAGED_LEDGER = ContextVar('managed_ledger', default=None)
+
+
+@contextmanager
+def managed_ledger(config, relay):
+    """Keep a managed visit's canonical ledger operations on the owning controller."""
+    context = _MANAGED_LEDGER.set((ledger_identity(config), relay))
+    try:
+        yield
+    finally:
+        _MANAGED_LEDGER.reset(context)
+
+
 class Ledger:
     def __init__(self, path, host, owner, token, remote=None, *, label=None, exclusive_host=False, state_dir=None):
         self.path, self.host, self.owner, self.token = str(path), host, owner, token
@@ -677,6 +695,12 @@ class Ledger:
         self.state_dir = state_dir
 
     def operate(self, operation, stale_claim_hours=None, admission=None, *, approver=None):
+        managed = _MANAGED_LEDGER.get()
+        if managed is not None:
+            identity, relay = managed
+            require((self.path, self.host, self.owner) == identity, 'Foreign managed ledger identity refused')
+            require(approver is None, 'Managed ledger reservation is unsupported')
+            return relay(operation, self.token, stale_claim_hours, admission)
         if globals().get('_LEDGER_BRIDGE'):
             return _LEDGER_BRIDGE(operation, self.token, stale_claim_hours, admission)
         if self.remote:

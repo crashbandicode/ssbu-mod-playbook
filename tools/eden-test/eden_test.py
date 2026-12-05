@@ -30,6 +30,7 @@ import argparse
 import base64
 import copy
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextvars import ContextVar
 import errno
 import gzip
 import hashlib
@@ -1176,10 +1177,49 @@ def _relay(request):
     return reply
 
 
+_MANAGED_PEER = ContextVar('managed_peer', default=None)
+
+
+@contextmanager
+def managed_peer_ledger(run, config, relay):
+    context = _MANAGED_PEER.set((run, config['label'], _lifecycle_module.ledger_identity(config)))
+    try:
+        with _lifecycle_module.managed_ledger(config, relay):
+            yield
+    finally:
+        _MANAGED_PEER.reset(context)
+
+
+def _check_managed_peer(run, config):
+    expected = _MANAGED_PEER.get()
+    if expected is None:
+        return False
+    actual = (run, config['label'], _lifecycle_module.ledger_identity(config))
+    if actual != expected or Path(config['state_dir']) != run / 'state':
+        raise ValueError('foreign managed peer run or ledger')
+    return True
+
+
 def lifecycle(run, mode, *extra):
     config = json.loads((run / 'config.json').read_text())
     if config.get('host') not in ('surface', 'yoga', 'xps', 'ally'):
         raise SystemExit('config host must be surface, yoga, xps or ally')
+    if _check_managed_peer(run, config):
+        if mode not in ('up', 'down', 'status', 'preflight'):
+            raise ValueError('managed peer lifecycle operation is unsupported')
+        evidence = extra[extra.index('--evidence-dir') + 1] if '--evidence-dir' in extra else None
+        with (run / f'lifecycle-{mode}.log').open('a', encoding='utf-8') as log:
+            log.write(f'$ managed lifecycle {mode}\n')
+            try:
+                result = _lifecycle_module.dispatch(mode, config, execute=True, keep_state='--keep-state' in extra,
+                                                    evidence_dir=evidence)
+            except Exception as error:
+                log.write(f'{type(error).__name__}: {error}\n')
+                return _ExitCode(1, str(error))
+            text = json.dumps(result, indent=2) + '\n'
+            log.write(text)
+            print(text, end='')
+        return _ExitCode(0 if mode != 'preflight' or result.get('ok') else 1, '')
     if host_os.WINDOWS:
         evidence = extra[extra.index('--evidence-dir') + 1] if '--evidence-dir' in extra else None
         reply = _relay({'kind': 'lifecycle', 'mode': mode, 'config': config, 'keep_state': '--keep-state' in extra,
@@ -3767,6 +3807,7 @@ def raw_captures(run):
 
 def _open_claims(run, config):
     """The ledger's open claim lines for this host, read (never written) through the lifecycle's own reader."""
+    _check_managed_peer(run, config)
     if host_os.WINDOWS:
         reply = _relay({'kind': 'claims', 'config': config})
         if not reply.get('ok'):
