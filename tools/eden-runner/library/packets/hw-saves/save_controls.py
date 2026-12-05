@@ -261,7 +261,7 @@ def auto_load(ctx):
         set_value("save_state_autoload",(0,),"toggle","saves")
         set_value("save_state_mirroring",(0,),"list","saves",MIRROR)
         native.reset(ctx,lambda:native.roles(ctx))
-        native.approach(ctx,lambda:native.roles(ctx),distance=7)
+        # The stock Battlefield spawn is already distinct from the center KO respawn.
         with disposable(ctx,proof) as (name,records):
             require(records[name]["player"]["x"] != 0, "the saved point coincides with the stock respawn")
             for bound in (True,False):

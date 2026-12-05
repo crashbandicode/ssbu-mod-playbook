@@ -81,7 +81,8 @@ def binding(ctx, records, target, enable):
 
 
 def press(ctx, menu, button):
-    native.tap(ctx,button,88)
+    # Wait for the physical tap and neutral interval before the next numeric edge.
+    ctx.press(button, 88)
     io = routes.BridgePickerIO(ctx)
     deadline = time.monotonic()+6
     while time.monotonic() < deadline:
@@ -149,15 +150,15 @@ def run(ctx):
     name = f"saves/{scratch}.json"
     reserve(ctx,name)
     with native.taking(ctx,"cloud-limit-on-load",420) as (proof,cue):
-        proof["picker_before"] = native.settings(ctx)["player_character"]
-        # The live CSS fighter and the saved TrainingRooms picker are independent.
-        routes.reach_training(ctx, p1="Cloud", cpu=pair[1], stage="Battlefield")
-        proof["picker_cloud"] = native.settings(ctx)["player_character"]
-        require(proof["picker_cloud"] == proof["picker_before"], "stock CSS changed the saved Player pick")
+        original = native.settings(ctx)
+        proof["picker_before"] = original["player_character"]
         read = lambda: native.roles(ctx,pair=("Cloud",pair[1]))
-        read()
-        original = json.loads(observed_file(ctx,"settings.json"))["menu"]
         try:
+            routes.reach_training(ctx, p1="Cloud", cpu=pair[1], stage="Battlefield")
+            read()
+            # The stock Training entry writes the current CSS fighter and costume.
+            proof["picker_cloud"] = routes._roster_value(
+                {"menu": native.settings(ctx)}, "player_character", routes.fighter_entry("Cloud")["kind"])
             native.set_option(ctx,"saves","save_state_enable","toggle",[1,0])
             require(original["save_state_mirroring"] == [1,0,0],"Cloud control requires mirrored placement Off")
             if original_binding:

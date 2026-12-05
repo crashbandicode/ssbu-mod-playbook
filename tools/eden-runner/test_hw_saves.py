@@ -17,6 +17,21 @@ import save_support
 
 class StockSaves(unittest.TestCase):
 
+    def test_numeric_taps_leave_a_neutral_interval_after_acknowledgement(self):
+        times = []
+        clock = [0.0]
+        ctx = SimpleNamespace(call=lambda *_: times.append(clock[0]))
+        ctx.press = lambda button, ms: StepContext.press(ctx, button, ms)
+        def menu(ack):
+            return SimpleNamespace(block={"boot": "same"}, values={
+                "open": "1", "ack": str(ack), "ack.result": "handled"})
+        with patch.object(cloud.routes, "BridgePickerIO") as io, \
+             patch("runner.time.sleep", side_effect=lambda sec: clock.__setitem__(0, clock[0] + sec)):
+            io.return_value.read.side_effect = [menu(2), menu(3)]
+            after = cloud.press(ctx, menu(1), "up")
+            cloud.press(ctx, after, "up")
+        self.assertGreater(times[1] - times[0], .088)
+
     def test_numbered_chord_holds_zl_until_the_entire_tap_is_done(self):
         for direction in ("down", "up"):
             with self.subTest(direction=direction):
