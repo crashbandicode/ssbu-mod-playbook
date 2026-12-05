@@ -281,19 +281,29 @@ def roles(ctx, stage="Battlefield", pair=P1_CPU):
 
 def action_positions(ctx, reference):
     """Read the same actors at a fresh paired callback without reparsing the entire spool."""
-    reply = routes.fenced_positions(ctx, cap=2)
-    pair = []
-    for entry in (0, 1):
-        raw = reply["positions"][entry]
-        pair.append({
-            **{key: int(raw[key]) for key in ("kind", "frame", "status", "situation")},
-            **{key: float(raw[key]) for key in ("x", "y", "lr", "dmg")},
-        })
-    require(pair[0]["frame"] == pair[1]["frame"] >= reply["frame"],
-            "action requires both fighter callbacks on one native frame")
-    require([actor["kind"] for actor in pair] == [actor["kind"] for actor in reference],
-            "wrong fighter roles during action")
-    return pair
+    cap = 2
+    deadline = time.monotonic() + cap
+    for _ in range(3):
+        reply = routes.fenced_positions(ctx, cap=cap)
+        pair = []
+        for entry in (0, 1):
+            raw = reply["positions"][entry]
+            pair.append({
+                **{key: int(raw[key]) for key in ("kind", "frame", "status", "situation")},
+                **{key: float(raw[key]) for key in ("x", "y", "lr", "dmg")},
+            })
+        require([actor["kind"] for actor in pair] == [actor["kind"] for actor in reference],
+                "wrong fighter roles during action")
+        first, second = (actor["frame"] for actor in pair)
+        require(min(first, second) >= reply["frame"], "position callback predates its request fence")
+        if first == second:
+            return pair
+        # A request serviced between the two actor callbacks can split across frames.
+        # Re-arm the passive read; neither callback survives into the next pair.
+        cap = deadline - time.monotonic()
+        if cap <= 0:
+            break
+    raise ValueError("action requires both fighter callbacks on one native frame")
 
 
 def observe(ctx, out, read, seconds):
@@ -313,7 +323,7 @@ def reset(ctx, read):
     return baseline
 
 
-def approach(ctx, read, distance=10):
+def approach(ctx, read, distance=10, *, spacing=2):
     baseline = read()
     if gap(baseline) > distance + 7:
         ctx.stick(1 if baseline[0]["x"] < baseline[1]["x"] else -1, 0, 610)
@@ -330,7 +340,7 @@ def approach(ctx, read, distance=10):
             tried_platform_jump = True
             tap_action(ctx, "jump", 145)
             time.sleep(.90)
-        elif abs(error) <= 2:
+        elif abs(error) <= spacing:
             require(abs(rise) < 2, "the side-platform jump did not establish a common floor")
             if p1["lr"] * dx >= 0:
                 return positions

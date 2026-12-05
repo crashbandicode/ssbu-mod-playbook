@@ -35,9 +35,10 @@ def jab_from(ctx, proof, mark, label, baseline, seconds):
     return samples
 
 
-def jab_trial(ctx, proof, mark, label, read, *, seconds=2.5):
+def jab_trial(ctx, proof, mark, label, read, *, seconds=2.5, distance=10, spacing=2):
     reset(ctx, read)
-    return jab_from(ctx, proof, mark, label, approach(ctx, read), seconds)
+    start = approach(ctx, read, distance=distance, spacing=spacing)
+    return jab_from(ctx, proof, mark, label, start, seconds)
 
 
 def followup(ctx):
@@ -90,10 +91,17 @@ def close_jump(ctx):
         mark("Far control; hands off")
         observe(ctx, far, read, 2.8)
         mark("Walk into Close; no attack input")
-        ctx.stick(1, 0, 610)
-        ctx.stick(.55, 0, 240)
-        proof["samples"]["near"] = near = []
-        observe(ctx, near, read, 3)
+        side = 1 if far[-1][0]["x"] < far[-1][1]["x"] else -1
+        ctx.stick(side, 0, 610)
+        ctx.stick(.55 * side, 0, 240)
+        nearby = read()
+        proof["samples"]["near"] = near = [nearby]
+        p1, cpu = nearby
+        if (p1["situation"] == cpu["situation"] == 0 and 16 < cpu["y"] - p1["y"] < 30
+                and 3 < p.gap(nearby) < 15):
+            mark("Jump from under the side platform to enter Close")
+            tap_action(ctx, "jump", 155)
+        observe(ctx, near, partial(action_positions, ctx, nearby), 3)
         proof["gate"] = p.distance_jump(far, near)
     return proof
 
@@ -119,7 +127,14 @@ def hidden_cpu(ctx):
         trials = []
         for name, bit in (("Visible Jab", 1), ("Hidden Jab", 0), ("Restored visible Jab", 1)):
             set_value("hide_cpu", (bit,), "toggle")
-            trials.append(jab_trial(ctx, proof, mark, name, read))
+            if trials:
+                first_gap = p.gap(trials[0][0])
+                trial = jab_trial(ctx, proof, mark, name, read, distance=first_gap, spacing=p.HIDE_JAB_SPACING)
+            else:
+                trial = jab_trial(ctx, proof, mark, name, read)
+            trials.append(trial)
+            if name == "Hidden Jab":
+                proof["review_still"] = str(ctx.shot("hidden-cpu-after-jab"))
         proof["gate"] = p.hide_contact(*trials)
     return proof
 
@@ -175,9 +190,12 @@ def grab_response(ctx, response):
         else:
             adjust("throw_state", (0,))
             adjust("pummel_delay", (0,))
+        # The physical catches began 9.2 units apart. Keep the shared ±2
+        # approach window inside 9.5 so Jab pushback cannot admit the known whiff.
         proof["gate"] = p.grab_response(jab_trial(ctx, proof, mark,
             "Land Jab; CPU grabs and " + ("throws backward" if response == "throw" else "pummels"),
-            read, seconds=5), response)
+            read, seconds=5, distance=7.5), response)
+        proof["review_still"] = str(ctx.shot(f"after-cpu-{response}"))
         reset(ctx, read)
     return proof
 
@@ -220,8 +238,9 @@ def attack_angle(ctx):
                 trial = proof["samples"][label] = [approach(ctx, read, distance=8)]
                 mark(f"Attack Angle {label}; Link Jab then CPU Mario forward tilt")
                 tap_action(ctx, "attack", 100)
-                observe(ctx, trial, read, 1.5)
+                observe(ctx, trial, partial(action_positions, ctx, trial[0]), 1.5)
                 proof["gate"][label] = p.angle_attack(trial)
+            proof["review_still"] = str(ctx.shot("after-cpu-tilt-control"))
             proof["visual_review"] = "Compare CPU Forward Tilt geometry in the two native frame windows."
     finally:
         select_train(ctx)
@@ -239,12 +258,13 @@ def autonomous_rolls(ctx):
             for forwards, setting in ((True, 4), (False, 5)):
                 label = "Forwards" if forwards else "Backwards"
                 mash(adjust, ())
-                reset(ctx, read)
+                reference = reset(ctx, read)
                 mash(adjust, (setting,), (16,))
                 trial = proof["samples"][label] = []
                 mark(f"CPU Roll {label} only; P1 does not input")
-                observe(ctx, trial, read, 8.3)
+                observe(ctx, trial, partial(action_positions, ctx, reference), 8.3)
                 proof["gate"][label] = p.roll_cycles(trial, forwards)
+            proof["review_still"] = str(ctx.shot("live-cpu-roll-comparison"))
     finally:
         select_train(ctx)
     return proof

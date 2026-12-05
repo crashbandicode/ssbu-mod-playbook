@@ -183,13 +183,16 @@ def jab_air(samples):
     return timing
 
 
+HIDE_JAB_SPACING = 1
+
+
 def hide_contact(shown, hidden, restored):
     first = contact(shown, 39)
     last = contact(restored, 39)
     matched_damage(shown, restored, first, last)
     coherent(hidden)
     require(any(p1["status"] == 39 for p1, _ in hidden) and unchanged_damage(hidden)
-            and all(abs(gap(trial[0]) - gap(shown[0])) <= 1 for trial in [hidden, restored]),
+            and all(abs(gap(trial[0]) - gap(shown[0])) <= HIDE_JAB_SPACING for trial in [hidden, restored]),
             "hidden jab did not match the visible trial or landed anyway")
     return {"first_hit": first["frame"], "restored_hit": last["frame"]}
 

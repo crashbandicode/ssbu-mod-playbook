@@ -100,6 +100,126 @@ class NativeGateTests(unittest.TestCase):
                             speed(ctx, "left", .25)
                     h1.assert_not_called()
 
+    def test_close_jump_uses_the_witnessed_jump_from_under_the_platform(self):
+        from contextlib import nullcontext
+        import rows_cpu
+
+        ctx = MagicMock()
+        start = [actor(1, x=-40, y=24.129, kind=8), actor(1, x=40, y=24.129, kind=2)]
+        below = [actor(220, x=31.966, y=.01026, kind=8), actor(220, x=40, y=24.129, kind=2)]
+        rise = [actor(255, x=30.18, y=31, kind=8, situation=2),
+                actor(255, x=41.78, y=58.16, kind=2, status=12, situation=2)]
+        proof = {"samples": {}}
+        actions = []
+
+        def sample_window(_ctx, out, _read, _seconds):
+            if out is proof["samples"]["far"]:
+                out.append([{**a, "frame": 164} for a in start])
+            elif actions == [("jump", 155)]:
+                out.append(rise)
+
+        with (patch.object(rows_cpu, "taking", return_value=nullcontext((proof, MagicMock()))),
+              patch.object(rows_cpu, "restoring", return_value=nullcontext(MagicMock())),
+              patch.object(rows_cpu, "roles", return_value=below),
+              patch.object(rows_cpu, "reset", return_value=start),
+              patch.object(rows_cpu, "observe", side_effect=sample_window),
+              patch.object(rows_cpu, "tap_action", side_effect=lambda _, action, ms: actions.append((action, ms)))):
+            self.assertEqual(rows_cpu.close_jump(ctx)["gate"]["height_gain"], 58.16 - 24.129)
+        self.assertEqual(actions, [("jump", 155)])
+
+    def test_jab_to_cpu_grab_uses_physical_catch_spacing(self):
+        from contextlib import nullcontext
+        import rows_cpu
+
+        for response, catch_gap in (("throw", 9.219557), ("pummel", 9.202493)):
+            with self.subTest(response=response):
+                ctx = MagicMock()
+                proof = {"samples": {}}
+
+                def approach(_ctx, _read, distance=10, *, spacing=2):
+                    # The wider setup admitted a real whiff at 11.257. Each
+                    # physical catch began at a gap of approximately 9.2.
+                    gap = catch_gap if abs(catch_gap - distance) <= spacing < abs(11.257 - distance) else 11.257
+                    return sample(42, x=gap)
+
+                def grade(samples, actual_response):
+                    self.assertEqual(actual_response, response)
+                    self.assertAlmostEqual(samples[0][1]["x"] - samples[0][0]["x"], catch_gap)
+                    return {"caught": True}
+
+                with (patch.object(rows_cpu, "taking", return_value=nullcontext((proof, MagicMock()))),
+                      patch.object(rows_cpu, "restoring", return_value=nullcontext(MagicMock())),
+                      patch.object(rows_cpu, "reset"),
+                      patch.object(rows_cpu, "approach", side_effect=approach),
+                      patch.object(rows_cpu, "observe"),
+                      patch.object(rows_cpu, "tap_action") as attack,
+                      patch.object(rows_cpu.p, "grab_response", side_effect=grade)):
+                    self.assertEqual(rows_cpu.grab_response(ctx, response)["gate"], {"caught": True})
+                attack.assert_called_once_with(ctx, "attack", 60)
+                ctx.shot.assert_called_once_with(f"after-cpu-{response}")
+
+    def test_hidden_jab_setup_matches_the_observed_first_gap(self):
+        from contextlib import nullcontext
+        import rows_cpu
+
+        ctx = MagicMock()
+        proof = {"samples": {}}
+        old_gaps = iter((10.689905, 11.256516, 11.769093))
+        starting_frame = iter((10, 20, 30))
+
+        def approach(_ctx, _read, distance=10, *, spacing=2):
+            gap = next(old_gaps)
+            return sample(next(starting_frame), x=gap if abs(gap - distance) <= spacing
+                          else distance)
+
+        def jab(_ctx, proof, _mark, label, baseline, _seconds):
+            _, cpu = baseline
+            hidden = label == "Hidden Jab"
+            trial = [baseline, sample(cpu["frame"] + 1, p1=39, cpu=0 if hidden else 71,
+                                      x=cpu["x"], damage=0 if hidden else 1.764)]
+            proof["samples"][label] = trial
+            return trial
+
+        with (patch.object(rows_cpu, "taking", return_value=nullcontext((proof, MagicMock()))),
+              patch.object(rows_cpu, "restoring", return_value=nullcontext(MagicMock())),
+              patch.object(rows_cpu, "reset"),
+              patch.object(rows_cpu, "approach", side_effect=approach),
+              patch.object(rows_cpu, "jab_from", side_effect=jab)):
+            self.assertEqual(rows_cpu.hidden_cpu(ctx)["gate"], {"first_hit": 11, "restored_hit": 31})
+        ctx.shot.assert_called_once_with("hidden-cpu-after-jab")
+
+    def test_short_cpu_windows_use_fenced_action_reads_after_roster_setup(self):
+        from contextlib import nullcontext
+        import rows_cpu
+
+        for method, key, duration, amount in (
+            (rows_cpu.attack_angle, "angle_attack", 1.5, 2),
+            (rows_cpu.autonomous_rolls, "roll_cycles", 8.3, 2),
+        ):
+            with self.subTest(method=method.__name__):
+                ctx = MagicMock()
+                proof = {"samples": {}}
+                baseline = [actor(1, kind=2), actor(1)]
+                fresh = [actor(4, kind=2), actor(4)]
+                def observe(_ctx, out, read, seconds):
+                    self.assertEqual(seconds, duration)
+                    out.append(read())
+
+                with (patch.object(rows_cpu, "taking", return_value=nullcontext((proof, MagicMock()))),
+                      patch.object(rows_cpu, "restoring", return_value=nullcontext(MagicMock())),
+                      patch.object(rows_cpu, "select_train"),
+                      patch.object(rows_cpu, "reset", return_value=baseline),
+                      patch.object(rows_cpu, "approach", return_value=baseline),
+                      patch.object(rows_cpu, "tap_action"),
+                      patch.object(rows_cpu, "roles", side_effect=AssertionError("slow action read")),
+                      patch.object(rows_cpu, "action_positions", return_value=fresh) as read,
+                      patch.object(rows_cpu, "observe", side_effect=observe),
+                      patch.object(rows_cpu.p, key)):
+                    method(ctx)
+                self.assertEqual(read.call_count, amount)
+                read.assert_called_with(ctx, baseline)
+                ctx.shot.assert_called_once()
+
     def test_grid_recordings_fit_native_mp4_limit(self):
         from film import NATIVE_MP4_MAX_SECONDS
         from rows_grid import grid_cpu
@@ -206,6 +326,32 @@ class NativeGateTests(unittest.TestCase):
             frames["positions"][1]["kind"] = "43"
             with self.assertRaisesRegex(ValueError, "fighter roles"):
                 action_positions(ctx, proof)
+
+
+    def test_action_positions_rearms_a_split_without_combining_requests(self):
+        from native import action_positions
+        from unittest.mock import Mock
+
+        ctx = Mock()
+        proof = [actor(44, kind=8), actor(44, kind=2)]
+        split = {"frame": 47, "positions": {0: actor(48, kind=8), 1: actor(49, kind=2)}}
+        fresh = {"frame": 51, "positions": {0: actor(52, kind=8), 1: actor(52, kind=2)}}
+        with patch("native.routes.fenced_positions", side_effect=[split, fresh]) as native:
+            self.assertEqual(action_positions(ctx, proof), list(fresh["positions"].values()))
+            self.assertEqual(native.call_count, 2)
+            self.assertGreater(native.call_args.kwargs["cap"], 0)
+            self.assertLessEqual(native.call_args.kwargs["cap"], 2)
+
+        for invalid, message in [
+            ({"frame": 49, "positions": split["positions"]}, "fence"),
+            ({"frame": 47, "positions": {0: actor(48, kind=8), 1: actor(49, kind=43)}},
+             "fighter roles"),
+        ]:
+            with self.subTest(message=message):
+                with patch("native.routes.fenced_positions", side_effect=[invalid, fresh]) as native:
+                    with self.assertRaisesRegex(ValueError, message):
+                        action_positions(ctx, proof)
+                    native.assert_called_once()
 
 
     def test_stock_damage_restores_the_initial_stock_pause_focus(self):
@@ -492,6 +638,17 @@ class PhysicalAdapterTests(unittest.TestCase):
 
         with patch.object(native.routes, "on_switch", return_value=False):
             self.assertEqual(native.action_button(None, "jump"), "r")
+
+    def test_approach_adjusts_a_gap_outside_requested_match_window(self):
+        from native import approach
+
+        ctx = MagicMock()
+        wide = sample(1, x=11.769093)
+        matched = sample(2, x=10.8)
+        states = iter((wide, wide, matched))
+        with patch("native.time.sleep"):
+            self.assertEqual(approach(ctx, lambda: next(states), distance=10.689905, spacing=1), matched)
+        ctx.stick.assert_called_once_with(.55, 0, 65)
 
     def test_approach_verifies_side_platform_before_qualifying_contact(self):
         import native

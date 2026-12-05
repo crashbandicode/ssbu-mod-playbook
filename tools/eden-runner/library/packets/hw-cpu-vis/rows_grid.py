@@ -141,6 +141,7 @@ def grid_cpu(ctx, comparator):
                     proof["visual_review"] = "Confirm the blue direction-grid artwork independently."
                 else:
                     tech_trial(ctx, read, proof, mark, adjust, comparator)
+                proof["review_still"] = str(ctx.shot(f"after-{comparator}-controls"))
             finally:
                 play(ctx, "reset-lra")
                 time.sleep(.55)
