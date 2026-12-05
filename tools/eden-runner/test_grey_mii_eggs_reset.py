@@ -39,12 +39,15 @@ class GreyAndReset(unittest.TestCase):
             with self.subTest(score=score, phase=phase), ExitStack() as stack:
                 ctx = Mock()
                 samples = [data, {**data, "score":score, "phase":phase}]
+                if expected:
+                    samples.append(dict(samples[-1]))
                 def read(ctx, **want):
                     current = samples.pop(0)
                     if any(str(w)!=current.get(k) for k,w in want.items()):
                         raise RuntimeError("live scoring condition differs")
                     return current
                 stack.enter_context(patch.object(hw_eggs, "see", side_effect=read))
+                stack.enter_context(patch.object(hw_eggs, "settle", return_value={"frame": 220}))
                 stack.enter_context(patch.object(routes, "fenced_positions", side_effect=[{"frame": 100}, {"frame": 190}]))
                 play = stack.enter_context(patch.object(routes, "play"))
                 if expected:

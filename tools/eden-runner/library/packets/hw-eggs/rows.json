@@ -173,6 +173,7 @@
     },
     {
       "id": "eggs-random",
+      "variant_of": ["eggs-reset"],
       "on": "offline",
       "role": "test",
       "start": "eggs-any-complete",
