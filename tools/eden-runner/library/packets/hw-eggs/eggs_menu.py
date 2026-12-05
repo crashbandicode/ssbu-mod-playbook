@@ -19,6 +19,14 @@ def require(ok, description):
         raise RuntimeError(description)
 
 
+def descend_platform(ctx, player):
+    if player["situation"] == "0" and float(player["y"]) > 8:
+        ctx.stick(0, -1, 260)
+        time.sleep(1.3)
+        return routes.fenced_positions(ctx, entries=(0,))["positions"][0]
+    return player
+
+
 def settings(ctx):
     raw = routes._fetch_settings(ctx, cap=12)
     return {"sha256": hashlib.sha256(raw).hexdigest(), "file": json.loads(raw)}
@@ -140,9 +148,7 @@ def choose_trace(ctx, weapon=False, count=1):
     closed = routes._wait_tr_menu(io, time.monotonic()+8, opened=False)
     routes._wait_training_owner(io, closed, time.monotonic()+8, "native")
     body = routes.fenced_positions(ctx, entries=(0,))["positions"][0]
-    if float(body["y"]) > 8 and body["situation"] == "0":
-        ctx.stick(0, -1, 260)
-        time.sleep(1.3)
+    descend_platform(ctx, body)
     smoke_trace.grounded(ctx)
     ctx.play("record-start")
     if weapon:
