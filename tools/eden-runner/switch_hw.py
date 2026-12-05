@@ -653,7 +653,7 @@ def parse_bridge_state(lines):
     return out
 
 
-def roster_response(lines, entries=()):
+def roster_response(lines, entries=(), *, with_frames=False):
     """The roster that answers the newest request reply in this request's log lines."""
     reply = None
     start = 0
@@ -670,7 +670,10 @@ def roster_response(lines, entries=()):
     for line in lines[start:]:
         match, tail = ROSTER.search(line), SUFFIX.search(line)
         if match and tail and int(tail.group(1)) >= frame:
-            roster[int(match.group(1))] = {'kind': int(match.group(2)), 'nana': match.group(3) == 'true'}
+            body = {'kind': int(match.group(2)), 'nana': match.group(3) == 'true'}
+            if with_frames:
+                body['frame'] = int(tail.group(1))
+            roster[int(match.group(1))] = body
     if not required.issubset(roster) or (mask is None and not required and not roster):
         return None
     return {entry: value for entry, value in roster.items() if mask is None or entry in required}
@@ -745,7 +748,7 @@ def bridge_state(run, fresh=(), cap=6.0, *, roster_entries=()):
         if 'pos' in want and len({int(m.group(1)) for line in new if (m := STATE_POS.search(line))}) < 2:
             seen.discard('pos')
         if 'roster' in want:
-            response = roster_response(new, roster_entries)
+            response = roster_response(new, roster_entries, with_frames=True)
             if response is None:
                 seen.discard('roster')
             else:
@@ -756,6 +759,7 @@ def bridge_state(run, fresh=(), cap=6.0, *, roster_entries=()):
             time.sleep(0.1)
     state = parse_bridge_state(log.read_text(errors='replace').splitlines())
     if 'roster' in want:
+        state['roster_frames'] = {entry: body.pop('frame') for entry, body in response.items()}
         state['roster'] = response
     return state
 

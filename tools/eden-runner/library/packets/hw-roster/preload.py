@@ -82,12 +82,21 @@ def ready(current):
             and (limit is None or int(limit[1]) >= int(limit[2])))
 
 
+def prepress_class(current):
+    body = current.get("notice.body", "")
+    if ready(current) and re.search(r"\bReady 8/8\b", body):
+        return "resident"
+    if current.get("notice.header", "").lower() == "fighters" and re.search(r"\bLoading \d+/8\b", body):
+        return "refill"
+    return "unconfirmed"
+
+
 def residence(ctx):
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
         current = roster.menu(ctx, open=0)
-        if ready(current):
-            return current["notice.body"]
+        if prepress_class(current) == "resident":
+            return current
     raise RuntimeError(f"No fresh full-ready, zero-cold notice before the press: {current}")
 
 
@@ -172,11 +181,13 @@ def run(ctx, matched=False):
             for kind in (range(4, 8) if matched else range(4, 10)):
                 roster.settled(ctx, [8, previous])
                 if matched:
-                    gate = residence(ctx) if count == 5 else None
+                    gate = residence(ctx) if count == 5 and not observations else roster.menu(ctx, open=0)
                 else:
                     gate = clearance(ctx)
                 trial = measured(ctx, previous, kind, cue)
                 trial["ready_before_press"] = gate
+                if matched:
+                    trial["cohort"] = prepress_class(gate) if count == 5 else "off"
                 if kind == 4:
                     trial["still"] = str(ctx.shot(f"preload-{count}-dark-samus"))
                 observations.append(trial)
@@ -192,7 +203,7 @@ def run(ctx, matched=False):
         roster.evidence_end(ctx, baseline, result)
     if matched:
         result["native_pairs"] = [
-            {"kind": warm["expected"], "ready": warm["ready_before_press"],
+            {"kind": warm["expected"], "cohort": warm["cohort"], "ready": warm["ready_before_press"],
              "warm_upper_seconds": warm["observed_upper_seconds"], "off_upper_seconds": cold["observed_upper_seconds"]}
             for warm, cold in zip(*result["series"], strict=True)]
     return routes._save(ctx, "preload-comparison", result)

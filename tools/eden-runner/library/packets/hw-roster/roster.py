@@ -133,17 +133,39 @@ def advance_preview(ctx, tile):
 
 
 def partner(ctx, seat, expected):
-    roster = routes.native_state(ctx, fresh=("roster",), roster_entries=(seat,))["roster"]
-    if roster[seat]["nana"] != expected:
-        raise RuntimeError(f"Native climber partner state differed: {roster}")
-    return roster[seat]
+    sample = routes.native_state(ctx, fresh=("roster",), roster_entries=(seat,))
+    body = sample["roster"][seat]
+    if body["kind"] != routes.fighter_entry("Ice Climbers")["kind"] or body["nana"] != expected:
+        raise RuntimeError(f"Native climber or partner on seat {seat} differed: {body}")
+    return {**body, "frame": sample["roster_frames"][seat]}
 
 
-def observed_palette(ctx, initial_lines, role, kind, costume):
+def partner_pair(ctx, seat, expected):
+    first = partner(ctx, seat, expected)
+    until = time.monotonic() + 6  # Native roster request deadline.
+    while time.monotonic() < until:
+        second = partner(ctx, seat, expected)
+        if second["frame"] > first["frame"]:
+            return [first, second]
+    raise RuntimeError(f"Second climber callback did not advance from frame {first['frame']}")
+
+
+def palette_pattern(build, role, kind, costume, previous):
+    return re.compile(rf"\d+ hw=1 path=form\.palette build={build} role={role} "
+                      rf"kind={kind:02x} costume={costume:02x} from={previous:02x}")
+
+
+def observed_palette(ctx, before, role, kind, costume, previous):
     build = ctx.runner.plan["target"]["plugin"]["commit"][:8]
-    pattern = re.compile(rf"\d+ hw=1 path=form\.palette build={build} role={role} "
-                         rf"kind={kind:02x} costume={costume:02x} from=[0-9a-f]{{2}}")
-    return course_io.new_event(ctx, initial_lines, pattern)
+    pattern = palette_pattern(build, role, kind, costume, previous)
+    try:
+        return course_io.new_event(ctx, before, pattern)
+    except RuntimeError as error:
+        # Prior-run log entries can share a build, so they never qualify a fresh apply.
+        if str(error).startswith("No new release event") and any(pattern.fullmatch(line) for line in before):
+            raise RuntimeError(f"No fresh {role} {kind:02x}/{costume:02x} receipt. An earlier matching "
+                               "event exists. A spent first-seen slot requires a fresh guest.") from error
+        raise
 
 
 def palette(ctx, fighter, seat, costumes):
@@ -166,26 +188,30 @@ def palette(ctx, fighter, seat, costumes):
             advance_preview(ctx, tile)
         cue("wrapped picker portrait")
         result["wrapped_picker"] = str(ctx.shot("wrapped-picker"))
-        for index, costume in enumerate(costumes[1:], start=1):
-            if index > 1:
+        for index, costume in enumerate([*costumes, costumes[0]]):
+            restoring = index == len(costumes)
+            previous = costumes[index - 1] if index else costumes[0]
+            if index:
                 pick_grid(ctx, seat, tile)
-            advance_preview(ctx, tile)
+                advance_preview(ctx, tile)
             before_apply = settled(ctx, seat_kinds(seat, kind))
             apply(ctx, tile)
+            time.sleep(3.8)  # Settled portrait timestamp from the physical form procedure.
             sample = settled(ctx, seat_kinds(seat, kind))
-            record = {"costume": costume, "preview_fighters": before_apply, "applied": sample,
-                      "event": observed_palette(ctx, initial_lines, role, kind, costume)}
+            cue(f"{'restored' if restoring else 'applied'} {role} {fighter} c{costume:02x} body and HUD")
+            record = {"costume": costume, "from": previous, "preview_fighters": before_apply, "applied": sample}
+            # The original P1 Pikachu has already been applied in this boot. Its c00
+            # and all final returns are checked on film, as in the physical procedure.
+            if not restoring and (index or fighter != original):
+                record["event"] = observed_palette(ctx, initial_lines, role, kind, costume, previous)
             if fighter == "Ice Climbers":
                 record["partner"] = partner(ctx, seat, True)
-            result["applications"].append(record)
+            if restoring:
+                result["restored_palette"] = record
+            else:
+                result["applications"].append(record)
             if index == 1:
-                time.sleep(3.8)  # Settled portrait timestamp from the physical form procedure.
-                settled(ctx, seat_kinds(seat, kind))
-                cue("applied variant on the selected seat and HUD")
                 result["applied_body"] = str(ctx.shot("applied-body"))
-        pick_grid(ctx, seat, tile)
-        advance_preview(ctx, tile)
-        apply(ctx, tile)
         if fighter != original:
             pick(ctx, seat, original)
         evidence_end(ctx, baseline, result)
@@ -327,22 +353,27 @@ def player_switch(ctx, numbered=False):
     return routes._save(ctx, "player-cycle", result)
 
 
+def parked_cpu(ctx, boot):
+    path = Path(ctx.runner.out) / "roster-training" / "routes-reach-training.json"
+    setup = json.loads(path.read_bytes())
+    if setup["bridge_boot"] != boot:
+        raise RuntimeError("The CSS entry and singleton row have different bridge boots")
+    arrival = setup["phases"].get("enter_training")
+    if arrival is None:
+        raise RuntimeError("Missing stock CSS arrival before the direct CPU pick")
+    return arrival["roster"]["1"]["kind"]
+
+
 def singleton(ctx):
     baseline, result = evidence_start(ctx)
+    original = parked_cpu(ctx, ctx.runner.parity_boots[ctx.on])
+    if original == 8:
+        raise RuntimeError("Stock CSS resolved Pikachu, identical to the singleton; no distinct return is observable")
+    result["css_original_cpu"] = original
     with film.take(ctx, "singleton-cpu", cap=220, stop_after_body=True) as cue:
         set_list(ctx, 1, ["Pikachu"])
         result["first"] = cycle(ctx, 1, 8)
-        ctx.play("cycle-cpu-88")
-        # A direct CPU pick differs from the fighter parked by the stock CSS.
-        until = time.monotonic() + 28
-        while time.monotonic() < until:
-            sample = routes.fenced_positions(ctx)
-            if kinds(sample)[0] == 8 and kinds(sample)[1] != 8:
-                break
-        else:
-            raise RuntimeError("Singleton CPU did not return to the parked original")
-        original = kinds(sample)[1]
-        result["parked"] = sample
+        result["parked"] = cycle(ctx, 1, original)["sample"]
         result["repeat"] = [cycle(ctx, 1, 8), cycle(ctx, 1, original)]
         cue("singleton and parked original repeated")
         result["still"] = str(ctx.shot("parked-original"))
@@ -381,7 +412,7 @@ def climber_cycle(ctx, seat):
                 case["direct_pair"] = partner(ctx, 0, True)
                 pick(ctx, 0, "Pikachu")
             case["numbered"] = cycle(ctx, seat, routes.fighter_entry("Ice Climbers")["kind"])
-            case["partners"] = [partner(ctx, seat, not marked), partner(ctx, seat, not marked)]
+            case["partners"] = partner_pair(ctx, seat, not marked)
             result["cases"].append(case)
             cue("numbered Solo" if marked else "numbered pair")
             case["still"] = str(ctx.shot("numbered-solo" if marked else "numbered-pair"))

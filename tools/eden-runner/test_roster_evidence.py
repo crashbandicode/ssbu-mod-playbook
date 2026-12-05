@@ -1,0 +1,136 @@
+"""Regression witnesses for overnight roster procedures. No device IO."""
+import json
+import sys
+import unittest
+from contextlib import ExitStack, nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE / "library/packets/hw-roster"), str(HERE / "library/packets/tr-smoke")]
+import preload
+import roster
+import switch_hw
+
+
+class RosterEvidence(unittest.TestCase):
+    def test_singleton_uses_stock_css_seat_from_this_boot(self):
+        with TemporaryDirectory() as tmp:
+            setup = Path(tmp) / "roster-training"
+            setup.mkdir()
+            (setup / "routes-reach-training.json").write_text(json.dumps({
+                "bridge_boot": "ab12", "phases": {"enter_training": {"roster": {"0": {"kind": 8}, "1": {"kind": 22}}}}}))
+            ctx = SimpleNamespace(runner=SimpleNamespace(out=tmp))
+            self.assertEqual(roster.parked_cpu(ctx, "ab12"), 22)
+            with self.assertRaisesRegex(RuntimeError, "boot"):
+                roster.parked_cpu(ctx, "different")
+
+    def test_solo_requires_the_climber_on_the_selected_seat(self):
+        with patch.object(roster.routes, "native_state", return_value={
+                "roster": {1: {"kind": 2, "nana": False}}, "roster_frames": {1: 362245}}):
+            with self.assertRaisesRegex(RuntimeError, "climber"):
+                roster.partner(object(), 1, False)
+
+    def test_wire_keeps_frame_on_request_for_numbered_pair(self):
+        lines = ["[Bridge] req roster result=ok entries=0x2 frame=362244 wall=110",
+                 "[Bridge] roster entry=1 kind=75 nana=false frame=362245 wall=120"]
+        self.assertEqual(switch_hw.roster_response(lines, (1,), with_frames=True),
+                         {1: {"kind": 75, "nana": False, "frame": 362245}})
+
+    def test_climber_pair_requires_two_independent_frames(self):
+        body = {"kind": 75, "nana": True}
+        samples = [{"roster": {1: body}, "roster_frames": {1: frame}} for frame in (363986, 363986, 364045)]
+        with patch.object(roster.routes, "native_state", side_effect=samples):
+            self.assertEqual([s["frame"] for s in roster.partner_pair(object(), 1, True)], [363986, 364045])
+
+    def test_preload_grades_actual_prepress_cohort(self):
+        for header, body, expected in [("Fighters", "Ready 8/8", "resident"),
+                                      ("Fighters", "Loading 7/8", "refill"),
+                                      ("CPU Character", "CPU fighter applied", "unconfirmed"),
+                                      ("Fighters", "Ready 4/4", "unconfirmed")]:
+            self.assertEqual(preload.prepress_class({"notice.header": header, "notice.body": body}), expected)
+
+    def test_palette_comes_from_the_last_applied_costume(self):
+        pattern = roster.palette_pattern("22126d5d", "p1", 0x53, 2, 1)
+        line = "100 hw=1 path=form.palette build=22126d5d role=p1 kind=53 costume=02 from="
+        self.assertIsNotNone(pattern.fullmatch(line + "01"))
+        self.assertIsNone(pattern.fullmatch(line + "00"))
+
+    def test_palette_applies_all_costumes_and_films_restored_zero(self):
+        ctx = Mock()
+        ctx.runner.plan = {"target": {"plugin": {"commit": "22126d5d"}}}
+        cue = Mock()
+        with ExitStack() as stack:
+            def stub(obj, name, **kwargs):
+                return stack.enter_context(patch.object(obj, name, **kwargs))
+            for name in ("pick", "pick_grid", "advance_preview", "settled", "evidence_end"):
+                stub(roster, name)
+            stub(roster, "evidence_start", return_value=(b"{}", {}))
+            stub(roster.course_io, "file_bytes", return_value=b"")
+            stub(roster, "observed_palette", return_value="wire")
+            stub(roster.routes, "fighter_entry", return_value={"tile": 76, "kind": 0x53})
+            stub(roster.routes, "_save", side_effect=lambda ctx, name, value: value)
+            stub(roster.film, "take", return_value=nullcontext(cue))
+            stub(roster.time, "sleep")
+            apply = stub(roster, "apply")
+            result = roster.palette(ctx, "Hero", 0, [0, 1, 2, 3])
+        self.assertEqual([a["costume"] for a in result["applications"]], [0, 1, 2, 3])
+        self.assertEqual(apply.call_count, 5)
+        self.assertEqual(result["restored_palette"]["costume"], 0)
+        self.assertEqual(len([c for c in cue.call_args_list if "HUD" in c.args[0]]), 5)
+        self.assertLessEqual(ctx.shot.call_count, 3)
+
+    def test_singleton_cycles_to_registered_original_twice(self):
+        ctx = Mock()
+        ctx.on = "offline"
+        ctx.runner.parity_boots = {"offline": "physical-boot"}
+        with ExitStack() as stack:
+            def stub(obj, name, **kwargs):
+                return stack.enter_context(patch.object(obj, name, **kwargs))
+            stub(roster, "evidence_start", return_value=(b"{}", {}))
+            original = stub(roster, "parked_cpu", return_value=22)
+            for name in ("set_list", "pick", "restore_lists", "evidence_end"):
+                stub(roster, name)
+            cycle = stub(roster, "cycle", side_effect=lambda ctx, seat, kind: {"sample": kind})
+            stub(roster.film, "take", return_value=nullcontext(Mock()))
+            stub(roster.routes, "_save", side_effect=lambda ctx, name, value: value)
+            result = roster.singleton(ctx)
+        original.assert_called_once_with(ctx, "physical-boot")
+        self.assertEqual([c.args[2] for c in cycle.call_args_list], [8, 22, 8, 22])
+        self.assertEqual(result["css_original_cpu"], 22)
+
+    def test_prior_event_cannot_qualify_a_new_apply(self):
+        ctx = Mock()
+        ctx.runner.plan = {"target": {"plugin": {"commit": "22126d5d"}}}
+        old = "100 hw=1 path=form.palette build=22126d5d role=p1 kind=53 costume=02 from=01"
+        with patch.object(roster.course_io, "new_event", side_effect=RuntimeError("No new release event matched")):
+            with self.assertRaisesRegex(RuntimeError, "fresh guest"):
+                roster.observed_palette(ctx, [old], "p1", 0x53, 2, 1)
+
+    def test_matched_presses_preserve_refill_cases(self):
+        def notice(body):
+            return {"notice.header": "Fighters", "notice.body": body}
+        ctx = Mock()
+        base = {"menu": {key: [1, 0] for key in (*preload.CHOICES, "trio_practice")}}
+        with ExitStack() as stack:
+            def stub(obj, name, **kwargs):
+                return stack.enter_context(patch.object(obj, name, **kwargs))
+            stub(roster, "evidence_start", return_value=(json.dumps(base).encode(), {}))
+            for name in ("swapping", "set_list", "pick", "cycle", "settled", "restore_lists", "evidence_end"):
+                stub(roster, name)
+            for name in ("slots", "loading_choice"):
+                stub(preload, name)
+            first = stub(preload, "residence", return_value=notice("Ready 8/8"))
+            stub(roster, "menu", side_effect=[notice(s) for s in (
+                "Ready 8/8", "Loading 7/8", "Loading 7/8", "Ready 8/8", "", "", "", "")])
+            stub(preload, "measured", side_effect=lambda ctx, previous, kind, cue:
+                 {"expected": kind, "observed_upper_seconds": .3})
+            stub(preload.film, "take", return_value=nullcontext(Mock()))
+            stub(preload.routes, "_save", side_effect=lambda ctx, name, value: value)
+            stub(preload.time, "sleep")
+            result = preload.run(ctx, matched=True)
+        first.assert_called_once()
+        self.assertEqual([row["cohort"] for row in result["native_pairs"]],
+                         ["resident", "refill", "refill", "resident"])
