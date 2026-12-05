@@ -6,7 +6,7 @@ These results cover the TrainingRooms v0.5.1 shared procedures, with the combine
 
 ## Results by family
 
-The counts include setup. All 165 Switch entries await their first shared-runner session. “Machine-verdict rows” counts rows whose checks decide the outcome, including rows that failed a check.
+The counts cover the original 165 procedures, including setup. The v0.5.2 additions are listed separately below. All 165 Switch entries await their first shared-runner session. “Machine-verdict rows” counts rows whose checks decide the outcome, including rows that failed a check.
 
 | Packet | Machine-verdict rows | Machine PASS | Graded PASS | Console-only | Known defect | Not repaired | Eden effect not yet run |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -30,6 +30,12 @@ python3 -I -B tools/eden-test/eden_test.py --backend switch all --from SWITCH-SE
 ```
 
 Both commands run the setup, rows and teardown. The Eden command returns 3 for a row failure and 4 for a pending review. Use the output report to find the first failing check or the row waiting for a picture grade.
+
+## TrainingRooms v0.5.2 additions
+
+| Ledger feature | Family and row | Eden | Switch | Wall time | What the row checks |
+| --- | --- | --- | --- | ---: | --- |
+| 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help gives Trainer three free fighters and Aegis two. The row reaches PT / Aegis groups and restores the original setting. |
 
 ## Optional rows
 

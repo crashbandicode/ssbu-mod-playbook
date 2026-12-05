@@ -12,6 +12,12 @@ When the native gates pass and the row says `RAN-UNVERIFIED`, use `record-read` 
 python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACKET/out --rows ROW-ID --reader "Your name" --verdict PASS --text "What appeared at the cue" --film PACKET/out/ROW-ID/FILM.mp4 --at SECONDS
 ```
 
+## TrainingRooms v0.5.2
+
+| Ledger feature | Row | Eden | Switch | Wall time | What to look for |
+| --- | --- | --- | --- | ---: | --- |
+| 109 | `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | With two Ready Fighters, the Swap groups help gives Trainer three free fighters and Aegis two (32.888 s). Opening the list puts the cursor on PT / Aegis groups after four Down presses (35.853 s). |
+
 ## Eggs-ercise and Juggler
 
 Packet `hw-eggs` · 14 default rows and one named variant
