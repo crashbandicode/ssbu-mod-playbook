@@ -19,7 +19,7 @@ For the four checks below, start Battlefield Training with Pikachu and Link on a
 | --- | --- | --- |
 | 36 | `recording-first-reminder` | Record, wait for the shortcut reminder to clear, then stop. Play the new take. The runner checks its persisted marker, first notice, active playback and absence of a second reminder. |
 | 28 | `recording-file-active` | Reopen the inactive macro, press Right for 88 ms to assign it to Player 1, then Left for 88 ms to clear it. The runner checks the file value and both role IDs at each change, then restores the initial assignment. |
-| 27 | `recording-file-indicators` | In the recording, compare the Save states and Macros counts with `file-indicators.json`, read the list footer, then read the macro breadcrumb, orange floppy before its linked start name, and file controls. Use the three registered captures at `saves-count`, `macros-count-footer` and `file-start-footer`. |
+| 27 | `recording-file-indicators` | In the recording, compare the Save states and Macros counts with `file-indicators.json`, read the list footer, then read the macro breadcrumb, orange floppy before its linked start name, and file controls. Use `record-read --film` with the three times from `saves-count`, `macros-count-footer` and `file-start-footer` in this take. |
 | 35 | `recording-missing-start` | Delete the run-owned linked start save through its file menu. Play the stationary take from a different position. The runner checks the game notice, active playback, both fighter positions and the remaining save hashes. |
 
 | Runner row | Input and evidence |
