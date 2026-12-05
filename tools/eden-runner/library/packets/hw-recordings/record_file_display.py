@@ -42,6 +42,8 @@ def file_display(ctx):
             raise RuntimeError(f"Library count mismatch: expected {counts}, native rows {saves}, {files}")
         if first["list.value"] != start["name"] + " · On":
             raise RuntimeError(f"File start differs from its enabled linked save {start['name']!r}: {first}")
-    return save(ctx, "file-indicators", {"counts": counts, "macro_id": identifier, "macro_name": macro["name"],
+    capture = json.loads((Path(ctx.row_dir) / "recording-file-indicators-take.json").read_bytes())
+    return save(ctx, "file-indicators", {"capture": capture, "counts": counts,
+                "macro_id": identifier, "macro_name": macro["name"],
                 "start_id": macro["start_save"], "start_save": start["name"], "saves_page": saves,
                 "macros_page": files, "first_file_row": first})
