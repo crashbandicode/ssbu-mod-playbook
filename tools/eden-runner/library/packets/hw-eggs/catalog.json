@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "procedures": [
+    {
+      "procedure": "v051-eggs-trace",
+      "row": "eggs-trace",
+      "coverage": "Record grounded Jab, choose slots 0/1 and remove slot 1",
+      "physical": "hw-console/rows/v051-eggs-trace/verdict.json",
+      "review": "Number and slot in selected list",
+      "remaining": "Fresh hardware reflight on the shared runner; Ally record-read PASS 2026-12-05 (22126d5d)."
+    },
+    {
+      "procedure": "v051-eggs-wrong",
+      "row": "eggs-selected",
+      "coverage": "Unselected outer Jab keeps score 0 on the same disc",
+      "physical": "hw-console/rows/v051-eggs-wrong/verdict.json",
+      "review": "Wrong flash, same surviving disc, Wrong increment",
+      "remaining": "Fresh hardware reflight on the shared runner; Ally record-read PASS 2026-12-05 (22126d5d)."
+    },
+    {
+      "procedure": "v051-eggs-valid",
+      "row": "eggs-selected",
+      "coverage": "Selected inner Jab on the surviving disc scores 1",
+      "physical": "hw-console/rows/v051-eggs-valid/verdict.json",
+      "review": "Disappearance, Valid 1 and retained Wrong",
+      "remaining": "Fresh hardware reflight on the shared runner; Ally record-read PASS 2026-12-05 (22126d5d)."
+    },
+    {
+      "procedure": "v051-eggs-any",
+      "row": "eggs-any",
+      "coverage": "Any hit retains the selected jab and accepts neutral Special",
+      "physical": "hw-console/rows/v051-eggs-any/verdict.json",
+      "review": "Jolt and disc break",
+      "remaining": "Fresh hardware reflight on the shared runner; Ally record-read PASS 2026-12-05 (22126d5d)."
+    },
+    {
+      "procedure": "v051-eggs-random",
+      "row": "eggs-random",
+      "coverage": "Two stored Jab keys, grounded point and next assignment",
+      "physical": "hw-console/rows/v051-eggs-random/verdict.json",
+      "review": "Before/after #N within stored numbers; repeats allowed",
+      "remaining": "Fresh hardware reflight on the shared runner; Ally record-read PASS 2026-12-05 (22126d5d)."
+    },
+    {
+      "procedure": "v051-eggs-cpu-jab",
+      "row": "eggs-cpu",
+      "coverage": "CPU target, both fighter poses, earlier score-zero contact and later selected Jab point",
+      "physical": "hw-console/rows/v051-eggs-cpu-jab/verdict.json",
+      "review": "Wrong and Valid counters",
+      "remaining": "Fresh hardware reflight on the shared runner; Ally record-read PASS 2026-12-05 (22126d5d)."
+    },
+    {
+      "procedure": "v051-eggs-weapon",
+      "row": "eggs-projectile",
+      "coverage": "Same recorded Jolt gives CPU damage in both halves; score 0 Off and 1 On",
+      "physical": "hw-console/rows/v051-eggs-weapon/verdict.json",
+      "review": "Fresh Jolt contact, positive stock Damage/Combo, and Valid/Wrong HUD for each half",
+      "remaining": "Fresh hardware reflight on the shared runner; Ally record-read PASS 2026-12-05 (22126d5d)."
+    },
+    {
+      "procedure": "v051-eggs-timed-bests",
+      "row": "eggs-timed",
+      "coverage": "Three timed filter results A/B/A and full clock expiration",
+      "physical": "hw-console/rows/v051-eggs-timed-bests/verdict.json",
+      "review": "Time! notice from bridge",
+      "remaining": "Fresh hardware reflight on the shared runner; Ally record-read PASS 2026-12-05 (22126d5d)."
+    },
+    {
+      "procedure": "v051-eggs-defaults-cold-set",
+      "row": "eggs-cold-set",
+      "coverage": "X saves defaults; Y restores changed filters and retained jab",
+      "physical": "hw-console/rows/v051-eggs-defaults-cold-set/verdict.json",
+      "review": "Restored selected list",
+      "remaining": "Eden execution and independent visual read"
+    },
+    {
+      "procedure": "v051-COLD-EG-READ",
+      "row": "eggs-cold-read",
+      "coverage": "Fresh boot, identical settings SHA, no Review row, retained jab scores",
+      "physical": "hw-console/rows/v051-COLD-EG-READ/verdict.json",
+      "review": "Numbered egg and Valid 1",
+      "remaining": "Eden execution and independent visual read"
+    }
+  ]
+}

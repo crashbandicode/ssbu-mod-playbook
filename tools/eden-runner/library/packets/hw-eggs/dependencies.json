@@ -1,0 +1,13 @@
+{
+  "tr-smoke": [
+    "smoke_common.py",
+    "editor_hooks.py",
+    "smoke_trace.py",
+    "menu_steps.py",
+    "course_io.py",
+    "item_ram.py",
+    "segments/record-start.edenmacro.json",
+    "segments/record-stop.edenmacro.json",
+    "segments/scrub-fast-right.edenmacro.json"
+  ]
+}

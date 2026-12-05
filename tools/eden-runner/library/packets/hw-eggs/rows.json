@@ -1,0 +1,320 @@
+{
+  "game_id": "01006A800016E000",
+  "about": "Pad-authored Eggs-ercise in offline Battlefield Training",
+  "start": "admitted",
+  "early_stop": false,
+  "target": {
+    "plugin": {
+      "tree": "",
+      "commit": "22126d5dd8f106ebde0d182f5f6eb87785bdd336",
+      "nro_sha256": "2847b32cef2d5805073781175dac8c4dcbad0cf8ff9daeb6d489ea44e494f2e1"
+    },
+    "settings": "record-binding.json"
+  },
+  "segments": {
+    "record-start": {
+      "file": "segments/record-start.edenmacro.json",
+      "sha256": "4a0cc791556821fa33ce878460b33de77381da8455ab39a8a5daa94e09d6f742",
+      "binding": "input_record",
+      "recipe": [
+        {
+          "buttons": "zr+down",
+          "frames": 8,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "record-stop": {
+      "file": "segments/record-stop.edenmacro.json",
+      "sha256": "7416fb5791ea6378cb1ea4892089932ea67657f2c20b646e8f15c47977cab698",
+      "binding": "input_record",
+      "recipe": [
+        {
+          "buttons": "zr+down",
+          "frames": 8,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "scrub-fast-right": {
+      "recipe": [
+        {
+          "buttons": "zr+right",
+          "frames": 5,
+          "gap_frames": 23
+        }
+      ],
+      "file": "segments/scrub-fast-right.edenmacro.json",
+      "sha256": "b1dbefed171ee6b0a7a0656eae3a728fd9e007df6e678e914841589b0cdd667c",
+      "compiled": {
+        "by": "recipe_macro.py",
+        "fps": 60,
+        "min_frames": 2
+      }
+    }
+  },
+  "setup": [
+    {
+      "state": "Native Battlefield Training Pikachu vs Link",
+      "via": "hook",
+      "ref": "routes:parity_training"
+    }
+  ],
+  "rows": [
+    {
+      "id": "eggs-training",
+      "on": "offline",
+      "role": "setup",
+      "start": "admitted",
+      "end": "eggs-training-complete",
+      "on_failure": "stop",
+      "budget_min": 15,
+      "reads": [],
+      "steps": [
+        {
+          "run": "routes:parity_training",
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "eggs-admission",
+      "on": "offline",
+      "role": "setup",
+      "start": "eggs-training-complete",
+      "end": "eggs-admission-complete",
+      "on_failure": "stop",
+      "budget_min": 2,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:admit",
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "eggs-trace",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-admission-complete",
+      "end": "eggs-trace-complete",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:trace",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-selected",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-trace-complete",
+      "end": "eggs-selected-complete",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:selected",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-any",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-selected-complete",
+      "end": "eggs-any-complete",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:any_hit",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-random",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-any-complete",
+      "end": "eggs-random-complete",
+      "on_failure": "stop",
+      "budget_min": 9,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:random",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-cpu",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-random-complete",
+      "end": "eggs-cpu-complete",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:cpu_jab",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-projectile",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-cpu-complete",
+      "end": "eggs-projectile-complete",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:projectile",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-timed",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-projectile-complete",
+      "end": "eggs-timed-complete",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:timed",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-cold-set",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-timed-complete",
+      "end": "eggs-cold-set-complete",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:cold_set",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-cold-admission",
+      "on": "offline",
+      "role": "setup",
+      "start": "eggs-cold-set-complete",
+      "end": "eggs-cold-training-complete",
+      "on_failure": "stop",
+      "budget_min": 15,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:cold_admission",
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "eggs-cold-read",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-cold-training-complete",
+      "end": "eggs-cold-read-complete",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:cold_read",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "requires_preclose": "eggs-cold-set"
+        }
+      ]
+    }
+  ]
+}
