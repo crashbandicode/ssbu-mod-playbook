@@ -1838,6 +1838,15 @@ class RunnerEffects(unittest.TestCase):
                                       'still file is not a decodable image', result.stderr)
                         self.assertEqual((folder / 'out' / f'{row}.json').read_bytes(), before)
 
+    def test_cross_row_still_requires_explicit_run_declared_clause(self):
+        for explicit in (False, True):
+            folder, original, still, row = self.visual_payload_run(self.visual_payloads()['png'], copied=True)
+            capture = f'a:{original.name}' if explicit else None
+            with self.subTest(capture=capture):
+                result = self.record_read(folder, still, row=row, capture=capture)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(receipt(folder, row)['status'], 'RAN-UNVERIFIED')
+
     def test_record_read_checks_identity_before_declared_non_image_copy(self):
         data = self.visual_payloads()['short-header']
         folder, original, still, row = self.visual_payload_run(data, copied=True)
@@ -2381,7 +2390,8 @@ class RunnerEffects(unittest.TestCase):
                 self.addCleanup(tmp.cleanup)
                 folder = Path(tmp.name)
                 rows = [{'id': 'a', 'role': 'setup', 'steps': [{'run': 'hooks/capture.py:check'}]},
-                        {'id': 'b', 'role': 'test', 'outcome': 'visual',
+                        {'id': 'b', 'role': 'test', 'outcome': 'visual', 'visual_captures': ['view'],
+                         'visual_capture_sources': {'view': 'a:source'},
                          'steps': [{'run': 'hooks/copy.py:check', 'effect': True}]}]
                 engine = make_plan(folder, rows, target={})
                 (folder / 'hooks/capture.py').write_text('def check(ctx):\n    ctx.shot("source")\n    return 1\n')
@@ -2424,6 +2434,9 @@ class RunnerEffects(unittest.TestCase):
                                       declared.stderr)
                         self.assertEqual(receipt(folder, 'b'), before)
                 else:
+                    self.assertNotEqual(result.returncode, 0)
+                    selected = f"a:{a['captures'][0]['file']}"
+                    result = self.record_read(folder, still, row='b', capture=selected)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(receipt(folder, 'b')['visual_read']['capture']['row'], 'a')
                     self.assertEqual(receipt(folder, 'b')['status'], 'PASS')
@@ -2434,6 +2447,7 @@ class RunnerEffects(unittest.TestCase):
         folder = Path(tmp.name)
         rows = [{'id': row, 'outcome': 'visual', 'steps': [{'shot': 'same'}] if row != 'c' else []}
                 for row in ('a', 'b', 'c')]
+        rows[-1].update(visual_captures=['same-view'], visual_capture_sources={'same-view': 'b:same'})
         engine = make_plan(folder, rows)
         client = engine.clients['sw']
         request = client.request
@@ -2518,6 +2532,9 @@ class RunnerEffects(unittest.TestCase):
         self.assertIn(f'--capture b:{b.name} is not a capture of this run with these bytes', wrong.stderr)
         self.assertEqual(receipt(folder, 'c'), before)
         copy.write_bytes(b.read_bytes())
+        wrong_source = self.record_read(folder, copy, row='c', capture=f'a:{a.name}')
+        self.assertNotEqual(wrong_source.returncode, 0)
+        self.assertEqual(receipt(folder, 'c'), before)
         result = self.record_read(folder, copy, row='c', capture=f'b:{b.name}')
         self.assertEqual(result.returncode, 0, result.stderr)
         selected = receipt(folder, 'c')['visual_read']['capture']
