@@ -21,6 +21,12 @@ Pass each materialized `rows.json` to the canonical runner packet check or list 
 
 The coordinator supplies the live peer’s separately fenced bridge reader, verifies executable/source/plugin and exclusive claim before inputs, and shares the dispatch journal across packet attempts. The run may use one Join per native visit. An unknown prompt, expired or changed room identity, ownership change, ambiguous selected key, or timeout preserves the evidence and ends that attempt. The aggregate ends at verified same-room return. It has no calibrated two-Eden Leave/Main row.
 
+### Attended guest registration
+
+For a Join-only Eden run, select `paired-join --manual-guest-pick` and supply `eden_test.py run RUN --manual-guest-authorization GRANT.json`. The grant names that run’s absolute path in `session`, the `operator`, an `authorized_at` timestamp with UTC offset and the `verbatim` go-ahead. The named room, request, approval and final membership checks use the two bridges. The pilot handles only the guest fighter pick.
+
+The direct console command prints `MANUAL GUEST FIGHTER PICK`. The Eden wrapper buffers terminal output, so watch the guest’s `RUN/out/ldn-native-join/native-join.json` during the run. When `manual-guest-pick-start` appears, its `picture` and `sha256` identify the witnessed guest screen. Make and confirm the pick on the guest within 90 seconds. The receipt records the pilot interval and the time spent on automated admission separately. If the attempt expires, follow the qualified Leave or handback receipt. The authorization can be used once.
+
 ### Physical departure
 
 Set `"ordered_leave": true` on a console-session packet whose final selected row is `ldn-already-joined`, with `"managed_peer": true`. See [the packet configuration example](ordered-leave.session-packet.example.json). After `DONE` and successful paired native gates, the coordinator confirms the physical guest has the same boot, two occupants, and native room key, BSSID and session as the just-completed match. This option controls only the physical guest. The peer is still managed separately. `return_to_main` remains the independent stock Training entry option.
