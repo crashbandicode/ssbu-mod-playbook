@@ -597,11 +597,13 @@ A receipt records separate visual, unverified, effect and evidence blockers. A v
 read can clear only visual blockers, never a missing deterministic observation
 or effect or an evidence blocker; a judge's PASS likewise clears only visual blockers. Remaining
 blockers keep the row RAN-UNVERIFIED.
-A row with `outcome: visual` stays RAN-UNVERIFIED until its still is read;
+A row with `outcome: visual` stays RAN-UNVERIFIED until its registered picture evidence is graded;
 resuming without naming it does not promote it. A setup row's PASS still means
 its steps did not raise.
 
-Record a visual read with
+For a registered row movie, use `record-read` with `--film` and one to three `--at` times in seconds. The receipt retains the first verdict, movie identity, reader, cue times and observation. [Shared row grading example](CONSOLE-ROWS.md#record-a-picture-verdict)
+
+Record a still-based read with
 `runner.py record-read rows.json --out out --rows <id> --reader <who> --verdict PASS|FAIL --text "<what the still shows>" --still <out/id/still>`.
 The still must be inside the row folder and match a runner capture from the same
 plan and instances file; a copied capture also needs the same inputs identity.
