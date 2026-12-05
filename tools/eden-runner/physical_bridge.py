@@ -96,6 +96,11 @@ class Session:
                 missing = re.fullmatch(
                     r'\[Bridge\] req file result=error reason=read name=' + re.escape(name)
                     + r' error=([^\r\n]+ \(os error 2\))(?: ev=\d+)? frame=\d+ wall=\d+', line)
+                horizon_missing = re.fullmatch(
+                    r'\[Bridge\] req file result=error reason=read name=' + re.escape(name)
+                    + r' error=Result code: 514(?: ev=\d+)? frame=\d+ wall=\d+', line)
+                if allow_absent and seq == 0 and horizon_missing:
+                    return {'state': 'absent', 'horizon_result': 514}
                 if allow_absent and seq == 0 and missing:
                     return {'state': 'absent', 'errno': 2, 'error': missing[1]}
                 raise RuntimeError(f'fixture read failed: {line}')

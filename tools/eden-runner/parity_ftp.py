@@ -4,6 +4,7 @@ import datetime
 import ftplib
 import hashlib
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 PLUGINS = "/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
@@ -46,8 +47,24 @@ def run(a):
                 for op in receipt["commands"] if op.get("op") == "copy-from-card"
                 and str(PurePosixPath("/" + op["args"][0]).parent) == PLUGINS}
     require(len(expected) == 20 and NAME not in expected, "baseline must contain the original twenty plugins")
-    if a.mode in ("add", "remove"):
-        require(expected.get("libtraining_rooms.nro", (None,))[0] == a.training_sha, "training baseline disagrees")
+    tr = "libtraining_rooms.nro"
+    if a.mode in ("replace", "remove") and a.current:
+        prior = json.loads(a.current.read_text())
+        require(prior[-1]["phase"] == "verified", "current receipt incomplete")
+        actual = next(op["files"] for op in reversed(prior) if op["phase"] == "after")
+        require(set(actual) == set(expected) | {NAME}, "current lineup mismatch")
+        for name, (sha, size) in expected.items():
+            if name != tr:
+                require(actual[name] == {"sha256": sha, "bytes": size}, "foreign current plugin")
+        require(actual[NAME] == {"sha256": SHA, "bytes": SIZE}, "unexpected current bridge")
+        expected[tr] = actual[tr]["sha256"], actual[tr]["bytes"]
+    if a.mode in ("add", "remove", "replace"):
+        require(expected[tr][0] == a.training_sha, "training baseline disagrees")
+    if a.mode == "replace":
+        require(a.current and a.source and re.fullmatch("[0-9a-f]{64}", a.new_sha or ""), "missing swap identity")
+        new_size = a.source.stat().st_size
+        require(0 < new_size == a.new_size <= 12_000_000, "candidate size mismatch")
+        require(hashlib.sha256(a.source.read_bytes()).hexdigest() == a.new_sha != a.training_sha, "candidate hash mismatch")
     if a.mode == "add":
         require(a.source and a.source.stat().st_size == SIZE and hashlib.sha256(a.source.read_bytes()).hexdigest() == SHA,
                 "bridge source mismatch")
@@ -79,7 +96,7 @@ def run(a):
             ftp.connect(a.host, a.port)
             ftp.login()
             with_bridge = dict(expected, **{NAME: (SHA, SIZE)})
-            inventory(ftp, "before", with_bridge if a.mode == "remove" else expected)
+            inventory(ftp, "before", with_bridge if a.mode in ("replace", "remove") else expected)
             if a.mode == "add":
                 parent = str(PurePosixPath(STAGE).parent)
                 require(PurePosixPath(STAGE).name not in listing(ftp, parent), "stage already exists")
@@ -94,6 +111,29 @@ def run(a):
                 require(retrieve(ftp, PLUGINS + "/" + NAME, a.out / "placed-readback.nro", SIZE) == SHA, "placed hash differs")
                 mark("placed-verified", sha256=SHA)
                 inventory(ftp, "after", with_bridge)
+            if a.mode == "replace":
+                stage = "/ultimate/TrainingRooms/install/tr-" + a.new_sha[:16] + ".stage"
+                backup = "/ultimate/TrainingRooms/backups/pre-" + a.new_sha[:16] + ".nro"
+                live = PLUGINS + "/" + tr
+                for path in (stage, backup):
+                    loc = PurePosixPath(path)
+                    require(loc.name not in listing(ftp, str(loc.parent)), "transaction path already exists: " + path)
+                mark("uploading", path=stage, bytes=new_size, sha256=a.new_sha)
+                with a.source.open("rb") as stream:
+                    ftp.storbinary("STOR " + stage, stream)
+                require(retrieve(ftp, stage, a.out / "stage-readback.nro", new_size) == a.new_sha, "unverified stage")
+                mark("stage-verified", path=stage)
+                require(listing(ftp, PLUGINS) == sorted(with_bridge), "lineup changed")
+                mark("preserving-old", source=live, to=backup)
+                ftp.rename(live, backup)
+                require(retrieve(ftp, backup, a.out / "rollback-readback.nro", expected[tr][1]) == a.training_sha,
+                        "unverified rollback")
+                mark("rollback-verified", path=backup, sha256=a.training_sha)
+                mark("placing", source=stage, destination=live)
+                ftp.rename(stage, live)
+                require(retrieve(ftp, live, a.out / "placed-readback.nro", new_size) == a.new_sha, "unverified placed file")
+                mark("placed-verified", sha256=a.new_sha)
+                inventory(ftp, "after", {**with_bridge, tr: (a.new_sha, new_size)})
             if a.mode == "remove":
                 mark("removing", path=PLUGINS + "/" + NAME)
                 ftp.delete(PLUGINS + "/" + NAME)
@@ -106,12 +146,15 @@ def run(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["verify", "add", "remove"])
+    parser.add_argument("mode", choices=["verify", "add", "remove", "replace"])
     parser.add_argument("--host", required=True, help="address witnessed on the Browse SD card screen")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--training-sha")
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--current", type=Path, help="last verified 21-file transaction journal")
+    parser.add_argument("--new-sha")
+    parser.add_argument("--new-size", type=int)
     run(parser.parse_args())
 

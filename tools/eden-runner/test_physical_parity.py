@@ -192,12 +192,14 @@ class PhysicalTests(unittest.TestCase):
 
     def test_save_file_baseline_requires_clean_bytes_or_explicit_enoent(self):
         for name in switch_hw.SAVE_FILES:
-            for error in ('Permission denied (os error 13)', 'No such file or directory', 'truncate (os error 20)'):
+            for error in ('Permission denied (os error 13)', 'No such file or directory', 'truncate (os error 20)', 'Result code: 515', 'Result code: 5140'):
                 session = physical_bridge.Session(Wire(files={name: error}))
                 with self.subTest(name=name, error=error), self.assertRaisesRegex(RuntimeError, 'fixture read failed'):
                     session.file_hash(name, allow_absent=True)
             missing = physical_bridge.Session(Wire()).file_hash(name, allow_absent=True)
             self.assertEqual(missing, {'state': 'absent', 'errno': 2, 'error': 'No such file or directory (os error 2)'})
+            horizon = physical_bridge.Session(Wire(files={name: 'Result code: 514'}))
+            self.assertEqual(horizon.file_hash(name, allow_absent=True), {'state': 'absent', 'horizon_result': 514})
             self.assertEqual(physical_bridge.Session(Wire(files={name: DATA})).file_hash(name, allow_absent=True), HASH)
 
     def test_restoration_verifies_existing_and_absent_native_save_files(self):
