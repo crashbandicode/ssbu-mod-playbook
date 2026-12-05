@@ -1,5 +1,7 @@
 # Character Cycles and forms
 
+Configure your controller, capture source and game files using the [console setup and session command](../../../../../docs/CONSOLE-TESTING.md).
+
 Start on Battlefield in offline Training. The setup chooses Pikachu and Link through the stock menus and reads back both fighter kinds. The singleton CPU row checks both returns against the CPU observed at native Training entry before the direct Link pick, using the setup receipt from the same bridge boot. The two original-Ice-Climbers rows leave Training, pick Ice Climbers on character select, then restore the original Pikachu character-select token and Link.
 
 Stock Training may assign CPU Link a different costume than the physical procedure. Each CPU form row films Link, picks ordinary CPU Bowser Jr. in his single-costume first group, then applies the target directly. The first Bowser Jr. apply must emit a native CPU c00 event in this boot. Later rows retain that boot-bound event, verify the live Bowser Jr. body again, and require a fresh c00 from c00 event from the target itself. The ordinary Link tile then restores the stock CPU palette.
@@ -16,4 +18,4 @@ Use the session coordinator on either backend. Materialize this directory with `
 
 The 88 ms taps are separate from the neutral 190 ms interval. Precompiled chord durations round up to whole controller frames. The session snapshots the TrainingRooms directory before the first input and restores original settings after title closure. Each row declares its settings footprint. The native game may append first-seen form evidence to events.log. The session restores any original log from the same baseline. Each successful row checks the two fighters and settings after restoring its menu edits.
 
-Source coverage is keyed to the exact procedure under `hw-console/rows`. The hardware verdict for a filmed palette does not qualify another tile or seat. The sustained preload claim uses the four-name control in `v051-preload-five/matched-film.json`. The latest console file kept Ready Fighters at 8, and refill-only advances were observed separately. The approved validation run uses the exact newer release supplied to the materializer.
+The four-name preload comparison uses Ready Fighters 8. Report full-resident and refill changes separately with the time of the first changed fighter.
