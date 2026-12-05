@@ -1,5 +1,6 @@
 """Offline regressions for ordinary, frame-authenticated top, side and L1 motion."""
 import copy
+import json
 import math
 from pathlib import Path
 import sys
@@ -18,6 +19,16 @@ def point(face, fraction, outward=0):
 
 
 class FaceSlide(unittest.TestCase):
+
+    def test_native_poll_files_have_both_neutral_motion_sensors(self):
+        segments = HERE / "library/packets/tr-smoke/segments"
+        neutral = {"accel": [0, 0, -1], "gyro": [0, 0, 0], "delta_us": 1000}
+        for name in slide.POLL_SEGMENTS:
+            macro = json.loads((segments / f"{name}.edenmacro.json").read_bytes())
+            for event in macro["events"]:
+                with self.subTest(segment=name, frame=event["frame"]):
+                    self.assertEqual(event.get("motion"), [neutral, neutral])
+
     def test_each_integrated_control_requires_three_distinct_contact_and_travel_polls(self):
         for name, index, _, _, _, request in slide.FACES:
             with self.subTest(face=name):

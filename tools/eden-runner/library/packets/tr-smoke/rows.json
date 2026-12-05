@@ -94,15 +94,15 @@
     },
     "face-slide-top-poll": {
       "file": "segments/face-slide-top-poll.edenmacro.json",
-      "sha256": "a874d63e4fd231fca95a9c3ff32407869bcb75e6471c36539f5aa23cada3f13b"
+      "sha256": "2bd7da80a938fe83d2c2f6b3c7b108aace3a333f943f814d17034bf01bf8d2d1"
     },
     "face-slide-side-poll": {
       "file": "segments/face-slide-side-poll.edenmacro.json",
-      "sha256": "5f4edef4b45f26937b6ed7ce1c043ccd78ee9c927e620166fc3fdfc76f7503bf"
+      "sha256": "559b4fe462f43d8b8411bdce134ebfa8e3755f302c1050d197fdc768f499c913"
     },
     "face-slide-underside-l1-poll": {
       "file": "segments/face-slide-underside-l1-poll.edenmacro.json",
-      "sha256": "9b7794f6336a37535581ca15a72ea0fc65c1fa597ec36423e900f53ebe2a12b0"
+      "sha256": "373dff543a98d23aeb4916259a5acf5233b1584171e82cad542553916c62103e"
     },
     "ready-plus-a-five-frames": {
       "file": "segments/ready-plus-a-five-frames.edenmacro.json",
