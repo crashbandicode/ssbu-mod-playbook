@@ -85,7 +85,13 @@
       "reads": [
         "tr.menu:page",
         "tr.menu:open",
-        "tr.menu:row_id"
+        "tr.menu:row_id",
+        "tr.menu:scene",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body",
+        "tr.practice:game",
+        "tr.practice:phase",
+        "tr.practice:cpu.1.ai_thinks"
       ],
       "steps": [
         {
@@ -547,7 +553,13 @@
         "tr.menu:row_id",
         "ssbu.ui:screen",
         "ssbu.ui:pause.open",
-        "ssbu.ui:input.owner"
+        "ssbu.ui:input.owner",
+        "tr.menu:scene",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body",
+        "tr.practice:game",
+        "tr.practice:phase",
+        "tr.practice:cpu.1.ai_thinks"
       ],
       "steps": [
         {
@@ -597,7 +609,13 @@
         "tr.menu:row_id",
         "ssbu.ui:screen",
         "ssbu.ui:pause.open",
-        "ssbu.ui:input.owner"
+        "ssbu.ui:input.owner",
+        "tr.menu:scene",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body",
+        "tr.practice:game",
+        "tr.practice:phase",
+        "tr.practice:cpu.1.ai_thinks"
       ],
       "steps": [
         {
@@ -858,7 +876,13 @@
         "tr.menu:page",
         "tr.menu:row_id",
         "ssbu.ui:screen",
-        "ssbu.ui:pause.open"
+        "ssbu.ui:pause.open",
+        "tr.menu:scene",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body",
+        "tr.practice:game",
+        "tr.practice:phase",
+        "tr.practice:cpu.1.ai_thinks"
       ],
       "steps": [
         {
@@ -981,7 +1005,13 @@
         "tr.menu:page",
         "tr.menu:row_id",
         "ssbu.ui:screen",
-        "ssbu.ui:pause.open"
+        "ssbu.ui:pause.open",
+        "tr.menu:scene",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body",
+        "tr.practice:game",
+        "tr.practice:phase",
+        "tr.practice:cpu.1.ai_thinks"
       ],
       "steps": [
         {
@@ -1007,7 +1037,13 @@
         "tr.menu:page",
         "tr.menu:row_id",
         "ssbu.ui:screen",
-        "ssbu.ui:pause.open"
+        "ssbu.ui:pause.open",
+        "tr.menu:scene",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body",
+        "tr.practice:game",
+        "tr.practice:phase",
+        "tr.practice:cpu.1.ai_thinks"
       ],
       "steps": [
         {

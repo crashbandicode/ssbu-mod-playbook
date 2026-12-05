@@ -182,16 +182,64 @@ def held(ctx, *buttons, until=3500):
                                       "duration_ms": 1, "lease_ms": 150})
 
 
+def speed_popup(ctx, label, prior=None):
+    def accept(block):
+        values = block["values"]
+        header = values.get("notice.header", "")
+        choice = values.get("notice.body", "").strip("\ue07b\ue07c \t")
+        current = prior is None or (block["boot"] == prior["boot"] and block["rev"] > prior["rev"])
+        expected = header != "Game speed" if label is None else header == "Game speed" and choice == label
+        return (not block["filtered"] and current and expected
+                and values.get("scene") == "training" and values.get("open") == "0"), str(values)
+
+    block, _ = ctx.runner._state_block(ctx.on, "tr.menu", 3, accept, ask_every=.12)
+    return block
+
+
+def speed_sample(ctx, boot):
+    counter = "cpu.1.ai_thinks"
+
+    def accept(block):
+        values = block["values"]
+        return (not block["filtered"] and block["boot"] == boot
+                and values.get("game") == "none" and values.get("phase") == "idle"
+                and values.get(counter, "").isdigit()), str(values)
+
+    practice, _ = ctx.runner._state_block(ctx.on, "tr.practice", 4, accept, ask_every=.12)
+    positions = routes.fenced_positions(ctx)["positions"]
+    require(0 in positions and 1 in positions, "speed check requires live P1 and CPU")
+    return {
+        "practice": practice, "positions": positions,
+        "counter": int(practice["values"][counter]), "wall": int(positions[1]["wall"]),
+    }
+
+
 def speed(ctx, direction, expected):
     require(settings(ctx)["game_speed"] == [int(i in (5, 8)) for i in range(16)],
               "card speed chord was not R+D-pad Up")
-    with held(ctx, "r", "up", until=5500):
+    opening_label, target_label = {("left", .25): ("x1", "1/4"), ("right", 1): ("1/4", "x1")}[direction, expected]
+    with held(ctx, "r", "up", until=9000):
         time.sleep(.24)
+        opened = speed_popup(ctx, opening_label)
         for _ in range(3):
             ctx.press(direction, 108)
-    actual = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
+        selected = speed_popup(ctx, target_label, opened)
+    closed = speed_popup(ctx, None, selected)
+    # The bridge update ring ticks at engine rate, including updates in a slow game frame.
+    # The CPU callback counter reflects the gameplay cadence once the popup has closed.
+    before = speed_sample(ctx, closed["boot"])
+    time.sleep(2.2)
+    after = speed_sample(ctx, closed["boot"])
+    require(after["practice"]["rev"] > before["practice"]["rev"]
+            and all(after["positions"][entry]["kind"] == before["positions"][entry]["kind"] for entry in (0, 1)),
+            "speed check lost its original live fighter roles")
+    frames = after["counter"] - before["counter"]
+    ms = after["wall"] - before["wall"]
+    require(frames > 0 and ms > 0, "no measured continuous native game progression")
+    fps = frames * 1000 / ms
+    actual = {"fps": fps, "ratio": fps / 60, "frames": frames, "ms": ms}
     require(abs(actual["ratio"] - expected) < .08, f"native logic rate did not match {expected}: {actual}")
-    return actual
+    return {**actual, "opened": opened, "selected": selected, "closed": closed, "start": before, "end": after}
 
 
 @contextmanager

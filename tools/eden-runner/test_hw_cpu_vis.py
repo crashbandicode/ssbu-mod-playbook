@@ -36,6 +36,70 @@ def smash(recovery, start=50, move=53, fighter=0, after_damage=67.64):
 class NativeGateTests(unittest.TestCase):
 
 
+    def test_quarter_speed_measures_cpu_game_clock_after_native_selection(self):
+        from contextlib import nullcontext
+        from native import speed
+
+        ctx = MagicMock()
+        boot = "0x51"
+
+        def menu(label, revision, show=True):
+            return {"boot": boot, "rev": revision, "filtered": False, "values": {
+                "open": "0", "scene": "training", "notice.header": "Game speed" if show else "",
+                "notice.body": f"\ue07b {label} \ue07c" if show else "",
+            }}
+
+        def practice(counter, revision, identity=boot):
+            return {"boot": identity, "rev": revision, "filtered": False, "values": {
+                "game": "none", "phase": "idle", "cpu.1.ai_thinks": str(counter),
+            }}
+
+        def position(wall, frame, include_cpu=True):
+            bodies = {0: {"entry": "0", "kind": "8", "wall": str(wall), "frame": str(frame)}}
+            if include_cpu:
+                bodies[1] = {"entry": "1", "kind": "2", "wall": str(wall), "frame": str(frame)}
+            return {"frame": frame, "positions": bodies}
+
+        for opening, selected, closing, last_counter, last_boot, cpu_present, good in (
+            (menu("x1", 1), menu("1/4", 2), menu("", 3, False), 48739, boot, True, True),
+            (menu("1/2", 1), menu("1/4", 2), menu("", 3, False), 48739, boot, True, False),
+            (menu("x1", 1), menu("1/2", 2), menu("", 3, False), 48739, boot, True, False),
+            (menu("x1", 1), menu("1/4", 2), menu("", 3, False), 48838, boot, True, False),
+            (menu("x1", 1), menu("1/4", 2), menu("", 3, False), 48739, "0x52", True, False),
+            (menu("x1", 1), menu("1/4", 2), menu("", 3, False), 48739, boot, False, False),
+        ):
+            with self.subTest(opening=opening["values"]["notice.body"], selected=selected["values"]["notice.body"],
+                              after_count=last_counter, last_boot=last_boot, cpu=cpu_present):
+                responses = {"tr.menu": iter((opening, selected, closing)), "tr.practice": iter((
+                    practice(48706, 4), practice(last_counter, 5, last_boot),
+                ))}
+
+                def request(on, provider, cap, judge, **_):
+                    row = next(responses[provider])
+                    allowed, why = judge(row)
+                    if not allowed:
+                        raise ValueError(why)
+                    return row, why
+
+                ctx.runner._state_block.side_effect = request
+                with (patch("native.settings", return_value={"game_speed": [int(i in (5, 8)) for i in range(16)]}),
+                      patch("native.held", return_value=nullcontext()),
+                      patch("native.time.sleep"),
+                      patch("native.routes.fenced_positions", side_effect=[
+                          position(1000, 100), position(3200, 232, cpu_present),
+                      ]),
+                      patch("native.routes.native_state", return_value={"speed": {"ratio": 1.1693}}) as h1):
+                    if good:
+                        result = speed(ctx, "left", .25)
+                        self.assertEqual(result["ratio"], .25)
+                        self.assertEqual(result["frames"], 33)
+                        self.assertEqual(result["ms"], 2200)
+                        self.assertEqual(result["selected"]["values"]["notice.body"], "\ue07b 1/4 \ue07c")
+                    else:
+                        with self.assertRaises(ValueError):
+                            speed(ctx, "left", .25)
+                    h1.assert_not_called()
+
     def test_grid_recordings_fit_native_mp4_limit(self):
         from film import NATIVE_MP4_MAX_SECONDS
         from rows_grid import grid_cpu
