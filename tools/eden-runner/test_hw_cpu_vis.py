@@ -35,6 +35,61 @@ def smash(recovery, start=50, move=53, fighter=0, after_damage=67.64):
 
 class NativeGateTests(unittest.TestCase):
 
+
+    def test_ganondorf_enables_saved_windbox_slot_then_clears_it(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock, call
+        from rows_display import ganondorf_wind
+
+        ctx, adjust = Mock(), Mock()
+        proof = {"samples": {}}
+        with (patch("rows_display.select_train"),
+              patch("rows_display.taking", return_value=nullcontext((proof, Mock()))),
+              patch("rows_display.restoring", return_value=nullcontext(adjust)),
+              patch("rows_display.quiet_options"),
+              patch("rows_display.routes.native_state", return_value={"speed": {"ratio": 1}}),
+              patch("rows_display.speed"), patch("rows_display.reset"),
+              patch("rows_display.roles"), patch("rows_display.time.sleep"),
+              patch("rows_display.tap_action"), patch("rows_display.observe"),
+              patch("rows_display.p.wind_whiffs")):
+            ganondorf_wind(ctx)
+        self.assertEqual(adjust.call_args_list, [
+            call("hitbox_vis", (5,), "checklist", "display_controls"),
+            call("hitbox_vis", (), "checklist", "display_controls"),
+        ])
+
+
+    def test_mario_dodge_observes_inside_the_300_ms_stick_pulse(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from rows_display import mario_legend
+
+        ctx = Mock()
+        proof = {"samples": {}}
+        active_stick = None
+        samples_under_stick = []
+
+        def report(method, payload):
+            nonlocal active_stick
+            if method == "input.stick":
+                active_stick = (payload["x"], payload["y"], payload["lease_ms"])
+
+        ctx.call.side_effect = report
+        ctx.stick.side_effect = lambda *_args: report("input.stick", {"x": 0, "y": 0, "lease_ms": 100})
+        def observe(*_args):
+            samples_under_stick.append(active_stick)
+
+        with (patch("rows_display.select_train"),
+              patch("rows_display.taking", return_value=nullcontext((proof, Mock()))),
+              patch("rows_display.restoring", return_value=nullcontext(Mock())),
+              patch("rows_display.quiet_options"), patch("rows_display.reset"),
+              patch("rows_display.idle"), patch("rows_display.action_button", return_value="zl"),
+              patch("rows_display.time.sleep"), patch("rows_display.observe", side_effect=observe),
+              patch("rows_display.p.action")):
+            mario_legend(ctx, "dodge")
+        self.assertEqual(samples_under_stick, [(0, -1, 300), (0, 0, 100),
+                                               (1, 0, 300), (0, 0, 100)])
+
     def test_respawn_needs_a_ko_then_the_selected_revival(self):
         from rows_items_respawn import respawn_result
         def pair(frame, status, y, situation):

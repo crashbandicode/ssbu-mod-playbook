@@ -243,7 +243,7 @@ def ganondorf_wind(ctx):
             proof["slow"] = speed(ctx, "left", .25)
             try:
                 for enabled in (True, False):
-                    adjust("hitbox_vis", (4,) if enabled else (), "checklist", DISPLAY)
+                    adjust("hitbox_vis", (5,) if enabled else (), "checklist", DISPLAY)
                     reset(ctx, read)
                     ctx.stick(-1, 0, 300)
                     label = "Windboxes On" if enabled else "Windboxes Off"
@@ -456,7 +456,8 @@ def mario_legend(ctx, comparator):
                     mark(label + "; grey at idle, yellow during native dodge")
                     with held(ctx, shield, until=1250):
                         time.sleep(.05)
-                        ctx.stick(*aim, 300)
+                        with aimed(ctx, *aim, lease=300):
+                            observe(ctx, trace, read, .30)
                     observe(ctx, trace, read, .8)
                     proof["gate"][label] = p.action(trace, action_status)
                     mark(label + "; posture returned to normal")
