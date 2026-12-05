@@ -254,9 +254,14 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
                 plan[key] = owned_boot[key]
             host["start"] = owned_boot["rows"][-1]["end"]
             plan["rows"] = owned_boot["rows"] + plan["rows"]
-    elif manual_guest_pick:
-        plan["rows"][0]["steps"][0]["args"] = {"cap": 60, "manual_guest_pick": True}
-        plan["rows"][0]["reads"].extend(("ssbu.ui:screen.context", "ssbu.ui:focus.source"))
+    elif mode == "native-join":
+        join_row = plan["rows"][0]
+        args = join_row["steps"][0].setdefault("args", {})
+        if not hardware:
+            args["native_film"] = True
+        if manual_guest_pick:
+            args.update(cap=60, manual_guest_pick=True)
+            join_row["reads"].extend(("ssbu.ui:screen.context", "ssbu.ui:focus.source"))
     if paired_session:
         match = remaining[0]
         pair_settings = json.loads(sources["pair.json"])

@@ -18,6 +18,26 @@ spec.loader.exec_module(ldn)
 
 
 class RoomEggs(unittest.TestCase):
+    def test_both_room_variants_request_an_admitted_native_recording(self):
+        import film
+
+        menu = {**room_eggs.HISTORICAL_MENU, "input_record": [int(i in (7, 9)) for i in range(16)],
+                room_eggs.eggs.PRECISION: {"selections": [room_eggs.PIKACHU_JAB],
+                    "options": {"counters": True, "flash": True, "random": True}}}
+        for solo, kind, label in ((True, "0", "host-room-eggs"), (False, "8", "guest-room-eggs")):
+            with (self.subTest(solo=solo),
+                patch.object(room_eggs.routes, "wait_native", return_value={}),
+                patch.object(room_eggs.eggs, "settings", return_value={"file": {"menu": menu}}),
+                patch.object(room_eggs.eggs, "see"),
+                patch.object(room_eggs, "positions"),
+                patch.object(room_eggs.common, "take", side_effect=RuntimeError("stop before input")) as take,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "stop before input"):
+                    room_eggs.run(object(), kind, lambda: {}, solo=solo)
+                self.assertEqual(take.call_args.args[1], label)
+                self.assertLessEqual(take.call_args.kwargs["cap"], film.NATIVE_MP4_MAX_SECONDS)
+                self.assertTrue(take.call_args.kwargs["sample_game"])
+
     def test_native_contact_requires_same_callback_and_shared_platform(self):
         def body(x, y, frame=18):
             return {"x": str(x), "y": str(y), "frame": str(frame), "situation": "0", "status": "0", "lr": "1"}

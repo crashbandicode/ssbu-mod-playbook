@@ -4145,6 +4145,8 @@ def main(argv=None):
         p.add_argument('--defer-load', action='store_true',
                        help='leave the frontend ready so rows can configure boot tracing before game.load')
         if name == 'all':
+            p.add_argument('--fixture-session', type=Path,
+                           help='use the session checkout for measured file effects')
             p.add_argument('--skip-setup-plan', action='store_true',
                            help='re-running rows whose starting states are already recorded')
             p.add_argument('--allow-volatile-pins', action='store_true',
@@ -4318,7 +4320,7 @@ def _dispatch(args):
         run = cmd_new(args)
         cmd_up(run, args.skip_setup_plan, args.allow_volatile_pins)
         try:
-            cmd_run(run)
+            return cmd_run(run, fixture_session=args.fixture_session)
         finally:
             cmd_down(run)
     return 0

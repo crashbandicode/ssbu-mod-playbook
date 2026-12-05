@@ -62,6 +62,9 @@
           "run": "routes_online:ldn_join",
           "check": true,
           "effect": true
+        },
+        {
+          "shot": "guest-native-waiting-after-join"
         }
       ],
       "clauses": [

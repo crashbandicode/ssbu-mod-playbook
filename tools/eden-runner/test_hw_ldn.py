@@ -100,6 +100,11 @@ class Materialization(unittest.TestCase):
         self.assertEqual(plan["target"]["bridge_sha256"], new["nro_sha256"])
         self.assertEqual(plan["session_recording"]["on"], "sw")
         self.assertEqual(plan["rows"][0]["steps"][0]["run"], "routes_online:ldn_join")
+        self.assertEqual(plan["rows"][0]["steps"][-1]["shot"], "guest-native-waiting-after-join")
+        native = materialize.materialize(self.root / "join-native", "native-join",
+                                         self.tree, self.tree, self.pin, bridge_pin=path)
+        self.assertTrue(native["rows"][0]["steps"][0]["args"]["native_film"])
+        self.assertEqual(native["rows"][0]["steps"][-1]["shot"], "guest-native-waiting-after-join")
 
     def test_paired_session_chains_all_four_owned_rows_without_falling_back_to_old_pin(self):
         with self.assertRaisesRegex(ValueError, "explicit"):

@@ -58,6 +58,45 @@ class BttPacket(unittest.TestCase):
             self.assertTrue(item["effect"] or item["uncovered"])
         self.assertFalse({"e1-requirements", "e2-review"} & rows.keys())
 
+    def test_fully_checked_rows_use_the_same_machine_verdict_on_both_backends(self):
+        import runner
+
+        effects = {"c-signed-retreat": "smoke_c_battlefield.py:signed_outward",
+                   "b-grouped-handback": "btt_effects.py:grouped_handback",
+                   "solo-room-return": "btt_effects.py:room_return"}
+        source = (SHARED / "rows.json").read_bytes()
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for instance, hardware in (("offline", False), ("sw", True)):
+                projected = packet.project(json.loads(source), instance, hardware=hardware)
+                for tag, effect in effects.items():
+                    row = next(r for r in projected["rows"] if r["id"] == tag)
+                    self.assertEqual(row["steps"], [{"run": effect, "check": True, "effect": True}])
+                    self.assertNotEqual(row.get("outcome"), "visual")
+                    manifest = root / "rows.json"
+                    manifest.write_text(json.dumps({"start": row["start"], "target": {}, "rows": [row]}))
+                    for passed in (True, False):
+                        with self.subTest(instance=instance, row=tag, passed=passed):
+                            out = root / f"{instance}-{tag}-{passed}"
+                            engine = runner.Runner(manifest, {instance: {"socket": "fake"}}, out, 15,
+                                                   client_factory=lambda _: Mock())
+                            hook = Mock(return_value={"native_witness": True},
+                                        side_effect=None if passed else RuntimeError("native assertion failed"))
+                            with (patch("runner.load_step", return_value=hook),
+                                  patch.object(engine, "collect_failure_evidence", return_value=[]),
+                                  patch.object(engine, "stop_input")):
+                                if passed:
+                                    engine.run()
+                                else:
+                                    with self.assertRaisesRegex(RuntimeError, "native assertion failed"):
+                                        engine.run()
+                            receipt = json.loads((out / (tag + ".json")).read_bytes())
+                            self.assertEqual(receipt["status"], "PASS" if passed else "FAILED")
+                            self.assertNotIn("visual_read", receipt)
+                            if passed:
+                                self.assertEqual(receipt["effects_passed"], ["run:" + effect])
+                                self.assertFalse(receipt["blockers"])
+
     def test_native_roster_accepts_ranked_singleton_only(self):
         menu = {"player_character": [0, 2, 0]}
         with patch.object(btt_effects.routes, "tables", return_value={"roster_catalog": [

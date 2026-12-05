@@ -70,6 +70,10 @@ def project(plan, instance, *, hardware=False):
             rows.append(supplemental("solo-room-return", "room_return", "training-after-solo-room", 6))
     state = plan["start"]
     for row in rows:
+        if row["id"] in {"c-signed-retreat", "b-grouped-handback", "solo-room-return"}:
+            # The native hook already asserts the complete effect; leave its film intact.
+            row.pop("outcome", None)
+            row["steps"][0]["effect"] = True
         row.update(start=state, on=instance)
         state = row["end"]
     return {**plan, "native_settings_only": True, "about": "Native BTT parity, using the shared smoke controller and capture backend.",

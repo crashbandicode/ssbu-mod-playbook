@@ -60,6 +60,19 @@ class SwitchEntrypointTests(unittest.TestCase):
                 self.assertEqual(eden_test.main(['--backend=switch', command, str(run)]), 3)
                 phase.assert_called_once_with(command, run)
 
+    def test_eden_all_forwards_fixture_checkout_and_review_exit(self):
+        run = self.root / 'eden-fixture'
+        argv = ['--backend', 'eden', 'all', '--from', 'config.json', '--label', 'eden-fixture',
+                '--rows', 'family-packet', '--fixture-session', str(run)]
+        with mock.patch.object(eden_test, 'cmd_new', return_value=run), \
+             mock.patch.object(eden_test, 'cmd_up') as up, \
+             mock.patch.object(eden_test, 'cmd_run', return_value=4) as rows, \
+             mock.patch.object(eden_test, 'cmd_down') as down:
+            self.assertEqual(eden_test.main(argv), 4)
+        up.assert_called_once_with(run, False, False)
+        rows.assert_called_once_with(run, fixture_session=run)
+        down.assert_called_once_with(run)
+
     def test_all_stops_at_refused_new_before_sending_any_live_phase(self):
         source, run = self.root / 'rig.json', self.root / 'custom/first'
         argv = ['--backend', 'switch', 'all', '--from', str(source), '--label', 'first', '--out', str(run)]
@@ -3890,7 +3903,7 @@ class EdenTestTests(unittest.TestCase):
 
     def test_all_runs_down_even_after_a_failed_row_and_writes_results(self):
         (self.rows / 'rows.json').write_text('{"setup": [{"state": "Training", "via": "segment", "ref": "s1"}], "rows":[{"id": "r1"}, {"id": "r2"}], "note": "fail-once"}')
-        eden_test.main(['all', *self.args()])
+        self.assertEqual(eden_test.main(['all', *self.args()]), 3)
         run = self.dir / 'runs/lr-14'
         journal = json.loads((run / 'state/lifecycle.json').read_text())
         self.assertTrue(journal['released'])

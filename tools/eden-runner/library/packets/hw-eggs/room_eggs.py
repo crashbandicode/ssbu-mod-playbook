@@ -199,7 +199,7 @@ def run(ctx, kind, guard, *, solo):
     eggs.require(menu.get("input_record") == expected_record, "Guest lacks the live pinned ZR+Down Record chord")
     eggs.see(ctx, game="none", phase="idle")
     data["before_positions"] = positions(ctx, kind)
-    with common.take(ctx, data["role"]+"-room-eggs", data, cap=610, sample_game=True) as cue:
+    with common.take(ctx, data["role"]+"-room-eggs", data, cap=600, sample_game=True) as cue:
         bound = data["buttons"] = controls(ctx, None if solo else lambda _: guard(),
                                            ("attack", "jump") if solo else ("attack", "jump", "special"))
         guard()
