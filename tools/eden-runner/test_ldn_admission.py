@@ -194,6 +194,21 @@ class JoinTests(TestCase):
                 join.run(io, cap=6)
             self.assertEqual(len(io.inputs), int(ambiguous_ack))
 
+    def test_membership_reads_must_finish_before_the_deadline(self):
+        io = IO()
+        read = io.read
+
+        def slow_final_read(role):
+            result = read(role)
+            if role == "guest" and result["values"].get("ldn.role") == "guest":
+                io.stamp = 7
+            return result
+
+        io.read = slow_final_read
+        with self.assertRaisesRegex(RuntimeError, "timed out"):
+            join.run(io, cap=6)
+        self.assertNotIn("joined", [phase for phase, _ in io.evidence])
+
     def test_sdk_count_alone_never_establishes_membership(self):
         io = IO(guests=[guest(), guest(4), membership(**{"ldn.role": "host"})])
         with self.assertRaises(RuntimeError):

@@ -250,6 +250,7 @@ def run(io, *, cap, ready_guest=None):
                          "both native membership observations must be newer than their input fences")
                 data = {"room": {"network": token, "boots": {"host": hb, "guest": gb}}, "host": a, "guest": b}
                 observed = io.now()
+                _require(observed < deadline, "timed out confirming native membership")
                 data["timing_seconds"] = {
                     "admission_to_membership": observed - started,
                     "request_to_approval": approved - requested,
