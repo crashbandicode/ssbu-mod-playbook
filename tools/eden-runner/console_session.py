@@ -202,7 +202,7 @@ def validate(config, *, dry_run=False):
                       "inputs": runner.packet_gate.inputs_identity(manifest.parent, plan)})
     if not all(boot_probes):
         raise ValueError("each owned title boot needs a native gameplay control measurement")
-    return {"packets": gates, "boot_control_probes": boot_probes, "plugins": pins,
+    return {"packets": gates, "dbi_mode": custody, "boot_control_probes": boot_probes, "plugins": pins,
             "baseline_sha256": hash_file(ftp["baseline"])}
 
 
@@ -476,7 +476,7 @@ def main(argv=None):
         out = args.out.resolve()
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
         config = prepare(args.session, out)
-        plan = validate(config, dry_run=args.mode == "dry-run")
+        plan = validate(config, dry_run=args.mode == "dry-run", session_out=out)
         atomic_json(out / "session.json", config)
         atomic_json(out / "dry-run.json", plan)
         if args.mode == "dry-run":

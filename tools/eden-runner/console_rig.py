@@ -91,6 +91,7 @@ class _Client:
 class RigAdapter:
     def __init__(self, config, out):
         self.config = dict(config)
+        self.dbi_mode = console_navigation.dbi_mode(config, out)
         self.root = Path(out).resolve() / 'rig'
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / 'session-state.json'
@@ -447,6 +448,8 @@ class RigAdapter:
             pad.close()
 
     def _navigate(self, operation, route, *, context=None):
+        if route in console_navigation.DBI_PAD_ROUTES and self.dbi_mode != 'session-authorized-pad':
+            raise ValueError('pad-driven DBI needs recorded authorization for this session')
         self._healthy()
         self._owned()
         self._active_recorder()
@@ -456,7 +459,9 @@ class RigAdapter:
             return console_navigation.Navigator(client, self.config['navigation_profile'],
                                                 self.run).route(route, context=context)
         try:
-            if self._pad is None:
+            if route in console_navigation.OPERATOR_PROMPTS:
+                result = navigate(_Client(self, None))
+            elif self._pad is None:
                 with self._verified_pad() as pad:
                     result = navigate(_Client(self, pad))
                     if pad.request('input.reset', {}).get('ok') is not True:
@@ -506,7 +511,8 @@ class RigAdapter:
         return self.dismiss_dialog('join-failure', context='join-request')
 
     def open_dbi(self):
-        return self._navigate('open_dbi', 'home-dbi-sd-ftp')
+        route = 'operator-expose-sd' if self.dbi_mode == 'operator-exposed' else 'home-dbi-sd-ftp'
+        return self._navigate('open_dbi', route)
 
     def _start_skyline(self):
         boot = self._boot()
@@ -561,6 +567,9 @@ class RigAdapter:
     def launch(self):
         self._active_recorder()
         self._start_skyline()
+        if self.dbi_mode == 'operator-exposed':
+            self._navigate('operator_home', 'operator-exit-dbi')
+            return self._navigate('launch', 'launch-game-from-home')
         return self._navigate('launch', 'dbi-exit-launch-game')
 
     def admit(self, *, card_receipt=None, parity_session=None):
@@ -637,7 +646,12 @@ class RigAdapter:
         return result
 
     def close_to_dbi(self):
-        result = self._navigate('close_to_dbi', 'game-home-close-dbi-sd-ftp')
+        if self.dbi_mode == 'operator-exposed':
+            if not self._boot().get('close_game'):
+                self._navigate('close_game', 'close-game-to-home')
+            result = self._navigate('close_to_dbi', 'operator-expose-sd')
+        else:
+            result = self._navigate('close_to_dbi', 'game-home-close-dbi-sd-ftp')
         result['skyline'] = self._stop_skyline()
         self._save()
         return result
@@ -663,7 +677,8 @@ class RigAdapter:
         return self.admit(parity_session=parity_session, card_receipt=card_receipt)
 
     def finish_home(self):
-        return self._navigate('home', 'dbi-exit-home')
+        route = 'operator-exit-dbi' if self.dbi_mode == 'operator-exposed' else 'dbi-exit-home'
+        return self._navigate('home', route)
 
     def stop_obs(self):
         self._owned()

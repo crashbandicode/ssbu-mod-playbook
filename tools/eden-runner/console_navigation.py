@@ -1,4 +1,5 @@
 """Image-gated physical HOME, SD-only DBI FTP and explicitly ordered Leave routes."""
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -67,7 +68,34 @@ def _leave(no, yes):
         yes: ('a', ('room-list',)),
     }
 
+DBI_PAD_ROUTES = frozenset(('home-dbi-sd-ftp', 'game-home-close-dbi-sd-ftp',
+                            'dbi-exit-launch-game', 'dbi-exit-home'))
+OPERATOR_PROMPTS = {
+    'operator-expose-sd': 'Operator: expose SD-only FTP in DBI. Waiting for its active screen.',
+    'operator-exit-dbi': 'Operator: exit DBI to HOME. Waiting for HOME before continuing.',
+}
+
+
+def dbi_mode(config, session):
+    if 'dbi_pad_authorization' not in config:
+        return 'operator-exposed'
+    grant = config['dbi_pad_authorization']
+    fields = {'session', 'operator', 'authorized_at', 'verbatim'}
+    if (not isinstance(grant, dict) or set(grant) != fields or
+            not all(isinstance(value, str) and value.strip() for value in grant.values())):
+        raise ValueError('DBI authorization requires session, operator, authorized_at and verbatim')
+    if session is None or grant['session'] != str(Path(session).resolve()):
+        raise ValueError('DBI authorization belongs to a different session')
+    if datetime.fromisoformat(grant['authorized_at']).utcoffset() is None:
+        raise ValueError('DBI authorization must record a time with its UTC offset')
+    return 'session-authorized-pad'
+
+
 ROUTES = {
+    'operator-expose-sd': (('ftp-active',), ('ftp-active',), {}),
+    'operator-exit-dbi': (('home-smash', 'home-album'), ('home-smash', 'home-album'), {}),
+    'close-game-to-home': (('smash-main', 'smash-training', 'smash-title', 'home-running'), ('home-smash',), CLOSE_GAME),
+    'launch-game-from-home': (('home-smash', 'home-album'), ('smash-title',), LAUNCH_GAME),
     'observe-checkout-screen': (('smash-main', 'smash-training', 'smash-title', 'ftp-active'),
                                 ('smash-main', 'smash-training', 'smash-title', 'ftp-active'), {}),
     'observe-active-ftp': (('ftp-active',), ('ftp-active',), {}),
@@ -234,7 +262,10 @@ class Navigator:
         self.out.mkdir(parents=True, exist_ok=True)
         self.run = Path(tempfile.mkdtemp(prefix=f'{name}-', dir=self.out))
         self.step = 0
-        screen = self._screen(entries, time.time(), SCREEN_CAP)
+        if name in OPERATOR_PROMPTS:
+            print(OPERATOR_PROMPTS[name], flush=True)
+            self._log({'operator_handoff': name, 'wall': time.time()})
+        screen = self._screen(entries, time.time(), math.inf if name in OPERATOR_PROMPTS else SCREEN_CAP)
         seen = set()
         while screen['state'] not in ends:
             state = screen['state']

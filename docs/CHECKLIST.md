@@ -209,7 +209,7 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   and the authorized card scope before live input. Keep the claim through
   checkout, including a failed or interrupted run. The user handles physical
   connection, disconnection and card exposure. [Console testing](CONSOLE-TESTING.md)
-- **C** (a console session is authorized) Retain the shared row packet, exact
+- **C** (a console session is authorized) Confirm operator-exposed DBI at install and checkout, or record the operator, time, exact words and session output for this run’s DBI pad grant. Check the dry-run custody mode. Retain the shared row packet, exact
   release and lineup pins, fixture hashes, private navigation reference hashes
   and dry-run result from its own output directory. Validate the new shared
   procedures on Eden separately. Bind the pad mode, actual capture,
