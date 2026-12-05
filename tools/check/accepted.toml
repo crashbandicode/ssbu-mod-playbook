@@ -1,0 +1,32 @@
+version = 1
+
+[plugins.ssbu-online-deluxe-rewrite]
+origin = "https://git.syntaxbyexample.com/intpa/ssbu-online-deluxe-rewrite"
+date = 2026-12-05
+quote = "fix the checkers, keep the size optimization, don't change the guards."
+
+[plugins.ssbu-online-deluxe-rewrite.release-profile]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+# Additional short arrays outside the checker's existing discovery remain unchanged
+# under the same decision. They do not grant a checker acceptance:
+# src/fighter_probe.rs::EXPORT_GUARD (32 bytes), src/fighter_probe.rs::SITE_GUARD (32 bytes)
+# src/native_banner.rs::LOCAL_UPDATE_WORDS (16 bytes), src/runtime/native_banner.rs::CSS_WORDS (12 bytes)
+
+[[plugins.ssbu-online-deluxe-rewrite.site-guards.sites]]
+path = "src/runtime/dispatcher_backoff.rs"
+name = "SITE_WORDS"
+bytes = 20
+
+[[plugins.ssbu-online-deluxe-rewrite.site-guards.sites]]
+path = "src/runtime/hooks.rs"
+name = "ONLINE_BUFFER_GUARD"
+bytes = 20
+
+[[plugins.ssbu-online-deluxe-rewrite.site-guards.sites]]
+path = "src/runtime/scene_mode.rs"
+name = "PREDICATE_CODE"
+bytes = 32

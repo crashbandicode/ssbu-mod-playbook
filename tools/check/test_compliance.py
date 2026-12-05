@@ -45,31 +45,77 @@ class RepositoryEvidence(unittest.TestCase):
             self.assertEqual(len(matches), 1)
             return matches[0]
 
+
+
+    def version(self, boot, support=None, items=''):
+        source = ('#[skyline::main(name = "fixture")]\n'
+                  'pub fn main() { let version = display_version(); ' + boot + ' }\n'
+                  'fn display_version() { skyline::nn::oe::GetDisplayVersion(); }\n' + items)
+        return self.result({'src/lib.rs': source, **(support or {})}, 'supported version')
+
     def test_runtime_version_rejection_in_nested_source(self):
-        check = 'if version != "13.0.5" { log("unsupported"); return; } install();'
-        result, evidence = self.result({'src/runtime/nested/start.rs': check}, 'supported version')
+        result, evidence = self.version('boot::run();', {
+            'src/boot.rs': 'pub fn run() { '
+            'if super::display_version() != "13.0.5" { return; } hooks::install(); }',
+        }, 'mod boot;')
         self.assertEqual(result, 'pass')
-        self.assertIn('src/runtime/nested/start.rs', evidence)
+        self.assertIn('src/boot.rs', evidence)
 
     def test_version_comparison_can_use_a_supported_version_constant(self):
-        source = 'const SUPPORTED_VERSION: &str = "13.0.5";\n' \
-                 'fn admit(display: &[u8]) { if display != SUPPORTED_VERSION.as_bytes() { return; } }'
-        self.assertEqual(self.result({'src/model/version.rs': source}, 'supported version')[0], 'pass')
+        result, evidence = self.version(
+            'let verdict = model::verdict(version); '
+            'if verdict != model::Verdict::Supported { return; } hooks::install();',
+            {'src/model.rs': 'const SUPPORTED_VERSION: &str = "13.0.5";'
+             'fn verdict(display: &[u8]) -> Verdict { '
+             'if display != SUPPORTED_VERSION.as_bytes() { return Verdict::UnsupportedVersion; } '
+             'Verdict::Supported }'},
+            'mod model;')
+        self.assertEqual(result, 'pass')
+        self.assertIn('src/model.rs', evidence)
 
     def test_version_mentions_without_a_gate_do_not_pass(self):
-        for code in ('// if version != "13.0.5" { return; }',
+        for code in ('// if version != "13.0.5" { return; }\n',
                      'const VERSION: &str = "13.0.5";',
                      'if version != "13.0.5" { log("warning"); } install();',
                      'if version == "13.0.5" { log("ok"); } install();',
                      'if version == "13.0.5" { return; } install();',
-                     '#[cfg(test)]\nmod tests { fn fake() { if version != "13.0.5" { return; } } }',
-                     'fn unrelated() { log("13.0.5"); }'):
+                     'if boot_ready() { if version != "13.0.5" { return; } } install();',
+                     'if version != "13.0.5" { if boot_ready() { return; } } install();',
+                     'if boot_ready() {} else if version != "13.0.5" { return; } install();',
+                     '#[cfg(test)] if version != "13.0.5" { return; } install();',
+                     'let version = "13.0.5"; if version != "13.0.5" { return; } install();'):
             with self.subTest(code=code):
-                self.assertEqual(self.result({'src/model.rs': code}, 'supported version')[0], 'fail')
+                self.assertEqual(self.version(code)[0], 'fail')
+
+    def test_unused_helper_does_not_guard_the_entry(self):
+        self.assertEqual(self.version('hooks::install();', items=
+                                      'fn unused() { if version != "13.0.5" { return; } }')[0], 'fail')
+
+    def test_hook_installation_before_gate_fails(self):
+        self.assertEqual(self.version('skyline::install_hooks!(my_hook); '
+                                      'if version != "13.0.5" { return; }')[0], 'fail')
+
+    def test_indirect_hook_before_gate_fails(self):
+        self.assertEqual(self.version('init(); if version != "13.0.5" { return; }',
+                                      items='fn init() { A64HookFunction(ptr, ptr, ptr); }')[0], 'fail')
+
+    def test_delegating_to_gate_does_not_guard_another_installer(self):
+        self.assertEqual(self.version(
+            'boot::run(); hooks::install();',
+            {'src/boot.rs': 'pub fn run() { '
+             'if super::display_version() != "13.0.5" { return; } hooks::install(); }'},
+            'mod boot;'
+        )[0], 'fail')
+
+    def test_unlinked_skyline_entry_cannot_supply_the_gate(self):
+        self.assertEqual(self.version(
+            'hooks::install();',
+            {'src/unused.rs': '#[skyline::main(name = "unused")] fn main() { '
+             'if super::display_version() != "13.0.5" { return; } hooks::install(); }'}
+        )[0], 'fail')
 
     def test_supported_branch_installs_hooks(self):
-        code = 'if version == "13.0.5" { hooks::install(); }'
-        self.assertEqual(self.result({'src/runtime.rs': code}, 'supported version')[0], 'pass')
+        self.assertEqual(self.version('if version == "13.0.5" { hooks::install(); }')[0], 'pass')
 
     def test_absolute_handoff_path_inside_repo_is_not_external(self):
         with tempfile.TemporaryDirectory() as tmp:

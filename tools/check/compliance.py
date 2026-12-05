@@ -133,7 +133,7 @@ def card_commands(paths, base):
 
 def git(repo, *args):
     try:
-        done = subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True,
+        done = subprocess.run(['git', '-C', str(repo), *args], capture_output=True, encoding='utf-8',
                               timeout=30, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -213,9 +213,9 @@ def test_lines(lines):
 def git_show(repo, ref, path):
     """The file at `ref` as written (`git()` strips), or None."""
     try:
-        done = subprocess.run(['git', '-C', str(repo), 'show', f'{ref}:{path}'], capture_output=True, text=True,
+        done = subprocess.run(['git', '-C', str(repo), 'show', f'{ref}:{path}'], capture_output=True, encoding='utf-8',
                               timeout=30, check=False)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, UnicodeError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None
 
@@ -278,7 +278,7 @@ TRACE_METADATA = {
     'commit': ('commit', 'git commit', 'revision'),
     'receipt': ('receipt', 'receipts', 'test receipt', 'test receipts'),
 }
-GIT_PIN = re.compile(r'[0-9a-fA-F]{7,64}')
+GIT_PIN = re.compile(r'[0-9a-fA-F]{40}|[0-9a-fA-F]{64}')
 
 
 def table_cells(line):
@@ -321,82 +321,46 @@ def trace_tables(text):
             for clause, names, _ in trace_entries(text)]
 
 
-def trace_linked_receipts(trace, cell):
-    """Resolve local receipt links and recognize immutable Git file permalinks."""
-    for angled, plain in re.findall(r'\[[^\]\n]+\]\(\s*' + MARKDOWN_DEST, cell):
-        target = angled or plain
-        try:
-            url = urlsplit(target)
-            if not url.scheme and not url.netloc and not url.query:
-                path = (trace.parent / unquote(url.path)).resolve()
-                text = read(path) if path.is_file() else ''
-                if text.strip():
-                    yield str(path), text, None
-            elif url.scheme == 'https' and url.hostname and not (url.username or url.password or url.query):
-                pin = re.search(r'/(?:blob|src/commit|raw(?:/commit)?)/([0-9a-fA-F]{40}|[0-9a-fA-F]{64})/[^/]',
-                                url.path)
-                if pin:
-                    yield target, None, pin[1].lower()
-        except (OSError, ValueError):
-            continue
+def committed_trace_receipt(repo, trace, target):
+    """Return the committed receipt text only when the local file is the same."""
+    try:
+        url = urlsplit(target)
+        if not url.path or url.scheme or url.netloc or url.query:
+            return ''
+        path = (trace.parent / unquote(url.path)).resolve().relative_to(repo.resolve())
+    except (OSError, ValueError):
+        return ''
+    committed = git_show(repo, 'HEAD', path.as_posix())
+    return committed if committed and read(repo / path) == committed else ''
 
 
-def trace_receipt_refutes(text, name):
-    """Check explicit negative evidence about the named test."""
-    identifier = rf'(?<![\w]){re.escape(name)}(?![\w])'
-    status = r'(?:fail(?:ed)?|error|skipped|ignored|not run|untested|never run|did not run)'
-    return bool(re.search(rf'(?im){identifier}[`*]*(?:[ \t]+test)?(?:[ \t]+(?:was|were))?'
-                          rf'[ \t:|.=–—*]+{status}\b', text)
-                or re.search(rf'(?im)^[ \t]*{status}(?:[ \t]+\[[^\]\n]+\])?[ \t]+{identifier}', text))
-
-
-def trace_receipt_pins_match(text, repository, commit):
-    """Reject mismatched explicit pins, and require evidence for abbreviations."""
-    repos = re.findall(r'^\s*(?:repository|repo)\s*:\s*([^\r\n]+)', text, re.I | re.M)
-    if any(repo.strip().strip('`') != repository for repo in repos):
-        return False
-    commits = re.findall(r'^\s*(?:git )?(?:commit|revision|sha)\s*:?\s+`?([0-9a-f]{7,64})(?![0-9a-f])',
-                         text, re.I | re.M)
-    if any(not (pin.lower().startswith(commit) or commit.startswith(pin.lower())) for pin in commits):
-        return False
-    if len(commit) in (40, 64):
-        return True
-    pins = set(re.findall(rf'(?<![0-9a-f]){commit}[0-9a-f]{{0,{64 - len(commit)}}}(?![0-9a-f])',
-                          text.lower()))
-    return bool(pins) and all(max(pins, key=len).startswith(pin) for pin in pins)
-
-
-def qualified_trace_evidence(trace, names, metadata):
+def qualified_trace_evidence(repo, trace, names, metadata):
     repository = metadata['repository'].strip('`')
     commit = metadata['commit'].strip('`').lower()
-    if repository.lower() in APPROVED_EMPTY or not GIT_PIN.fullmatch(commit):
-        return ['explicit test evidence needs a repository and a pinned Git commit'], []
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository) or not GIT_PIN.fullmatch(commit):
+        return ['external tests need an owner/repository and a pinned Git commit'], []
     if any(not re.fullmatch(r'[A-Za-z_][\w.:-]*', name) or name.lower() in APPROVED_EMPTY
            for name in names):
-        return ['explicit test evidence needs a named test'], []
+        return ['external test evidence needs a named test'], []
 
-    links, local_names = [], set()
-    pinned_receipt = False
-    for target, body, pin in trace_linked_receipts(trace, metadata['receipt']):
-        if pin is not None:
-            if pin.startswith(commit):
-                pinned_receipt = True
-                links.append(f'{repository}@{commit} [pinned HTTPS receipt]({target})')
-        elif not trace_receipt_pins_match(body, repository, commit):
-            return [f'local receipt does not corroborate {repository}@{commit}'], []
-        else:
-            for name in names:
-                if trace_receipt_refutes(body, name):
-                    return [f'local receipt records `{name}` as failed or untested'], []
-            matched = {name for name in names if re.search(rf'(?<![\w]){re.escape(name)}(?![\w])', body)}
-            if matched:
-                local_names.update(matched)
-                links.append(f'{repository}@{commit} [local receipt](<{target}>)')
+    results, links = {}, []
+    for angled, plain in re.findall(r'\[[^\]\n]+\]\(\s*' + MARKDOWN_DEST, metadata['receipt']):
+        target = angled or plain
+        body = committed_trace_receipt(repo, trace, target)
+        if not body:
+            continue
+        repos = re.findall(r'^Repository:\s*([^\s]+)\s*$', body, re.M)
+        pins = re.findall(r'^Commit:\s*([0-9a-fA-F]{40}|[0-9a-fA-F]{64})\s*$', body, re.M)
+        if repos != [repository] or len(pins) != 1 or pins[0].lower() != commit:
+            return [f'committed receipt does not corroborate {repository}@{commit}'], []
+        for name, result in re.findall(r'^\s*\|\s*`([A-Za-z_][\w.:-]*)`\s*\|\s*([^|\r\n]+)\|', body, re.M):
+            results.setdefault(name, set()).add(result.strip())
+        links.append(f'{repository}@{pins[0].lower()} [committed receipt](<{target}>)')
     if not links:
-        return ['explicit test evidence needs a linked receipt naming the test or a matching immutable HTTPS permalink'], []
-    missing = [name for name in names if name not in local_names]
-    if missing and not pinned_receipt:
-        return [f'no linked receipt names `{name}`' for name in missing], []
+        return ['external tests need a linked, locally committed receipt'], []
+    missing = [name for name in names if results.get(name) != {'PASS'}]
+    if missing:
+        return [f'committed receipts do not prove `{name}` passed' for name in missing], []
     return [], links
 
 
@@ -734,35 +698,217 @@ def guard_size(initializer, all_src):
     return len(re.findall(r"0x[0-9a-fA-F]{2}", initializer))
 
 
+RUST_IDENT = r'[A-Za-z_]\w*'
+RUST_PATH = rf'{RUST_IDENT}(?:::{RUST_IDENT})*'
+BOOT_CALL = re.compile(rf'\b({RUST_PATH})\s*(?=\(|!\s*[\[({{]|as\s+(?:unsafe\s+)?fn\b)')
+BOOT_INSTALL = re.compile(r'(?:install(?:_\w*)?|A64(?:Inline)?HookFunction|A64InlineHook|add_hook)')
+BOOT_ITEMS = re.compile(
+    rf'(?P<attrs>(?:#\[[^\]]+\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?\b(?:fn\s+(?P<fn>{RUST_IDENT})\s*\((?P<params>(?:\[[^\[\]{{}}]*\]|[^;{{}}\[])*?)\)'
+    rf'(?:\[[^\[\]{{}}]*\]|[^;{{}}\[])*\{{|mod\s+(?P<mod>{RUST_IDENT})\s*;)')
+
+
+def boot_source(text):
+    """Remove Rust comments and strings except the version and strings in cfg attributes."""
+    tokens = re.compile(r'/\*.*?\*/|//[^\n]*|#\[path\s*=\s*"[^"\n]+"\s*\]'
+                        r'|r(#+)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"'
+                        r"|'(?:\\.|[^'\\\n])'", re.S)
+    return tokens.sub(lambda m: m[0] if m[0].startswith('#[path') or m[0] in ('"13.0.5"', '"switch"') else ' ', text)
+
+
+def shallow_rust(text):
+    """Keep top-level tokens and block delimiters, preserving offsets."""
+    output = list(text)
+    depth = 0
+    for index, char in enumerate(text):
+        if char == '}':
+            depth -= 1
+        if depth:
+            output[index] = ' '
+        if char == '{':
+            depth += 1
+    return ''.join(output)
+
+
+def switch_item(attrs):
+    # Only the unconditional and explicit Switch forms can establish the gate.
+    configs = re.findall(r'#\[cfg\((.*?)\)\s*\]', attrs, re.S)
+    return all(re.fullmatch(r'\s*target_os\s*=\s*"switch"\s*', config) for config in configs)
+
+
+def boot_functions(repo, sources):
+    files, functions, entries = {}, {}, []
+    pending = [((), repo / 'src/lib.rs')]
+    while pending:
+        module, path = pending.pop()
+        if module in files or path not in sources:
+            continue
+        code = boot_source(sources[path])
+        outer = shallow_rust(code)
+        files[module] = path, code
+        for item in BOOT_ITEMS.finditer(outer):
+            if not switch_item(item['attrs']):
+                continue
+            if child := item['mod']:
+                declared = re.search(r'#\[path\s*=\s*"([^"]+)"\s*\]', item['attrs'])
+                if declared:
+                    target = (path.parent / declared[1]).resolve()
+                else:
+                    folder = path.parent if path.name in ('lib.rs', 'mod.rs') else path.with_suffix('')
+                    target = folder / (child + '.rs')
+                    if target not in sources:
+                        target = folder / child / 'mod.rs'
+                pending.append(((*module, child), target))
+            else:
+                end = outer.find('}', item.end())
+                if end < 0:
+                    continue
+                key = (*module, item['fn'])
+                functions[key] = item['params'], code[item.end():end]
+                if re.search(r'#\[skyline::main(?:\s*\(|\s*\])', item['attrs']):
+                    entries.append(key)
+    return files, functions, entries
+
+
+def boot_target(module, name, files, functions):
+    parts = tuple(name.split('::'))
+    if parts[0] == 'crate':
+        paths = [parts[1:]]
+    elif parts[0] == 'self':
+        paths = [(*module, *parts[1:])]
+    elif parts[0] == 'super':
+        paths = [(*module[:-1], *parts[1:])]
+    else:
+        paths = [(*module, *parts)]
+        # Direct imports and the "use crate::module::{self, Type};" form.
+        imports = re.findall(r'\buse\s+crate::([^;]+);', files[module][1])
+        for clause in imports:
+            if re.fullmatch(rf'{RUST_PATH}::{re.escape(parts[0])}', clause.strip()):
+                paths.append((*clause.strip().split('::'), *parts[1:]))
+            group = re.fullmatch(rf'({RUST_PATH})::\{{([^}}]+)\}}', clause.strip())
+            if group:
+                parent = tuple(group[1].split('::'))
+                members = {item.strip() for item in group[2].split(',')}
+                if parts[0] in members:
+                    paths.append((*parent, *parts))
+                if parent[-1] == parts[0] and 'self' in members:
+                    paths.append((*parent, *parts[1:]))
+    return next((path for path in paths if path in functions), None)
+
+
 def supported_version_evidence(repo, sources):
-    """Recognize a live version comparison, without treating docs or test literals as a gate."""
-    literal = '"13.0.5"'
-    # Mask unrelated strings before looking for comments or block boundaries.
-    tokens = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
-    constant = re.compile(r'\bconst\s+(\w+)\s*:[^;=]+=\s*b?"13\.0\.5"\s*;')
+    """Follow the Skyline entry, ordinary Rust calls and a returning mismatch guard.
 
-    def production(text):
-        lines = text.splitlines()
-        ignored = test_lines(lines)
-        text = '\n'.join(line for index, line in enumerate(lines, 1) if index not in ignored)
-        return tokens.sub(lambda m: m[0] if m[0] == literal else ' ', text)
+    This is a source recognizer for straight-line boot gates. An unknown gate
+    or a conditional delegation does not establish the version row.
+    """
+    files, functions, entries = boot_functions(repo, sources)
+    if not entries:
+        return None
 
-    code = {p: production(text) for p, text in sources.items()
-            if literal in text and not is_test_path(p.relative_to(repo))}
-    names = {name for text in code.values() for name in constant.findall(text)}
-    if names:
-        for p, text in sources.items():
-            if p not in code and not is_test_path(p.relative_to(repo)) and any(name in text for name in names):
-                code[p] = production(text)
-    operands = [r'b?"13\.0\.5"', *(r'(?:\w+::)*\b' + re.escape(n) + r'\b' for n in sorted(names))]
-    supported = '(?:' + '|'.join(operands) + r')(?:\.as_bytes\(\))?'
-    value = r'[\w.:]+(?:\(\))?'
-    reject = rf'(?:{value}\s*!=\s*{supported}|{supported}\s*!=\s*{value})'
-    admit = rf'(?:{value}\s*==\s*{supported}|{supported}\s*==\s*{value})'
-    gate = re.compile(rf'\bif\s+{reject}\s*\{{[^{{}}]*\breturn\b'
-                      rf'|\bif\s+{admit}\s*\{{[^{{}}]*\b(?:install\w*\s*\(|return\s+true\b)')
-    matches = [p for p, text in code.items() if gate.search(text)]
-    if not matches:
+    def installs(module, code, seen):
+        for match in BOOT_CALL.finditer(code):
+            name = match[1]
+            if BOOT_INSTALL.fullmatch(name.split('::')[-1]) or name == 'Patch::in_text':
+                return True
+            target = boot_target(module, name, files, functions)
+            if target is not None and target not in seen:
+                seen.add(target)
+                if installs(target[:-1], functions[target][1], seen):
+                    return True
+        return False
+
+    def cases(body):
+        outer = shallow_rust(body)
+        for match in re.finditer(r'(?:^|(?<=[;}]))\s*\bif\s+([^{};]+)\{', outer):
+            end = outer.find('}', match.end())
+            if end >= 0:
+                yield match, end, body[match.end():end]
+
+    def comparison(module, condition, operator):
+        constants = re.findall(r'\bconst\s+(\w+)\s*:[^;=]+=\s*b?"13\.0\.5"\s*;', files[module][1])
+        operands = ['b?"13\\.0\\.5"', *constants]
+        supported = r'(?:' + '|'.join(operands) + r')(?:\.as_bytes\(\))?'
+        value = rf'(?:{RUST_PATH})(?:\(\))?'
+        match = re.fullmatch(rf'({value})\s*{operator}\s*{supported}|{supported}\s*{operator}\s*({value})',
+                             condition.strip())
+        return (match[1] or match[2]) if match else None
+
+    def boot_bindings(prefix, name):
+        outer = shallow_rust(prefix)
+        return list(re.finditer(rf'\blet\s+{re.escape(name)}\s*=\s*([^;]+);', outer))
+
+    def reads_version(module, prefix, value, seen):
+        if not value:
+            return False
+        invocation = re.fullmatch(rf'({RUST_PATH})\(([^()]*)\)', value)
+        if invocation:
+            target = boot_target(module, invocation[1], files, functions)
+            if target is None or target in seen:
+                return False
+            if re.search(r'\bGetDisplayVersion\s*\(', functions[target][1]):
+                return True
+            # Model helpers may strip NUL bytes from the native version.
+            return any(reads_version(module, prefix, arg.strip().removeprefix('&'), seen | {target})
+                       for arg in invocation[2].split(','))
+        if re.fullmatch(RUST_IDENT, value):
+            bindings = boot_bindings(prefix, value)
+            if bindings:
+                return reads_version(module, prefix[:bindings[-1].start()], bindings[-1][1].strip(), seen)
+        return False
+
+    def verdict_gate(module, prefix, condition):
+        finding = re.fullmatch(rf'\s*({RUST_IDENT})\s*!=\s*({RUST_PATH})\s*', condition)
+        if not finding:
+            return None
+        bindings = boot_bindings(prefix, finding[1])
+        binding = re.fullmatch(rf'({RUST_PATH})\(([^,()]+)[^()]*\)', bindings[-1][1]) if bindings else None
+        target = boot_target(module, binding[1], files, functions) if binding else None
+        if target is None or not reads_version(module, prefix, binding[2].strip(), set()):
+            return None
+        parameters, helper = functions[target]
+        first = re.match(rf'\s*({RUST_IDENT})\s*:', parameters)
+        if first is None:
+            return None
+        for branch, _, rejection in cases(helper):
+            returned = re.search(rf'\breturn\s+({RUST_PATH});\s*$', shallow_rust(rejection))
+            tested = comparison(target[:-1], branch[1], '!=')
+            if (tested == first[1] and not boot_bindings(helper[:branch.start()], tested)
+                    and returned and returned[1].split('::')[-1] != finding[2].split('::')[-1]):
+                if not installs(target[:-1], helper[:branch.start()] + rejection, {target}):
+                    return target
+        return None
+
+    def gate(key, ancestors):
+        module, body = key[:-1], functions[key][1]
+        if key in ancestors:
+            return None
+        seen = ancestors | {key}
+        for branch, end, rejection in cases(body):
+            prefix = body[:branch.start()]
+            raw_version = comparison(module, branch[1], '!=')
+            where = (key if reads_version(module, prefix, raw_version, set())
+                     else verdict_gate(module, prefix, branch[1]))
+            if where is not None and re.search(r'\breturn\s*;\s*$', shallow_rust(rejection)):
+                if not installs(module, prefix + rejection, set(seen)):
+                    return files[where[:-1]][0]
+            raw_version = comparison(module, branch[1], '==')
+            if reads_version(module, prefix, raw_version, set()) and installs(module, rejection, set(seen)):
+                if not installs(module, prefix + body[end + 1:], set(seen)):
+                    return files[module][0]
+
+        # An unconditional call may delegate the whole boot. The caller must
+        # not have an installer on any other path, including after the call.
+        outer = shallow_rust(body)
+        for call in re.finditer(rf'(?:^|[;}}])\s*(?:return\s+)?({RUST_PATH})\s*\([^;{{}}]*?\)\s*;',
+                                outer):
+            target = boot_target(module, call[1], files, functions)
+            if target is not None and (proof := gate(target, seen)):
+                if not installs(module, body[:call.start(1)] + body[call.end():], set(seen)):
+                    return proof
+        return None
+
+    matches = [gate(entry, set()) for entry in entries]
+    if not all(matches):
         return None
 
     # Keep the established report for projects with a verified gate in their model.
@@ -770,8 +916,7 @@ def supported_version_evidence(repo, sources):
     if any(p in model_files for p in matches):
         references = [p for p in model_files if '13.0.5' in sources[p]]
         return 'in model', ', '.join(str(p.relative_to(repo)) for p in references[:3])
-    return 'in src/', ', '.join(str(p.relative_to(repo)) for p in matches)
-
+    return 'in src/', ', '.join(str(p.relative_to(repo)) for p in sorted(set(matches)))
 
 def handoff_location(repo):
     if (repo / 'HANDOFF.md').is_file():
@@ -798,37 +943,55 @@ def handoff_location(repo):
 
 
 ACCEPTED_RESULT_PREFIX = 'accepted by operator ('
-ACCEPTED_FILE = 'playbook-accepted.toml'
+ACCEPTED_FILE = Path(__file__).with_name('accepted.toml')
 GUARD_DECLARATION = re.compile(r'^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+'
                                r'(?P<name>[A-Za-z_]\w*)\s*:\s*(?P<type>[^=]+)=', re.M)
 GUARD_ARRAY = re.compile(r'\[\s*(u8|u32)\s*;\s*(\w+)\s*\]')
 
 
-def read_acceptances(repo):
-    path = repo / ACCEPTED_FILE
-    if not path.exists() and not path.is_symlink():
+def read_acceptances(repo, cargo):
+    """Read only the playbook's registry, scoped to package and Forgejo origin."""
+    registry = tomllib.loads(ACCEPTED_FILE.read_text(encoding='utf-8'))
+    if set(registry) != {'version', 'plugins'} or type(registry['version']) is not int \
+            or registry['version'] != 1 or not isinstance(registry['plugins'], dict):
+        raise ValueError('expected registry version = 1 and a plugins table')
+    try:
+        package = tomllib.loads(cargo).get('package', {})
+    except ValueError:
         return None, None
-    data = tomllib.loads(path.read_text(encoding='utf-8'))
-    named_rows = set(data) - {'version'}
-    if (type(data.get('version')) is not int or data['version'] != 1
-            or not named_rows or named_rows - {'release-profile', 'site-guards'}):
-        raise ValueError('expected version = 1 and only release-profile or site-guards')
-    for name, field in (('release-profile', 'lto'), ('site-guards', 'sites')):
-        if name not in data:
-            continue
-        rule = data[name]
-        if (not isinstance(rule, dict) or set(rule) != {'date', 'quote', field}
-                or type(rule['date']) is not date
-                or not isinstance(rule['quote'], str) or not rule['quote'].strip()
-                or rule['quote'].splitlines() != [rule['quote']]):
-            raise ValueError(f'invalid {name} fields or operator authorization')
+    name = package.get('name') if isinstance(package, dict) else None
+    if not isinstance(name, str):
+        return None, None
+    data = registry['plugins'].get(name)
+    if data is None:
+        return None, None
+    if not isinstance(data, dict):
+        raise ValueError(f'expected an acceptance table for {name}')
+    rows = set(data) - {'origin', 'date', 'quote'}
+    if not rows or rows - {'release-profile', 'site-guards'}:
+        raise ValueError('only release-profile and site-guards may be accepted')
+    origin, approved, quote = (data.get(field) for field in ('origin', 'date', 'quote'))
+    if (not isinstance(origin, str)
+            or not re.fullmatch(r'https://git\.syntaxbyexample\.com/[\w.-]+/[\w.-]+', origin)
+            or type(approved) is not date or not isinstance(quote, str) or not quote.strip()
+            or quote.splitlines() != [quote]):
+        raise ValueError(f'invalid origin or operator authorization for {name}')
+    actual = (git(repo, 'remote', 'get-url', 'origin') or '').rstrip('/').removesuffix('.git')
+    if actual != origin:
+        return None, None
 
     profile = data.get('release-profile')
-    if profile is not None and profile['lto'] != 'thin':
-        raise ValueError('release-profile only accepts lto = "thin"')
+    if profile is not None and (not isinstance(profile, dict) or set(profile) != RELEASE_PROFILE.keys()
+            or profile.get('opt-level') != 's' or profile.get('lto') != 'thin'
+            or type(profile.get('codegen-units')) is not int or profile['codegen-units'] != 1
+            or profile.get('panic') != 'abort'):
+        raise ValueError('release-profile only accepts the exact s/thin/1/abort profile')
+    profile = (data, profile) if profile is not None else None
     guards = data.get('site-guards')
     if guards is None:
         return profile, None
+    if not isinstance(guards, dict) or set(guards) != {'sites'}:
+        raise ValueError('site-guards must contain only sites')
     sites = guards['sites']
     if not isinstance(sites, list) or not sites:
         raise ValueError('site-guards.sites must be a nonempty array of tables')
@@ -845,7 +1008,7 @@ def read_acceptances(repo):
         if key in accepted:
             raise ValueError(f'duplicate site-guards acceptance for {"::".join(key)}')
         accepted[key] = site['bytes']
-    return profile, (guards, accepted)
+    return profile, (data, accepted)
 
 
 def acceptance_result(record, evidence):
@@ -867,12 +1030,12 @@ def release_result(cargo, release, accepted_lto):
             raise ValueError('[profile.release] is not a table')
     except ValueError as err:
         return 'fail', f'Cargo.toml: {err}'
-    required = {'opt-level': 's', 'lto': accepted_lto['lto'], 'codegen-units': 1, 'panic': 'abort'}
+    record, required = accepted_lto
     wrong = {key: profile.get(key) for key, value in required.items()
              if type(profile.get(key)) is not type(value) or profile[key] != value}
     if wrong:
         return 'fail', f'Cargo.toml [profile.release] expected {required}; found {wrong}'
-    return acceptance_result(accepted_lto, 'Cargo.toml [profile.release] opt-level = "s", lto = "thin"')
+    return acceptance_result(record, 'Cargo.toml [profile.release] opt-level = "s", lto = "thin"')
 
 
 def site_guard_result(repo, sources, all_src, accepted):
@@ -917,13 +1080,13 @@ def rows_for(repo, nro_path, base=None, traces=()):
     def row(name, tag, ok, evidence):
         rows.append((name, tag, 'pass' if ok else 'fail', evidence))
 
+    cargo = read(repo / 'Cargo.toml')
     try:
-        accepted_lto, accepted_guards = read_acceptances(repo)
+        accepted_lto, accepted_guards = read_acceptances(repo, cargo)
     except (OSError, ValueError) as err:
-        row(ACCEPTED_FILE, 'M', False, f'invalid acceptance: {err}')
+        row(ACCEPTED_FILE.name, 'M', False, f'invalid playbook acceptance: {err}')
         accepted_lto, accepted_guards = None, None
 
-    cargo = read(repo / 'Cargo.toml')
     crate_types = re.search(r'crate-type\s*=\s*\[([^\]]*)\]', cargo)
     types = [t.strip().strip('"') for t in crate_types.group(1).split(',') if t.strip()] \
         if crate_types else []
@@ -1045,7 +1208,7 @@ def rows_for(repo, nro_path, base=None, traces=()):
                     problems.append(f'"{clause[:50]}": no test named')
                 elif metadata:
                     qualified += 1
-                    failures, evidence = qualified_trace_evidence(trace, names, metadata)
+                    failures, evidence = qualified_trace_evidence(repo, trace, names, metadata)
                     problems += [f'"{clause[:40]}": {failure}' for failure in failures]
                     linked.extend(evidence)
                 else:
