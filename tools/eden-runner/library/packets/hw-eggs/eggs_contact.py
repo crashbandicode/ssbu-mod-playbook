@@ -1,11 +1,12 @@
 """Use the measured Battlefield pad approaches and fresh position callbacks."""
+import re
 import struct
 import subprocess
 import time
 
 import film
 import routes
-from eggs_menu import require, see, start, stop
+from eggs_menu import descend_platform, require, see, start, stop
 
 
 def positions(ctx):
@@ -40,6 +41,35 @@ def color_center(raw, width, height, rgb):
         return (left+right)/2, middle, spans[-1][2]-spans[0][2]+1
 
 
+def player_tag_center(raw, width, height):
+    """Match the filled P1 down triangle, independent of the rendered green/blue channels."""
+    solid = re.compile(rb"(?P<rgb>\xfe..)(?P=rgb){5,}", re.DOTALL)
+    candidates = []
+    for y in range(round(.16 * height), round(.90 * height)):
+        line = raw[y * width * 3:(y + 1) * width * 3]
+        for span in solid.finditer(line):
+            rgb = span["rgb"]
+            size = (span.end() - span.start()) // 3
+            if span.start() % 3 or size % 2 == 0 or max(rgb[1:]) >= rgb[0]:
+                continue
+            x = span.start() // 3
+            mid = x + size // 2
+            previous = ((y - 1) * width + mid) * 3
+            if raw[previous:previous+3] == rgb or y + size // 2 >= height:
+                continue
+            # Each successive row is one pixel shorter on both sides and ends in one tip.
+            for dy in range(size // 2 + 1):
+                left = ((y + dy) * width + x + dy) * 3
+                end = left + (size - 2 * dy) * 3
+                if (raw[left:end] != rgb * (size - 2 * dy)
+                        or raw[left-3:left] == rgb or raw[end:end+3] == rgb):
+                    break
+            else:
+                # Keep the original six-pixel-run locator's median occupied scanline.
+                candidates.append((mid, y + ((size - 6) // 2 + 1) // 2, size))
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def floor_disc(ctx, label, player):
     # Sampled orange and red artwork from both certified captures. Only used for aiming.
     shot = ctx.shot(label)
@@ -51,17 +81,18 @@ def floor_disc(ctx, label, player):
     require(len(pixels) == width*height*3, "Native aiming frame incomplete")
     def color(rgb):
         return color_center(pixels, width, height, rgb)
-    ring, core, tag = color((207,131,70)), color((213,160,131)), color((254,51,51))
+    tag = player_tag_center(pixels, width, height)
+    ring, core = color((207,131,70)), color((213,160,131))
     if ring and core and tag:
         px = ring[2]/4.12
         if px >= 1 and (core[1]-tag[1])/px >= 8:
             return float(player["x"]) + (core[0]-tag[0])/px
-    ring, tag = color((214,40,48)), color((254,51,51))
+    ring = color((214,40,48))
     if ring and tag:
         px = ring[2]/8
         if (ring[1]-tag[1])/px >= 8:
             return float(player["x"])+(ring[0]-tag[0])/px
-    ring, tag = color((205,73,78)), color((254,51,50))
+    ring = color((205,73,78))
     if ring and tag and ring[1] > tag[1]+height/720*68:
         return float(player["x"]) + (ring[0]-tag[0])/(10.55*height/720)
 
@@ -88,9 +119,7 @@ def prepare_jolt(ctx):
     # A fresh trace needs the Jolt to exist before it touches Link.
     state = positions(ctx)
     p, c = (state["positions"][i] for i in (0, 1))
-    if p["situation"] == "0" and float(p["y"]) > 8:
-        ctx.stick(0, -1, 260)
-        time.sleep(1.3)
+    descend_platform(ctx, p)
     side = -1 if float(c["x"]) >= 0 else 1
     walk(ctx, side * 36, side)
     return positions(ctx)
@@ -99,7 +128,9 @@ def prepare_jolt(ctx):
 def disc(ctx, data, cue, weapon=False):
     for launch in range(14):
         start(ctx, "disc_target")
-        p = settle(ctx)["positions"][0]
+        initial = settle(ctx)["positions"][0]
+        p = descend_platform(ctx, initial)
+        data.setdefault("floor_setup", []).append({"spawn": launch, "before": initial, "after": p})
         if p["situation"] == "0" and abs(float(p["y"])) < 1:
             x = floor_disc(ctx, f"spawn-{launch}", p)
             if x is not None:
@@ -136,10 +167,7 @@ def cpu(ctx, data, cue, *, weapon=False, enabled=True, firing_gaps=(9.65,)):
         start(ctx, "cpu_target")
         sample = settle(ctx)
         p, c = (sample["positions"][i] for i in (0, 1))
-        if p["situation"] == "0" and float(p["y"]) > 8:
-            ctx.stick(0, -1, 260)
-            time.sleep(1.3)
-            p = positions(ctx)["positions"][0]
+        p = descend_platform(ctx, p)
         if all(s["situation"] == "0" and abs(float(s["y"])) < 1 for s in (p,c)) and abs(float(c["x"])) < 70:
             break
         stop(ctx)

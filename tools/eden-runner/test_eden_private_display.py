@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from eden_private_display import admit, admit_fixture
 
@@ -95,9 +96,18 @@ class PrivateDisplayTests(unittest.TestCase):
             admit(self.root, self.seat, self.token)
 
     def test_admission_precedes_instance_hash_for_normal_and_stock_main_runs(self):
-        # Both run modes take the same path through main, including rows without a fixture checkout.
-        source = Path(__file__).with_name("runner.py").read_text()
-        self.assertLess(source.index("eden_private_display.admit_fixture(args.instances"),
-                        source.index("instances_bytes = args.instances.read_bytes()"))
+        import runner
+        manifest = self.root / "rows.json"
+        self.write(manifest, {"rows":[]})
         self.write(self.journal, {**self.read(self.journal), "state":"frontend-ready"})
-        self.assertEqual(admit_fixture(self.instances, self.seat)["target"], "screen")
+        for fixture in ([], ["--fixture-session", str(self.root / "checkout")]):
+            with self.subTest(fixture=bool(fixture)), patch.object(runner, "up_check", return_value={"errors":[]}), \
+                    patch.object(runner, "Runner") as backend, patch("eden_checkout.bind") as bind:
+                code = runner.main(["run", str(manifest), "--out", str(self.root / "out"),
+                                    "--instances", str(self.instances), "--on", self.seat, *fixture])
+                self.assertEqual(code, 0)
+                args, kwargs = backend.call_args
+                self.assertEqual(args[1][self.seat]["screenshot_target"], "screen")
+                self.assertEqual(kwargs["instances_sha256"], hashlib.sha256(self.instances.read_bytes()).hexdigest())
+                self.assertEqual(bool(bind.call_count), bool(fixture))
+                backend.return_value.run.assert_called_once()
