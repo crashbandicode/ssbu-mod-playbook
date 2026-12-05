@@ -737,6 +737,8 @@ class RigAdapter:
         if boot.get('admission') and not boot.get('down'):
             raise RuntimeError('bridge Down is incomplete')
         for directory in (self.root, *sorted(self.root.glob('boot-*'))):
+            if directory != self.root and not re.fullmatch(r'boot-[1-9][0-9]*', directory.name):
+                continue
             journal = directory / 'journal.json'
             if directory.resolve() == directory and journal.is_file() and switch_hw.session_bridge_pids(
                     directory, _read_json(journal)):

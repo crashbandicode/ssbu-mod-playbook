@@ -95,14 +95,19 @@ class PhysicalTests(unittest.TestCase):
             "owner": "test owner", "device": "test pad", "claim": str(claim),
             "claim_since": "current", "session_root": str(parent), "session_managed": True,
             "fixture_state": "read_only", "log": str(run / "skyline.log"),
+            "bridge_capture_script": str(parent / "pinned-controller" / "switch_hw.py"),
         }
         claim.write_text(json.dumps({"owner": journal["owner"], "device": journal["device"],
                                      "run": str(parent), "since": "current"}))
         (run / "journal.json").write_text(json.dumps(journal))
-        script = str(Path(switch_hw.__file__).resolve())
+        script = journal["bridge_capture_script"]
         argv = [sys.executable, "-I", script, "capture-bridge", str(run),
                 "--bridge-host", journal["bridge_host"], "--physical-boot", BOOT, "--console", journal["log"]]
-        processes = {70: argv, 81: [item if item != str(run) else str(parent / "boot-3") for item in argv]}
+        processes = {
+            70: argv,
+            81: [str(parent / "boot-3") if item == str(run) else item for item in argv],
+            82: ["0x1" if item == BOOT else item for item in argv],
+        }
         closed = []
 
         def terminate(fd, sig):
@@ -120,7 +125,7 @@ class PhysicalTests(unittest.TestCase):
             switch_hw.down(run)
         pidfd.assert_called_once_with(70)
         self.assertEqual(closed, [argv])
-        self.assertEqual(set(processes), {81})
+        self.assertEqual(set(processes), {81, 82})
         self.assertTrue(claim.exists(), "hardware boundary keeps the outer session claim")
 
     def test_identity_and_chunked_reads(self):
