@@ -1,10 +1,28 @@
 # Shared row results on Eden
 
-These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS includes the gameplay assertion and, where the row calls for it, a verdict on the recorded picture. Use the row ID to select a procedure. The full card lineup was loaded on Eden. Hardware-specific rows are identified below.
+These are the results for the TrainingRooms v0.5.1 shared procedures. This table reports the bounded Eden repair pass. PASS includes the gameplay assertion and, where the row calls for it, a person’s verdict on the recorded picture. Use the row ID to select a procedure. The full card lineup was loaded on Eden. Hardware-specific rows are identified below.
 
 [Console testing guide](CONSOLE-TESTING.md) · [Roster, Eggs-ercise, hitbox choice and recordings](PRACTICE-ROW-STATUS.md)
 
+## Results by packet
+
+Counts include the setup rows. The results below cover Eden. A console-only row still needs a hardware run.
+
+| Packet | PASS | Console-only | Needs a person | Known product defect | Not repaired after two rounds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `hw-btt` | 23 | 1 | 14 | 0 | 0 |
+| `hw-cpu-vis` | 36 | 0 | 2 | 0 | 6 |
+| `hw-saves` | 6 | 0 | 0 | 0 | 2 |
+| `hw-roster` | 25 | 1 | 0 | 1 | 1 |
+| `hw-recordings` | 8 | 3 | 0 | 0 | 0 |
+| `hw-hitbox-choice` | 12 | 0 | 1 | 0 | 0 |
+| `hw-eggs` | 14 | 0 | 1 | 0 | 0 |
+| `hw-ldn` | 2 | 0 | 6 | 0 | 0 |
+| **Total** | 126 | 5 | 24 | 1 | 9 |
+
 ## Break the Targets and waiting-room practice
+
+Packet `hw-btt`
 
 | Row | Eden result | Evidence or remaining prerequisite |
 | --- | --- | --- |
@@ -49,6 +67,8 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 
 ## Saves and game speed
 
+Packet `hw-saves`
+
 | Row | Eden result | Evidence or remaining prerequisite |
 | --- | --- | --- |
 | `boot` | PASS | The native title and pinned plugin lineup passed admission. |
@@ -61,6 +81,8 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | `EF-SAV-06` | PASS | The quarter-speed badge appeared at 15.0 logic ticks/s and disappeared after restoring 59.98 ticks/s. |
 
 ## CPU behaviour and displays
+
+Packet `hw-cpu-vis`
 
 | Row | Eden result | Evidence or remaining prerequisite |
 | --- | --- | --- |
@@ -90,13 +112,17 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | `display-ganondorf` | not repaired after two rounds | Blue windboxes appeared only with the display On. The olive area and direction line were unresolved, and the trial spacing differed by 1.402495 units. |
 | `cpu-attack-angle` | PASS | With the same incoming jab, the CPU’s forward tilt stayed nearly level on Neutral and visibly angled upward on Up. |
 | `cpu-air-dodge` | not repaired after two rounds | Both trials produced Air Dodge and the Up trial rose higher, but the matched hit took damage to 57.7576 versus 57.6400 from the same 40% start. |
+| `cpu-di` | not repaired after two rounds | The verified Mario/Mario Grid pair was present. The UI provider did not return its active schema after the fighter change, before either DI trial. |
+| `cpu-tech-roll` | PASS | After the hit, the CPU flashed and rolled across P1. Native grounded status 104 moved from x 39.978 to 3.227. |
 | `cpu-tech-getup` | PASS | Link launched, landed and performed the sweeping getup attack. Seven samples confirmed grounded status 89. |
+| `cpu-tech-hide` | PASS | Both trials reached grounded Tech Roll at 67.6%. The CPU body and tag stayed visible with Hide Off, disappeared with Hide On, and returned after the roll. |
 | `display-taunts` | PASS | Taunt input left P1 idle with taunts disabled. With taunts enabled P1 entered Up Taunt. |
 | `display-scrollback` | PASS | R3 with Left and Right moved the visible history through 0, 15, 30, 15 and 0 frames. A fresh Jab appeared after release. |
 | `display-pilot-information` | PASS | The CPU page showed P1 control, CPU pilot plugin and the menu explanation. Settings matched after closing it. |
 | `display-olimar` | PASS | At reduced capture pace the film still shows outlined Pikmin and a moving grab volume with the display On. Both trials show a successful grab. |
 | `display-mario-wind` | needs a person | F.L.U.D.D. showed separate blue discs, but the Cape recording did not establish the olive volume and direction line. |
 | `display-mario-dodge` | PASS | Mario changed from grey to yellow during spot dodge and roll, then returned to grey. |
+| `cpu-autonomous-rolls` | not repaired after two rounds | All 67 Forward-trial samples showed status 32. The row could not distinguish completed rolls or advance to the Backward comparison. |
 | `display-direction-art` | PASS | DI showed blue art and Up ×1. SDI showed separate white art and Up ×1. |
 | `display-ridley-shape` | PASS | Both forward tilts hit for 16.3%. The linked tail volumes were visible only with Hitboxes On, including at the reduced capture pace. |
 | `display-samus-shape` | needs a person | The tether pulled its target. The added capsule could not be distinguished from the native tether effect in this recording. |
@@ -106,6 +132,8 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | `display-action-chips` | PASS | Attack, special, jump and shield showed four distinct chips. Up-right appeared beside the attack chip. |
 
 ## Local Wireless
+
+Packet `hw-ldn`
 
 | Row | Eden result | Evidence or remaining prerequisite |
 | --- | --- | --- |
@@ -117,9 +145,3 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | `ldn-already-joined` | needs a person | Requires two confirmed members ready in the same room before starting and returning from a match. |
 | `pretitle` | PASS | The muted local-wireless boot passed its pre-title checks. |
 | `stock-main` | PASS | Start reached the native Main menu. |
-
-## Still under repair
-
-These rows have no final Eden verdict yet.
-
-- hw-cpu-vis — `cpu-di`, `cpu-tech-roll`, `cpu-tech-hide`, `cpu-autonomous-rolls`
