@@ -1067,6 +1067,54 @@
         }
       ],
       "outcome": "visual"
+    },
+    {
+      "id": "display-stick-directions",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 14,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:strip_sticks",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "display-action-chips",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 14,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:strip_action_chips",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
     }
   ]
 }

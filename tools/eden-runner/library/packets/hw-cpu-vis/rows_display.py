@@ -541,3 +541,71 @@ def slow_grab_shape(ctx, fighter):
     finally:
         select_train(ctx)
     return proof
+
+
+def strip_sticks(ctx):
+    """Compare physical left-stick marks with a right-stick-only attack chip."""
+    with taking(ctx, "display-stick-inputs", 90) as (proof, mark), restoring(ctx, proof) as adjust:
+        adjust("input_display_strip", (1,), "list", DISPLAY, ("Off", "On"))
+        routes.tr_close(ctx)
+        start = reset(ctx, lambda: roles(ctx))
+        read = partial(action_positions, ctx, start)
+        try:
+            before = read()
+            ctx.stick(-1, 0, 400)
+            left = read()
+            ctx.stick(1, 0, 400)
+            right = read()
+            p.require(left[0]["x"] < before[0]["x"] and right[0]["x"] > left[0]["x"],
+                      "P1 did not move left then right on Battlefield")
+            ctx.stick(0, -1, 250)
+            proof["samples"]["directions"] = [before, left, right, read()]
+            mark("Left, right and down marks under the P1 lane")
+            reset(ctx, read)
+            ctx.call("input.reset", {})
+            trial = proof["samples"]["c-stick"] = [read()]
+            ctx.call("input.stick", {"stick": "right", "x": 1, "y": 0, "lease_ms": 150})
+            try:
+                observe(ctx, trial, read, .15)
+            finally:
+                ctx.call("input.stick", {"stick": "right", "x": 0, "y": 0, "lease_ms": 100})
+            mark("Right attack chip with no new left-stick direction")
+            observe(ctx, trial, read, .5)
+            # A configured tilt or smash stick can produce the forward attack.
+            # Both require the right-facing attack chip in the actual strip.
+            p.require(any(pair[0]["status"] in (42, 47) for pair in trial),
+                      "no native forward attack under right-stick-only input")
+        finally:
+            proof["reset"] = reset(ctx, read)
+    return proof
+
+
+def strip_action_chips(ctx):
+    """Use four measured actions even when X and Y both map to Attack."""
+    with taking(ctx, "display-mapped-chips", 70) as (proof, mark), restoring(ctx, proof) as adjust:
+        adjust("input_display_strip", (1,), "list", DISPLAY, ("Off", "On"))
+        routes.tr_close(ctx)
+        read = lambda: roles(ctx)
+        reset(ctx, read)
+        try:
+            actions = ("attack", "special", "jump", "shield")
+            mapped = {action: action_button(ctx, action) for action in actions}
+            p.require(len(set(mapped.values())) == len(actions),
+                      "the boot did not qualify four distinct action buttons")
+            proof["actions"] = mapped
+            for action in actions:
+                tap(ctx, mapped[action], 100)
+                time.sleep(.20)
+            mark("Four distinct mapped chips: Attack, Special, Jump, Shield")
+            reset(ctx, read)
+            ctx.call("input.stick", {"stick": "left", "x": 1, "y": 1, "lease_ms": 220})
+            try:
+                time.sleep(.07)
+                tap(ctx, mapped["attack"], 100)
+                time.sleep(.10)
+            finally:
+                ctx.call("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100})
+            mark("Green attack chip with an up-right direction")
+        finally:
+            proof["reset"] = reset(ctx, read)
+    return proof

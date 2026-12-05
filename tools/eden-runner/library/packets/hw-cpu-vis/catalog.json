@@ -577,16 +577,21 @@
     },
     {
       "procedure": "EF-DC-03",
-      "row": null,
-      "coverage": "pending",
+      "row": "display-stick-directions",
+      "coverage": "full",
       "physical": "pending-setup",
       "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-03/verdict.json",
-      "review": [],
-      "remaining": [
-        "Need native left-stick, right-stick and input-edge controls with readable chip/arrow crops; plain landed Jab strip exchange lacks C-stick and individual input layers."
+      "review": [
+        "Physical-left Left/Right/Down lane marks; right-stick-only attack chip with right arrow and empty left-stick lane.",
+        "Four distinct measured action chips and a diagonal attack arrow."
       ],
+      "remaining": [],
       "description": "Frame strip: stick row, input chips, C-stick chip arrow",
-      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-03"
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-03",
+      "rows": [
+        "display-stick-directions",
+        "display-action-chips"
+      ]
     },
     {
       "procedure": "EF-DC-04",
