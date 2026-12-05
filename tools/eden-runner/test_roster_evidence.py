@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "library/packets/hw-roster"), str(HERE / "library/packets/tr-smoke")]
+import original_climbers
 import preload
 import roster
 import switch_hw
@@ -112,6 +113,39 @@ class RosterEvidence(unittest.TestCase):
                 b'{"menu":{"solo_popo_cpu":[1,0]}}', b'{"menu":{}}']))
             with self.assertRaisesRegex(RuntimeError, "Solo mark did not change"):
                 roster.solo(Mock(), 1, False)
+
+    def test_original_climbers_visible_uses_the_controlled_rosters_and_settled_partner(self):
+        ctx = Mock()
+        ctx.runner.plan = {"target": {"plugin": {"commit": "22126d5d"}}}
+        baseline = b'{"menu":{"solo_popo_original":[0,1],"trio_practice":[0,1]}}'
+        # On XPS the first callback after Solo On was paired. A later callback reported Solo.
+        samples = [(87000, True), (87200, True), (87382, True), (87692, False),
+                   (88000, False), (88500, True)]
+        with ExitStack() as stack:
+            def stub(obj, name, **kwargs):
+                return stack.enter_context(patch.object(obj, name, **kwargs))
+
+            stub(roster, "evidence_start", return_value=(baseline, {}))
+            for name in ("pick_grid", "advance_preview", "apply", "settled", "restore_lists", "evidence_end"):
+                stub(roster, name)
+            lists = stub(roster, "set_list")
+            swap = stub(roster, "swapping")
+            stub(original_climbers, "enter")
+            stub(original_climbers, "preference")
+            stub(roster.routes, "fighter_entry", return_value={"kind": 75, "tile": 15})
+            stub(roster.film, "take", return_value=nullcontext(Mock()))
+            stub(roster.routes, "_save", side_effect=lambda ctx, name, value: value)
+            stub(roster.routes.time, "sleep")
+            state = stub(roster.routes, "native_state", side_effect=[
+                {"roster": {0: {"kind": 75, "nana": nana}}, "roster_frames": {0: frame}}
+                for frame, nana in samples])
+            result = original_climbers.run(ctx, owned=False)
+        self.assertEqual([call.args[1:] for call in lists.call_args_list],
+                         [(0, ["Mr. Game & Watch", "Palutena", "Pikachu", "Kirby"]),
+                          (1, ["Pikachu", "Kirby", "Bowser"])])
+        self.assertEqual([call.args[1] for call in swap.call_args_list], [True, False])
+        self.assertEqual([c["partner"]["frame"] for c in result["changes"]], [87692, 88500])
+        self.assertTrue(all(call.kwargs["roster_entries"] == (0,) for call in state.call_args_list))
 
     def test_solo_requires_the_climber_on_the_selected_seat(self):
         with patch.object(roster.routes, "native_state", return_value={
