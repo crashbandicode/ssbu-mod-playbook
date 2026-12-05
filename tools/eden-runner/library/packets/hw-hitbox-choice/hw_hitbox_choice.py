@@ -356,6 +356,9 @@ def finish_restore(ctx, prior, data):
     if not common.same_pose(prior["original_pose"], data["restored_pose"]):
         raise RuntimeError("Reset did not restore the original pose")
     ctx.shot("restored-training")
+    # Verify all admitted layout bytes, including their saved use counters.
+    course_io.inventory(ctx)
+    data["verified_layout_baseline"] = course_io.session(ctx)["layout_inventory"]
     data["scratch_files_for_checkout"] = course_io.ledger(ctx)
 
 

@@ -84,6 +84,20 @@
           "args": {},
           "check": true
         }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
       ]
     },
     {
@@ -102,7 +116,17 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
     },
     {
       "id": "choice-jab",
@@ -120,7 +144,17 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
     },
     {
       "id": "choice-thunder-record",
@@ -138,7 +172,17 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
     },
     {
       "id": "choice-thunder-top",
@@ -158,7 +202,17 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
     },
     {
       "id": "choice-thunder-any",
@@ -178,7 +232,17 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
     },
     {
       "id": "choice-thunder-wrong",
@@ -198,7 +262,17 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
     },
     {
       "id": "choice-restore",
@@ -216,7 +290,21 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ]
     }
   ]
 }

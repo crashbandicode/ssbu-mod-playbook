@@ -28,6 +28,7 @@ class RecordingRows(unittest.TestCase):
         self.row = self.root / "out" / "role"
         self.row.mkdir(parents=True)
         self.ctx = SimpleNamespace(row_dir=self.row, runner=SimpleNamespace(out=self.row.parent))
+        (self.root/"parity-session.json").write_text(json.dumps({"file_inventory":{}}))
 
     def test_full_planned_batch_counts_four_assets_and_nine_paths(self):
         files = {f"macros/macro-{n}.{ext}":{"bytes":100} for n in (1,2) for ext in ("json","pos")}
@@ -74,6 +75,9 @@ class RecordingRows(unittest.TestCase):
         mark=batch.load(self.ctx)["files"]["recording-index.json"]
         self.assertEqual(mark["restore"],"baseline")
         self.assertEqual(mark["preclose_sha"],hashlib.sha256(b"recording-index.json").hexdigest())
+        counts=json.loads((self.row/"recording-counts.json").read_bytes())
+        self.assertEqual((counts["logical_assets"],counts["asset_bearing_paths"],counts["total_footprint_paths"]),(1,2,5))
+        self.assertEqual(set(counts["row_created_paths"]),set(names))
 
     def test_name_allocation_uses_file_names_and_retained_collision_suffixes(self):
         data={"macros/renamed.json":b'{"name":"Macro 1"}',"macros/macro-2.json":b'{"name":"Old work"}'}
