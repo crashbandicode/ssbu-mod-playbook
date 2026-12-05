@@ -118,6 +118,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -153,6 +156,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -190,6 +196,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -295,6 +304,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -371,6 +383,10 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1",
+        "form-pikachu-cpu"
       ]
     },
     {
@@ -406,6 +422,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -441,6 +460,10 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1",
+        "form-pikachu-cpu"
       ]
     },
     {
@@ -580,6 +603,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -617,6 +643,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -652,6 +681,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -687,6 +719,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "form-koopalings-p1"
       ]
     },
     {
@@ -945,6 +980,9 @@
           "path": "events.log",
           "restore": "baseline"
         }
+      ],
+      "variant_of": [
+        "original-climbers-owned"
       ]
     },
     {
