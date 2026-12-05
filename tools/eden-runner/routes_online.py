@@ -88,22 +88,25 @@ def start_both(ctx, instances=('a', 'b')):
     return out
 
 
-def ldn_join(ctx, host="peer", guest="sw", cap=25, guest_fighter=None, native_film=False):
+def ldn_join(ctx, host="peer", guest="sw", cap=25, guest_fighter=None, native_film=False,
+             manual_guest_pick=False):
     """Send one shared Join only to a verified own peer using fresh native bridge reads."""
     if native_film:
         import film
+        from ldn_admission import MANUAL_PICK_CAP_SECONDS
 
         if ctx.on != guest or film.physical_instance(ctx):
             raise ValueError("Eden Join film needs the local guest's native recorder")
-        with film.take(ctx, "owned-guest-native-join", cap + 15, stop_after_body=True, backend="native") as cue:
+        film_cap = cap + 15 + (MANUAL_PICK_CAP_SECONDS if manual_guest_pick else 0)
+        with film.take(ctx, "owned-guest-native-join", film_cap, stop_after_body=True, backend="native") as cue:
             cue("Native Rooms List before the only guest request")
-            result = _ldn_join(ctx, host, guest, cap, guest_fighter)
+            result = _ldn_join(ctx, host, guest, cap, guest_fighter, manual_guest_pick)
             cue("Both native Waiting roles confirmed after approval")
         return result
-    return _ldn_join(ctx, host, guest, cap, guest_fighter)
+    return _ldn_join(ctx, host, guest, cap, guest_fighter, manual_guest_pick)
 
 
-def _ldn_join(ctx, host, guest, cap, guest_fighter):
+def _ldn_join(ctx, host, guest, cap, guest_fighter, manual_guest_pick=False):
     import ldn_admission
 
     if (not callable(getattr(getattr(ctx, 'runner', None), 'verify_ldn_peer', None))
@@ -113,6 +116,8 @@ def _ldn_join(ctx, host, guest, cap, guest_fighter):
         raise ValueError("Local Wireless Join cap must be 1 to 60 seconds")
     if guest_fighter is not None and (type(guest_fighter) is not int or guest_fighter < 0):
         raise ValueError("Local Wireless guest fighter must be an exact native kind")
+    if type(manual_guest_pick) is not bool or (manual_guest_pick and guest_fighter is not None):
+        raise ValueError("Hand-driven guest pick requires explicit opt-in and no automatic fighter")
     io = ldn_admission.BridgeJoin(ctx, host, guest)
     ready_guest = None
     if guest_fighter is not None:
@@ -121,7 +126,8 @@ def _ldn_join(ctx, host, guest, cap, guest_fighter):
             return io.ready_guest(guest_fighter, before, approved_host)
     start = io.now()
     try:
-        result = ldn_admission.run(io, cap=cap, ready_guest=ready_guest)
+        result = ldn_admission.run(io, cap=cap, ready_guest=ready_guest,
+                                   manual_guest=io.manual_guest_pick if manual_guest_pick else None)
     except RuntimeError as error:
         reason = str(error)
         io.save("stopped", {"reason": reason, "elapsed_s": round(io.now() - start, 3)})
@@ -132,6 +138,8 @@ def _ldn_join(ctx, host, guest, cap, guest_fighter):
         if recovery is not None:
             io.save("known-dialog-recovery", recovery)
         raise
+    if result.get("guest_registration") == "hand-driven":
+        result["qualification"] = "Join proven end to end with a hand-driven fighter pick; automatic registration not demonstrated"
     result["elapsed_s"] = round(io.now() - start, 3)
     io.save("completed", result)
     if measure := getattr(ctx.runner, "measure_joined_guest", None):

@@ -1,5 +1,11 @@
 """The shared Join checks real bridge-field shapes before dispatch."""
+from contextlib import redirect_stdout
 from copy import deepcopy
+import hashlib
+import io
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from collections import deque
 from unittest import TestCase
 
@@ -129,6 +135,114 @@ class JoinTests(TestCase):
                     join.run(io, cap=6)
                 self.assertFalse(picked)
             self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
+    def test_manual_pick_only_pauses_after_approval_and_reports_separate_wall_time(self):
+        css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                            "focus.source": "tile.cursor", "input.owner": "unknown", "dialog": "unknown"})
+        io = IO(hosts=[host(), host(2), prompt(), prompt(8), host(11, size="2/8"),
+                       host(12, size="2/8"), host(15, size="2/8")],
+                guests=[guest(), guest(4), request_wait(), css, membership(16)])
+        called = []
+        def pilot(before, check):
+            called.append(before)
+            self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+            self.assertTrue(check())
+            io.stamp += 25
+            return 25
+        result = join.run(io, cap=3, manual_guest=pilot)
+        self.assertEqual(called, [css])
+        self.assertEqual(result["guest"]["frame"], 16)
+        self.assertEqual(result["timing_seconds"]["manual_guest_registration"], 25)
+        self.assertEqual(result["timing_seconds"]["admission_to_membership_bridge"], 1)
+        self.assertEqual(result["timing_seconds"]["admission_to_membership"], 26)
+        self.assertEqual(result["timing_seconds"]["approval_to_membership_bridge"], 1)
+        self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+        self.assertTrue(io.used)
+
+    def test_slow_automatic_css_read_never_publishes_a_late_pilot_handoff(self):
+        css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                                 "focus.source": "tile.cursor", "dialog": "unknown", "input.owner": "unknown"})
+        io = IO(guests=[guest(), guest(4), request_wait(), css])
+        read = io.read
+        def slow_read(role):
+            state = read(role)
+            if state == css:
+                io.stamp += 7
+            return state
+        io.read = slow_read
+        with self.assertRaisesRegex(RuntimeError, "timed out before the manual guest handoff"):
+            join.run(io, cap=6, manual_guest=lambda *_: self.fail("late pilot handoff"))
+        self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
+    def test_pilot_is_never_called_for_foreign_modal_or_stale_fighter_select(self):
+        base = {"screen": "css.smash", "screen.context": "local_wireless",
+                "focus.source": "tile.cursor", "input.owner": "unknown", "dialog": "unknown"}
+        for frame, fields in ((10, {"dialog": "system.error"}), (10, {"input.owner": "tr.menu"}),
+                              (10, {"screen.context": "training"}), (3, {}),
+                              (10, {"focus.source": "native"})):
+            io = IO(guests=[guest(), guest(4), request_wait(), block(GUEST, frame, **(base | fields))])
+            with self.subTest(frame=frame, fields=fields), self.assertRaises(RuntimeError):
+                join.run(io, cap=6, manual_guest=lambda *_: self.fail("unqualified manual handoff"))
+            self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
+    def test_pilot_cannot_resume_or_retry_after_the_verified_host_room_changes(self):
+        css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                            "focus.source": "tile.cursor", "input.owner": "unknown", "dialog": "unknown"})
+        io = IO(hosts=[host(), host(2), prompt(), prompt(8), host(11, size="2/8"),
+                       host(12, size="2/8", **{"ldn.net.key": "abcdef02"})],
+                guests=[guest(), guest(4), request_wait(), css])
+        def pilot(before, check):
+            io.stamp += 25
+            check()
+        with self.assertRaisesRegex(RuntimeError, "owned host room key"):
+            join.run(io, cap=6, manual_guest=pilot)
+        self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+        self.assertTrue(io.used)
+
+    def test_pilot_opt_in_without_a_css_visit_measures_only_bridged_join(self):
+        io = IO()
+        result = join.run(io, cap=6, manual_guest=lambda *_: self.fail("no CSS handoff needed"))
+        self.assertEqual(result["timing_seconds"]["manual_guest_registration"], 0)
+        self.assertEqual(result["timing_seconds"]["admission_to_membership_bridge"],
+                         result["timing_seconds"]["admission_to_membership"])
+
+    def test_real_pilot_adapter_publishes_owned_picture_without_dispatching_input(self):
+        before = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                                   "focus.source": "tile.cursor", "dialog": "unknown", "input.owner": "unknown"})
+        for stop in (False, True):
+            with self.subTest(unexpected_dialog=stop), TemporaryDirectory() as root:
+                picture = Path(root) / "owned-guest.png"
+                picture.write_bytes(b"fake captured guest frame")
+                backup = io.StringIO()
+                shots, checks, evidence = [], [], {}
+                probe = join.BridgeJoin.__new__(join.BridgeJoin)
+                probe.seats = {"guest": SimpleNamespace(
+                    shot=lambda label: (shots.append(label), picture)[1])}
+                later = membership(12) if not stop else block(GUEST, 12, screen="system.error", dialog="system.error")
+                states = deque([before, later])
+                ticks = iter((42, 43, 44, 45))
+                probe.now = lambda: next(ticks)
+                probe.check = lambda: None
+                probe.read = lambda role: states.popleft()
+                probe.delay = lambda: None
+                probe.send = lambda *_: self.fail("pilot path sent a controller input")
+                probe.save = lambda phase, data: evidence.update({phase: data})
+                with redirect_stdout(backup):
+                    if stop:
+                        with self.assertRaisesRegex(RuntimeError, "unexpected native guest screen"):
+                            probe.manual_guest_pick(before, lambda **_: checks.append("host"))
+                    else:
+                        probe.manual_guest_pick(before, lambda **_: checks.append("host"))
+                handoff = evidence["manual-guest-pick-start"]
+                self.assertEqual(shots, ["manual-guest-fighter-pick"])
+                self.assertIn("MANUAL GUEST FIGHTER PICK", backup.getvalue())
+                self.assertEqual(handoff["sha256"], hashlib.sha256(picture.read_bytes()).hexdigest())
+                self.assertEqual(handoff["picture"], str(picture))
+                self.assertEqual(checks, ["host"] if stop else ["host", "host"])
+                if stop:
+                    self.assertNotIn("manual-guest-pick-end", evidence)
+                else:
+                    self.assertEqual(evidence["manual-guest-pick-end"], {"guest": later, "seconds": 3})
 
     def test_other_mode_or_modal_css_never_authorizes_fighter_input(self):
         for fields in ({"screen.context": "training"}, {"dialog": "unknown"}, {"input.owner": "tr.menu"}):

@@ -140,6 +140,43 @@ class Materialization(unittest.TestCase):
         self.assertEqual(rows[2]["steps"][0]["args"]["guest_fighter"], 8)
         self.assertEqual(json.loads((self.root / "paired-session" / "bridge-release-pin.json").read_bytes()), new)
 
+    def test_paired_join_only_binds_the_generic_host_and_ends_at_definitive_membership(self):
+        pin = self.root / "join-bridge.json"
+        new = {"commit": "1" * 40, "nro_sha256": "2" * 64}
+        pin.write_text(json.dumps(new), encoding="utf-8")
+        self.plugins["libssbu_hw_bridge.nro"] = new["nro_sha256"]
+        self.pin.write_text(json.dumps(self.full_pins()), encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "explicit"):
+            self.make("paired-join", manual_guest_pick=True, tile_tree=self.tree)
+        with self.assertRaisesRegex(ValueError, "Tile Cursor"):
+            self.make("paired-join", manual_guest_pick=True, bridge_pin=pin)
+        with self.assertRaisesRegex(ValueError, "Eden"):
+            self.make("paired-join", manual_guest_pick=True, bridge_pin=pin, tile_tree=self.tree, hardware=True)
+        with self.assertRaisesRegex(ValueError, "paired-session"):
+            self.make("paired-join", manual_guest_pick=True, bridge_pin=pin, tile_tree=self.tree, guest_course=True)
+
+        with self.assertRaisesRegex(ValueError, "opt in"):
+            self.make("paired-join", bridge_pin=pin, tile_tree=self.tree)
+        plan = self.make("paired-join", manual_guest_pick=True, bridge_pin=pin, tile_tree=self.tree,
+                         interface="wlan0", unpublished_create="allow")
+        routes = plan["rows"][2:]
+        self.assertEqual([r["id"] for r in plan["rows"][:2]], ["pretitle", "stock-main"])
+        self.assertEqual([r["id"] for r in routes], ["ldn-peer-host", "ldn-rooms-list", "ldn-native-join"])
+        self.assertEqual([r["steps"][0]["on"] for r in routes], ["peer", "sw", "sw"])
+        self.assertEqual([r["steps"][0]["run"] for r in routes],
+                         ["paired.py:host_room", "paired.py:rooms_list", "routes_online:ldn_join"])
+        self.assertEqual(routes[0]["steps"][0]["args"], {"unpublished_create": "allow"})
+        self.assertTrue({"tile.cursor:screen", "tile.cursor:p1.token", "tile.cursor:p1.placed.at"}
+                        .issubset(routes[0]["reads"]))
+        self.assertEqual(routes[-1]["steps"][0]["args"],
+                         {"native_film": True, "cap": 60, "manual_guest_pick": True})
+        self.assertEqual(routes[-1]["end"], "both-native-joined")
+        self.assertEqual([plan["start"], *(r["end"] for r in plan["rows"][:-1])],
+                         [r["start"] for r in plan["rows"]])
+        self.assertEqual(plan["target"]["bridge"]["commit"], new["commit"])
+        self.assertFalse((self.root / "paired-join/pair.json").exists())
+
     def test_guest_course_is_opt_in_and_recovers_the_same_joined_visit_before_match(self):
         with self.assertRaisesRegex(ValueError, "paired-session"):
             self.make("peer-host", guest_course=True)

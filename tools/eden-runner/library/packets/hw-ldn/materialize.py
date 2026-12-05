@@ -8,7 +8,7 @@ import re
 
 
 STANDALONE_MODES = ("peer-host", "rooms-list", "native-join", "already-joined")
-MODES = (*STANDALONE_MODES, "paired-session", "boot")
+MODES = (*STANDALONE_MODES, "paired-session", "paired-join", "boot")
 TILE_COMMIT = "fdea33844c83c55aec6ac2f63494257eb1df5db8"
 TILE_SHA256 = "20b78d524aaca3d66ecf8411271dec6a911fa68e9dc86ad803f07e8cff11677d"
 SHA = re.compile("[0-9a-f]{64}")
@@ -121,13 +121,21 @@ def add_guest_eggs(plan, match):
 def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_create=None,
                 hardware=False, bridge_pin=None, tile_tree=None, seat=None, interface=None, training_pin=None,
                 commit=None, nro_sha256=None, guest_course=False, guest_panel=False, guest_speed=False, guest_ready=False,
-                guest_eggs=False):
+                guest_eggs=False, manual_guest_pick=False):
     if mode not in MODES:
         raise ValueError(f"Unknown Local Wireless packet mode: {mode}")
     if not tree.is_dir() or not bridge_tree.is_dir():
         raise ValueError("Expected both pinned source trees")
     src = Path(__file__).resolve().parent
     paired_session = mode == "paired-session"
+    join_only = mode == "paired-join"
+    paired = paired_session or join_only
+    if type(manual_guest_pick) is not bool or (manual_guest_pick and not (paired or mode == "native-join")):
+        raise ValueError("--manual-guest-pick applies only to native-join, paired-join, or paired-session")
+    if join_only and not manual_guest_pick:
+        raise ValueError("paired-join requires you to opt in with --manual-guest-pick")
+    if join_only and hardware:
+        raise ValueError("paired-join is only for native Eden")
     if guest_panel and guest_speed:
         raise ValueError("Run the panel and speed comparisons separately, each with its three picture checks")
     if guest_ready and not guest_course:
@@ -141,7 +149,7 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
     if guest_course and not paired_session:
         raise ValueError("--guest-course requires paired-session")
     boot = mode == "boot"
-    guest_boot = paired_session and interface is not None
+    guest_boot = paired and interface is not None
     if guest_boot:
         if seat not in (None, "sw"):
             raise ValueError("The owned paired Eden guest must use canonical seat sw")
@@ -155,15 +163,18 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
             raise ValueError("Native Eden boot needs one explicit seat and admitted network interface")
     elif seat is not None or interface is not None:
         raise ValueError("Seat and interface apply only to the owned boot packet")
-    join = mode in ("native-join", "paired-session", "boot")
+    join = paired or mode in ("native-join", "boot")
     need_pair = mode in ("already-joined", "paired-session")
     if bool(pair) != need_pair:
         raise ValueError("Provide a private pair profile for already-joined or paired-session")
-    initial = "peer-host" if paired_session else mode
+    initial = "peer-host" if paired else mode
     plan = json.loads((src / (initial + ".rows.json")).read_bytes())
-    if paired_session:
-        plan["about"] = "Owned peer, native discovery, one Join and paired match in the same Eden visit"
-        for part in STANDALONE_MODES[1:]:
+    if paired:
+        plan["about"] = ("Owned peer, native discovery and one assisted Join in the same Eden visit"
+                         if join_only else
+                         "Owned peer, native discovery, one Join and paired match in the same visit")
+        parts = STANDALONE_MODES[1:-1] if join_only else STANDALONE_MODES[1:]
+        for part in parts:
             incoming = json.loads((src / (part + ".rows.json")).read_bytes())
             if incoming["target"] != plan["target"] or incoming["segments"]:
                 raise ValueError(f"{part}: unexpected root target or private segments")
@@ -199,7 +210,7 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
         raise ValueError("Full 21-entry card lineup does not match the exact TrainingRooms and bridge pins")
     target["plugin"]["tree"] = str(tree.resolve())
     target["bridge"]["tree"] = str(bridge_tree.resolve())
-    if boot or guest_boot or training is not None:
+    if boot or guest_boot or join_only or training is not None:
         require_full_card(lineup)
     if boot or guest_boot:
         if plugins.get("libssbu_tile_cursor.nro") != TILE_SHA256:
@@ -213,30 +224,44 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
             raise ValueError("Unpublished Create policy applies only to peer hosting")
         plan["rows"][0]["steps"][0]["args"] = {"unpublished_create": unpublished_create}
     sources = pair_inputs(pair) if pair else {}
-    if paired_session:
+    if paired:
         if (tile_tree is None or not tile_tree.is_dir()
                 or plugins.get("libssbu_tile_cursor.nro") != TILE_SHA256):
             raise ValueError("Paired registration requires the exact Tile Cursor source tree and pinned release")
         target["repos"] = {"tile": {"tree": str(tile_tree.resolve()), "commit": TILE_COMMIT}}
         target["providers"] = {"tile.cursor": {"repo": "tile", "files": ["src/provider.rs"]}}
-        pair_settings = json.loads(sources["pair.json"])
-        host, listing, join_row, match = plan["rows"]
-        host["steps"][0].setdefault("args", {})["fighter"] = pair_settings["host"]["fighter"]
-        join_row["steps"][0]["args"] = {"guest_fighter": pair_settings["guest"]["fighter"], "cap": 60}
+        host, listing, join_row, *remaining = plan["rows"]
+        args = {"cap": 60}
         if not hardware:
             listing["steps"][0]["args"] = {"native_film": True}
-            join_row["steps"][0]["args"]["native_film"] = True
-            match["steps"][0]["args"] = {"guest_native_film": True}
-        for row in (host, join_row):
-            row["reads"].extend(f"tile.cursor:{key}" for key in (
-                "screen", "local.token", "placed.kind", "placed.name", "placed.form", "carried",
-            ))
+            args["native_film"] = True
+        if manual_guest_pick:
+            args["manual_guest_pick"] = True
+            join_row["reads"].append("ssbu.ui:focus.source")
+            host["reads"].extend(f"tile.cursor:{key}" for key in ("screen", "p1.token", "p1.placed.at"))
+        else:
+            pair_settings = json.loads(sources["pair.json"])
+            host["steps"][0].setdefault("args", {})["fighter"] = pair_settings["host"]["fighter"]
+            args["guest_fighter"] = pair_settings["guest"]["fighter"]
+            for row in (host, join_row):
+                row["reads"].extend(f"tile.cursor:{key}" for key in (
+                    "screen", "local.token", "placed.kind", "placed.name", "placed.form", "carried",
+                ))
+        join_row["steps"][0]["args"] = args
         join_row["reads"].append("ssbu.ui:screen.context")
         if guest_boot:
             for key in ("start", "gates", "setup"):
                 plan[key] = owned_boot[key]
             host["start"] = owned_boot["rows"][-1]["end"]
             plan["rows"] = owned_boot["rows"] + plan["rows"]
+    elif manual_guest_pick:
+        plan["rows"][0]["steps"][0]["args"] = {"cap": 60, "manual_guest_pick": True}
+        plan["rows"][0]["reads"].extend(("ssbu.ui:screen.context", "ssbu.ui:focus.source"))
+    if paired_session:
+        match = remaining[0]
+        pair_settings = json.loads(sources["pair.json"])
+        if not hardware:
+            match["steps"][0]["args"] = {"guest_native_film": True}
         if guest_course:
             add_guest_course(plan, join_row, match)
             if guest_ready:
@@ -314,6 +339,8 @@ if __name__ == "__main__":
     cli.add_argument("--pins", type=Path, required=True)
     cli.add_argument("--pair", type=Path)
     cli.add_argument("--hardware", action="store_true")
+    cli.add_argument("--manual-guest-pick", action="store_true",
+                     help="one pilot-driven guest fighter registration after automated host Accept")
     cli.add_argument("--guest-ready", action="store_true", help="prove the fresh A handback after reloading the one-target guest course")
     cli.add_argument("--guest-speed", action="store_true", help="compare the joined guest speed control across the stock match")
     cli.add_argument("--guest-panel", action="store_true", help="verify and restore joined guest partner controls across the match")
@@ -324,7 +351,7 @@ if __name__ == "__main__":
     cli.add_argument("--commit", help="nominal TrainingRooms release commit")
     cli.add_argument("--nro-sha256", help="nominal TrainingRooms release NRO SHA-256")
     cli.add_argument("--seat", help="the single canonical instance key for boot")
-    cli.add_argument("--interface", help="admitted real network interface for boot, or to prepend the owned Eden guest boot in paired-session")
-    cli.add_argument("--tile-tree", type=Path, help="Tile Cursor source for paired-session fighter registration")
+    cli.add_argument("--interface", help="admitted real network interface for boot, or to prepend the owned Eden guest boot in a paired mode")
+    cli.add_argument("--tile-tree", type=Path, help="Tile Cursor source for paired hosting and registration")
     cli.add_argument("--unpublished-create", choices=("allow", "refuse"))
     materialize(**vars(cli.parse_args()))

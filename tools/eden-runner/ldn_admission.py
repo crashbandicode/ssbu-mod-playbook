@@ -162,8 +162,21 @@ def _guest_css(values):
                 "css.smash", "local_wireless", "yes", "none", "native", "yes")
 
 
-def run(io, *, cap, ready_guest=None):
-    """Execute on two owned clients with fresh bridge reads and one dispatch per side."""
+MANUAL_PICK_CAP_SECONDS = 90
+
+
+def _pilot_css(values):
+    # This only identifies the screen where the pilot can look at the picture.
+    # The withheld Tile Cursor owner fields never authorize runner input.
+    return ((values.get("screen"), values.get("screen.context"), values.get("observation.active"),
+             values.get("focus.source")) == ("css.smash", "local_wireless", "yes", "tile.cursor")
+            and values.get("dialog") in ("none", "unknown")
+            and values.get("input.owner") in ("native", "unknown"))
+
+
+def run(io, *, cap, ready_guest=None, manual_guest=None):
+    """Execute bridge-authorized Join, optionally pausing for a pilot at guest CSS."""
+    _require(ready_guest is None or manual_guest is None, "choose one guest registration path")
     started = io.now()
     deadline = started + cap
     host, guest = io.read("host"), io.read("guest")
@@ -228,19 +241,22 @@ def run(io, *, cap, ready_guest=None):
         break
     else:
         raise RuntimeError("Local Wireless Join: timed out waiting for the named challenger")
-    def approved_host():
+    def approved_host(*, include_deadline=True):
         io.check()
         approved = _same_host(io.read("host"), hb, token, name)
         _host_ready(approved, "2/8")
-        _require(approved.get("dialog") == "none" and _owned(io, hb) == owner and io.now() < deadline,
+        _require(approved.get("dialog") == "none" and _owned(io, hb) == owner
+                 and (not include_deadline or io.now() < deadline),
                  "approved host, room or deadline changed during guest registration")
         return True
 
     registering = False
+    pilot_seconds = 0.0
+    has_registration = ready_guest is not None or manual_guest is not None
     while io.now() < deadline:
         io.check()
         a, b = io.read("host"), io.read("guest")
-        hv, gv = _same_host(a, hb, token, name), _block(b, gb, require_active=ready_guest is None)
+        hv, gv = _same_host(a, hb, token, name), _block(b, gb, require_active=not has_registration)
         pending = hv.get("ldn.request_pending")
         host_dialog = hv.get("dialog")
         if pending == "yes":
@@ -267,20 +283,33 @@ def run(io, *, cap, ready_guest=None):
                     "request_to_approval": approved - requested,
                     "approval_to_membership": observed - approved,
                 }
+                if manual_guest is not None:
+                    data["timing_seconds"].update({
+                        "manual_guest_registration": pilot_seconds,
+                        "admission_to_membership_bridge": observed - started - pilot_seconds,
+                        "approval_to_membership_bridge": observed - approved - pilot_seconds,
+                    })
+                    data["guest_registration"] = "hand-driven" if registering else "no-css-handoff"
                 io.save("joined", data)
                 return data
-        elif ready_guest is not None and _guest_css(gv):
+        elif ((ready_guest is not None and _guest_css(gv))
+              or (manual_guest is not None and _pilot_css(gv))):
             if not registering and host_closed:
                 _require(b["frame"] > current["frame"] and int(gv["observation"]) > int(current["values"]["observation"]),
                          "guest character select predates the native request")
                 registering = True
-                ready_guest(b, approved_host)
+                if manual_guest is not None:
+                    _require(io.now() < deadline, "timed out before the manual guest handoff")
+                    pilot_seconds = manual_guest(b, approved_host)
+                    deadline += pilot_seconds
+                else:
+                    ready_guest(b, approved_host)
         else:
             waiting_for_approval = (gv.get("screen"), gv.get("dialog")) == ("ldn.room_list", "ldn.wait")
-            inactive_transition = (ready_guest is not None
+            inactive_transition = (has_registration
                                    and gv.get("observation.active") == "no" and gv.get("screen") == "unknown"
                                    and gv.get("dialog") in ("none", "unknown"))
-            css_settling = (ready_guest is not None and gv.get("screen") == "css.smash"
+            css_settling = (has_registration and gv.get("screen") == "css.smash"
                             and gv.get("screen.context") == "local_wireless"
                             and gv.get("input.ready") == "no"
                             and gv.get("dialog") in ("none", "unknown")
@@ -338,6 +367,41 @@ class BridgeJoin:
                  "guest native character select changed before Ready")
         self.save("fighter", {"fighter": chosen, "screen": final, "tile": tile})
         self.send("guest", "plus", 120)
+
+    def manual_guest_pick(self, before, check_host):
+        """Pause at witnessed CSS so the pilot can use the owned guest's live picture."""
+        guest = self.seats["guest"]
+        picture = guest.shot("manual-guest-fighter-pick")
+        try:
+            with Path(picture).open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        except OSError as error:
+            raise RuntimeError("Local Wireless Join: the owned pilot picture could not be retained") from error
+        handoff = {"guest": before, "picture": str(picture), "sha256": digest,
+                   "cap_seconds": MANUAL_PICK_CAP_SECONDS}
+        check_host()
+        started = self.now()
+        self.save("manual-guest-pick-start", handoff)
+        print(json.dumps({"status": "MANUAL GUEST FIGHTER PICK", **handoff}), flush=True)
+        while self.now() - started < handoff["cap_seconds"]:
+            self.check()
+            state = self.read("guest")
+            values = _block(state, before["boot"], require_active=False)
+            screen = values.get("screen")
+            if (screen, values.get("observation.active")) == ("ldn.waiting", "yes"):
+                _require(state["frame"] > before["frame"]
+                         and int(values["observation"]) > int(before["values"]["observation"]),
+                         "guest Waiting predates the pictured fighter pick")
+                elapsed = self.now() - started
+                _require(elapsed < MANUAL_PICK_CAP_SECONDS, "hand-driven guest pick timed out")
+                check_host(include_deadline=False)
+                self.save("manual-guest-pick-end", {"guest": state, "seconds": elapsed})
+                return elapsed
+            transition = (screen, values.get("observation.active")) == ("unknown", "no")
+            _require(_pilot_css(values) or (transition and values.get("dialog") in ("none", "unknown")),
+                     "unexpected native guest screen during the hand-driven pick")
+            self.delay()
+        raise RuntimeError("Local Wireless Join: hand-driven guest pick timed out")
 
     def owned(self, boot):
         return self.context.runner.verify_ldn_peer(self.seats["host"].on, boot)

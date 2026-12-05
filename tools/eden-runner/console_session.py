@@ -112,7 +112,7 @@ def bind_packets(config, out, path):
             args.append("--hardware")
             if packet.get("pair"):
                 args.extend(("--pair", path(packet["pair"])))
-            for option in ("guest_course", "guest_panel", "guest_speed", "guest_ready", "guest_eggs"):
+            for option in ("guest_course", "guest_panel", "guest_speed", "guest_ready", "guest_eggs", "manual_guest_pick"):
                 if packet.get(option):
                     args.append("--" + option.replace("_", "-"))
             if packet.get("tile_tree"):
@@ -248,6 +248,11 @@ def validate(config, *, dry_run=False, session_out=None):
             raise ValueError(f"{name}: first solo practice must start the boot and measure Attack in Waiting")
         boot_probes[-1].extend((name, row) for row in packet.get("measure_after", ()))
         if packet.get("managed_peer") and "ldn-native-join" in selected:
+            join = next(row for row in rows if row["id"] == "ldn-native-join")
+            if not any(step.get("args", {}).get("manual_guest_pick") is True for step in join["steps"]
+                       if step.get("run") == "routes_online:ldn_join"):
+                raise ValueError(f"{name}: paired Join needs a person at the guest fighter pick; "
+                                 "materialize this row with manual_guest_pick enabled")
             boot_probes[-1].append((name, "ldn-native-join"))
         ordered = packet.get("ordered_leave", False)
         if type(ordered) is not bool or (ordered and (
