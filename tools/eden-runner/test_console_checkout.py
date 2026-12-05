@@ -47,6 +47,27 @@ class BaselineTests(unittest.TestCase):
         op = next(e for e in journal if e["path"] == "events.log" and e["operation"] == "restoring")
         self.assertEqual((op["before"], op["after"]), (sha(b"native close"), sha(b"initial log")))
 
+    def test_startup_files_with_native_close_append_and_prefix_replacement(self):
+        (self.sd / "events.log").unlink()
+        data = self.root / "cold-empty"
+        original = fixtures.checkout(self.disk, data)
+        log = self.sd / "events.log"
+        log.write_bytes(b"first boot")
+        def observe(name, allow_absent):
+            path = self.sd / name
+            return sha(path.read_bytes()) if path.exists() else None
+        fixtures.startup_files(data, "first", observe)
+        self.assertEqual(set(json.loads((data / "owned.json").read_bytes())), {"events.log"})
+        preclose = {"events.log": sha(log.read_bytes())}
+        fixtures.preclose_log(data, "events.log", log, preclose["events.log"])
+        log.write_bytes(b"other boot, unrelated bytes")
+        with self.assertRaisesRegex(RuntimeError, "append boundary"):
+            fixtures.restore(self.disk, data, preclose)
+        self.assertTrue(log.exists())
+        log.write_bytes(b"first boot plus game close")
+        fixtures.restore(self.disk, data, preclose)
+        self.assertEqual(fixtures.inventory(self.disk), original)
+
     def test_unexplained_extra_prevents_all_writes(self):
         (self.sd / "settings.json").write_bytes(b"changed")
         (self.sd / "unclaimed.json").write_bytes(b"leave me")
@@ -195,7 +216,7 @@ class SessionTests(unittest.TestCase):
             stack = __import__("contextlib").ExitStack()
             for name in ("claim","start_obs","open_dbi","launch","admit","down","close_to_dbi","finish_home","stop_obs","release"):
                 getattr(self.rig,name).side_effect = lambda *a,n=name: timeline.append(n)
-            for name in ("checkout","preclose","restore"):
+            for name in ("checkout","startup_files","preclose","restore"):
                 stack.enter_context(patch.object(self.session,name,side_effect=lambda n=name: timeline.append(n)))
             stack.enter_context(patch.object(self.session,"transaction",side_effect=lambda mode: timeline.append(mode)))
             stack.enter_context(patch.object(self.session,"admission_config",return_value={}))
@@ -210,7 +231,7 @@ class SessionTests(unittest.TestCase):
                         self.session.run()
                 else:
                     self.session.run()
-            self.assertEqual(timeline, ["claim","start_obs","open_dbi","checkout","add","launch","admit","rows","preclose",
+            self.assertEqual(timeline, ["claim","start_obs","open_dbi","checkout","add","launch","admit","startup_files","rows","preclose",
                                         "down","close_to_dbi","restore","remove","finish_home","stop_obs","release"])
 
     def test_unresolved_mutation_does_not_run_again(self):

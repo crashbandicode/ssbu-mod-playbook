@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "source_tree": "PRIVATE/TrainingRooms",
+  "bridge_tree": "PRIVATE/ssbu-hw-bridge",
+  "rig": {
+    "owner": "console-parity",
+    "device": "/dev/serial/by-id/OPERATOR-PAD",
+    "log_host": "console.invalid:6969",
+    "bridge_host": "console.invalid:6970",
+    "firmware": "switch-pad/0.2.1",
+    "mode": "pro",
+    "tr_version": "0.5.1",
+    "guard_mask": 268435455,
+    "pins": "packets/hw-btt/card-pins.json",
+    "navigation_profile": "PRIVATE/navigation/console-navigation.json",
+    "parity_session": {
+      "cold_title": {
+        "reference": "PRIVATE/screens/admission-v051-cold-title.png",
+        "frame": [
+          960,
+          540
+        ],
+        "roi": [
+          200,
+          101,
+          772,
+          459
+        ],
+        "sha256": "cb6d928ba6387600bfba29ab108deb662f55fa9b4d3e763abeeac62d34070e3a",
+        "tolerance": 4,
+        "source": "Dec 5 physical rig receipt"
+      },
+      "post_chord_main": {
+        "reference": "PRIVATE/screens/finalroom-main-positive.png",
+        "frame": [
+          960,
+          540
+        ],
+        "roi": [
+          9,
+          98,
+          442,
+          448
+        ],
+        "sha256": "2f05f64ed963e472b4dad2078568758119468ddff6edc5fd163d732fdd5b6f50",
+        "tolerance": 5,
+        "source": "Dec 5 physical rig receipt"
+      }
+    },
+    "obs": {
+      "scene": "Switch",
+      "source": "Switch",
+      "directory": "PRIVATE_ABSOLUTE_RECORDING_DIRECTORY"
+    }
+  },
+  "ftp": {
+    "host": "console.invalid",
+    "port": 5000,
+    "baseline": "PRIVATE/final-plugin-inventory.json",
+    "source": "PRIVATE/libssbu_hw_bridge.nro"
+  },
+  "packets": [
+    {
+      "name": "btt",
+      "family": "hw-btt",
+      "measure_after": [
+        "training"
+      ]
+    },
+    {
+      "name": "cpu",
+      "family": "hw-cpu-vis",
+      "measure_after": [
+        "training"
+      ],
+      "return_to_main": true
+    },
+    {
+      "name": "saves",
+      "family": "hw-saves",
+      "return_to_main": true
+    },
+    {
+      "name": "roster",
+      "family": "hw-roster",
+      "return_to_main": true
+    },
+    {
+      "name": "recordings",
+      "family": "hw-recordings",
+      "return_to_main": true
+    }
+  ],
+  "release": {
+    "commit": "ceea2a5432b5149a0671c0ad7818e8c949f73f55",
+    "sha256": "6ec21e7ecfe22ffcedef3c0bb9a78050063c7469964ec916cc6e9816096abad6"
+  }
+}

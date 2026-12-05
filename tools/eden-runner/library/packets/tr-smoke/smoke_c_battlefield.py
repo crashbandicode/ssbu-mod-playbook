@@ -189,7 +189,7 @@ def press_and_check(ctx, cue, name, sentinel, *, delta, expected_status, qualify
 def release_motion(ctx, scene="training"):
     if scene == "training":
         common.stop(ctx)
-        routes.tr_settings(ctx, values=SETTINGS)
+        common.configure_settings(ctx, values=SETTINGS)
         witness_settings(ctx)
         stock_floor(ctx)
     elif scene != "lobby":
@@ -483,6 +483,6 @@ def arrow_cases(ctx):
                 qualify=lambda at: at[axis] > limit if name in ("right", "top") else at[axis] < limit))
             common.stop(ctx)
         checks.assert_placements(data["cases"], ["arrow-" + k for k in ("left", "right", "top", "bottom")])
-    routes.tr_settings(ctx, values={"practice_cpu": [1, 0], "btt_start_save": [1, 0]})
+    common.configure_settings(ctx, values={"practice_cpu": [1, 0], "btt_start_save": [1, 0]})
     routes.tr_close(ctx)
     return data

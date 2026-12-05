@@ -1,0 +1,964 @@
+{
+  "schema": 1,
+  "procedures": [
+    {
+      "procedure": "EF-CPU-01",
+      "row": "cpu-hitstun-followup",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-01/verdict.json",
+      "review": [
+        "Pikachu Jab hits; Link jumps and performs Neutral Air in order."
+      ],
+      "remaining": [],
+      "description": "Mash + Followup: Mash Jump with Followup Neutral Air: after P1's jab the CPU jumps out of hitstun and airs",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-01"
+    },
+    {
+      "procedure": "EF-CPU-02",
+      "row": "cpu-always-dodge",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-02/verdict.json",
+      "review": [
+        "Repeated autonomous stationary spot dodges over at least 360 game frames."
+      ],
+      "remaining": [],
+      "description": "Mash Triggers Always (+Mash Spot Dodge): Mash Spot Dodge on Always: the standing CPU spot-dodges again and again with nobody touching it",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-02"
+    },
+    {
+      "procedure": "EF-CPU-03",
+      "row": "cpu-close-jump",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-03/verdict.json",
+      "review": [
+        "Far and untouched CPU stays idle; same-floor approach makes it jump with no attack."
+      ],
+      "remaining": [],
+      "description": "Mash Triggers Distance: Close: Mash Trigger Distance Close: the CPU stays put while P1 is far, then jumps when P1 walks next to it",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-03"
+    },
+    {
+      "procedure": "EF-CPU-04",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Need matched shieldstun contacts without accidental shield release; count two absorbed hits then native jump while a zero-offset control jumps earlier."
+      ],
+      "description": "OoS Offset (+Shield Hold, Shieldstun trigger): OoS Offset 2: the shielding CPU takes two hits on its shield, then jumps out",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-04"
+    },
+    {
+      "procedure": "EF-CPU-05",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-05/verdict.json",
+      "review": [],
+      "remaining": [
+        "The attached physical verdict did not establish both shield retaliation and a matched Jump control after the same hit. No qualified situation-override menu fixture in this packet."
+      ],
+      "description": "Situation overrides (+Mash Shield): Situation override Hitstun to Shield beats Mash Jump: after the jab the CPU shields instead of jumping",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-05"
+    },
+    {
+      "procedure": "EF-CPU-06",
+      "row": "cpu-air-dodge",
+      "coverage": "full",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Same-hit Up Smash/40% comparator, fenced airborne Air Dodge 34 and relative height."
+      ],
+      "remaining": [],
+      "description": "Airdodge Direction: Airdodge Direction Up: the launched CPU air-dodges upward and stays high",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-06",
+      "backends": [
+        "eden"
+      ],
+      "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
+      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit."
+    },
+    {
+      "procedure": "EF-CPU-07",
+      "row": "cpu-di",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Three matched Forward Smash/80% controls against DI Up; compare launch height at matched progress."
+      ],
+      "remaining": [
+        "Exact release original film and geometry review pending."
+      ],
+      "description": "DI Direction (+ the game's own blue DI effect): DI Direction Up: the same three smashes launch the CPU higher; the DI chip shows the game's blue DI effect",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-07",
+      "backends": [
+        "eden"
+      ],
+      "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
+      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit.",
+      "related_rows": [
+        "display-direction-art"
+      ]
+    },
+    {
+      "procedure": "EF-CPU-08",
+      "row": "cpu-sdi",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-08/verdict.json",
+      "review": [
+        "Ten matched Jabs; verify Out/High creates greater native separation than no SDI."
+      ],
+      "remaining": [],
+      "description": "SDI Direction + SDI Strength: SDI Strength High with SDI Out: the jabbed CPU slides further away from P1",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-08"
+    },
+    {
+      "procedure": "EF-CPU-09",
+      "row": "cpu-clatter",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-09/verdict.json",
+      "review": [
+        "Matched native standing grab; High releases sooner than None."
+      ],
+      "remaining": [],
+      "description": "Clatter Strength: Clatter Strength High: the grabbed CPU mashes free of P1's grab sooner than at the default",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-09"
+    },
+    {
+      "procedure": "EF-CPU-10",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Prior Ally drive did not acquire a native ledge catch with this spacing. Five seconds of idle CPU on stage would miss the assertion."
+      ],
+      "description": "Ledge Options: Ledge Options Wait only: the CPU knocked onto the ledge keeps hanging there instead of getting up",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-10"
+    },
+    {
+      "procedure": "EF-CPU-11",
+      "row": "cpu-tech-roll",
+      "coverage": "full",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Status 53 \u2192 hit \u2192 airborne fall 79 \u2192 grounded roll 104 across P1."
+      ],
+      "remaining": [],
+      "description": "Tech Options: Tech Options Roll Forwards only: the CPU smashed into the floor tech-rolls past P1",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-11",
+      "backends": [
+        "eden"
+      ],
+      "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
+      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit."
+    },
+    {
+      "procedure": "EF-CPU-12",
+      "row": "cpu-tech-getup",
+      "coverage": "full",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Status 53 \u2192 hit \u2192 airborne fall 79 \u2192 grounded Getup Attack 89."
+      ],
+      "remaining": [],
+      "description": "Mistech Options: Mistech Options Getup Attack: after a missed tech the CPU lies on the floor, then attacks as it gets up",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-12",
+      "backends": [
+        "eden"
+      ],
+      "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
+      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit."
+    },
+    {
+      "procedure": "EF-CPU-13",
+      "row": "cpu-tech-hide",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Matched status 104 with setting Off/On; judge CPU body, marker and return in film."
+      ],
+      "remaining": [
+        "Exact release original film and geometry review pending."
+      ],
+      "description": "Hide Tech Animations: Hide Tech Animations On: the CPU vanishes during its tech roll and is shown again at the end",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-13",
+      "backends": [
+        "eden"
+      ],
+      "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
+      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit."
+    },
+    {
+      "procedure": "EF-CPU-14",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-14/verdict.json",
+      "review": [],
+      "remaining": [
+        "Infinite must show an actual uninterrupted shield bubble through the three-hit string plus zero damage. A no-contact jab also leaves zero damage; independent shield contact is missing."
+      ],
+      "description": "Shield (Infinite; Hold/Constant/None): Shield Infinite: the CPU holds its shield through the whole jab string and takes no damage",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-14"
+    },
+    {
+      "procedure": "EF-CPU-15",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Need same reset positions and matching stable hold, then compare relative bubble height between real Neutral and Up shields. Positions and status alone have no bubble geometry."
+      ],
+      "description": "Shield Tilt: Shield Tilt Up: the CPU's held shield rides higher than the untilted shield and its feet show under it",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-15"
+    },
+    {
+      "procedure": "EF-CPU-16",
+      "row": "cpu-attack-angle",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Matched landed Link Jab \u2192 CPU Mario status 42 with Neutral and Up. Grade same-phase geometry in the original."
+      ],
+      "remaining": [
+        "Exact release original film and geometry review pending."
+      ],
+      "description": "Attack Angle: Attack Angle Up: the CPU's forward tilt after P1's jab is angled upward instead of straight",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-16",
+      "backends": [
+        "eden",
+        "switch"
+      ]
+    },
+    {
+      "procedure": "EF-CPU-17",
+      "row": "cpu-throw",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-17/verdict.json",
+      "review": [
+        "After landed Jab, Link captures and launches Pikachu behind Link after about 60 game frames."
+      ],
+      "remaining": [],
+      "description": "Throw + Throw Delay: Throw Backward with Throw Delay 60: the CPU grabs P1, holds about a second, then throws P1 behind it",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-17"
+    },
+    {
+      "procedure": "EF-CPU-18",
+      "row": "cpu-pummel",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-18/verdict.json",
+      "review": [
+        "After one qualified Jab, Link captures and pummels more than once."
+      ],
+      "remaining": [],
+      "description": "Pummel Delay: Pummel Delay 0: the CPU that grabbed P1 pummels it repeatedly and P1's damage rises",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-18"
+    },
+    {
+      "procedure": "EF-CPU-19",
+      "row": "cpu-falling-aerial",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-19/verdict.json",
+      "review": [
+        "Compare matched grounded Jabs; Neutral Air after apex versus while rising."
+      ],
+      "remaining": [],
+      "description": "Falling Aerials (+Mash aerials): Falling Aerials Yes: the CPU's neutral air comes later, on the way down",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-19"
+    },
+    {
+      "procedure": "EF-CPU-20",
+      "row": "cpu-in-drift",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-20/verdict.json",
+      "review": [
+        "Forward Air crosses P1 with In drift, stationary control remains on original side."
+      ],
+      "remaining": [],
+      "description": "Aerial Drift: Aerial Drift In: during its mashed forward air the CPU holds the stick toward P1 and drifts over to it",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-20"
+    },
+    {
+      "procedure": "EF-CPU-21",
+      "row": "cpu-hop-fastfall",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-21/verdict.json",
+      "review": [
+        "Short hop and Fast Fall give a lower peak and fewer sampled air frames."
+      ],
+      "remaining": [],
+      "description": "Full Hop + Fast Fall: Full Hop No and Fast Fall Yes: the CPU's jump peaks lower than the default full hop and it drops fast",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-21"
+    },
+    {
+      "procedure": "EF-CPU-22",
+      "row": "cpu-crouch",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-22/verdict.json",
+      "review": [
+        "CPU visibly stands, crouches and stands again at unchanged coordinates."
+      ],
+      "remaining": [],
+      "description": "Crouch: Crouch On: the CPU crouches in place instead of standing",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-22"
+    },
+    {
+      "procedure": "EF-CPU-23",
+      "row": "cpu-hidden",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-23/verdict.json",
+      "review": [
+        "CPU body, pointer and % panel disappear; same Jab whiffs and lands again after restoration."
+      ],
+      "remaining": [],
+      "description": "Hide CPU: Hide CPU On: the CPU vanishes with its tag and panel and P1's jab hits nothing; Off brings it back",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-23"
+    },
+    {
+      "procedure": "EF-CPU-24",
+      "row": "cpu-hitstun-followup",
+      "coverage": "partial",
+      "physical": "carried",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-01/verdict.json",
+      "review": [
+        "Pikachu Jab hits; Link jumps and performs Neutral Air in order."
+      ],
+      "remaining": [
+        "The Jump/Aerial, spot dodge, Forward Tilt, defenses and Grab rows are representative. Each unobserved individual alternative retains its own requirement."
+      ],
+      "description": "Mash action values: Shield, Roll Forwards/Backwards, Neutral/Forward/Back/Up/Down Air, Specials, Smashes, Jab, Tilts, Grab, Dash, Dash Attack, Air Dodge",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-24"
+    },
+    {
+      "procedure": "EF-CPU-25",
+      "row": "cpu-always-dodge",
+      "coverage": "partial",
+      "physical": "carried",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-02/verdict.json",
+      "review": [
+        "Repeated autonomous stationary spot dodges over at least 360 game frames."
+      ],
+      "remaining": [
+        "Always and Close have full rows; actual Hitstun and Tumble selected in other effect rows. Need events for each separate trigger, notably Footstool, Ledge Trump and Landing."
+      ],
+      "description": "Mash Triggers Grounded / Airborne / Distance Mid and Far / Hitstun / Tumble / Footstool / Ledge Trump / Landing / Clatter",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-25"
+    },
+    {
+      "procedure": "EF-CPU-26",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Parry and ledge/tech/mistech require a separately qualified 1\u20133-game-frame trigger. A bounded fenced position wait shows a status, but cannot attribute the adjacent edge to a configured trigger."
+      ],
+      "description": "Mash Triggers Parry / Ledge Option / Tech Option / Mistech Option",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-26"
+    },
+    {
+      "procedure": "EF-CPU-27",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Recording dependency: a disposable short recording must be bound to each CPU slot, then matched to actual post-Jab and ledge playback. Recorded content/contents custody not part of this packet."
+      ],
+      "description": "Mash action Playback Slot 1-5 (and the Ledge Playback Slot options)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-27"
+    },
+    {
+      "procedure": "EF-CPU-28",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-CPU-05/verdict.json",
+      "review": [],
+      "remaining": [
+        "The twelve remaining override cases require distinct native setup/event plus overridden action; they cannot reuse the Hitstun override result as evidence."
+      ],
+      "description": "Situation overrides: the 12 other situations",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-28"
+    },
+    {
+      "procedure": "EF-CPU-29",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Up, Out, High and None cover representative effects only. Each additional chip, weighting choice and Normal/Medium strength requires its own admitted controls."
+      ],
+      "description": "Airdodge / DI / SDI Direction other chips and weights, SDI Strength Normal/Medium, Clatter Normal/Medium",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-29"
+    },
+    {
+      "procedure": "EF-CPU-30",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Existing Dodge row proves distinct cycles, not off/on interval growth or reset. Need a bounded sample of every start and neutral after L+R+A; archived 546/704 ms is not the same game clock."
+      ],
+      "description": "Dodge Staling Off holds after a Training reset (L+R+A)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-30"
+    },
+    {
+      "procedure": "EF-CPU-31",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Depends on unqualified EF-CPU-10 ledge catch plus the native option-start edge; the menu field is not an actual delay measurement."
+      ],
+      "description": "Ledge Delay (frames before the ledge option)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-31"
+    },
+    {
+      "procedure": "EF-CPU-32",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Frame-accurate onset and eligibility/action observations on one game clock are missing. Fenced pos and elapsed wall/capture frames do not count input or fast-fall eligibility frames."
+      ],
+      "description": "Delay rows: Reaction Time, Aerial Delay, Fast Fall Delay (and OoS Offset / Throw / Pummel delay counting at any Game speed)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-32"
+    },
+    {
+      "procedure": "EF-CPU-33",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Representative choices have their own rows; distinct tech/mistech, shield, throw, and Random outcomes are not interchangeable with one observed setting."
+      ],
+      "description": "Tech / Mistech option values; Shield Hold / Constant / None; Throw Forward/Up/Down/None; Falling Aerials Random; Full Hop / Fast Fall Random",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-33"
+    },
+    {
+      "procedure": "EF-CPU-34",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Stock CSS re-entry is available; effective ai_rank is absent from this release readback. The one-time mismatch notice and matching behavior are separate partial assertions (older #74)."
+      ],
+      "description": "CPU Level 7: the Training notice names both levels and the CPU plays at it",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-34"
+    },
+    {
+      "procedure": "EF-CPU-35",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Real waiting-room partner/effective AI rank plus state after room recreation are not exposed by current solo waiting-room witness. Training rank does not qualify."
+      ],
+      "description": "CPU Level in the lobby: practice partners play at the mod's level; lobby practice settings persist",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-35"
+    },
+    {
+      "procedure": "EF-CPU-36",
+      "row": null,
+      "coverage": "pending",
+      "physical": "excluded",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Actual Quickplay is outside the authorized offline phase. Read-only Deluxe overlay in Training cannot exercise pilot control in a network match."
+      ],
+      "description": "CPU pilot arms in an online Quickplay match (P1 played by the CPU)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-36"
+    },
+    {
+      "procedure": "EF-CPU-37",
+      "row": null,
+      "coverage": "pending",
+      "physical": "excluded",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Requires a second independently identified controller with native CPU Behavior=Control and attributable actions; a Pro remap or CPU movement on one pad does not qualify."
+      ],
+      "description": "P2 controls the CPU with Behavior = Control; L+R+A reset and Mii swaps under Control",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-37"
+    },
+    {
+      "procedure": "EF-CPU-38",
+      "row": "display-pilot-information",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Open read-only actual P1 Control informational row, film CPU pilot plugin and preserve settings."
+      ],
+      "remaining": [
+        "Exact release original film and geometry review pending."
+      ],
+      "description": "Player 1 control row: read-only \"CPU pilot plugin\" (pilot on the card)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-38",
+      "backends": [
+        "eden",
+        "switch"
+      ]
+    },
+    {
+      "procedure": "EF-DC-01",
+      "row": "display-menu-cycle",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-01/verdict.json",
+      "review": [
+        "Five native permission-correct page tabs, then B to native Training."
+      ],
+      "remaining": [],
+      "description": "Menu smoke: open over Training, five page tabs, close",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-01"
+    },
+    {
+      "procedure": "EF-DC-02",
+      "row": "display-strip-exchange",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-02/verdict.json",
+      "review": [
+        "Startup, active, recovery, hitstun colors and ADVANTAGE.",
+        "Compare marked idle frames at least .70 seconds apart; next landed exchange changes strip."
+      ],
+      "remaining": [],
+      "description": "Frame strip: lanes and colours, ADVANTAGE on hit, freeze after idle",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-02"
+    },
+    {
+      "procedure": "EF-DC-03",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-03/verdict.json",
+      "review": [],
+      "remaining": [
+        "Need native left-stick, right-stick and input-edge controls with readable chip/arrow crops; plain landed Jab strip exchange lacks C-stick and individual input layers."
+      ],
+      "description": "Frame strip: stick row, input chips, C-stick chip arrow",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-03"
+    },
+    {
+      "procedure": "EF-DC-04",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Need a positively identified shield contact and signed shield ADVANTAGE field at the same moment. Hit ADVANTAGE and HP=0 without contact do not satisfy this clause."
+      ],
+      "description": "Frame strip: ADVANTAGE on shield (CPU holds shield)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-04"
+    },
+    {
+      "procedure": "EF-DC-05",
+      "row": "display-save-notice",
+      "coverage": "partial",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-05/verdict.json",
+      "review": [
+        "Save State / Saved notice on dark rectangular plate, distinct from strip."
+      ],
+      "remaining": [
+        "Private blank numbered fixture only; equivalent named Save 2 binding, old table and hash restoration is a separate named-save workflow.",
+        "Physical Save 2 custody and verified Save 1 restoration use the manual named-save procedure; this row only writes a blank private Eden fixture."
+      ],
+      "description": "Notice plate: Save State notice on a dark plate",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-05"
+    },
+    {
+      "procedure": "EF-DC-06",
+      "row": "display-strip-toggle",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-06/verdict.json",
+      "review": [
+        "R+Down twice hides and shows strip while Training remains in native input."
+      ],
+      "remaining": [],
+      "description": "Input display chord R + D-pad Down hides / shows the strip",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-06"
+    },
+    {
+      "procedure": "EF-DC-07",
+      "row": "display-jab-notice",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-07/verdict.json",
+      "review": [
+        "Frame Advantage \u221210 notice with strip hidden; Jab lands."
+      ],
+      "remaining": [],
+      "description": "Frame Advantage notice after a jab (strip hidden)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-07"
+    },
+    {
+      "procedure": "EF-DC-08",
+      "row": "display-hud",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-08/verdict.json",
+      "review": [
+        "OFF hides both damage panels and pointers while strip unchanged; On restores."
+      ],
+      "remaining": [],
+      "description": "HUD Off removes the damage panels and pointers",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-08"
+    },
+    {
+      "procedure": "EF-DC-09",
+      "row": "display-reset",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-09/verdict.json",
+      "review": [
+        "Actual landed exchange; L+R+A resets both positions and damage and clears input strip."
+      ],
+      "remaining": [],
+      "description": "L+R+A Reset clears the exchange and the strip",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-09"
+    },
+    {
+      "procedure": "EF-DC-10",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-10/verdict.json",
+      "review": [],
+      "remaining": [
+        "Sweet, Sour and Late must each be isolated from the same admitted fighter move with independently readable label and matching hit state; no position/move fixture established."
+      ],
+      "description": "Spot labels: Sweet / Sour / Late on the hit block",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-10"
+    },
+    {
+      "procedure": "EF-DC-11",
+      "row": "display-hit-hurt-grab",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-11/verdict.json",
+      "review": [
+        "Normal-speed shield and body hurtboxes; quarter-speed red attack disc and magenta grab with grey hurtboxes; compare visualization Off."
+      ],
+      "remaining": [],
+      "description": "Hitbox Visualization: hitboxes, hurtbox pills, magenta grab box, hurtboxes kept while grabbing",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-11"
+    },
+    {
+      "procedure": "EF-DC-12",
+      "row": "display-fireball",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-12/verdict.json",
+      "review": [
+        "Two actual neutral Specials at matched positions; red moving volume only with Hitboxes On."
+      ],
+      "remaining": [],
+      "description": "Hitbox Visualization: Mario fireball hitbox drawn while it flies",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-12"
+    },
+    {
+      "procedure": "EF-DC-13",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-13/verdict.json",
+      "review": [],
+      "remaining": [
+        "Quarter-speed visualization supplies real action frames but no qualified overlay-vs-knockback launch angle/direction and matched Off control."
+      ],
+      "description": "Hitbox Visualization: launch angles",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-13"
+    },
+    {
+      "procedure": "EF-DC-14",
+      "row": "display-mario-wind",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Matched qualified Mario Down Special and grounded Cape; grade sky-blue FLUDD and olive Cape independently."
+      ],
+      "remaining": [
+        "Prior Ally shows light-blue F.L.U.D.D. and real grounded Cape status 477; the actual Cape take shows no independently identifiable olive area. A native move receipt is insufficient for area geometry."
+      ],
+      "description": "Hitbox Visualization: windbox (F.L.U.D.D.) and wind area box (cape)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-14",
+      "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md"
+    },
+    {
+      "procedure": "EF-DC-15",
+      "row": "display-mario-dodge",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Real native Spot Dodge and Forward Roll; grade yellow in those states and grey at idle."
+      ],
+      "remaining": [
+        "Historical Ally film shows yellow Spot Dodge/Roll and ordinary grey. Unambiguous revival-platform yellow and native green invulnerability states with matched empty/Off remain separate."
+      ],
+      "description": "Legend hurtbox states: grey, yellow (spot dodge, roll, revival platform), green",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-15",
+      "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md"
+    },
+    {
+      "procedure": "EF-DC-16",
+      "row": "display-ganondorf",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Actual Up Tilt whiffs at quarter speed; compare blue wind only while configured On."
+      ],
+      "remaining": [
+        "Find distinct olive area and straight white direction stripe; prior matched film did not establish either."
+      ],
+      "description": "Legend: sky-blue windbox and olive wind area, Ganondorf up tilt",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-16"
+    },
+    {
+      "procedure": "EF-DC-17",
+      "row": "display-olimar",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Olimar same fixture plus native status 55 and held victim control. Contrast separate follower pills and moving magenta disc against both toggles Off."
+      ],
+      "remaining": [
+        "Exact current matched On/Off original picture review with separate Pikmin and body ownership."
+      ],
+      "description": "Olimar: Pikmin article hurtboxes On/Off and the Pikmin grab box",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-17",
+      "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md"
+    },
+    {
+      "procedure": "EF-DC-18",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Combo drill/recording dependency: genuine retained combo and progression under the input strip required, cannot adopt a private recording or credit the ordinary strip alone."
+      ],
+      "description": "Combo helper bar under the strip (#42)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-18"
+    },
+    {
+      "procedure": "EF-DC-19",
+      "row": null,
+      "coverage": "pending",
+      "physical": "excluded",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "New-install six-reminder proof requires an expressly disposable pristine profile and first-load lifecycle. This exact full-card runner uses a warmed profile and cannot silently reset it."
+      ],
+      "description": "Six intro reminders on a new install (#65)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-19"
+    },
+    {
+      "procedure": "EF-DC-20",
+      "row": null,
+      "coverage": "partial",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/v051-LDN-66/verdict.json",
+      "review": [
+        "Same actual waiting-room Jab, volume On versus stock effects Off."
+      ],
+      "remaining": [
+        "Native solo-room donor uses the existing room checkpoint; the current solo fighter may differ from the original Mario."
+      ],
+      "dependency": "hw-btt solo-room checkpoint",
+      "hook": "room_display.py:run",
+      "description": "Waiting-room hitboxes resolve (#66)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-20"
+    },
+    {
+      "procedure": "EF-DC-21",
+      "row": null,
+      "coverage": "pending",
+      "physical": "not-ported",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "A gameplay row cannot establish no heap in hooks or an intentionally absent native seam. Engineering gate and matching startup log required."
+      ],
+      "description": "Seam self-check / no heap in hooks (#72, #73)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-21"
+    },
+    {
+      "procedure": "EF-DC-22",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Read-only offline Deluxe rows are permitted; the dedicated procedure needs an actual CPU Pilot page with rows and control of the same reversible chord after close. Status-only or bare overlay title is insufficient."
+      ],
+      "description": "Online Deluxe holds back chords (#86, #87)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-22"
+    },
+    {
+      "procedure": "EF-DC-23",
+      "row": null,
+      "coverage": "pending",
+      "physical": "excluded",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Physical GameCube-mode controller and its independently qualified Z/L/R ownership required. A Pro remap cannot give the requested gamepad species/analog trigger proof."
+      ],
+      "description": "GameCube controller chord buttons (#88)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-23"
+    },
+    {
+      "procedure": "EF-DC-24",
+      "row": null,
+      "coverage": "partial",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/v051-solo-LDN-panel/verdict.json",
+      "review": [
+        "Waiting-room exchange strip visible, hidden with stock Plus and restored when closed."
+      ],
+      "remaining": [
+        "Native donor covers solo strip suppression; original joined TRUE combo and distinct player/partner controls remain split."
+      ],
+      "dependency": "hw-btt solo-room checkpoint",
+      "hook": "room_display.py:run",
+      "description": "Strip hides in waiting rooms (#92)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-24"
+    },
+    {
+      "procedure": "EF-DC-25",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Need same-clock native input edge and game action at each admitted speed (all \u226518-frame target). Fenced current game frame alone does not reveal the original input edge."
+      ],
+      "description": "Input Delay counts game frames (#93)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-25"
+    },
+    {
+      "procedure": "EF-DC-26",
+      "row": null,
+      "coverage": "pending",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [],
+      "remaining": [
+        "Need independently observed hitstun/end and first actionable input with matched LINK/INPUT/LAST text after history has aged; exchange/scrollback alone lacks those mechanics."
+      ],
+      "description": "Strip readouts LINK / INPUT / LAST and advantage vs published frame data (#7, #8)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-26"
+    },
+    {
+      "procedure": "EF-DC-27",
+      "row": "display-samus-shape",
+      "coverage": "partial",
+      "physical": "pending-setup",
+      "physical_receipt": null,
+      "review": [
+        "Pad-qualified native standing grab and captured/pulled CPU, paired overlays. Grade one continuous active tether interval in the original."
+      ],
+      "remaining": [
+        "Historical Samus approach + Shield/Attack overlap is available, but exact release uninterrupted one-time tether/continued pull interval, with grabbable spacing and correct owner, remains unqualified."
+      ],
+      "description": "Samus tether grab box drawn once (#103)",
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-27"
+    }
+  ],
+  "recipe_rows": {
+    "85": {
+      "row": "display-menu-cycle",
+      "remaining": "All five footer crop texts must be graded."
+    },
+    "96": {
+      "row": "cpu-autonomous-rolls",
+      "remaining": "New native independent forward and back originals pending."
+    },
+    "99": {
+      "row": "display-taunts",
+      "remaining": "Gameplay D-pad taunt suppression is a separate effect."
+    },
+    "112": {
+      "row": "display-scrollback",
+      "remaining": "New native current-packet take pending."
+    },
+    "98": {
+      "row": "display-direction-art",
+      "remaining": "Grade blue art in DI and SDI against the blank film control."
+    },
+    "100": {
+      "row": "display-ridley-shape",
+      "remaining": "Grade same-phase connected red tail capsule against Off; native Forward Tilt qualification is separate."
+    },
+    "103": {
+      "row": "display-samus-shape",
+      "remaining": "Grade the extension, single active capsule and real pull in the exact native original."
+    },
+    "104": {
+      "row": "display-olimar",
+      "remaining": "Grade the magenta disc ownership before contact, and distinct article pills."
+    },
+    "105": {
+      "row": "display-samus-shape",
+      "related_rows": [
+        "display-hit-hurt-grab"
+      ],
+      "remaining": "Grade the two fighters' actual own-body hurtboxes while holding."
+    }
+  }
+}

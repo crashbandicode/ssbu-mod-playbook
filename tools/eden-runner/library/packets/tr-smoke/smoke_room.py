@@ -90,11 +90,14 @@ def proof(ctx):
     with common.take(ctx, "solo-room-entry", data, cap=240) as cue:
         common.stop(ctx)
         wanted = {**terrain.SETTINGS, "lobby_practice": [1, 0], "lobby_items": [0, 1]}
-        routes.tr_settings(ctx, values=wanted)
+        common.configure_settings(ctx, values=wanted)
         settings = routes._current_settings(ctx, 8)["menu"]
         if any(settings.get(key) != value for key, value in wanted.items()):
             raise RuntimeError("Native pre-room settings did not read back")
         routes.tr_close(ctx)
+        if routes.on_switch(ctx) or ctx.runner.plan.get("native_settings_only"):
+            import native_settings
+            data["stage_selection"] = native_settings.lobby_battlefield(ctx)
         data["training_quit"] = routes.back_to_main(ctx)
         routes.to_main(ctx)
         data["main"] = common.still(ctx, "stock-main-before-own-room")

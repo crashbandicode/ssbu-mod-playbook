@@ -101,7 +101,7 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
     for row in plan["rows"]:
         row["on"] = instance
     if hardware:
-        plan["session_recording"] = {"on":"sw","marks":["row-start","row-end"],"per_row_files":False}
+        plan["session_recording"] = {"on":"sw","marks":["row-start","row-end"],"per_row_files":True}
     if eden_diagnostics:
         if not release_nro or not release_elf:
             raise ValueError("Eden diagnostics need both --release-nro and --release-elf")

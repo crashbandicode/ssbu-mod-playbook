@@ -187,6 +187,53 @@ def run(a):
         raise
 
 
+def reconcile_session(ftp, folder, original, bridge_sha, mode):
+    """Finish an interrupted session add/remove only when full readbacks prove its outcome."""
+    import tempfile
+    from physical_bridge import atomic_json
+    folder = Path(folder)
+    journal_path = folder / "journal.json"
+    journal = json.loads(journal_path.read_bytes())
+    require(mode in ("add", "remove") and journal and journal[0].get("mode") == mode,
+            "wrong interrupted transaction")
+    require(bridge_sha in (SHA, CANDIDATE_SHA) and NAME not in original and len(original) == 20,
+            "invalid reconciliation lineup")
+    phases = {entry["phase"] for entry in journal}
+    installed = {**original, NAME: {"sha256":bridge_sha, "bytes":SIZE}}
+    before, after = (original, installed) if mode == "add" else (installed, original)
+    require(any(e.get("phase") == "before" and e.get("files") == before for e in journal),
+            "no complete original readback")
+    require(("placing" if mode == "add" else "removing") in phases,
+            "mutation has no recorded intent")
+    with tempfile.TemporaryDirectory(dir=folder, prefix="recover-") as scratch:
+        directory = Path(scratch)
+        def verify(expected, label):
+            names = listing(ftp, PLUGINS)
+            require(names == sorted(expected), "unexpected recovery lineup")
+            for n in names:
+                item = expected[n]
+                digest = retrieve(ftp, PLUGINS+"/"+n, directory/(label+n), item["bytes"])
+                require(digest == item["sha256"], "recovery hash mismatch: "+n)
+        names = listing(ftp, PLUGINS)
+        stage = "/ultimate/TrainingRooms/install/libssbu_hw_bridge-"+bridge_sha[:16]+".stage"
+        path = PurePosixPath(stage)
+        if mode == "add":
+            present = path.name in listing(ftp, str(path.parent))
+            require(present == (NAME not in names), "ambiguous staged bridge")
+        if names == sorted(before):
+            verify(before,"before-")
+            if mode == "add":
+                require(retrieve(ftp, stage, directory/"stage", SIZE) == bridge_sha, "stage changed")
+                ftp.rename(stage, PLUGINS+"/"+NAME)
+            else:
+                ftp.delete(PLUGINS+"/"+NAME)
+        verify(after,"after-")
+        if mode == "add":
+            require(path.name not in listing(ftp,str(path.parent)), "stage remains after placement")
+    journal.extend([{"phase":"after","files":after,"recovered":True},{"phase":"verified","recovered":True}])
+    atomic_json(journal_path, journal)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["verify", "add", "remove", "replace", "bridge-swap"])

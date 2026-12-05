@@ -10,7 +10,9 @@ ROOT = "/ultimate/TrainingRooms"
 OWNED_DIRS = {"layouts", "saves", "macros", "combos", "sequences", "setups", "replay_captures"}
 
 
-ROOT_BOOKKEEPING = {"settings.json", "events.log", "recording-index.json", "save_states.json"}
+ROOT_BOOKKEEPING = {"settings.json", "events.log", "recording-index.json", "save_states.json",
+                    "cycle_preload.ini", "replay_capture.ini", "practice-diagnostics.log"}
+APPEND_LOGS = {"events.log", "practice-diagnostics.log"}
 
 
 def components(relative):
@@ -68,8 +70,9 @@ def inventory(ftp, contents=None):
 
     def walk(relative):
         entries = listing(ftp, relative)
-        if not relative and "settings.json" not in entries and not getattr(ftp, "private_profile", False):
-            raise RuntimeError("TrainingRooms root not identified")
+        if (not relative and "settings.json" not in entries and not getattr(ftp, "private_profile", False)
+                and ftp.pwd().rstrip("/") != ROOT):
+            raise RuntimeError("TrainingRooms root not identified by CWD/PWD")
         dirs[relative] = sorted(entries)
         for name, (kind, size) in sorted(entries.items()):
             child = relative + "/" + name if relative else name
@@ -114,9 +117,52 @@ def record_owned(out, row, relative, digest):
         raise ValueError("output collides with baseline or has no proven parent: " + relative)
     ledger = json.loads((out / "owned.json").read_text())
     previous = ledger.get(relative)
+    if previous and previous["row"] == row and previous["sha256"] == digest:
+        return
     ledger[relative] = {"row": row, "sha256": digest,
                         "history": (previous["history"] if previous else []) + [[row, digest]]}
     atomic_json(out / "owned.json", ledger)
+
+
+def startup_files(out, boot, observe):
+    """Claim a known game-created root file only after baseline absence and a fresh read."""
+    out = Path(out)
+    original = json.loads((out / "baseline.json").read_bytes())["files"]
+    for name in sorted(ROOT_BOOKKEEPING - original.keys()):
+        digest = observe(name, allow_absent=True)
+        if digest:
+            record_owned(out, "startup-" + boot, name, digest)
+
+
+def preclose_log(out, name, path, digest):
+    """Bind an appendable log to its entire pre-close byte prefix."""
+    if name not in APPEND_LOGS:
+        raise ValueError("not a native append log")
+    with Path(path).open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise RuntimeError("preclose log changed during measurement: " + name)
+        size = stream.seek(0, 2)
+    out = Path(out)
+    record_owned(out, "preclose-native-log", name, digest)
+    receipt = out / "log-prefixes.json"
+    proofs = json.loads(receipt.read_bytes()) if receipt.exists() else {}
+    proofs[name] = {"bytes": size, "sha256": digest}
+    atomic_json(receipt, proofs)
+
+
+def closed_log_digest(ftp, name, actual, prefix):
+    left = prefix["bytes"]
+    hashed = hashlib.sha256()
+    class Prefix:
+        def write(self, block):
+            nonlocal left
+            count = min(left, len(block))
+            hashed.update(block[:count])
+            left -= count
+    digest = retrieve(ftp, name, actual["bytes"], Prefix())
+    if left or hashed.hexdigest() != prefix["sha256"] or digest != actual["sha256"]:
+        raise RuntimeError("native log changed before its append boundary: " + name)
+    return digest
 
 
 def restore(ftp, out, preclose):
@@ -132,6 +178,8 @@ def restore(ftp, out, preclose):
         atomic_json(journal_path, journal)
 
     live = inventory(ftp)
+    prefix_path = out / "log-prefixes.json"
+    prefixes = json.loads(prefix_path.read_bytes()) if prefix_path.exists() else {}
     original = baseline["files"]
     if set(preclose) - (set(original) | set(owned)):
         raise RuntimeError("unaccounted preclose path")
@@ -156,7 +204,12 @@ def restore(ftp, out, preclose):
         if relative in live["files"]:
             expected_dirs[folder].add(parts[-1])
             if live["files"][relative]["sha256"] != receipt["sha256"]:
-                raise RuntimeError("owned output digest changed: " + relative)
+                prefix = prefixes.get(relative, {})
+                if relative not in APPEND_LOGS or prefix.get("sha256") != receipt["sha256"]:
+                    raise RuntimeError("owned output digest changed: " + relative)
+                closed = closed_log_digest(ftp, relative, live["files"][relative], prefix)
+                mark("close-appended", relative, prefix=prefix, closed_sha256=closed)
+                receipt = {**receipt, "sha256": closed}
             pending[relative] = receipt
         elif ("removing", relative) not in started:
             raise RuntimeError("owned output absent before removal: " + relative)

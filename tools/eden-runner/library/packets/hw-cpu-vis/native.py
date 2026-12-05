@@ -1,0 +1,356 @@
+"""Shared pad actions and structured evidence for the CPU/visualization packet."""
+from contextlib import contextmanager
+from hashlib import file_digest
+import json
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import film
+import routes
+from predicates import gap, require
+
+CPU = "cpu"
+DISPLAY = "display_controls"
+P1_CPU = ("Pikachu", "Link")
+STAGE = {"Battlefield": 0, "Training": 308}
+PLUGIN_DIR = "user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def save(ctx, label, data):
+    return routes._save(ctx, label, data)
+
+
+def settings(ctx):
+    source = "settings" if routes.on_switch(ctx) else "sdmc:ultimate/TrainingRooms/settings.json"
+    return json.loads(routes.instance_path(ctx, source).read_bytes())["menu"]
+
+
+def menu(ctx, cap=6):
+    return routes._tr_current(routes.BridgePickerIO(ctx), time.monotonic() + cap)
+
+
+def state(ctx, provider, expected, cap=6):
+    def match(block):
+        values = block["values"]
+        return not block["filtered"] and all(values.get(k) == v for k, v in expected.items()), str(values)
+    block, _ = ctx.runner._state_block(ctx.on, provider, cap, match, ask_every=.04)
+    return block["values"]
+
+
+def tap_menu(ctx, before, button, cap=6):
+    return routes._tr_input(routes.BridgePickerIO(ctx), before, button, time.monotonic() + cap)
+
+
+def verify_stage(ctx, stage, pair):
+    state = routes.native_state(ctx, fresh=("pos",), cap=4)
+    require(state.get("scene", {}).get("class") == "training"
+            and state.get("stage") == STAGE[stage], "native Training stage mismatch")
+    actors = [state["pos"][index] for index in (0, 1)]
+    require([actor["kind"] for actor in actors] == [routes.fighter_entry(name)["kind"] for name in pair],
+            "wrong fighter roles")
+    return actors
+
+
+def boot_pin(ctx):
+    plan = ctx.runner.plan
+    config = json.loads((Path(ctx.runner.out).parent / "config.json").read_bytes())
+    require(config["card_lineup"].get("staged"), "full card lineup was not staged")
+    plugins = Path(ctx.instance["profile"]) / PLUGIN_DIR
+    expected = {"libtraining_rooms.nro": plan["target"]["plugin"]["nro_sha256"],
+                "libssbu_hw_bridge.nro": plan["target"]["bridge_sha256"]}
+    observed = {}
+    modules = ctx.call("modules.list")["modules"]
+    for name, sha in expected.items():
+        path = plugins / name
+        actual = digest(path)
+        with path.open("rb") as stream:
+            build_id = stream.read(0x60)[0x40:0x60].hex()
+        require(actual == sha and len([m for m in modules if m.get("build_id", "").lower() == build_id]) == 1,
+                f"mounted {name} does not match the admitted binary")
+        observed[name] = {"sha256": actual, "build_id": build_id}
+    return observed
+
+
+def verify_lineup(ctx):
+    config = json.loads((Path(ctx.runner.out).parent / "config.json").read_bytes())
+    pins = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
+    plugins = Path(ctx.instance["profile"]) / PLUGIN_DIR
+    actual = {path.relative_to(plugins).as_posix(): digest(path) for path in sorted(plugins.rglob("*.nro"))}
+    require(config["card_lineup"].get("staged") and actual == pins and len(actual) == 21,
+            "mounted plugin inventory differs from the full card snapshot")
+    return actual
+
+
+def physical_journal(ctx):
+    return json.loads((routes.instance_path(ctx, "bridge_log").parent / "journal.json").read_bytes())
+
+
+def frontend(ctx):
+    if routes.on_switch(ctx):
+        journal = physical_journal(ctx)
+        target = ctx.runner.plan["target"]
+        pinned = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
+        lineup = journal["lineup"]
+        require(lineup.get("plugins") == pinned and lineup.get("plugin_count") == 21
+                and lineup.get("release_sha256") == target["plugin"]["nro_sha256"]
+                and pinned.get("libssbu_hw_bridge.nro") == target["bridge_sha256"]
+                and journal.get("physical_identity", {}).get("boot"),
+                "physical admission does not match the exact card pins")
+        return save(ctx, "cpu-vis-boot", {"bridge": routes.bridge_alive(ctx),
+                    "main": routes.switch_boot(ctx), "boot": journal["physical_identity"]["boot"],
+                    "plugins": pinned})
+    installed = verify_lineup(ctx)
+    gdb = None if ctx.instance.get("trace_jsonl") else ctx.instance.get("gdb_port")
+    require(gdb or ctx.instance.get("trace_jsonl"), "owned Title observation was not configured")
+    routes.configure_boot(ctx, volume=0, gdb_port=gdb)
+    routes._setting(ctx, "core.lan_online", False)
+    routes._pin_bridge_file_transport(ctx)
+    ctx.call("settings.save", {})
+    require(str(ctx.call("settings.get", {"key": "core.volume"})["value"]) == "0",
+            "volume 0 did not persist before boot")
+    load = routes.load_game(ctx, gdb_port=gdb, cap=420)
+    bridge = routes.bridge_on(ctx)
+    return save(ctx, "cpu-vis-boot", {"loaded": load, "bridge": bridge, "plugins": installed,
+                                      "pins": boot_pin(ctx)})
+
+
+def admitted(ctx):
+    physical = routes.on_switch(ctx)
+    if not physical:
+        verify_lineup(ctx)
+    route = routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=210)
+    pins = physical_journal(ctx)["lineup"]["plugins"] if physical else boot_pin(ctx)
+    return save(ctx, "admission", {"route": route, "pins": pins,
+                                  "roles": verify_stage(ctx, "Battlefield", P1_CPU)})
+
+
+def select_train(ctx, stage="Battlefield", pair=P1_CPU):
+    try:
+        return verify_stage(ctx, stage, pair)
+    except (ValueError, KeyError):
+        route = routes.reach_training(ctx, p1=pair[0], cpu=pair[1], stage=stage, cap=210)
+        save(ctx, "row-route", route)
+        return verify_stage(ctx, stage, pair)
+
+
+def play(ctx, name):
+    return routes.play(ctx, name)
+
+
+def tap(ctx, button, milliseconds=88):
+    return ctx.call("input.button", {"button": button, "state": "tap",
+                    "duration_ms": milliseconds, "lease_ms": milliseconds + 300})
+
+
+EDEN_BUTTONS = {"attack": "a", "shield": "zl", "grab": "l", "special": "b", "jump": "x"}
+
+
+def action_button(ctx, action):
+    if not routes.on_switch(ctx):
+        return EDEN_BUTTONS[action]
+    from console_mapping import qualified_button
+
+    boot = physical_journal(ctx)["physical_identity"]["boot"]
+    path = routes.instance_path(ctx, "bridge_log").parent / "control-mapping.json"
+    return qualified_button(json.loads(path.read_bytes()), boot, action)
+
+
+def tap_action(ctx, action, milliseconds=88):
+    return tap(ctx, action_button(ctx, action), milliseconds)
+
+
+@contextmanager
+def taking(ctx, name, cap):
+    proof = {"cues": [], "settings": [], "samples": {}}
+    physical = film.physical_instance(ctx)
+    if not physical:
+        film.fullscreen(ctx)
+    try:
+        with film.take(ctx, name, cap=cap, before=.5, after=.65,
+                       stop_after_body=True, backend="obs" if physical else "native", fps=60) as cue:
+            def mark(label):
+                stamp = {"label": label}
+                if not physical:
+                    status = ctx.call("status")
+                    rec = ctx.call("recording.status")
+                    require(rec.get("state") == "recording", "native film stopped before the action")
+                    stamp.update(captured_frames=rec.get("frames"), game_fps=status.get("game_fps"),
+                                 stats_age_ms=status.get("stats_age_ms"))
+                proof["cues"].append(stamp)
+                cue(label)
+            yield proof, mark
+    finally:
+        media = Path(ctx.row_dir) / f"{name}-take.json"
+        if media.is_file():
+            proof["capture"] = json.loads(media.read_bytes())
+        save(ctx, name + "-witness", proof)
+    capture = proof.get("capture", {})
+    if physical:
+        require(film.session_row_receipt(ctx, capture), f"OBS mark range does not belong to this row: {name}")
+    else:
+        require(capture.get("capture_status") == 0 and capture.get("film_probe"),
+                f"native media receipt or successful probe missing: {name}")
+
+
+def roles(ctx, stage="Battlefield", pair=P1_CPU):
+    return verify_stage(ctx, stage, pair)
+
+
+def observe(ctx, out, read, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        ctx.check_stop()
+        current = read()
+        if not out or all(a["frame"] > b["frame"] for a, b in zip(current, out[-1])):
+            out.append(current)
+
+
+def reset(ctx, read):
+    play(ctx, "reset-lra")
+    time.sleep(.55)
+    baseline = read()
+    require(all(actor["dmg"] == 0 for actor in baseline), "L+R+A did not establish a zero-damage start")
+    return baseline
+
+
+def approach(ctx, read, distance=10):
+    baseline = read()
+    if gap(baseline) > distance + 7:
+        ctx.stick(1 if baseline[0]["x"] < baseline[1]["x"] else -1, 0, 610)
+        time.sleep(.20)
+    positions = read()
+    tried_platform_jump = False
+    for _ in range(9):
+        p1, cpu = positions
+        dx, rise = cpu["x"] - p1["x"], cpu["y"] - p1["y"]
+        error = abs(dx) - distance
+        require(p1["situation"] == cpu["situation"] == 0 and (abs(rise) < 2 or 16 < rise < 30),
+                "approach lacks grounded same-floor or side-platform geometry")
+        if not tried_platform_jump and 3 < abs(dx) < 15 and 16 < rise < 30:
+            tried_platform_jump = True
+            tap_action(ctx, "jump", 145)
+            time.sleep(.90)
+        elif abs(error) <= 2:
+            require(abs(rise) < 2, "the side-platform jump did not establish a common floor")
+            if p1["lr"] * dx >= 0:
+                return positions
+            ctx.stick(.45 if dx > 0 else -.45, 0, 60)
+            time.sleep(.18)
+        else:
+            towards = 1 if dx > 0 else -1
+            ctx.stick(towards * (.55 if error > 0 else -.45), 0, min(240, max(65, int(abs(error) * 11))))
+            time.sleep(.20)
+        positions = read()
+    raise RuntimeError(f"could not reach qualified spacing {distance}: {positions}")
+
+
+def set_option(ctx, page, row, kind, target, labels=None):
+    previous = settings(ctx)[row]
+    require(len(previous) == len(target), f"{row}: unexpected width")
+    if previous == target:
+        return {"row": row, "before": previous, "after": target, "writer": "unchanged"}
+    routes.tr_close(ctx)
+    routes.tr_goto(ctx, page=page, path=[row])
+    here = menu(ctx)
+    require(here.values.get("row_id") == row, f"wrong menu focus for {row}")
+    value = here.values.get("list.value", "").strip(" <>")
+    if labels is not None and value:
+        require(sum(target) == 1 and len(labels) >= len(target), f"{row}: invalid dropdown fixture")
+        wanted = labels[target.index(1)]
+        for _ in labels:
+            if value == wanted:
+                break
+            here = tap_menu(ctx, here, "main-menu-right")
+            require(here.values.get("row_id") == row, f"left dropdown {row}")
+            value = here.values.get("list.value", "").strip(" <>")
+        require(value == wanted, f"{row}: live dropdown did not reach {wanted}")
+    elif kind == "direction":
+        here = tap_menu(ctx, here, "tap-a1")
+        require(here.values.get("row_id") == row, "direction editor did not open")
+        cursor = 8
+        for index, (old, new) in enumerate(zip(previous, target)):
+            if old == new:
+                continue
+            for direction in direction_path(cursor, index):
+                here = tap_menu(ctx, here, f"main-menu-{direction}")
+            for _ in range((new - old) % 6):
+                here = tap_menu(ctx, here, "tap-a1")
+            cursor = index
+        tap_menu(ctx, here, "tap-b1")
+    elif kind == "checklist" and row in ("throw_delay", "pummel_delay"):
+        here = tap_menu(ctx, here, "tap-a1")
+        depth = routes._tr_depth(here)
+        io = routes.BridgePickerIO(ctx)
+        for index, (old, new) in enumerate(zip(previous, target)):
+            if old != new:
+                here = routes._tr_editor_move(io, here, index, len(target), depth, time.monotonic() + 30)
+                here = tap_menu(ctx, here, "tap-a1")
+        tap_menu(ctx, here, "tap-b1")
+    else:
+        return routes.tr_set(ctx, page=page, path=[row], kind=kind, value=target)["verified"]
+    routes.tr_close(ctx)
+    actual = await_setting(ctx, row, target)
+    return {"row": row, "before": previous, "after": actual, "menu_value": value}
+
+
+def await_setting(ctx, row, target):
+    until = time.monotonic() + 8
+    while time.monotonic() < until:
+        value = settings(ctx)[row]
+        if value == target:
+            return value
+        time.sleep(.12)
+    raise RuntimeError(f"{row}: expected persisted {target}, saw {value}")
+
+
+def direction_path(start, goal):
+    # Pinned release starts the direction editor at the Neutral tile (8).
+    cells = ((2, 1), (2, 0), (1, 0), (0, 0), (0, 1), (0, 2),
+             (1, 2), (2, 2), (1, 1), (3, 0), (3, 1))
+    queue = [(start, [])]
+    seen = {start}
+    for here, path in queue:
+        if here == goal:
+            return path
+        x, y = cells[here]
+        for name, dx, dy in (("left", -1, 0), ("right", 1, 0), ("up", 0, -1), ("down", 0, 1)):
+            cell = next((((x + i*dx) % 4, (y + i*dy) % 3) for i in range(1, 5)
+                         if ((x + i*dx) % 4, (y + i*dy) % 3) in cells))
+            index = cells.index(cell)
+            if index not in seen:
+                seen.add(index)
+                queue.append((index, [*path, name]))
+    raise ValueError("unreachable direction tile")
+
+
+@contextmanager
+def restoring(ctx, proof):
+    old = {}
+    changes = proof["settings"]
+
+    def set_value(row, picks, kind="checklist", page=CPU, labels=None):
+        original = settings(ctx)[row]
+        old.setdefault(row, (page, row, kind, original, labels))
+        target = [int(i in picks) for i in range(len(original))]
+        if row == "hitbox_vis":
+            target[3] = original[3]
+        changes.append(set_option(ctx, page, row, kind, target, labels))
+    try:
+        yield set_value
+    finally:
+        failures = []
+        for args in reversed(tuple(old.values())):
+            try:
+                changes.append({"restore": set_option(ctx, *args)})
+            except (RuntimeError, ValueError, OSError) as error:
+                failures.append(str(error))
+        if failures:
+            raise RuntimeError(f"option restoration failed: {failures}")

@@ -29,9 +29,15 @@ def measure(xy, face):
     point = battlefield.exact_identity(xy)
     tangent = point[1 - axis]
     depth = inward * (point[axis] - level)
-    return {"face": face, "xy": point, "signed_inward": depth, "tangent": tangent,
-            "finite_tangent_interval": [low, high],
-            "projected": low <= tangent <= high and point[axis] == level and depth <= .001}
+    projected = point[axis] == level and depth <= .001
+    contact = {"face": face, "xy": point, "signed_inward": depth, "tangent": tangent,
+               "finite_tangent_interval": [low, high], "projected": projected and low <= tangent <= high}
+    if projected and not contact["projected"] and face in ("left", "top"):
+        low_side = tangent < low
+        diff = contact["tip_residual"] = checks.residual(tangent, low if low_side else high,
+                                                         direction=-1 if low_side else 1)
+        contact["projected"] = diff["accepted"]
+    return contact
 
 
 def sample(ctx):
@@ -67,16 +73,19 @@ def transition(ctx, renew, start_face, end_face, vector, history):
     for index in range(30):
         renew()
         before = sample(ctx)
-        require_face(before, start_face)
+        before_face = require_face(before, start_face)
         still = common.still(ctx, f"snap-{start_face}-{end_face}-before-{index}")
         after = stroke(ctx, renew, vector, 65, history)
-        if measure(after["xy"], end_face)["projected"]:
+        end = measure(after["xy"], end_face)
+        history[-1]["before_face"] = before_face
+        if end["projected"]:
+            history[-1]["after_face"] = end
             require_face(history[-1]["before"], start_face)
             return {"from": history[-1]["before"], "to": after, "from_still": still,
                     "from_face": measure(history[-1]["before"]["xy"], start_face),
                     "to_face": measure(after["xy"], end_face),
                     "to_still": common.still(ctx, f"snap-{start_face}-{end_face}-after")}
-        require_face(after, start_face)
+        history[-1]["after_face"] = require_face(after, start_face)
     raise RuntimeError(f"Steering did not switch from {start_face} to {end_face}")
 
 
@@ -229,7 +238,7 @@ def one_frame(ctx):
     if modifier != "l":
         raise RuntimeError("The joined One Frame snap row requires the confirmed Pro layout")
     common.stop(ctx)
-    routes.tr_settings(ctx, values={"game_speed": one.SPEED_CHORD})
+    common.configure_settings(ctx, values={"game_speed": one.SPEED_CHORD})
     if routes._current_settings(ctx, 8)["menu"]["game_speed"] != one.SPEED_CHORD:
         raise RuntimeError("Native game-speed chord differs from the joined One Frame setup")
     routes.tr_close(ctx)
@@ -267,7 +276,10 @@ def one_frame(ctx):
             time.sleep(1.06)
             data["settled"] = editor.placement(ctx)
         finally:
-            one.speed(ctx, "right", "snap-restore-normal-speed", data["normal_speed"])
+            anchors = [sentinel["identity"]]
+            if "at_a" in data:
+                anchors.append(data["at_a"]["xy"])
+            one.restore_speed(ctx, anchors, "snap-restore-normal-speed", data["normal_speed"])
         data["ready"] = common.fresh_ready(ctx, 2)
         data["ready_still"] = common.still(ctx, "snap-one-frame-ready")
         time.sleep(1.05)

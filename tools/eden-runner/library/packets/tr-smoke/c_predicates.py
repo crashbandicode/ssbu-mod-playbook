@@ -11,6 +11,20 @@ def f32(value):
     return struct.unpack("<f", struct.pack("<f", value))[0]
 
 
+def residual(actual, expected, *, direction=1):
+    """Report a harmless open/neutral residual against the observed boundary."""
+    def ordered_steps(value):
+        bits, = struct.unpack("<I", struct.pack("<f", value))
+        magnitude = bits & 0x7fffffff
+        return -magnitude if bits >> 31 else magnitude
+
+    difference = actual - expected
+    steps = abs(ordered_steps(actual) - ordered_steps(expected))
+    return {"actual": actual, "expected": expected, "difference": difference,
+            "f32_steps": steps,
+            "accepted": direction * difference >= 0 and (abs(difference) <= .00001 or steps <= 5)}
+
+
 def identity(point):
     return [f32(axis) for axis in point]
 

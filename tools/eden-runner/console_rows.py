@@ -112,14 +112,27 @@ def play_packet(spec, rig, baseline, directory):
     atomic_json(directory / "packet-gate.json", {**gate["packet_gate"], "manifest_sha256": gate["manifest_sha256"]})
     instance_bytes = (rig.run / "instances.json").read_bytes()
     instances = json.loads(instance_bytes)
-    tool = runner.Runner(manifest, instances, directory, 15, client_factory=rig.runner_client,
+    peer = rig.peer if spec.get("managed_peer") else None
+    if peer:
+        instances["peer"] = {"managed_peer": True, "socket": peer.endpoint, "screenshot_target": "screen"}
+    def client(socket):
+        return peer if peer and socket == peer.endpoint else rig.runner_client(socket)
+    tool = runner.Runner(manifest, instances, directory, 15, client_factory=client,
                          on_failure="stop", instances_sha256=hashlib.sha256(instance_bytes).hexdigest())
     journal = read(rig.run / "journal.json")
     observer = Observations(rig.run, journal["physical_identity"]["boot"])
     def tap(button, ms):
         tool.call("sw", "input.button", {"button": button, "state": "tap", "duration_ms": ms, "lease_ms": ms + 500})
+    if peer:
+        peer.attach(tool)
+    tool.require_row_recording = True
     tool.session_checks = RowChecks(baseline, directory.parent, observer, spec.get("measure_after", ()), tap)
     try:
+        if spec.get("return_to_main"):
+            import routes
+            ctx = runner.StepContext(tool, "sw")
+            ctx.row_dir = directory
+            routes.back_to_main(ctx)
         return tool.run(set(spec["rows"]) if "rows" in spec else None)
     finally:
         for client in tool.clients.values():

@@ -1,0 +1,15 @@
+[
+  {
+    "procedure": "v051-EF-SAV-03",
+    "row": "v051-EF-SAV-03",
+    "physical": "PASS",
+    "review": "Read control and full Cloud Limit gauges after native Loads",
+    "remaining": "Other fighter and role cards need independent effects"
+  },
+  {
+    "procedure": "v051-EF-SAV-04",
+    "row": "v051-EF-SAV-04",
+    "physical": "PASS",
+    "review": "Named Setup restores both grounded fighters and leaves the binding alone; Save States Off refuses"
+  }
+]

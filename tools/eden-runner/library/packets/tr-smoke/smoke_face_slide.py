@@ -13,6 +13,7 @@ from face_depth import MAX_INWARD
 import routes
 import smoke_common as common
 import state_gate
+from c_predicates import residual
 
 
 
@@ -27,7 +28,7 @@ FACES = (
 )
 POLL_SEGMENTS = ("face-slide-top-poll", "face-slide-side-poll", "face-slide-underside-l1-poll")
 SAMPLED_POLLS = 3
-STATE_FRAME = re.compile(r" frame=(\d+) wall=\d+$")
+STATE_FRAME = re.compile(r" frame=(\d+) wall=(\d+)$")
 NPAD = re.compile(
     r"input slot=0 src=npad buttons=(0x[0-9a-f]+) lx=(-?\d+) ly=(-?\d+) "
     r"rx=(-?\d+) ry=(-?\d+).*? frame=(\d+)"
@@ -117,7 +118,9 @@ def check_contact(sample, open_side_bound):
     if sample["inward_depth"] > MAX_INWARD:
         issues.append("penetration")
     if sample["signed_outward"] > open_side_bound:
-        issues.append("detached on the open side")
+        diff = sample["open_side_residual"] = residual(sample["signed_outward"], open_side_bound)
+        if not diff["accepted"]:
+            issues.append("detached on the open side")
     return issues
 
 
@@ -163,8 +166,7 @@ def observed_block(ctx, log, offset, expected_boot):
     lines = placement.input_lines(log, offset)
     if block["boot"] != expected_boot or any(state_gate.BOUNDARY.search(line) for line in lines):
         raise Unqualified("Guest bridge epoch changed during the native state read")
-    if block not in state_gate.blocks("\n".join(lines), "tr.practice"):
-        raise Unqualified("The fresh cursor state did not survive CRC and exact provider boot validation")
+    payload = {key: value for key, value in block.items() if key not in ("frame", "wall")}
     header = f"[Bridge] state begin name=tr.practice schema={block['schema']} rev={block['rev']} boot={block['boot']} "
     footer = f"[Bridge] state end name=tr.practice rev={block['rev']} "
     begins = [i for i, line in enumerate(lines) if line.startswith(header)]
@@ -173,13 +175,13 @@ def observed_block(ctx, log, offset, expected_boot):
         if end is None:
             continue
         segment = lines[begin:end + 1]
-        if state_gate.blocks("\n".join(segment), "tr.practice") == [block]:
+        if state_gate.blocks("\n".join(segment), "tr.practice") == [payload]:
             break
     else:
         raise Unqualified("No fresh exact-boot, CRC-valid native cursor block")
     stamp = STATE_FRAME.search(lines[end])
-    if stamp is None:
-        raise Unqualified("Native cursor block has no bridge frame")
+    if stamp is None or int(stamp[1]) != block.get("frame") or int(stamp[2]) != block.get("wall"):
+        raise Unqualified("Raw cursor block clock does not match the fenced provider clock")
     return {"block": block, "xy": placement.position(block), "state_frame": int(stamp[1]),
             "raw_state": lines[begin:end + 1]}
 

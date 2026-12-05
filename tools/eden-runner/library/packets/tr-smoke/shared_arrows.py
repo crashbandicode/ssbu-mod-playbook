@@ -207,7 +207,7 @@ def stills(ctx):
     native = training(ctx)
     original = settings(ctx)["hud"]
     if original != [0, 1]:
-        routes.tr_settings(ctx, values={"hud": [0, 1]})
+        common.configure_settings(ctx, values={"hud": [0, 1]})
         routes.tr_close(ctx)
     try:
         if settings(ctx)["hud"] != [0, 1]:
@@ -218,5 +218,5 @@ def stills(ctx):
         return result
     finally:
         if original != [0, 1]:
-            routes.tr_settings(ctx, values={"hud": original})
+            common.configure_settings(ctx, values={"hud": original})
             routes.tr_close(ctx)

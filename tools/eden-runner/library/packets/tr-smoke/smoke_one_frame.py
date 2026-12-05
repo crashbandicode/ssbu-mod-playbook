@@ -39,6 +39,22 @@ def speed(ctx, direction, label, data):
     time.sleep(.30)
 
 
+def restore_speed(ctx, anchors, label, data):
+    """Use the speed chord only when the placement pen does not own it."""
+    from smoke_c_battlefield import aim
+
+    cursor = data["cursor_before"] = editor.cursor(ctx)
+    def clear(xy):
+        return all(math.dist(anchor, xy) > 5 for anchor in anchors)
+
+    if not clear(cursor):
+        goal = next(xy for xy in ((0, 65), (-32, 65), (32, 65)) if clear(xy))
+        data["moved_from_targets"] = aim(ctx, goal)
+        if not clear(data["moved_from_targets"]["xy"]):
+            raise RuntimeError("Cannot restore x1 while the cursor is over a target")
+    speed(ctx, "right", label, data)
+
+
 def step(ctx):
     ctx.press("zl", 78)
 
@@ -120,7 +136,7 @@ def proof(ctx):
     data = {}
     common.stop(ctx)
     wanted = {"game_speed": SPEED_CHORD}
-    routes.tr_settings(ctx, values=wanted)
+    common.configure_settings(ctx, values=wanted)
     if routes._current_settings(ctx, 8)["menu"]["game_speed"] != SPEED_CHORD:
         raise RuntimeError("Native R + Up speed chord differs")
     routes.tr_close(ctx)
@@ -203,7 +219,7 @@ def proof(ctx):
 
         cue("Return to x1 and prove both post-Back live anchors with an ordinary Save")
         data["normal_speed_popup"] = {}
-        speed(ctx, "right", "native-return-x1", data["normal_speed_popup"])
+        restore_speed(ctx, saved["layout"]["targets"], "native-return-x1", data["normal_speed_popup"])
         data["after_back_live_save"] = editor.save_native(ctx, "two-live-anchors-after-one-back")
         require_back_preserved(data["after_zl"]["target.count"], data["after_one_back_linger"]["target.count"],
                                saved["layout"]["targets"], data["after_back_live_save"]["layout"]["targets"])

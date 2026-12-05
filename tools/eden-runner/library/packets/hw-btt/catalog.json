@@ -1,0 +1,319 @@
+{
+  "schema": 1,
+  "packet": "hw-btt",
+  "qualification": "Executable coverage mapping, independent of an Eden flight or physical verdict. A nonempty gap is an open clause.",
+  "procedures": [
+    {
+      "id": "v051-footer",
+      "physical_receipt": "rows/v051-footer/verdict.json",
+      "rows": [
+        "footer-menu"
+      ],
+      "effect": "Native footer still, exact binary admitted, closed menu and idle."
+    },
+    {
+      "id": "v051-D02",
+      "physical_receipt": "rows/v051-D02/verdict.json",
+      "rows": [
+        "footer-menu"
+      ],
+      "effect": "Six actual native grouped focus actions, then idle."
+    },
+    {
+      "id": "v051-D03",
+      "physical_receipt": "rows/v051-D03/verdict.json",
+      "rows": [
+        "b-ready-pause-d03"
+      ],
+      "effect": "Five-frame Plus stock Pause/Ready handback; separate stopped control."
+    },
+    {
+      "id": "v051-D05",
+      "physical_receipt": "rows/v051-D05/verdict.json",
+      "rows": [
+        "f-load-retry"
+      ],
+      "effect": "Native named Load bumps only used; real strike and Retry to zero.",
+      "uncovered": "Original empty Layout 2 and one-disc historical presentation differ from the shared two-route run-owned fixture."
+    },
+    {
+      "id": "v051-C-hover",
+      "physical_receipt": "rows/v051-C-hover/verdict.json",
+      "rows": [
+        "b-hover"
+      ],
+      "effect": "Native 3→2→1, verified packed position bits after each removal."
+    },
+    {
+      "id": "v051-C-slide",
+      "physical_receipt": "rows/v051-C-slide/verdict.json",
+      "rows": [
+        "c-face-slide",
+        "c-signed-retreat"
+      ],
+      "effect": "Finite top, side and underside tangent plus measured signed outward controls."
+    },
+    {
+      "id": "v051-C-snap",
+      "physical_receipt": "rows/v051-C-snap/verdict.json",
+      "rows": [
+        "c-nearest-surfaces",
+        "c-exterior-surface",
+        "c2-platform"
+      ],
+      "effect": "Pro projected floor/side/top and retained platform placement into Ready.",
+      "uncovered": "GameCube is a separately admitted optional row."
+    },
+    {
+      "id": "v051-edge",
+      "physical_receipt": "rows/v051-edge/verdict.json",
+      "rows": [
+        "c3-edges"
+      ],
+      "effect": "Logical four-view-edge displacement and matched native captures.",
+      "uncovered": "Visual grade requires review of the actual arrow for each edge."
+    },
+    {
+      "id": "v051-smoke-a",
+      "physical_receipt": "rows/v051-smoke-a/verdict.json",
+      "rows": [
+        "b-controls"
+      ],
+      "effect": "Core TrainingRooms held inputs and owner/Ready discipline.",
+      "uncovered": "Grouped Preview held-Plus/B and matched new B after these placements require distinct rows."
+    },
+    {
+      "id": "v051-smoke-b",
+      "physical_receipt": "rows/v051-smoke-b/verdict.json",
+      "rows": [
+        "b-controls",
+        "b-ready-pause-d03"
+      ],
+      "effect": "Owned menu handback, native pause, neutral sample, fresh input, stopped control."
+    },
+    {
+      "id": "v051-smoke-c",
+      "physical_receipt": "rows/v051-smoke-c/verdict.json",
+      "rows": [
+        "c-face-slide",
+        "c3-edges"
+      ],
+      "effect": "Measured actual face slide and all four logical edges; kept target into Ready."
+    },
+    {
+      "id": "v051-smoke-d",
+      "physical_receipt": "rows/v051-smoke-d/verdict.json",
+      "rows": [
+        "d-paths",
+        "d-target-options"
+      ],
+      "effect": "Two routes, native Target 1 edits, real Preview and B handback.",
+      "uncovered": "Physical original used R on a grounded Jab fixture; the supplementary editor uses menu Draw."
+    },
+    {
+      "id": "v051-smoke-f",
+      "physical_receipt": "rows/v051-smoke-f/verdict.json",
+      "rows": [
+        "f-load-retry"
+      ],
+      "effect": "Named native Layout Load + Ready, gameplay input and Retry.",
+      "uncovered": "Selected Jab persistence remains in hitbox-choice lane; this shared terrain fixture uses Any."
+    },
+    {
+      "id": "v051-two-paths",
+      "physical_receipt": "rows/v051-two-paths/verdict.json",
+      "rows": [
+        "d-target-options"
+      ],
+      "effect": "Two latched menu draws; active T2 draft cancelled without changing either packed anchor or persisted route."
+    },
+    {
+      "id": "v051-path-menu",
+      "physical_receipt": "rows/v051-path-menu/verdict.json",
+      "rows": [
+        "d-target-options"
+      ],
+      "effect": "Menu Draw and active B cancellation.",
+      "uncovered": "The original chooser B before A is distinct; do not grade it from B during Draw."
+    },
+    {
+      "id": "v051-target-options",
+      "physical_receipt": "rows/v051-target-options/verdict.json",
+      "rows": [
+        "d-target-options"
+      ],
+      "effect": "ZR Target N, per-path Speed/direction, B from Preview, retrace, Undo and Remove persisted.",
+      "uncovered": "Paths→Edit target path way into Target N not exercised here."
+    },
+    {
+      "id": "v051-path-load",
+      "physical_receipt": "rows/v051-path-load/verdict.json",
+      "rows": [
+        "d-target-options",
+        "f-load-retry"
+      ],
+      "effect": "Independent routes and exact named Load of saved route data.",
+      "uncovered": "Not a same-layout witness for red+purple, true second numbered-save rebinding, or Start restoring both poses."
+    },
+    {
+      "id": "v051-F-step",
+      "physical_receipt": "rows/v051-F-step/verdict.json",
+      "rows": [
+        "f-one-frame-save",
+        "c-one-frame-snap"
+      ],
+      "effect": "One Frame Save/Preview ordered adoption and settled Placement.",
+      "uncovered": "Physical CPU-show three-target fixture and AI count unavailable from these assertions."
+    },
+    {
+      "id": "v051-F-step-control",
+      "physical_receipt": "rows/v051-F-step-control/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Ten neutral and ten freshly pending Preview adoptions with paired fighter and CPU stamps require distinct fixture."
+    },
+    {
+      "id": "v051-COLD-BTT-READ",
+      "physical_receipt": "rows/v051-COLD-BTT-READ/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Must cross a fresh title boot with previously authored red/purple paths and different binding."
+    },
+    {
+      "id": "v051-bridge-main-after-leave",
+      "physical_receipt": "rows/v051-bridge-main-after-leave/verdict.json",
+      "rows": [
+        "solo-room-motion",
+        "solo-room-return"
+      ],
+      "effect": "Same-boot solo Leave, two fresh active Main reads, then idle Training.",
+      "uncovered": "A joined guest's view remains separate."
+    },
+    {
+      "id": "v051-LDN-PLACE",
+      "physical_receipt": "rows/v051-LDN-PLACE/verdict.json",
+      "rows": [
+        "solo-room-motion"
+      ],
+      "effect": "Solo counterpart for ordinary floor inward, tangent and outward cursor controls.",
+      "uncovered": "Joined guest/station identity and two Ready seats require second instance."
+    },
+    {
+      "id": "v051-LDN-READY",
+      "physical_receipt": "rows/v051-LDN-READY/verdict.json",
+      "rows": [
+        "solo-room-motion"
+      ],
+      "effect": "Solo Terrain route reaches Ready with retained placement.",
+      "uncovered": "Held menu/first A race and original joined guest remain distinct."
+    },
+    {
+      "id": "v051-LDN-SAVE",
+      "physical_receipt": "rows/v051-LDN-SAVE/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Named in-room Save/Load with native Big Battlefield is separate from Training; current solo motion uses Battlefield."
+    },
+    {
+      "id": "v051-LDN-SNAP",
+      "physical_receipt": "rows/v051-LDN-SNAP/verdict.json",
+      "rows": [
+        "solo-room-motion"
+      ],
+      "effect": "Solo native snap before Leave.",
+      "uncovered": "Joined-guest snap and placed-disc survival grading cannot be inferred."
+    },
+    {
+      "id": "v051-solo-LDN-BTT",
+      "physical_receipt": "rows/v051-solo-LDN-BTT/verdict.json",
+      "rows": [
+        "solo-room-motion"
+      ],
+      "effect": "Current solo Battlefield host runs placement motion, retain/read/Ready and snap.",
+      "uncovered": "Original Big Battlefield Save/remove/Load and Ready handback/fresh A not yet exercised."
+    },
+    {
+      "id": "v051-solo-LDN-62",
+      "physical_receipt": "rows/v051-solo-LDN-62/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Natural item appearing and then clearing via Lobby Items Off requires separate matched interval."
+    },
+    {
+      "id": "v051-solo-LDN-panel",
+      "physical_receipt": "rows/v051-solo-LDN-panel/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Native Plus partner menu, hide/restore, TRUE exchange and controlled stock reset require separate fixture."
+    },
+    {
+      "id": "v051-solo-LDN-speed",
+      "physical_receipt": "rows/v051-solo-LDN-speed/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "All five waiting-room speeds and native CPU counter deltas need an admitted solo CPU fixture."
+    },
+    {
+      "id": "v051-LDN-67",
+      "physical_receipt": "rows/v051-LDN-67/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Paired real Local Wireless match/return and inactive practice/AI control need a peer."
+    },
+    {
+      "id": "v051-LDN-76",
+      "physical_receipt": "rows/v051-LDN-76/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Paired room partner count/behaviour and retention across a real match require a peer."
+    },
+    {
+      "id": "v051-LDN-82",
+      "physical_receipt": "rows/v051-LDN-82/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Joined-room speed series, real match clock, x1 restoration require a peer."
+    },
+    {
+      "id": "v051-LDN-92",
+      "physical_receipt": "rows/v051-LDN-92/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Joined-room frame strip/combo panel around native Plus needs peer exercise."
+    },
+    {
+      "id": "v051-LDN-NATIVE-MATCH",
+      "physical_receipt": "rows/v051-LDN-NATIVE-MATCH/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Same-room opponent, matched winner and callback windows require a peer."
+    },
+    {
+      "id": "v051-LDN-TWO-PLAYERS",
+      "physical_receipt": "rows/v051-LDN-TWO-PLAYERS/verdict.json",
+      "rows": [],
+      "effect": "",
+      "uncovered": "Both native pads and matching roles require a peer. No solo substitute."
+    }
+  ],
+  "delegated": {
+    "hitbox-choice": [
+      "v051-D04-COLD",
+      "v051-smoke-e",
+      "v051-moving-selected",
+      "v051-moving-feedback-floor",
+      "v051-moving-any",
+      "v051-thunder-114",
+      "v051-LDN-EGGS",
+      "v051-solo-LDN-EGGS"
+    ],
+    "recording": [
+      "v051-EF-SAV-03",
+      "v051-EF-SAV-04",
+      "v051-LDN-48"
+    ],
+    "visualization": [
+      "v051-LDN-66"
+    ]
+  }
+}
