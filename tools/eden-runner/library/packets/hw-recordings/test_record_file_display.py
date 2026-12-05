@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import json
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -26,7 +27,12 @@ class FileDisplay(unittest.TestCase):
                     "saves/old.json.bak": "backup"}
         marks = Mock()
         close = Mock()
-        ctx = Mock()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        ctx = Mock(row_dir=Path(folder.name))
+        capture = {"backend": "native", "capture_status": 0, "source": "original.mp4",
+                   "film_probe": {"duration": "3.000", "size": "1024"}}
+        (ctx.row_dir / "recording-file-indicators-take.json").write_text(json.dumps(capture))
         self.addCleanup(close.assert_called_once_with, ctx, "cpu")
         with (patch.object(display, "training", return_value={"recording.page.role": "cpu"}),
               patch.object(display.batch, "load", return_value={"roles":{"player": identifier}}),
@@ -52,6 +58,8 @@ class FileDisplay(unittest.TestCase):
         self.assertEqual([(call.args[0], call.kwargs["still"]) for call in cues],
                          [("saves-count", True), ("macros-count-footer", True), ("file-start-footer", True)])
         self.assertNotIn("verdict", data)
+        self.assertEqual(data["capture"]["source"], "original.mp4")
+        self.assertEqual(data["capture"]["film_probe"], {"duration": "3.000", "size": "1024"})
 
     def test_verified_counts_and_link_still_need_a_picture_verdict(self):
         plan = json.loads((HERE / "rows.json").read_text())
