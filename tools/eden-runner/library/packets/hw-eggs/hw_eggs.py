@@ -96,7 +96,7 @@ def reset(ctx):
     current = see(ctx)
     data = {"entry_sha256": entry["sha256"]}
     data["fullscreen"] = common.film.fullscreen(ctx)
-    with common.film.take(ctx, "live-disc-reset", cap=650, stop_after_body=True, sample_game=True) as cue:
+    with common.film.take(ctx, "live-disc-reset", cap=common.film.NATIVE_MP4_MAX_SECONDS, stop_after_body=True, sample_game=True) as cue:
         if current["game"] == "none" and current["phase"] == "idle":
             setup(ctx)
             data["trace"] = choose_trace(ctx, count=2)
