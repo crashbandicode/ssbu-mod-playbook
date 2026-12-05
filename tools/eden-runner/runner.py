@@ -172,7 +172,7 @@ def _ssh_lifecycle():
     return _SSH_LIFECYCLE
 
 
-EDENCTL_DIR = '/home/intpa/Applications/Eden-GIF/current/tools'
+EDENCTL_DIR = str(Path.home() / 'Applications' / 'Eden-GIF' / 'current' / 'tools')
 GATE_KINDS = ('image', 'log', 'json', 'hook', 'change', 'ui', 'status', 'state', 'text')
 # Control methods a row may call directly with a {"call": ...} step. Input stays in recorded segments.
 CALL_METHODS = ('game.load', 'game.pause', 'game.resume', 'status', 'settings.get', 'settings.set', 'settings.save',

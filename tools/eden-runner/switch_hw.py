@@ -36,7 +36,7 @@ bridge.log. `--fresh` first writes the named requests to the spool and waits for
 
 Before writing anything, `up` checks:
   - no other process holds the pad's tty (one driver per console);
-  - the claim file is free (/home/intpa/.cache/switch-pad.claim, O_EXCL, released by `down`);
+  - the claim file is free (~/.cache/switch-pad.claim, O_EXCL, released by `down`);
   - the pad answers VERSION;
   - OBS gives a still;
   - OBS can split the recording per row (recording.split_check; refused when off unless --allow-no-split; the
