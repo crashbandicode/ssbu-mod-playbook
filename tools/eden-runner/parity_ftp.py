@@ -12,6 +12,7 @@ NAME = "libssbu_hw_bridge.nro"
 SHA = "5917e54f60d3b855d3c091cda81cf29213b7d31aac94b2bfb558f010c5ce320e"
 CANDIDATE_SHA = "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b"
 SIZE = 327680
+BRIDGE_SIZES = {SHA: SIZE, CANDIDATE_SHA: SIZE}
 STAGE = "/ultimate/TrainingRooms/install/libssbu_hw_bridge-5917e54f60d3b855.stage"
 
 
@@ -56,7 +57,8 @@ def run(a):
     require(len(expected) == 20 and NAME not in expected, "baseline must contain the original twenty plugins")
     tr = "libtraining_rooms.nro"
     bridge_sha = getattr(a, "bridge_sha", None) or SHA
-    require(bridge_sha in (SHA, CANDIDATE_SHA), "unknown installed bridge")
+    require(bridge_sha in BRIDGE_SIZES, "unknown installed bridge")
+    bridge_size = BRIDGE_SIZES[bridge_sha]
     if bridge_sha != SHA and a.mode != "add":
         require(a.current and a.mode in ("remove", "bridge-swap"), "need verified current bridge journal")
     if a.mode in ("replace", "remove", "bridge-swap") and a.current:
@@ -67,7 +69,7 @@ def run(a):
         for name, (sha, size) in expected.items():
             if name != tr:
                 require(actual[name] == {"sha256": sha, "bytes": size}, "foreign current plugin")
-        require(actual[NAME] == {"sha256": bridge_sha, "bytes": SIZE}, "unexpected current bridge")
+        require(actual[NAME] == {"sha256": bridge_sha, "bytes": bridge_size}, "unexpected current bridge")
         expected[tr] = actual[tr]["sha256"], actual[tr]["bytes"]
     if a.mode in ("add", "remove", "replace", "bridge-swap"):
         require(expected[tr][0] == a.training_sha, "training baseline disagrees")
@@ -81,7 +83,7 @@ def run(a):
         require(a.new_size == SIZE and a.source.stat().st_size == SIZE, "bridge length mismatch")
         require(hashlib.sha256(a.source.read_bytes()).hexdigest() == a.new_sha, "bridge source hash mismatch")
     if a.mode == "add":
-        require(a.source and a.source.stat().st_size == SIZE and hashlib.sha256(a.source.read_bytes()).hexdigest() == bridge_sha,
+        require(a.source and a.source.stat().st_size == bridge_size and hashlib.sha256(a.source.read_bytes()).hexdigest() == bridge_sha,
                 "bridge source mismatch")
     a.out.mkdir(parents=True, exist_ok=False)
     journal = []
@@ -110,7 +112,7 @@ def run(a):
         with ftplib.FTP(timeout=15) as ftp:
             ftp.connect(a.host, a.port)
             ftp.login()
-            with_bridge = dict(expected, **{NAME: (bridge_sha, SIZE)})
+            with_bridge = dict(expected, **{NAME: (bridge_sha, bridge_size)})
             inventory(ftp, "before", with_bridge if a.mode in ("replace", "remove", "bridge-swap") else expected)
             if a.mode == "add":
                 stage = f"/ultimate/TrainingRooms/install/libssbu_hw_bridge-{bridge_sha[:16]}.stage"
@@ -119,12 +121,12 @@ def run(a):
                 mark("uploading", path=stage)
                 with a.source.open("rb") as stream:
                     ftp.storbinary("STOR " + stage, stream)
-                require(retrieve(ftp, stage, a.out / "stage-readback.nro", SIZE) == bridge_sha, "stage readback mismatch")
+                require(retrieve(ftp, stage, a.out / "stage-readback.nro", bridge_size) == bridge_sha, "stage readback mismatch")
                 mark("stage-verified", path=stage, sha256=bridge_sha)
                 require(listing(ftp, PLUGINS) == sorted(expected), "lineup changed before placement")
                 mark("placing", destination=PLUGINS + "/" + NAME)
                 ftp.rename(stage, PLUGINS + "/" + NAME)
-                require(retrieve(ftp, PLUGINS + "/" + NAME, a.out / "placed-readback.nro", SIZE) == bridge_sha, "placed hash differs")
+                require(retrieve(ftp, PLUGINS + "/" + NAME, a.out / "placed-readback.nro", bridge_size) == bridge_sha, "placed hash differs")
                 mark("placed-verified", sha256=bridge_sha)
                 inventory(ftp, "after", with_bridge)
             if a.mode == "replace":
@@ -166,7 +168,7 @@ def run(a):
                 require(listing(ftp, PLUGINS) == sorted(with_bridge), "lineup changed before swap")
                 mark("moving-old", source=live, to=superseded, local_rollback=str(a.out / "before" / NAME))
                 ftp.rename(live, superseded)
-                require(retrieve(ftp, superseded, a.out / "superseded-readback.nro", SIZE) == bridge_sha, "old bridge mismatch")
+                require(retrieve(ftp, superseded, a.out / "superseded-readback.nro", bridge_size) == bridge_sha, "old bridge mismatch")
                 mark("old-verified", sha256=bridge_sha)
                 mark("placing", source=stage, destination=live)
                 ftp.rename(stage, live)
@@ -205,10 +207,11 @@ def reconcile_session(ftp, folder, original, bridge_sha, mode):
     journal = json.loads(journal_path.read_bytes())
     require(mode in ("add", "remove") and journal and journal[0].get("mode") == mode,
             "wrong interrupted transaction")
-    require(bridge_sha in (SHA, CANDIDATE_SHA) and NAME not in original and len(original) == 20,
+    require(bridge_sha in BRIDGE_SIZES and NAME not in original and len(original) == 20,
             "invalid reconciliation lineup")
+    bridge_size = BRIDGE_SIZES[bridge_sha]
     phases = {entry["phase"] for entry in journal}
-    installed = {**original, NAME: {"sha256":bridge_sha, "bytes":SIZE}}
+    installed = {**original, NAME: {"sha256":bridge_sha, "bytes":bridge_size}}
     before, after = (original, installed) if mode == "add" else (installed, original)
     require(any(e.get("phase") == "before" and e.get("files") == before for e in journal),
             "no complete original readback")
@@ -230,7 +233,7 @@ def reconcile_session(ftp, folder, original, bridge_sha, mode):
         if names == sorted(before):
             verify_inventory(ftp, before, directory, "before-")
             if mode == "add":
-                require(retrieve(ftp, stage, directory / "stage", SIZE) == bridge_sha, "stage changed")
+                require(retrieve(ftp, stage, directory / "stage", bridge_size) == bridge_sha, "stage changed")
                 destination = PLUGINS + "/" + NAME
                 if staged_only:
                     journal.append({"phase": "placing", "destination": destination, "recovered": True})

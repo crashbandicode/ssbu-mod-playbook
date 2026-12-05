@@ -77,7 +77,9 @@ class TransactionTests(unittest.TestCase):
         for mock in (patch.object(transaction.ftplib,"FTP",return_value=self.ftp),
                      patch.object(transaction,"SHA",sha(self.bridge.read_bytes())),
                      patch.object(transaction,"CANDIDATE_SHA",sha(self.new_bridge.read_bytes())),
-                     patch.object(transaction,"SIZE",self.bridge.stat().st_size)):
+                     patch.object(transaction,"SIZE",self.bridge.stat().st_size),
+                     patch.object(transaction,"BRIDGE_SIZES",{sha(p.read_bytes()):p.stat().st_size
+                                                               for p in (self.bridge, self.new_bridge)})):
             mock.start()
             self.addCleanup(mock.stop)
 
@@ -107,6 +109,27 @@ class TransactionTests(unittest.TestCase):
             self.assertEqual(journal[-1]["phase"],"verified")
         original = "/ultimate/TrainingRooms/backups/pre-"+replace.new_sha[:16]+".nro"
         self.assertEqual(self.ftp.files[original],self.base[self.training])
+
+    def test_larger_pinned_session_bridge_uses_exact_size_across_recovery_and_remove(self):
+        larger = b"larger pinned bridge" * 20
+        digest = sha(larger)
+        source = self.root / "larger.nro"
+        source.write_bytes(larger)
+        with patch.dict(transaction.BRIDGE_SIZES, {digest: len(larger)}):
+            add = self.args("add", source=source, bridge_sha=digest)
+            rename = self.ftp.rename
+            def lost_ack(origin, destination):
+                rename(origin, destination)
+                raise ConnectionError("lost acknowledgement")
+            with patch.object(self.ftp, "rename", lost_ack), self.assertRaises(ConnectionError):
+                transaction.run(add)
+            original = json.loads(self.baseline.read_bytes())["files"]
+            transaction.reconcile_session(self.ftp, add.out, original, digest, "add")
+            journal = add.out / "journal.json"
+            files = json.loads(journal.read_bytes())[-2]["files"]
+            self.assertEqual(files[transaction.NAME], {"sha256":digest, "bytes":len(larger)})
+            transaction.run(self.args("remove", current=journal, bridge_sha=digest))
+            self.assertEqual(len(self.ftp.files), 20)
 
     def test_lost_mutation_ack_reconciles_without_repeating_a_completed_write(self):
         for mode, method in (("add","rename"),("remove","delete")):
