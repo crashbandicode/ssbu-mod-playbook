@@ -98,13 +98,11 @@ def closed_profile(instances_path, instance):
     owned = journal["owned_pids"]
     if not owned or not all(type(item.get("pid")) is int and item["pid"] > 0 for item in owned):
         raise ValueError("missing owned process receipt")
+    # Both Eden transports own the connection for the duration of request().
     client = runner.default_client_factory()(entry["socket"])
-    try:
-        reply = client.request("status", {})
-        if not reply.get("ok") or reply["result"].get("running") is not False:
-            raise RuntimeError("fresh status must show the game is closed before checkout")
-    finally:
-        client.close()
+    reply = client.request("status", {})
+    if not reply.get("ok") or reply["result"].get("running") is not False:
+        raise RuntimeError("fresh status must show the game is closed before checkout")
     return ProfileFiles(profile / "user/sdmc/ultimate/TrainingRooms", allow_missing=True), {
         "profile": str(profile), "instance": instance, "owned_pids": owned,
         "instances_sha256": hashlib.sha256(instances_path.read_bytes()).hexdigest()}

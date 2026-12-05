@@ -35,6 +35,25 @@ class BaselineTests(unittest.TestCase):
         self.disk = ProfileFiles(self.sd)
         self.baseline = fixtures.checkout(self.disk, self.data)
 
+    def test_closed_profile_uses_a_single_stateless_eden_request(self):
+        import eden_checkout
+        from types import SimpleNamespace
+
+        instances = self.root / "instances.json"
+        instances.write_text(json.dumps({"offline": {"profile": str(self.root), "socket": "owned",
+                                        "control_log": str(self.root / "control.log")}}))
+        (self.root / "run.json").write_text(json.dumps({"owned_pids": [{"pid": 123}]}))
+        request = MagicMock(side_effect=[{"ok": True, "result": {"running": True}},
+                                         {"ok": True, "result": {"running": False}}])
+        with patch.object(eden_checkout.runner, "default_client_factory",
+                          return_value=lambda endpoint: SimpleNamespace(request=request)):
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                eden_checkout.closed_profile(instances, "offline")
+            files, identity = eden_checkout.closed_profile(instances, "offline")
+        self.assertEqual(request.call_args_list, [unittest.mock.call("status", {})] * 2)
+        self.assertEqual(identity["profile"], str(self.root))
+        self.assertEqual(files.root, self.root / "user/sdmc/ultimate/TrainingRooms")
+
     def test_full_card_checkout_including_log_and_identical_tree_after_restore(self):
         (self.sd / "settings.json").write_bytes(b"row change")
         (self.sd / "events.log").write_bytes(b"native close")
