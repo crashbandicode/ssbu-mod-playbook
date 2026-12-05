@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 PLUGINS = "/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
 NAME = "libssbu_hw_bridge.nro"
 SHA = "5917e54f60d3b855d3c091cda81cf29213b7d31aac94b2bfb558f010c5ce320e"
+CANDIDATE_SHA = "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b"
 SIZE = 327680
 STAGE = "/ultimate/TrainingRooms/install/libssbu_hw_bridge-5917e54f60d3b855.stage"
 
@@ -48,7 +49,11 @@ def run(a):
                 and str(PurePosixPath("/" + op["args"][0]).parent) == PLUGINS}
     require(len(expected) == 20 and NAME not in expected, "baseline must contain the original twenty plugins")
     tr = "libtraining_rooms.nro"
-    if a.mode in ("replace", "remove") and a.current:
+    bridge_sha = getattr(a, "bridge_sha", None) or SHA
+    require(bridge_sha in (SHA, CANDIDATE_SHA), "unknown installed bridge")
+    if bridge_sha != SHA:
+        require(a.current and a.mode in ("remove", "bridge-swap"), "need verified current bridge journal")
+    if a.mode in ("replace", "remove", "bridge-swap") and a.current:
         prior = json.loads(a.current.read_text())
         require(prior[-1]["phase"] == "verified", "current receipt incomplete")
         actual = next(op["files"] for op in reversed(prior) if op["phase"] == "after")
@@ -56,15 +61,19 @@ def run(a):
         for name, (sha, size) in expected.items():
             if name != tr:
                 require(actual[name] == {"sha256": sha, "bytes": size}, "foreign current plugin")
-        require(actual[NAME] == {"sha256": SHA, "bytes": SIZE}, "unexpected current bridge")
+        require(actual[NAME] == {"sha256": bridge_sha, "bytes": SIZE}, "unexpected current bridge")
         expected[tr] = actual[tr]["sha256"], actual[tr]["bytes"]
-    if a.mode in ("add", "remove", "replace"):
+    if a.mode in ("add", "remove", "replace", "bridge-swap"):
         require(expected[tr][0] == a.training_sha, "training baseline disagrees")
     if a.mode == "replace":
         require(a.current and a.source and re.fullmatch("[0-9a-f]{64}", a.new_sha or ""), "missing swap identity")
         new_size = a.source.stat().st_size
         require(0 < new_size == a.new_size <= 12_000_000, "candidate size mismatch")
         require(hashlib.sha256(a.source.read_bytes()).hexdigest() == a.new_sha != a.training_sha, "candidate hash mismatch")
+    if a.mode == "bridge-swap":
+        require(a.current and a.source and {bridge_sha, a.new_sha} == {SHA, CANDIDATE_SHA}, "bridge swap identity mismatch")
+        require(a.new_size == SIZE and a.source.stat().st_size == SIZE, "bridge length mismatch")
+        require(hashlib.sha256(a.source.read_bytes()).hexdigest() == a.new_sha, "bridge source hash mismatch")
     if a.mode == "add":
         require(a.source and a.source.stat().st_size == SIZE and hashlib.sha256(a.source.read_bytes()).hexdigest() == SHA,
                 "bridge source mismatch")
@@ -95,8 +104,8 @@ def run(a):
         with ftplib.FTP(timeout=15) as ftp:
             ftp.connect(a.host, a.port)
             ftp.login()
-            with_bridge = dict(expected, **{NAME: (SHA, SIZE)})
-            inventory(ftp, "before", with_bridge if a.mode in ("replace", "remove") else expected)
+            with_bridge = dict(expected, **{NAME: (bridge_sha, SIZE)})
+            inventory(ftp, "before", with_bridge if a.mode in ("replace", "remove", "bridge-swap") else expected)
             if a.mode == "add":
                 parent = str(PurePosixPath(STAGE).parent)
                 require(PurePosixPath(STAGE).name not in listing(ftp, parent), "stage already exists")
@@ -134,6 +143,33 @@ def run(a):
                 require(retrieve(ftp, live, a.out / "placed-readback.nro", new_size) == a.new_sha, "unverified placed file")
                 mark("placed-verified", sha256=a.new_sha)
                 inventory(ftp, "after", {**with_bridge, tr: (a.new_sha, new_size)})
+            if a.mode == "bridge-swap":
+                parent = "/ultimate/TrainingRooms/install"
+                stage = f"{parent}/libssbu_hw_bridge-{a.new_sha[:16]}.stage"
+                superseded = f"{parent}/libssbu_hw_bridge-{bridge_sha[:16]}.superseded"
+                live = f"{PLUGINS}/{NAME}"
+                original_names = listing(ftp, parent)
+                for candidate in (stage, superseded):
+                    require(PurePosixPath(candidate).name not in original_names, "bridge transaction path exists")
+                mark("uploading", path=stage, sha256=a.new_sha, bytes=SIZE)
+                with a.source.open("rb") as stream:
+                    ftp.storbinary("STOR " + stage, stream)
+                require(retrieve(ftp, stage, a.out / "stage-readback.nro", SIZE) == a.new_sha, "unverified bridge stage")
+                mark("stage-verified", path=stage, sha256=a.new_sha)
+                require(listing(ftp, PLUGINS) == sorted(with_bridge), "lineup changed before swap")
+                mark("moving-old", source=live, to=superseded, local_rollback=str(a.out / "before" / NAME))
+                ftp.rename(live, superseded)
+                require(retrieve(ftp, superseded, a.out / "superseded-readback.nro", SIZE) == bridge_sha, "old bridge mismatch")
+                mark("old-verified", sha256=bridge_sha)
+                mark("placing", source=stage, destination=live)
+                ftp.rename(stage, live)
+                require(retrieve(ftp, live, a.out / "placed-readback.nro", SIZE) == a.new_sha, "unverified installed bridge")
+                mark("placed-verified", sha256=a.new_sha)
+                inventory(ftp, "after", {**expected, NAME: (a.new_sha, SIZE)})
+                mark("removing-superseded", path=superseded)
+                ftp.delete(superseded)
+                require(listing(ftp, parent) == original_names, "staging directory differs after swap")
+                mark("staging-restored", stage=stage, superseded=superseded)
             if a.mode == "remove":
                 mark("removing", path=PLUGINS + "/" + NAME)
                 ftp.delete(PLUGINS + "/" + NAME)
@@ -146,7 +182,7 @@ def run(a):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["verify", "add", "remove", "replace"])
+    parser.add_argument("mode", choices=["verify", "add", "remove", "replace", "bridge-swap"])
     parser.add_argument("--host", required=True, help="address witnessed on the Browse SD card screen")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--out", type=Path, required=True)
@@ -154,6 +190,7 @@ if __name__ == "__main__":
     parser.add_argument("--training-sha")
     parser.add_argument("--source", type=Path)
     parser.add_argument("--current", type=Path, help="last verified 21-file transaction journal")
+    parser.add_argument("--bridge-sha", help="exact installed bridge hash from the last verified journal")
     parser.add_argument("--new-sha")
     parser.add_argument("--new-size", type=int)
     run(parser.parse_args())
