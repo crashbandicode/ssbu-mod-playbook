@@ -83,6 +83,14 @@ class SwitchPhaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "changed after new"):
                 console_session.eden_phase("up", self.run)
 
+    def test_legacy_recovery_uses_the_original_split_session_owner(self):
+        atomic_json(self.run / "session.json", self.config)
+        (self.run / "console-owner").mkdir()
+        with patch("console_phases.execute", return_value=3) as command, patch(
+                "console_rig.RigAdapter", side_effect=AssertionError):
+            self.assertEqual(console_session.main(["restore-from-baseline", str(self.run)]), 3)
+        command.assert_called_once_with("down", self.run)
+
     def test_partial_up_cannot_dispatch_rows(self):
         rig = MagicMock()
         rig.state = {}

@@ -872,6 +872,9 @@ def main(argv=None):
     if args.mode == "report":
         report(config, out)
         return 0
+    if args.mode == "restore-from-baseline" and (out / "console-owner").is_dir():
+        from console_phases import execute
+        return execute("down", out)
     from console_rig import RigAdapter
     rig = RigAdapter(config["rig"], out)
     session = Console(config, out, rig)
