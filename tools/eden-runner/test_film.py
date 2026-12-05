@@ -337,6 +337,14 @@ class NativeFilmTests(unittest.TestCase):
         self.assertEqual([cue['label'] for cue in receipt['cues_after_first_bytes']], ['one', 'two'])
         self.assertEqual(receipt['length_vs_cap'], 1)
 
+    def test_failed_probe_retains_receipt_and_fails_completed_take(self):
+        ctx, _ = self.eden_context()
+        with mock.patch.object(film, 'film_probe', side_effect=ValueError('no video frames')):
+            with self.assertRaisesRegex(RuntimeError, 'no video frames'):
+                with film.take(ctx, 'clip', 0.3, before=0, after=0):
+                    pass
+        self.assertEqual(self.receipt(ctx)['film_probe_error'], 'no video frames')
+
     def test_native_removes_stale_output_before_start(self):
         ctx, eden = self.eden_context()
         output = ctx.row_dir / 'clip-1080p-capture.mp4'
