@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 RUNNER = HERE.parents[2]
-sys.path[:0] = [str(HERE), str(RUNNER)]
+sys.path[:0] = [str(HERE), str(HERE.parent / "hw-roster"), str(HERE.parent / "tr-smoke"), str(RUNNER)]
 import hw_recordings as hw
 import recording_batch as batch
 import record_take
@@ -133,6 +133,17 @@ class RecordingRows(unittest.TestCase):
                 record_take.record(self.ctx, "player")
         reserve.assert_not_called()
         self.assertFalse(batch.journal(self.ctx).exists())
+
+    def test_recording_toggle_uses_native_library_groups_before_checkbox(self):
+        import record_chain
+        ctx = SimpleNamespace(press=lambda button, ms: self.assertEqual((button, ms), ("a", 88)))
+        data = [b'{"menu":{"fighter_prompt":[1]}}', b'{"menu":{"fighter_prompt":[0]}}']
+        with patch.object(routes, "_fetch_settings", side_effect=data), \
+             patch("recording_inputs.focus_option") as focus, patch.object(routes, "tr_goto") as generic, \
+             patch.object(record_chain, "menu"), patch.object(routes, "tr_close"):
+            self.assertTrue(record_chain.toggle(ctx, "recording", "Ask before switching fighter", "fighter_prompt", False))
+        focus.assert_called_once_with(ctx, "fighter_prompt")
+        generic.assert_not_called()
 
     def test_selected_film_cue_registers_a_row_still(self):
         shots = []
