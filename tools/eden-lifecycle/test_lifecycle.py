@@ -5090,6 +5090,35 @@ class WindowsTests(unittest.TestCase):
         host.remove_ldn_firewall(item)
         self.assertEqual(json.loads(path.read_text())['rules'], initial)
 
+    def test_ldn_host_wildcard_block_endpoint_overlap(self):
+        host, item, path = self.ldn_policy_fixture()
+        block = {'Name': 'foreign-discovery', 'Program': 'Any', 'Action': 'Block', 'Direction': 'Inbound',
+                 'Enabled': 'True', 'Profile': 'Private', 'InterfaceAlias': 'Wi-Fi',
+                 'Protocol': 'UDP', 'LocalPort': '11452', 'RemoteAddress': '192.168.0.0/24'}
+        cases = [
+            ({}, True),
+            ({'LocalPort': '11453'}, False),
+            ({'Protocol': 'TCP', 'LocalPort': '12345'}, False),
+            ({'Protocol': 'TCP', 'LocalPort': ['80', '11451-11453'], 'RemoteAddress': '192.168.0.210/32'}, True),
+            ({'LocalPort': '12345', 'RemoteAddress': '192.168.1.0/24'}, False),
+            ({'LocalPort': '12345', 'RemoteAddress': ['192.168.1.12', '192.167.255.254-192.168.0.3']}, True),
+        ]
+        for edits, overlaps in cases:
+            with self.subTest(edits=edits):
+                foreign = {**block, **edits}
+                policy = {'profile': 'Private', 'rules': {block['Name']: foreign}}
+                life.save(path, policy)
+                if overlaps:
+                    with self.assertRaisesRegex(life.Refused, block['Name']):
+                        host.install_ldn_firewall(item)
+                    self.assertEqual(json.loads(path.read_text()), policy)
+                else:
+                    host.install_ldn_firewall(item)
+                    self.assertEqual(len(json.loads(path.read_text())['rules']), 4)
+                    host.remove_ldn_firewall(item)
+                self.assertEqual(json.loads(path.read_text()), policy)
+
+
     def test_ldn_host_preserves_policy_on_conflict_and_recovers_partial_create(self):
         host, item, path = self.ldn_policy_fixture()
         block = {'Name': 'old-offline', 'Program': str(Path(item['profile']) / 'eden.exe'),

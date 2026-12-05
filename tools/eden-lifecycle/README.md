@@ -528,7 +528,9 @@ Windows config differences:
   applies to the named instance for that run. Other instances use the offline Block.
   Up requires an active Private Wi-Fi connection on 192.168.0.0/24, effective
   Defender default inbound Block, and a private Eden executable free of conflicting
-  inbound rules. It verifies inbound UDP 11452, TCP 11452 and UDP 12345 rules for
+  inbound rules. An effective wildcard-program Block that can match an LDN peer and one of the
+  three endpoints prevents admission. The runner preserves the foreign rule and reports its name
+  and filters. It verifies inbound UDP 11452, TCP 11452 and UDP 12345 rules for
   that executable, interface and remote subnet. The intent and effective readback
   are in `state/run-<key>/ldn-firewall-intent.json` and `firewall.json`. Down,
   including recovery from a partial Up, checks that the token-owned rules have

@@ -1344,6 +1344,59 @@ function CheckOwner($rule) {
         throw "Refusing foreign rule $($rule.Name) for $($spec.program)"
     }
 }
+function IPv4Number([ipaddress]$ip) {
+    return [Convert]::ToInt64([BitConverter]::ToString($ip.GetAddressBytes()).Replace('-', ''), 16)
+}
+function AddressOverlaps($filters, $first, $last) {
+    foreach ($value in $filters) {
+        if ($value -in 'Any','LocalSubnet','LocalSubnet4') { return $true }
+        $ends = $value -split '[-/]', 2
+        $ip = $null
+        if (![ipaddress]::TryParse($ends[0], [ref]$ip)) {
+            # A dynamic Windows address keyword cannot establish disjointness.
+            return $true
+        }
+        if ($ip.AddressFamily -ne 'InterNetwork') { continue }
+        $lo = IPv4Number $ip
+        $hi = $lo
+        if ($value -like '*/*') {
+            if ($ends[1].Contains('.')) { $mask = IPv4Number ([ipaddress]$ends[1]) }
+            else { $mask = 4294967296L - [long][Math]::Pow(2, 32 - [int]$ends[1]) }
+            $lo = $lo -band $mask
+            $hi = $lo + (4294967295L - $mask)
+        } elseif ($ends.Count -eq 2) {
+            $hi = IPv4Number ([ipaddress]$ends[1])
+        }
+        if ($lo -le $last -and $first -le $hi) { return $true }
+    }
+    return $false
+}
+function BlockedEndpoint($port, $addr, $localAddresses) {
+    # The allows accept any remote source port. Check the three declared local endpoints.
+    $local = @($localAddresses | Where-Object {
+        $destination = IPv4Number ([ipaddress]$_)
+        AddressOverlaps $addr.LocalAddress $destination $destination
+    })
+    if (!$local.Count -or !(AddressOverlaps $addr.RemoteAddress (IPv4Number '192.168.0.0') (IPv4Number '192.168.0.255'))) {
+        return
+    }
+    foreach ($endpoint in $spec.endpoints) {
+        $proto = if ($endpoint.protocol -eq 'UDP') { 17 } else { 6 }
+        if ($port.Protocol -notin 'Any',256,$endpoint.protocol,$proto) { continue }
+        foreach ($value in $port.LocalPort) {
+            if ($value -eq 'Any') { return $endpoint }
+            if ($value -match '^(\d+)(?:-(\d+))?$') {
+                $lo = [int]$Matches[1]
+                $hi = if ($Matches[2]) { [int]$Matches[2] } else { $lo }
+                if ($lo -le $endpoint.port -and $endpoint.port -le $hi) { return $endpoint }
+            } else {
+                # A dynamic port filter cannot establish disjointness on this protocol.
+                return $endpoint
+            }
+        }
+    }
+}
+
 function CheckPolicy {
     $nic = @(Get-NetAdapter | Where-Object { $_.InterfaceAlias -eq $spec.interface })
     if ($nic.Count -ne 1 -or $nic[0].Status -ne 'Up' -or [int]$nic[0].NdisPhysicalMedium -notin 1,9) {
@@ -1372,7 +1425,7 @@ function CheckPolicy {
         $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Name -notin $spec.endpoints.name -and
         ([string]$_.Profile -match 'Private|Any') })
     if ($foreign.Count) { throw "Existing active inbound rule for private image: $($foreign.Name -join ', ')" }
-    # An all-program, all-inbound Block wins even over a more specific Allow. Ignore
+    # A wildcard-program Block wins where it overlaps a scoped Allow. Ignore
     # service/package/other-interface rules which do not describe this executable.
     $wild = @($apps | Where-Object { $_.Program -eq 'Any' -and $_.Package -in 'Any','',$null })
     $blocks = @($wild | Get-NetFirewallRule | Where-Object {
@@ -1384,12 +1437,12 @@ function CheckPolicy {
         $service = $block | Get-NetFirewallServiceFilter
         $iface = $block | Get-NetFirewallInterfaceFilter
         $kind = $block | Get-NetFirewallInterfaceTypeFilter
-        if ($port.Protocol -in 'Any',256 -and [string]$port.LocalPort -eq 'Any' -and
-                [string]$port.RemotePort -eq 'Any' -and [string]$addr.LocalAddress -eq 'Any' -and
-                [string]$addr.RemoteAddress -eq 'Any' -and $service.Service -eq 'Any' -and
-                ('Any' -in $iface.InterfaceAlias -or $spec.interface -in $iface.InterfaceAlias) -and
+        if ($service.Service -eq 'Any' -and ('Any' -in $iface.InterfaceAlias -or $spec.interface -in $iface.InterfaceAlias) -and
                 ('Any' -in $kind.InterfaceType -or 'Wireless' -in $kind.InterfaceType)) {
-            throw "Existing all-inbound Block applies to private image: $($block.Name)"
+            $endpoint = BlockedEndpoint $port $addr (@($ips.IPAddress) + '192.168.0.255' + '255.255.255.255')
+            if ($endpoint) {
+                throw "Existing $($block.Name) Block can match $($endpoint.protocol) $($endpoint.port) on $($spec.interface): protocol=$($port.Protocol) localPort=$($port.LocalPort) remoteAddress=$($addr.RemoteAddress)"
+            }
         }
     }
     return @{interface=$spec.interface; ipv4=@($ips.IPAddress); profile='Private'; enabled=$true; default_inbound='Block'}
