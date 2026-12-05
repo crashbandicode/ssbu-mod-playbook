@@ -602,14 +602,30 @@ class RigAdapter:
             self._pad.close()
             self._pad = None
         journal = self.run / 'journal.json'
-        if not journal.is_file():
+        record = _read_json(journal) if journal.is_file() else {}
+        boot = self._boot()
+        if (boot.get('launch') and not boot.get('admission') and not record.get('physical_identity')
+                and not record.get('bridge_pid') and not record.get('capture_pid')
+                and not self.state.get('rows_recording')):
+            # A preceding setter can have admitted the bridge, while this
+            # title stopped before it did. Software Close still verifies pad
+            # neutrality and the SD-only state before checkout.
+            if record:
+                if record.get('session_managed') is not True:
+                    raise RuntimeError('incomplete bridge journal does not belong to the session')
+                switch_hw.require_claim(self.run, record)
+            outcome = {'bridge_admitted': False, 'boot': self.run.name}
+            boot['down_without_admission'] = outcome
+            self._save()
+            return outcome
+        if not record:
             raise RuntimeError('no owned bridge lifecycle journal')
         if self.state.get('rows_recording'):
             # Finalize the owned movie but preserve the packet's interruption and missing row marks.
             final = self._row_recording('recording.session_stop', {})
             self._boot()['interrupted_recording'] = final
             self._save()
-        result = _read_json(journal).get('down_result', {})
+        result = record.get('down_result', {})
         if result.get('reset') is not True or result.get('released') is not False:
             switch_hw.down(self.run)
             result = _read_json(journal)['down_result']

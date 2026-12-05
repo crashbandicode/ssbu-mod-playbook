@@ -358,9 +358,12 @@ class Console:
                 any(e["stage"] == "launched" for e in self.history) and not self.done("game-closed-sd-only")):
             raise RuntimeError("terminal fixture restore requires a pre-title baseline and witnessed software Close")
         self.rig._owned()
-        boots = [path for path in (self.out / "rig").glob("boot-*")
+        first = self.out / "rig"
+        if first.resolve() != first:
+            raise RuntimeError("fixture footprint has no owned first boot directory")
+        boots = [path for path in first.glob("boot-*")
                  if re.fullmatch(r"boot-[1-9][0-9]*", path.name) and path.is_dir() and path.resolve() == path]
-        declared = console_rows.terminal_footprint(self.baseline, *boots)
+        declared = console_rows.terminal_footprint(self.baseline, first, *boots)
         with self.sd() as ftp:
             fixtures.restore(ftp, self.baseline, declared)
 

@@ -123,6 +123,40 @@ class TransactionTests(unittest.TestCase):
             self.assertEqual(len(self.ftp.mutations), count)
             self.assertEqual(json.loads((args.out/"journal.json").read_bytes())[-1]["phase"], "verified")
 
+    def test_resume_after_staging_verified_before_placement(self):
+        add = self.args("add")
+        original = json.loads(self.baseline.read_bytes())["files"]
+        live = transaction.PLUGINS + "/" + transaction.NAME
+        stage = f"/ultimate/TrainingRooms/install/libssbu_hw_bridge-{transaction.SHA[:16]}.stage"
+        listing = transaction.listing
+
+        def interrupted(ftp, folder):
+            if folder == transaction.PLUGINS and stage in ftp.files:
+                raise ConnectionError("connection lost after verified STOR")
+            return listing(ftp, folder)
+
+        with patch.object(transaction, "listing", side_effect=interrupted), self.assertRaises(ConnectionError):
+            transaction.run(add)
+        read = lambda: json.loads((add.out / "journal.json").read_bytes())
+        self.assertEqual([item["phase"] for item in read()][-2:], ["stage-verified", "stopped"])
+        self.assertEqual((add.out / "stage-readback.nro").read_bytes(), self.bridge.read_bytes())
+        self.assertEqual(self.ftp.mutations, [("store", stage)])
+
+        good = self.ftp.files[stage]
+        self.ftp.files[stage] = b"?" * len(good)
+        with self.assertRaisesRegex(RuntimeError, "stage changed"):
+            transaction.reconcile_session(self.ftp, add.out, original, transaction.SHA, "add")
+        self.assertEqual(self.ftp.mutations, [("store", stage)])
+        self.assertNotIn(live, self.ftp.files)
+        self.ftp.files[stage] = good
+        transaction.reconcile_session(self.ftp, add.out, original, transaction.SHA, "add")
+        self.assertEqual(self.ftp.files[live], good)
+        self.assertNotIn(stage, self.ftp.files)
+        self.assertEqual([item["phase"] for item in read()][-3:], ["placing", "after", "verified"])
+        transaction.run(self.args("remove", current=add.out / "journal.json"))
+        self.assertEqual(self.ftp.files, {transaction.PLUGINS + "/" + name: value
+                                          for name, value in self.base.items()})
+
     def test_foreign_plugin_blocks_all_mutations(self):
         self.ftp.files[transaction.PLUGINS+"/foreign.nro"] = b"foreign"
         with self.assertRaisesRegex(RuntimeError, "names differ"):

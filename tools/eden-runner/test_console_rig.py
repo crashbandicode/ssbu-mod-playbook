@@ -280,6 +280,88 @@ class RigAdapterTests(unittest.TestCase):
         self.assertTrue((self.a.root / 'journal.json').is_file())
         self.assertTrue(self.claim_file.is_file())
 
+    def assert_second_title_abort_restores(self, *, standalone):
+        from contextlib import nullcontext
+        import console_fixtures
+        import console_session
+        from eden_checkout import ProfileFiles
+
+        root = self.out / 'campaign'
+        self.a.root = self.a.run = root / 'rig'
+        self.a.root.mkdir(parents=True)
+        self.a.path = self.a.root / 'session-state.json'
+        self.config['pins'].write_text('{"plugins": {}}')
+        session = console_session.Console({'rig': self.config}, root, self.a)
+        disk_root = self.out / 'sd'
+        disk_root.mkdir()
+        (disk_root / 'settings.json').write_bytes(b'original settings')
+        (disk_root / 'saves').mkdir()
+        disk = ProfileFiles(disk_root)
+
+        self.a.claim()
+        self.a.start_obs()
+        self.a.open_dbi()
+        original = console_fixtures.checkout(disk, session.baseline)
+        for name in ('sd-only', 'baseline', 'bridge-added', 'launched'):
+            session.mark(name, 'verified')
+        with patch.object(self.a, '_start_skyline'), patch.object(self.a, '_stop_skyline',
+                                                                  return_value={'clean': True}):
+            self.a.launch()
+            self.a.admit(card_receipt=self.out / 'card.json')
+            session.mark('admitted', 'verified')
+            bound_save = 'saves/setter.json'
+            (self.a.run / 'parity-file-intents.json').write_text(json.dumps(
+                {bound_save: {'row': 'first-title-setter', 'was_absent': True}}))
+            (disk_root / bound_save).write_bytes(b'first-title owned save')
+            with patch.object(self.a, 'admit', side_effect=TimeoutError('abort before opening chord')):
+                with self.assertRaisesRegex(TimeoutError, 'before opening chord'):
+                    session.stage('cold-reader', self.a.cold_restart)
+            self.assertEqual(self.a.run, self.a.root / 'boot-2')
+            self.assertFalse((self.a.run / 'journal.json').exists())
+            self.assertEqual(self.timeline.count('down'), 1)
+            (disk_root / 'events.log').write_bytes(b'second-title startup without admission')
+            (disk_root / 'settings.json').write_bytes(b'setter changes')
+            if standalone:
+                # Failed cold_chord can leave a session-owned partial Up journal
+                # before a physical identity or a capture process is established.
+                (self.a.run / 'journal.json').write_text(json.dumps(
+                    {**self.a.state['claim'], 'session_managed': True}))
+                self.a.close()
+                rig_for_checkout = rig.RigAdapter(self.config, root)
+                self.addCleanup(rig_for_checkout.close)
+                session = console_session.Console({'rig': self.config}, root, rig_for_checkout)
+                operation = session.recover
+            else:
+                rig_for_checkout = self.a
+                operation = session.cleanup
+
+            def remove(mode):
+                self.assertEqual(mode, 'remove')
+                path = root / 'bridge-remove'
+                path.mkdir()
+                (path / 'journal.json').write_text('[{"mode":"remove"},{"phase":"verified"}]')
+
+            with patch.object(session, 'sd', return_value=nullcontext(disk)), \
+                    patch.object(session, 'transaction', side_effect=remove), \
+                    patch.object(rig_for_checkout, '_stop_skyline', return_value={'clean': True}):
+                operation()
+
+        self.assertEqual(self.timeline.count('down'), 1, 'only the admitted setter uses bridge Down')
+        self.assertEqual(self.timeline.count('game-home-close-dbi-sd-ftp'), 2)
+        self.assertEqual(console_fixtures.inventory(disk), original)
+        self.assertEqual((session.baseline / 'terminal-removed/events.log').read_bytes(),
+                         b'second-title startup without admission')
+        self.assertEqual((session.baseline / 'terminal-removed' / bound_save).read_bytes(),
+                         b'first-title owned save')
+        self.assertFalse(self.claim_file.exists())
+        self.assertTrue(session.done('released'))
+
+    def test_live_cleanup_after_first_admission_and_second_title_abort(self):
+        self.assert_second_title_abort_restores(standalone=False)
+
+    def test_standalone_resume_after_first_admission_and_second_title_abort(self):
+        self.assert_second_title_abort_restores(standalone=True)
+
     def test_restore_reopens_claim_exact_recorder_and_interrupted_packet(self):
         with self.assertRaisesRegex(RuntimeError, 'no persisted console claim'):
             self.a.claim(existing=True)
