@@ -473,6 +473,27 @@ class RigAdapter:
         self._save()
         return result
 
+    def resume_checkout(self):
+        """After an explicit recovery invocation, observe the current scene before admitting checkout."""
+        stop = self.state.get('navigation_stop')
+        if not stop:
+            return
+        self._owned()
+        self._healthy()
+        self._active_recorder()
+        pad = switch_hw._client(self.config['device'])
+        try:
+            result = console_navigation.Navigator(_Client(self, pad), self.config['navigation_profile'],
+                                                  self.run).route('observe-checkout-screen')
+        finally:
+            pad.close()
+        if (result['state'] == 'ftp-active' and self._boot().get('launch')
+                and not self._boot().get('close_to_dbi')):
+            raise RuntimeError('live FTP has no witnessed software Close for this boot')
+        self.state.setdefault('checkout_handbacks', []).append({'stop': stop, 'observed': result})
+        del self.state['navigation_stop']
+        self._save()
+
     def dismiss_dialog(self, route, *, context):
         if console_navigation.DIALOG_CONTEXT.get(route) != context or not context:
             raise ValueError('native dialog route needs an authorized, explicitly ordered context')

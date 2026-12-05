@@ -61,6 +61,22 @@ def reconcile_file_intents(baseline, directory, observer):
             files.record_owned(baseline, intent["row"], name, digest)
 
 
+def verify_owned_logs(baseline, observer):
+    def mirrored(name):
+        digest = observer.file_digest(name, allow_absent=True)
+        if digest is None:
+            return None
+        data = (observer.run / "bridge/files" / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise RuntimeError("native diagnostic changed in the controller mirror: " + name)
+        return data
+
+    files.observe_native_outputs(baseline, observer.boot, mirrored)
+    for name in sorted((read(Path(baseline) / "owned.json", {}).keys() & files.APPEND_LOGS) - files.NATIVE_OUTPUTS):
+        digest = observer.file_digest(name)
+        files.preclose_log(baseline, name, observer.run / "bridge/files" / name, digest)
+
+
 class RowChecks:
     def __init__(self, baseline, directory, observer, measure_after=(), tap=None):
         self.baseline = Path(baseline)
@@ -118,6 +134,8 @@ class RowChecks:
             history[key] = outcomes
             atomic_json(self.history_path, history)
             receipt["preclose"] = outcomes
+        if isinstance(self.observer, Observations):
+            verify_owned_logs(self.baseline, self.observer)
         if key in self.measure_after:
             path = self.observer.run / "control-mapping.json"
             result = console_mapping.measure(self.observer, self.tap, path)

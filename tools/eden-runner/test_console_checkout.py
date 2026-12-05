@@ -87,6 +87,56 @@ class BaselineTests(unittest.TestCase):
         fixtures.restore(self.disk, data, preclose)
         self.assertEqual(fixtures.inventory(self.disk), original)
 
+    def test_live_append_measurements_preserve_first_observed_prefix(self):
+        log = self.root / "events.log"
+        data = self.root / "new-session"
+        self.sd.joinpath("events.log").unlink()
+        fixtures.checkout(self.disk, data)
+        for contents in (b"first", b"first plus"):
+            log.write_bytes(contents)
+            fixtures.preclose_log(data, "events.log", log, sha(contents))
+        log.write_bytes(b"replaced!")
+        with self.assertRaisesRegex(RuntimeError, "append boundary"):
+            fixtures.preclose_log(data, "events.log", log, sha(log.read_bytes()))
+        self.assertEqual(json.loads((data / "log-prefixes.json").read_bytes())["events.log"],
+                         {"bytes": 10, "sha256": sha(b"first plus")})
+
+    def test_game_rotation_carries_old_prefix_and_closed_current_is_owned(self):
+        current, previous, gate = (self.sd / name for name in (fixtures.DIAGNOSTIC, fixtures.PREVIOUS, fixtures.GATES))
+        current.write_bytes(b"first chunk")
+        gate.write_bytes(b"")
+        def observe(boot):
+            def get(name):
+                path = self.sd / name
+                return path.read_bytes() if path.exists() else None
+            fixtures.observe_native_outputs(self.data, boot, get)
+        observe("boot1")
+        current.write_bytes(b"first chunk finished")
+        current.rename(previous)
+        current.write_bytes(b"second chunk")
+        gate.write_bytes(b"first gate")
+        preclose = fixtures.closed_native_outputs(self.disk, self.data, "boot1", {})
+        self.assertEqual(preclose[fixtures.PREVIOUS], sha(b"first chunk finished"))
+        self.assertTrue(json.loads((self.data / "native-diagnostics.json").read_bytes())["rotated"])
+        fixtures.restore(self.disk, self.data, preclose)
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+
+    def test_missing_rotation_witness_and_gate_replacement_refuse_custody(self):
+        data = {fixtures.DIAGNOSTIC:b"old", fixtures.GATES:b"first"}
+        fixtures.observe_native_outputs(self.data, "first", data.get)
+        data[fixtures.DIAGNOSTIC] = b"new"
+        data[fixtures.PREVIOUS] = b"another writer"
+        with self.assertRaisesRegex(RuntimeError, "neither diagnostic"):
+            fixtures.observe_native_outputs(self.data, "first", data.get)
+        data[fixtures.PREVIOUS] = b"old and its tail"
+        data[fixtures.GATES] = b"second"
+        with self.assertRaisesRegex(RuntimeError, "boot-local prefix"):
+            fixtures.observe_native_outputs(self.data, "first", data.get)
+        fixtures.observe_native_outputs(self.data, "new-boot", data.get)
+        data[fixtures.MIGRATION] = b'{"files":[]}'
+        with self.assertRaisesRegex(RuntimeError, "migration marker"):
+            fixtures.observe_native_outputs(self.data, "new-boot", data.get)
+
     def test_unexplained_extra_prevents_all_writes(self):
         (self.sd / "settings.json").write_bytes(b"changed")
         (self.sd / "unclaimed.json").write_bytes(b"leave me")
@@ -313,6 +363,38 @@ class SessionTests(unittest.TestCase):
             self.session.recover()
         restore.assert_not_called()
         self.rig.close_to_dbi.assert_called_once()
+
+    def test_closed_custody_requires_recorded_close_before_any_sd_read(self):
+        with patch.object(self.session, "sd") as sd, self.assertRaisesRegex(RuntimeError, "witnessed"):
+            self.session.closed_file_custody()
+        sd.assert_not_called()
+
+    def test_lost_live_provider_reconciles_only_the_named_native_write(self):
+        from contextlib import nullcontext
+        sd = self.out / "sd"
+        sd.mkdir()
+        (sd / "layouts").mkdir()
+        disk = ProfileFiles(sd)
+        original = fixtures.checkout(disk, self.session.baseline)
+        self.rig.run = self.out / "boot"
+        self.rig.run.mkdir()
+        relative = "layouts/course.json"
+        (sd / relative).write_bytes(b"game-created course")
+        atomic_json(self.rig.run / "parity-file-intents.json", {
+            relative: {"row":"native-course", "was_absent":True}})
+        self.session.mark("game-closed-sd-only", "verified")
+        with patch.object(self.session, "sd", side_effect=lambda: nullcontext(disk)):
+            self.session.closed_file_custody()
+            unknown = sd / "layouts/another.json"
+            unknown.write_bytes(b"unclaimed")
+            with self.assertRaisesRegex(RuntimeError, "unaccounted"):
+                self.session.restore()
+            self.assertEqual((sd / relative).read_bytes(), b"game-created course")
+            self.assertEqual(unknown.read_bytes(), b"unclaimed")
+            unknown.unlink()
+            self.session.restore()
+        self.assertEqual(fixtures.inventory(disk), original)
+        self.assertTrue((self.session.baseline / "closed-custody.json").exists())
 
     def test_cold_boot_preserves_distinct_file_ownership_and_verifies_hashes(self):
         self.session.baseline.mkdir()

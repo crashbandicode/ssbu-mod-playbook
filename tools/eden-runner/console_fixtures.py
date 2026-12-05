@@ -1,5 +1,6 @@
 """DBI SD-only checkout for a physical console session. Baselines live on the host."""
 import hashlib
+import io
 import re
 import json
 from pathlib import Path, PurePosixPath
@@ -12,7 +13,13 @@ OWNED_DIRS = {"layouts", "saves", "macros", "combos", "sequences", "setups", "re
 
 ROOT_BOOKKEEPING = {"settings.json", "events.log", "recording-index.json", "save_states.json",
                     "cycle_preload.ini", "replay_capture.ini", "practice-diagnostics.log"}
-APPEND_LOGS = {"events.log", "practice-diagnostics.log"}
+DIAGNOSTIC = "practice-diagnostics.log"
+PREVIOUS = "practice-diagnostics.previous.log"
+GATES = "practice-gates.log"
+MIGRATION = "migration.json"
+NATIVE_OUTPUTS = {DIAGNOSTIC, PREVIOUS, GATES, MIGRATION}
+ROOT_BOOKKEEPING |= NATIVE_OUTPUTS
+APPEND_LOGS = {"events.log", DIAGNOSTIC, GATES}
 
 
 def components(relative):
@@ -128,7 +135,7 @@ def startup_files(out, boot, observe):
     """Claim a known game-created root file only after baseline absence and a fresh read."""
     out = Path(out)
     original = json.loads((out / "baseline.json").read_bytes())["files"]
-    for name in sorted(ROOT_BOOKKEEPING - original.keys()):
+    for name in sorted(ROOT_BOOKKEEPING - NATIVE_OUTPUTS - original.keys()):
         digest = observe(name, allow_absent=True)
         if digest:
             record_owned(out, "startup-" + boot, name, digest)
@@ -138,16 +145,107 @@ def preclose_log(out, name, path, digest):
     """Bind an appendable log to its entire pre-close byte prefix."""
     if name not in APPEND_LOGS:
         raise ValueError("not a native append log")
-    with Path(path).open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-            raise RuntimeError("preclose log changed during measurement: " + name)
-        size = stream.seek(0, 2)
     out = Path(out)
-    record_owned(out, "preclose-native-log", name, digest)
     receipt = out / "log-prefixes.json"
     proofs = json.loads(receipt.read_bytes()) if receipt.exists() else {}
+    previous = proofs.get(name)
+    with Path(path).open("rb") as stream:
+        current = hashlib.sha256()
+        prefix = hashlib.sha256()
+        remaining = previous["bytes"] if previous else 0
+        size = 0
+        while block := stream.read(65536):
+            current.update(block)
+            size += len(block)
+            if remaining:
+                count = min(remaining, len(block))
+                prefix.update(block[:count])
+                remaining -= count
+        if previous and (remaining or prefix.hexdigest() != previous["sha256"]):
+            raise RuntimeError("native log changed before its append boundary: " + name)
+        if current.hexdigest() != digest:
+            raise RuntimeError("preclose log changed during measurement: " + name)
+    record_owned(out, "preclose-native-log", name, digest)
     proofs[name] = {"bytes": size, "sha256": digest}
     atomic_json(receipt, proofs)
+
+
+def observe_native_outputs(out, boot, read_bytes):
+    """Follow the game's native diagnostic rotation and single-write migration marker."""
+    out = Path(out)
+    baseline = json.loads((out / "baseline.json").read_bytes())["files"]
+    if NATIVE_OUTPUTS <= baseline.keys():
+        return
+    journal = out / "native-diagnostics.json"
+    state = json.loads(journal.read_bytes()) if journal.exists() else {}
+    prefix_file = out / "log-prefixes.json"
+    prefixes = json.loads(prefix_file.read_bytes()) if prefix_file.exists() else {}
+    old = prefixes.get(DIAGNOSTIC) or baseline.get(DIAGNOSTIC)
+    new_boot = bool(state) and state["boot"] != boot
+    native = {name: read_bytes(name) for name in (GATES, MIGRATION, DIAGNOSTIC, PREVIOUS)}
+    current, previous = native[DIAGNOSTIC], native[PREVIOUS]
+
+    def begins(data, stamp):
+        return data is not None and len(data) >= stamp["bytes"] and (
+            hashlib.sha256(data[:stamp["bytes"]]).hexdigest() == stamp["sha256"])
+
+    def stamp(data):
+        return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+    rotated = old and not begins(current, old)
+    if rotated and not begins(previous, old):
+        raise RuntimeError("neither diagnostic file carries the witnessed current prefix")
+    if previous is not None and PREVIOUS not in baseline:
+        formerly = state.get("files", {}).get(PREVIOUS)
+        if not (old and begins(previous, old) or formerly == stamp(previous)):
+            raise RuntimeError("previous diagnostic file has no witnessed rotation")
+    if current is not None and len(current) > 128 * 1024:
+        raise RuntimeError("diagnostic exceeded its native rotation limit")
+    gate = native[GATES]
+    if gate is not None and (len(gate) > 256 * 1024 or (
+            not new_boot and GATES in prefixes and not begins(gate, prefixes[GATES]))):
+        raise RuntimeError("gate log lost its boot-local prefix or exceeded the native limit")
+    marker = native[MIGRATION]
+    if marker is not None and MIGRATION not in baseline:
+        doc = json.loads(marker)
+        if not (doc.get("source") == "sd:/ultimate/TrainingModpack"
+                and isinstance(doc.get("files"), list) and isinstance(doc.get("skipped"), list)
+                and {"at","plugin","result","skipped_staging","converted_item_snapshots"} <= doc.keys()):
+            raise RuntimeError("unexpected native migration marker")
+        prior = state.get("files", {}).get(MIGRATION)
+        if prior and prior != stamp(marker):
+            raise RuntimeError("single-write native migration marker changed")
+    observed = {name: stamp(data) for name, data in native.items() if data is not None}
+    for name, value in observed.items():
+        if name not in baseline:
+            record_owned(out, "native-diagnostics-" + boot, name, value["sha256"])
+        if name in (DIAGNOSTIC, GATES):
+            prefixes[name] = value
+    atomic_json(prefix_file, prefixes)
+    atomic_json(journal, {"boot": boot, "files": observed, "rotated": bool(rotated)})
+
+
+def closed_native_outputs(ftp, out, boot, preclose):
+    """After a witnessed game Close, qualify rotation before removing any owned files."""
+    out = Path(out)
+    journal = out / "restore.json"
+    if not boot or (journal.exists() and any(entry["operation"] in
+            {"restoring", "removing", "verified"} for entry in json.loads(journal.read_bytes()))):
+        return preclose
+    root = listing(ftp)
+    def read_bytes(name):
+        if name not in root:
+            return None
+        kind, size = root[name]
+        if kind != "-":
+            raise RuntimeError("native diagnostic is not a file: " + name)
+        buffer = io.BytesIO()
+        retrieve(ftp, name, size, buffer)
+        return buffer.getvalue()
+
+    observe_native_outputs(out, boot, read_bytes)
+    owned = json.loads((out / "owned.json").read_bytes())
+    return {**preclose, **{name: value["sha256"] for name, value in owned.items() if name in NATIVE_OUTPUTS}}
 
 
 def closed_log_digest(ftp, name, actual, prefix):

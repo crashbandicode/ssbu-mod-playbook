@@ -150,7 +150,7 @@ class EdenRowChecks:
 
 
     def after(self, row, receipt):
-        from console_rows import native_owned
+        from console_rows import native_owned, verify_owned_logs
         if not self.tool.instances[self.instance].get("bridge_log") and row.get("footprint"):
             raise RuntimeError("row ended without the bridge needed to certify its fixture effects")
         if self.tool.instances[self.instance].get("bridge_log"):
@@ -164,10 +164,8 @@ class EdenRowChecks:
                         if setter and history[setter][item["path"]]["boot"] == check.observer.boot:
                             raise RuntimeError("cold reader remained in the setter boot")
                 check.after(row, receipt)
-            from console_rows import read
-            for name in sorted(read(check.baseline / "owned.json", {}).keys() & fixtures.APPEND_LOGS):
-                digest = check.observer.file_digest(name)
-                fixtures.preclose_log(check.baseline, name, check.observer.run / "bridge/files" / name, digest)
+            else:
+                verify_owned_logs(check.baseline, check.observer)
 
 
 def bind(tool, session, instances_path, instance):
@@ -216,7 +214,10 @@ def restore_private(run, session, instance):
         if read(data / "owned.json", {}).get(name, {}).get("sha256") != digest:
             fixtures.record_owned(data, "native-game", name, digest)
     owned = read(data / "owned.json", {})
-    fixtures.restore(disk, data, {n: entry["sha256"] for n, entry in owned.items()})
+    preclose = {n: entry["sha256"] for n, entry in owned.items()}
+    boot = read(data / "startup-boot.json", {}).get("boot")
+    preclose = fixtures.closed_native_outputs(disk, data, boot, preclose)
+    fixtures.restore(disk, data, preclose)
     if old.get("root_absent") and disk.root.exists():
         disk.root.rmdir()  # Only an empty directory can return to its original absence.
     atomic_json(data / "restored-profile.json", {"profile": str(profile), "instance": instance})
