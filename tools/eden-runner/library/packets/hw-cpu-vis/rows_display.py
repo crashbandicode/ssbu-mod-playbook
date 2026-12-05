@@ -668,13 +668,18 @@ def deluxe_strip_speed(ctx):
         routes.tr_close(ctx)
         with held(ctx, "r", "up"):
             speed_popup(ctx, "x1")
-        closed = speed_popup(ctx, None)
+        speed_popup(ctx, None)
         for direction in ("up", "down"):
             with held(ctx, "l", "r", direction, until=5000):
                 mark(f"Deluxe L + R + {direction}")
-                observed = speed_popup(ctx, None, closed)
-                time.sleep(1.55)
-                proof["samples"][direction] = speed_popup(ctx, None, observed)["values"]
+                end = time.monotonic() + 1.55
+                samples = []
+                while time.monotonic() < end:
+                    # A new bridge reply can carry the same menu revision for the entire hold.
+                    menu = state(ctx, "tr.menu", {"scene": "training", "open": "0"})
+                    p.require(menu["notice.header"] != "Game speed", "Deluxe chord opened Game speed")
+                    samples.append(menu["notice.header"])
+                proof["samples"][direction] = samples
             p.require(settings(ctx)["input_display_strip"] == baseline["input_display_strip"],
                       f"L + R + {direction} changed Input display")
             # The same chord closes the Deluxe view it opened.
