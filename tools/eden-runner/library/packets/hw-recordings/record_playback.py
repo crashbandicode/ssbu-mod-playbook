@@ -120,7 +120,7 @@ def replay(ctx):
     try:
         with take(ctx, "player-replay", 85) as cue:
             once = sample_play(ctx, start, cue)
-            cue("one-pass-complete")
+            cue("one-pass-complete", still=True)
             single = float(once["samples"][-1]["positions"][1]["dmg"])
             fixture = batch.load(ctx)
             fixture["player_single_damage"] = single

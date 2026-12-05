@@ -96,7 +96,7 @@ def make(ctx):
         for key in expected:
             at(ctx, "recording/picker", eligible.index(key))
             ctx.press("a", 88)
-        cue("ordered-two")
+        cue("ordered-two", still=True)
         ctx.press("x", 88)
         cue("name")
     cursor = keyboard_cursor(ctx)

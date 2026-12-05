@@ -100,7 +100,7 @@ def joint(ctx):
             else:
                 raise RuntimeError("Joint playback lacked both native jabs and positive Link damage")
             menu(ctx, **{"playback.indicator":""})
-            cue("ended")
+            cue("ended", still=True)
         return save(ctx, "both-role-effects", {"macro":p1,"cpu_before":cpu_before,"cpu_indicator":cpu_indicator,
                     "cpu_samples":cpu_samples,"both_before":before,"both":both,"both_samples":samples})
     finally:
@@ -147,7 +147,7 @@ def interruption(ctx):
             else:
                 raise RuntimeError(f"Missing ordered taunt, impact, jump, landing; last phase {phase}")
             ended = menu(ctx, **{"playback.indicator":""})
-            cue("landed-and-stopped")
+            cue("landed-and-stopped", still=True)
         return save(ctx, "mash-sequence", {"selected":selected,"playing":indicator,"samples":samples,"ended":ended})
     finally:
         checkboxes(ctx, "Mash Triggers", "mash_triggers", menu_before["mash_triggers"])

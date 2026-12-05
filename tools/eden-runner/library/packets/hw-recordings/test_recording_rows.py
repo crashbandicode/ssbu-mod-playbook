@@ -121,6 +121,32 @@ class RecordingRows(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             read(["[Bridge] file_data name=macros/p.json seq=0 b64=MTIz",err])
 
+    def test_failed_contact_setup_leaves_no_output_reservation(self):
+        closed = {"recording.popup.role": "player", "recording.popup.open": "0"}
+        with patch.object(record_take, "training", return_value=closed), \
+             patch.object(record_take, "file_bytes", return_value=None), \
+             patch.object(record_take, "menu", return_value=closed), \
+             patch.object(routes, "_fetch_settings", return_value=b"{}"), \
+             patch.object(record_take, "contact_setup", side_effect=RuntimeError("No contact")), \
+             patch.object(batch, "reserve") as reserve:
+            with self.assertRaisesRegex(RuntimeError, "No contact"):
+                record_take.record(self.ctx, "player")
+        reserve.assert_not_called()
+        self.assertFalse(batch.journal(self.ctx).exists())
+
+    def test_selected_film_cue_registers_a_row_still(self):
+        shots = []
+        marks = []
+        self.ctx.shot = shots.append
+        with patch.object(hw.film, "fullscreen"), \
+             patch.object(hw.film, "take", return_value=contextlib.nullcontext(marks.append)), \
+             patch.object(routes, "on_switch", return_value=True):
+            with hw.take(self.ctx, "popup", 10) as cue:
+                cue("initial")
+                cue("other-role", still=True)
+        self.assertEqual(marks, ["initial", "other-role"])
+        self.assertEqual(shots, ["popup-other-role"])
+
     def test_failed_role_observation_still_restores_initial_role_and_closes_popup(self):
         live = {"recording.popup.role":"player", "recording.popup.open":"0","open":"0"}
         self.ctx.play = lambda name:live.update({"recording.popup.open":"1"})

@@ -57,7 +57,7 @@ def mismatch(ctx):
         cue("strip-before")
         ctx.play("play-player")
         header(ctx,"cancel-prompt",True)
-        cue("prompt-strip-hidden")
+        cue("prompt-strip-hidden", still=True)
         ctx.press("b",100)
         header(ctx,"after-cancel",False)
         cue("strip-back")
