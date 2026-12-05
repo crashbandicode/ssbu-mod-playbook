@@ -40,6 +40,11 @@ def prompt(frame=7, **extra):
         "input.owner": "ldn.challenger", **extra})
 
 
+def request_wait(frame=6, **extra):
+    return block(GUEST, frame, **{"screen": "ldn.room_list", "input.owner": "ldn.wait",
+        "input.ready": "no", "dialog": "ldn.wait", "focus.id": "ldn.room_list.ldn.wait", **extra})
+
+
 def membership(frame=12, **extra):
     return block(GUEST, frame, **{"screen": "ldn.waiting", "ldn.role": "guest",
         "ldn.net.key": KEY, "ldn.net.nodes": "2/8", "ldn.net.bssid": BSSID, "ldn.net.session": SESSION,
@@ -49,7 +54,7 @@ def membership(frame=12, **extra):
 class IO:
     def __init__(self, hosts=(), guests=()):
         self.hosts = deque(hosts or [host(), host(2), prompt(), prompt(8), host(11, size="2/8")])
-        self.guests = deque(guests or [guest(), guest(4), membership()])
+        self.guests = deque(guests or [guest(), guest(4), request_wait(), membership()])
         self.inputs = []
         self.evidence = []
         self.stamp = 0
@@ -113,7 +118,7 @@ class JoinTests(TestCase):
                                 "input.owner": "native", "input.ready": "yes", "dialog": "none"})
         for enable in (True, False):
             io = IO(hosts=[host(), host(2), prompt(), prompt(8), host(11, size="2/8"), host(12, size="2/8"), host(14, size="2/8")],
-                    guests=[guest(), guest(4), css, membership(15)])
+                    guests=[guest(), guest(4), request_wait(), css, membership(15)])
             picked = []
             ready = lambda native_before, check: picked.append((native_before, check()))
             if enable:
@@ -129,7 +134,7 @@ class JoinTests(TestCase):
         for fields in ({"screen.context": "training"}, {"dialog": "unknown"}, {"input.owner": "tr.menu"}):
             values = {"screen": "css.smash", "screen.context": "local_wireless", "input.owner": "native",
                       "input.ready": "yes", "dialog": "none", **fields}
-            io = IO(guests=[guest(), guest(4), block(GUEST, 10, **values)])
+            io = IO(guests=[guest(), guest(4), request_wait(), block(GUEST, 10, **values)])
             with self.subTest(fields=fields), self.assertRaisesRegex(RuntimeError, "unexpected native guest screen"):
                 join.run(io, cap=6, ready_guest=lambda *_: self.fail("unqualified CSS authorized input"))
             self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
@@ -155,6 +160,14 @@ class JoinTests(TestCase):
                 with self.assertRaises(RuntimeError):
                     join.run(io, cap=6)
                 self.assertEqual(io.inputs, [("guest", "a", 100)])
+
+    def test_restarted_guest_or_wrong_prompt_blocks_host_approval(self):
+        for state in ({**request_wait(), "boot": HOST}, request_wait(dialog="unknown"),
+                      request_wait(**{"input.owner": "native"}), request_wait(4)):
+            io = IO(guests=[guest(), guest(4), state])
+            with self.subTest(state=state), self.assertRaises(RuntimeError):
+                join.run(io, cap=6)
+            self.assertEqual(io.inputs, [("guest", "a", 100)])
 
     def test_prompt_requires_new_same_boot_observation_after_guest_dispatch(self):
         broken = [prompt(2), {**prompt(7), "boot": GUEST}, prompt(7, **{"ldn.prompt.name": "unknown"})]
@@ -210,15 +223,15 @@ class JoinTests(TestCase):
         self.assertNotIn("joined", [phase for phase, _ in io.evidence])
 
     def test_sdk_count_alone_never_establishes_membership(self):
-        io = IO(guests=[guest(), guest(4), membership(**{"ldn.role": "host"})])
+        io = IO(guests=[guest(), guest(4), request_wait(), membership(**{"ldn.role": "host"})])
         with self.assertRaises(RuntimeError):
             join.run(io, cap=6)
         self.assertEqual(len(io.inputs), 2)
 
     def test_expected_room_is_not_confirmed_by_pre_dispatch_fenced_frames(self):
         for hosts, guests in (
-            ([host(), host(2), prompt(), prompt(8), host(7, size="2/8")], [guest(), guest(4), membership()]),
-            ([host(), host(2), prompt(), prompt(8), host(11, size="2/8")], [guest(), guest(4), membership(4)]),
+            ([host(), host(2), prompt(), prompt(8), host(7, size="2/8")], [guest(), guest(4), request_wait(), membership()]),
+            ([host(), host(2), prompt(), prompt(8), host(11, size="2/8")], [guest(), guest(4), request_wait(), membership(4)]),
         ):
             with self.subTest(host_frame=hosts[-1]["frame"], guest_frame=guests[-1]["frame"]):
                 io = IO(hosts=hosts, guests=guests)
@@ -230,7 +243,7 @@ class JoinTests(TestCase):
         create = guest(3, **{"focus.id": "ldn.create_room", "focus.index": "0",
                              "focus.label": "Create Room", "ldn.room.key": "unknown",
                              "ldn.room.rows": "unknown", "ldn.scan.generation": "unknown"})
-        io = IO(guests=[create, guest(4), guest(5), membership()])
+        io = IO(guests=[create, guest(4), guest(5), request_wait(), membership()])
         join.run(io, cap=6)
         self.assertEqual(io.inputs, [("guest", "down", 35), ("guest", "a", 100), ("host", "a", 100)])
 
@@ -241,7 +254,7 @@ class JoinTests(TestCase):
             with self.subTest(changed=changed):
                 result = guest(4, **{"focus.index": "2", "ldn.room.rows": "2",
                                     "ldn.scan.generation": "12" if changed else "11"})
-                io = IO(guests=[stranger, result, deepcopy(result), membership()])
+                io = IO(guests=[stranger, result, deepcopy(result), request_wait(), membership()])
                 if changed:
                     with self.assertRaisesRegex(RuntimeError, "generation"):
                         join.run(io, cap=6)
@@ -269,7 +282,7 @@ class JoinTests(TestCase):
         closing = prompt(9, **{"dialog": "unknown", "input.owner": "unknown",
                                "ldn.prompt.ready": "unknown", "ldn.prompt.focus": "unknown"})
         io = IO(hosts=[host(), host(2), opening, prompt(), prompt(8), closing, host(11, size="2/8")],
-                guests=[guest(), guest(4), membership(), membership(13)])
+                guests=[guest(), guest(4), request_wait(), membership(), membership(13)])
         join.run(io, cap=6)
         self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
         self.assertEqual(io.evidence[-1][0], "joined")

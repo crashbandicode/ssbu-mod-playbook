@@ -209,6 +209,14 @@ def run(io, *, cap, ready_guest=None):
         io.save("challenger", sample)
         _require(_owned(io, hb) == owner, "host ownership changed before approval")
         io.check()
+        guest_wait = io.read("guest")
+        waiting = _block(guest_wait, gb)
+        _require(guest_wait["frame"] > current["frame"] and
+                 int(waiting["observation"]) > int(current["values"]["observation"]) and
+                 (waiting.get("screen"), waiting.get("dialog"), waiting.get("input.owner"), waiting.get("input.ready"))
+                 == ("ldn.room_list", "ldn.wait", "ldn.wait", "no"),
+                 "requesting guest is no longer in its verified native wait popup")
+        io.save("guest_before_approval", guest_wait)
         last = io.read("host")
         final = _same_host(last, hb, token, name)
         _require(last["frame"] >= sample["frame"] and int(final["observation"]) >= int(cv["observation"])
@@ -244,9 +252,9 @@ def run(io, *, cap, ready_guest=None):
                      and gv.get("ldn.net.nodes") == "2/8" and _identity(gv) == token,
                      "guest membership differs from the owned host room")
             if pending == "no":
-                _require(a["frame"] > last["frame"] and b["frame"] > current["frame"]
+                _require(a["frame"] > last["frame"] and b["frame"] > guest_wait["frame"]
                          and int(hv["observation"]) > int(last["values"]["observation"])
-                         and int(gv["observation"]) > int(current["values"]["observation"]),
+                         and int(gv["observation"]) > int(waiting["observation"]),
                          "both native membership observations must be newer than their input fences")
                 data = {"room": {"network": token, "boots": {"host": hb, "guest": gb}}, "host": a, "guest": b}
                 observed = io.now()
