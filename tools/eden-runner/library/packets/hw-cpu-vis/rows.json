@@ -808,10 +808,10 @@
           "args": {
             "gameplay": true
           },
-          "check": true
+          "check": true,
+          "effect": true
         }
-      ],
-      "outcome": "visual"
+      ]
     },
     {
       "id": "display-scrollback",

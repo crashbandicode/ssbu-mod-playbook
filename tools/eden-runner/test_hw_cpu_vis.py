@@ -611,11 +611,83 @@ class NativeGateTests(unittest.TestCase):
                     self.assertTrue(item["remaining"])
                 if item["row"] is not None:
                     self.assertTrue(item["review"])
-                    self.assertEqual(rows[item["row"]]["outcome"], "visual")
-                    self.assertTrue(rows[item["row"]]["reads"])
+                    linked = rows[item["row"]]
+                    if item["row"] == "display-taunts":
+                        self.assertNotIn("outcome", linked)
+                        self.assertTrue(linked["steps"][0]["effect"])
+                    else:
+                        self.assertEqual(linked["outcome"], "visual")
+                    self.assertTrue(linked["reads"])
 
 
 class PhysicalAdapterTests(unittest.TestCase):
+    def test_taunts_records_machine_effect_only_for_real_native_outcomes_on_both_backends(self):
+        from contextlib import nullcontext
+        import runner
+
+        spec = importlib.util.spec_from_file_location("cpu_vis_taunts_materializer", PACKET / "materialize.py")
+        maker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(maker)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pins = root / "pins.json"
+            plugins = {f"fixture{i}.nro": "0" * 64 for i in range(19)}
+            plugins.update({"libtraining_rooms.nro": maker.TRAINING, "libssbu_hw_bridge.nro": maker.BRIDGE})
+            pins.write_text(json.dumps({"plugins": plugins}))
+            for instance, hardware in (("offline", False), ("sw", True)):
+                packet = root / instance
+                plan = maker.materialize(packet, instance, root, root, pins, hardware=hardware)
+                manifest = packet / "rows.json"
+                row = next(row for row in plan["rows"] if row["id"] == "display-taunts")
+                step = row["steps"][0]
+                for observed in (0, 471):
+                    with self.subTest(instance=instance, up_taunt=observed):
+                        # Use the real materialized hook and Runner failure receipt; substitute only external IO.
+                        hook = runner.load_step(packet, step["run"])
+                        frames = [sample(i + 1, observed if i == 7 else 0) for i in range(8)]
+                        on = SimpleNamespace(values={"row_id": "taunts", "list.value": "[ON]"})
+                        off = SimpleNamespace(values={"row_id": "taunts", "list.value": "[OFF]"})
+                        out = root / f"{instance}-{observed}"
+                        engine = runner.Runner(manifest, {instance: {"socket": "fake"}}, out, 15,
+                                               client_factory=lambda _: MagicMock())
+                        ctx_press = MagicMock()
+                        with (patch("runner.load_step", return_value=hook),
+                              patch.object(runner.StepContext, "press", ctx_press),
+                              patch.dict(hook.__globals__, {
+                                  "taking": MagicMock(return_value=nullcontext(({}, MagicMock()))),
+                                  "settings": MagicMock(return_value={"taunts": [1, 0]}),
+                                  "menu": MagicMock(side_effect=[on, off]),
+                                  "tap_menu": MagicMock(side_effect=[off, on]),
+                                  "await_setting": lambda _, _key, value: value,
+                                  "set_option": MagicMock(),
+                                  "roles": MagicMock(return_value=frames[0]),
+                                  "action_positions": MagicMock(side_effect=frames),
+                              }),
+                              patch.object(hook.__globals__["routes"], "tr_goto"),
+                              patch.object(hook.__globals__["routes"], "tr_close"),
+                              patch.object(engine, "session_start"),
+                              patch.object(engine, "session_mark"),
+                              patch.object(engine, "session_stop"),
+                              patch.object(engine, "collect_failure_evidence", return_value=[]),
+                              patch.object(engine, "stop_input")):
+                            if observed == 471:
+                                engine.run(only={"display-taunts"})
+                            else:
+                                with self.assertRaisesRegex(ValueError, "Taunt or idle control"):
+                                    engine.run(only={"display-taunts"})
+                        receipt = json.loads((out / "display-taunts.json").read_bytes())
+                        if observed == 471:
+                            self.assertEqual(receipt["status"], "PASS")
+                            self.assertEqual(receipt["effects_passed"], ["run:rows_display.py:taunts"])
+                            self.assertEqual(receipt["blockers"], [])
+                        else:
+                            self.assertEqual(receipt["status"], "FAILED")
+                            self.assertIn("Taunt or idle control", receipt["error"])
+                            self.assertFalse(receipt.get("effects_passed"))
+                        self.assertNotIn("visual_read", receipt)
+                        self.assertEqual([call.args for call in ctx_press.call_args_list],
+                                         [(key, 80) for key in ("up", "left", "down", "up")])
+
     def test_taunts_require_fresh_idle_controls_and_an_actual_up_taunt(self):
         import rows_display
         for positive in (0, 471):
