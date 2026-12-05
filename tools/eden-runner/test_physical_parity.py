@@ -1,6 +1,7 @@
 """The archive fixtures contain actual receipt fields; synthesized wire data tests rejected boundaries."""
 import base64
 import hashlib
+import io
 import json
 import tempfile
 import unittest
@@ -103,6 +104,51 @@ class PhysicalTests(unittest.TestCase):
         switch_hw.bridge_v2(self.run, 'await tr.menu since=12 timeout=20000 open=1', 'restore', 'await off')
         self.assertEqual(switch_hw.spool_requests(self.run / 'bridge'),
                          [b'await tr.menu since=12 timeout=20000 open=1', b'await off'])
+
+    def test_read_only_capture_reconnects_after_partial_settings_reply(self):
+        class ReconnectWire(Wire):
+            closed = False
+
+            def sendall(self, data):
+                if data.startswith(b'events on\n'):
+                    return
+                super().sendall(data)
+                if self is interrupted and data == b'file settings.json\n':
+                    self.raw = self.raw[:self.raw.index(b'[Bridge] file_end')]
+
+            def close(self):
+                self.closed = True
+
+        interrupted, replacement = ReconnectWire(), ReconnectWire()
+        wires = iter((interrupted, replacement))
+        self.journal['fixture_state'] = 'read_only'
+        (self.run / 'journal.json').write_text(json.dumps(self.journal))
+        switch_hw.capture_bridge(self.run, 'hw', 6980, self.run / 'console.log',
+                                 stop=lambda: replacement.closed, connect=lambda *a, **kw: next(wires),
+                                 retry_s=0, max_backoff_s=0, physical_boot=BOOT)
+
+        self.assertEqual((self.run / 'bridge/settings.json').read_bytes(), DATA)
+        log = (self.run / 'bridge.log').read_text()
+        self.assertIn('reconnect same_boot=1', log)
+        self.assertIn('result=ok mirrored=true', log)
+
+    def test_file_mirror_discards_chunks_at_a_new_stream_or_transfer(self):
+        partial = b'[Bridge] file_data name=probe.json seq=0 b64=b2xk'
+        for boundary, body in (('hello', b''), ('restart', b'new')):
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as directory:
+                run = Path(directory)
+                log = io.BytesIO()
+                mirror = switch_hw.BridgeMirror(run, [log])
+                mirror.line(RUN1[1].encode())
+                mirror.line(partial)
+                if boundary == 'hello':
+                    mirror.line(RUN1[1].encode())
+                else:
+                    mirror.line(b'[Bridge] file_data name=probe.json seq=0 b64=' + base64.b64encode(body))
+                digest = hashlib.sha256(body).hexdigest().encode()
+                mirror.line(b'[Bridge] file_end name=probe.json bytes=%d sha256=%s result=ok' % (len(body), digest))
+                self.assertIn(b'result=ok mirrored=true', log.getvalue())
+                self.assertEqual((run / 'bridge/files/probe.json').read_bytes(), body)
 
     def test_cold_chord_needs_fresh_install_and_fresh_matching_still(self):
         from PIL import Image

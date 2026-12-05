@@ -237,15 +237,20 @@ class BridgeMirror:
         raw = raw.rstrip(b'\r')
         hello = HELLO_BOOT.search(raw)
         if hello:
+            self.parts.clear()
             self.boot = hello[1]
         elif raw.startswith(b'[Bridge] req backup result=ok'):
             self.backup_boot = self.boot
         data = self.FILE_DATA.match(raw)
         if data:
+            name, sequence, encoded = data.groups()
+            if sequence == b'0':
+                self.parts.pop(name, None)
+            parts = self.parts.setdefault(name, [])
             try:
-                self.parts.setdefault(data.group(1), []).append(base64.b64decode(data.group(3), validate=True))
+                parts.append(base64.b64decode(encoded, validate=True))
             except ValueError:  # a cut or damaged chunk: the transfer's file_end then reports mirrored=false
-                self.parts.setdefault(data.group(1), []).append(b'\0damaged')
+                parts.append(b'\0damaged')
             return
         end = self.FILE_END.match(raw)
         if end:
