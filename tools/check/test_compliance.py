@@ -33,6 +33,70 @@ def repo_with(base_files, branch_files):
     return root, base
 
 
+class RepositoryEvidence(unittest.TestCase):
+    def result(self, files, row_prefix):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, contents in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(contents, encoding='utf-8')
+            matches = [row[2:] for row in rows_for(root, None) if row[0].startswith(row_prefix)]
+            self.assertEqual(len(matches), 1)
+            return matches[0]
+
+    def test_runtime_version_rejection_in_nested_source(self):
+        check = 'if version != "13.0.5" { log("unsupported"); return; } install();'
+        result, evidence = self.result({'src/runtime/nested/start.rs': check}, 'supported version')
+        self.assertEqual(result, 'pass')
+        self.assertIn('src/runtime/nested/start.rs', evidence)
+
+    def test_version_comparison_can_use_a_supported_version_constant(self):
+        source = 'const SUPPORTED_VERSION: &str = "13.0.5";\n' \
+                 'fn admit(display: &[u8]) { if display != SUPPORTED_VERSION.as_bytes() { return; } }'
+        self.assertEqual(self.result({'src/model/version.rs': source}, 'supported version')[0], 'pass')
+
+    def test_version_mentions_without_a_gate_do_not_pass(self):
+        for code in ('// if version != "13.0.5" { return; }',
+                     'const VERSION: &str = "13.0.5";',
+                     'if version != "13.0.5" { log("warning"); } install();',
+                     'if version == "13.0.5" { log("ok"); } install();',
+                     'if version == "13.0.5" { return; } install();',
+                     '#[cfg(test)]\nmod tests { fn fake() { if version != "13.0.5" { return; } } }',
+                     'fn unrelated() { log("13.0.5"); }'):
+            with self.subTest(code=code):
+                self.assertEqual(self.result({'src/model.rs': code}, 'supported version')[0], 'fail')
+
+    def test_supported_branch_installs_hooks(self):
+        code = 'if version == "13.0.5" { hooks::install(); }'
+        self.assertEqual(self.result({'src/runtime.rs': code}, 'supported version')[0], 'pass')
+
+    def test_absolute_handoff_path_inside_repo_is_not_external(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'AGENTS.md').write_text(f'External handoff: {root}/docs/absent.md')
+            self.assertIsNone(compliance.handoff_location(root))
+
+    def test_external_handoff_declared_in_wrapped_prose(self):
+        declaration = ("Do not add a handoff file to this repository; the restart-safe handoff lives in the\n"
+                       "operator's evidence root outside it. Preserve exact fork provenance.")
+        result, evidence = self.result({'AGENTS.md': declaration}, 'handoff file present')
+        self.assertEqual(result, 'pass')
+        self.assertIn("operator's evidence root outside it", evidence)
+
+    def test_explicit_external_handoff_path_and_local_file(self):
+        result, evidence = self.result({'AGENTS.md': 'External handoff: ../receipts/HANDOFF.md'}, 'handoff file present')
+        self.assertEqual(result, 'pass')
+        self.assertIn('../receipts/HANDOFF.md', evidence)
+        self.assertEqual(self.result({'HANDOFF.md': 'Current state'}, 'handoff file present')[0], 'pass')
+
+    def test_missing_handoff_and_generic_mentions_do_not_pass(self):
+        for declaration in ('', 'Do not add a handoff file here.', 'External handoff: pending.',
+                            'Handoff lives outside the repository.', 'External handoff: docs/HANDOFF.md'):
+            with self.subTest(declaration=declaration):
+                self.assertEqual(self.result({'AGENTS.md': declaration}, 'handoff file present')[0], 'fail')
+
+
 class Refusals(unittest.TestCase):
     """The 2026-11-05 combo-switch case: a Switch refused with "Turn Player Swapping on" without approval."""
 

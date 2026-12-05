@@ -15,8 +15,10 @@ the branch adds (a string literal that refuses or restricts, e.g. "Turn X on
 to ...", "unavailable", "only when") must carry `// restriction: <ID>` on its
 line or the 3 lines above, and <ID> must be approved in docs/RESTRICTIONS.md.
 --trace <file>: a design report whose requirement-trace table maps each of the
-operator's clauses to a test; every row needs a test and every test must exist."""
+operator's clauses to tests. For tests outside the checked repository, name the
+repository and pinned commit and link the evidence for those tests."""
 import argparse
+from datetime import date
 from fractions import Fraction
 import hashlib
 from html.parser import HTMLParser
@@ -27,6 +29,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -270,27 +273,123 @@ def new_refusals(repo, base):
     return hits
 
 
-def trace_tables(text):
-    """Rows of every Markdown table whose header names an operator clause and a test:
-    [(clause, tests)], tests being the backticked names in the test column."""
-    rows, lines, i = [], text.splitlines(), 0
-    while i < len(lines):
-        header = lines[i].strip()
-        cells = [c.strip().lower() for c in header.strip('|').split('|')] if header.startswith('|') else []
-        test_col = next((k for k, c in enumerate(cells) if 'test' in c), None)
-        clause_col = next((k for k, c in enumerate(cells) if 'clause' in c or 'operator' in c), None)
-        if test_col is None or clause_col is None or i + 1 >= len(lines) \
-                or not re.fullmatch(r'\|?[\s:\-|]+\|?', lines[i + 1].strip()):
-            i += 1
+TRACE_METADATA = {
+    'repository': ('repository', 'repo'),
+    'commit': ('commit', 'git commit', 'revision'),
+    'receipt': ('receipt', 'receipts', 'test receipt', 'test receipts'),
+}
+GIT_PIN = re.compile(r'[0-9a-fA-F]{7,64}')
+
+
+def table_cells(line):
+    return [cell.strip() for cell in line.strip().removeprefix('|').removesuffix('|').split('|')]
+
+
+def trace_entries(text):
+    """Read requirement trace tables, retaining optional evidence columns."""
+    lines = text.splitlines()
+    for i, header in enumerate(lines[:-1]):
+        if not header.lstrip().startswith('|'):
             continue
-        i += 2
-        while i < len(lines) and lines[i].strip().startswith('|'):
-            row = [c.strip() for c in lines[i].strip().strip('|').split('|')]
-            if len(row) > max(test_col, clause_col):
-                names = re.findall(r'`([^`]+)`', row[test_col])
-                rows.append((row[clause_col], [n.split('::')[-1].split('(')[0].strip() for n in names]))
-            i += 1
-    return rows
+        cells = [cell.lower() for cell in table_cells(header)]
+        test_col = next((k for k, c in enumerate(cells) if c in ('test', 'tests', 'test(s)')), None)
+        if test_col is None:
+            test_col = next((k for k, c in enumerate(cells)
+                             if 'test' in c and c not in TRACE_METADATA['receipt']), None)
+        clause_col = next((k for k, c in enumerate(cells) if 'clause' in c or 'operator' in c), None)
+        if test_col is None or clause_col is None \
+                or not re.fullmatch(r'\|?[\s:\-|]+\|?', lines[i + 1].strip()):
+            continue
+        metadata = {key: next((j for j, cell in enumerate(cells) if cell in aliases), None)
+                    for key, aliases in TRACE_METADATA.items()}
+        for line in lines[i + 2:]:
+            if not line.lstrip().startswith('|'):
+                break
+            row = table_cells(line)
+
+            def field(index):
+                return row[index] if index is not None and index < len(row) else ''
+
+            names = [name.split('(')[0].strip() for name in re.findall(r'`([^`]+)`', field(test_col))]
+            pins = {key: field(index) for key, index in metadata.items()}
+            yield field(clause_col), names, pins if pins['repository'] or pins['commit'] else {}
+
+
+def trace_tables(text):
+    """Legacy local clause/test view used by existing callers."""
+    return [(clause, [name.split('::')[-1] for name in names])
+            for clause, names, _ in trace_entries(text)]
+
+
+def trace_linked_receipts(trace, cell):
+    """Resolve local receipt links and recognize immutable Git file permalinks."""
+    for angled, plain in re.findall(r'\[[^\]\n]+\]\(\s*' + MARKDOWN_DEST, cell):
+        target = angled or plain
+        try:
+            url = urlsplit(target)
+            if not url.scheme and not url.netloc and not url.query:
+                path = (trace.parent / unquote(url.path)).resolve()
+                text = read(path) if path.is_file() else ''
+                if text.strip():
+                    yield str(path), text, None
+            elif url.scheme == 'https' and url.hostname and not (url.username or url.password or url.query):
+                pin = re.search(r'/(?:blob|src/commit|raw(?:/commit)?)/([0-9a-fA-F]{40}|[0-9a-fA-F]{64})/[^/]',
+                                url.path)
+                if pin:
+                    yield target, None, pin[1].lower()
+        except (OSError, ValueError):
+            continue
+
+
+def trace_receipt_refutes(text, name):
+    """Check explicit negative evidence about the named test."""
+    identifier = rf'(?<![\w]){re.escape(name)}(?![\w])'
+    status = r'(?:fail(?:ed)?|error|skipped|ignored|not run|untested|never run|did not run)'
+    return bool(re.search(rf'(?im){identifier}[`*]*(?:[ \t]+test)?(?:[ \t]+(?:was|were))?'
+                          rf'[ \t:|.=–—*]+{status}\b', text)
+                or re.search(rf'(?im)^[ \t]*{status}(?:[ \t]+\[[^\]\n]+\])?[ \t]+{identifier}', text))
+
+
+def trace_receipt_pins_match(text, repository, commit):
+    """Reject mismatched explicit pins, and require evidence for abbreviations."""
+    repos = re.findall(r'^\s*(?:repository|repo)\s*:\s*([^\r\n]+)', text, re.I | re.M)
+    if any(repo.strip().strip('`') != repository for repo in repos):
+        return False
+    commits = re.findall(r'^\s*(?:git )?(?:commit|revision|sha)\s*:?\s+`?([0-9a-f]{7,64})(?![0-9a-f])',
+                         text, re.I | re.M)
+    if any(not (pin.lower().startswith(commit) or commit.startswith(pin.lower())) for pin in commits):
+        return False
+    if len(commit) in (40, 64):
+        return True
+    pins = set(re.findall(rf'(?<![0-9a-f]){commit}[0-9a-f]{{0,{64 - len(commit)}}}(?![0-9a-f])',
+                          text.lower()))
+    return bool(pins) and all(max(pins, key=len).startswith(pin) for pin in pins)
+
+
+def qualified_trace_evidence(trace, names, metadata):
+    repository = metadata['repository'].strip('`')
+    commit = metadata['commit'].strip('`').lower()
+    if repository.lower() in APPROVED_EMPTY or not GIT_PIN.fullmatch(commit):
+        return ['explicit test evidence needs a repository and a pinned Git commit'], []
+    if any(not re.fullmatch(r'[A-Za-z_][\w.:-]*', name) or name.lower() in APPROVED_EMPTY
+           for name in names):
+        return ['explicit test evidence needs a named test'], []
+
+    links = []
+    for target, body, pin in trace_linked_receipts(trace, metadata['receipt']):
+        if pin is not None:
+            if len(commit) in (40, 64) or pin.startswith(commit):
+                links.append(f'{repository}@{commit} [pinned HTTPS receipt]({target})')
+        elif not trace_receipt_pins_match(body, repository, commit):
+            return [f'local receipt does not corroborate {repository}@{commit}'], []
+        else:
+            for name in names:
+                if trace_receipt_refutes(body, name):
+                    return [f'local receipt records `{name}` as failed or untested'], []
+            links.append(f'{repository}@{commit} [local receipt](<{target}>)')
+    if not links:
+        return ['explicit test evidence needs a linked local receipt or immutable HTTPS permalink'], []
+    return [], links
 
 
 def defined_tests(repo):
@@ -627,11 +726,194 @@ def guard_size(initializer, all_src):
     return len(re.findall(r"0x[0-9a-fA-F]{2}", initializer))
 
 
+def supported_version_evidence(repo, sources):
+    """Recognize a live version comparison, without treating docs or test literals as a gate."""
+    literal = '"13.0.5"'
+    # Mask unrelated strings before looking for comments or block boundaries.
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
+    constant = re.compile(r'\bconst\s+(\w+)\s*:[^;=]+=\s*b?"13\.0\.5"\s*;')
+
+    def production(text):
+        lines = text.splitlines()
+        ignored = test_lines(lines)
+        text = '\n'.join(line for index, line in enumerate(lines, 1) if index not in ignored)
+        return tokens.sub(lambda m: m[0] if m[0] == literal else ' ', text)
+
+    code = {p: production(text) for p, text in sources.items()
+            if literal in text and not is_test_path(p.relative_to(repo))}
+    names = {name for text in code.values() for name in constant.findall(text)}
+    if names:
+        for p, text in sources.items():
+            if p not in code and not is_test_path(p.relative_to(repo)) and any(name in text for name in names):
+                code[p] = production(text)
+    operands = [r'b?"13\.0\.5"', *(r'(?:\w+::)*\b' + re.escape(n) + r'\b' for n in sorted(names))]
+    supported = '(?:' + '|'.join(operands) + r')(?:\.as_bytes\(\))?'
+    value = r'[\w.:]+(?:\(\))?'
+    reject = rf'(?:{value}\s*!=\s*{supported}|{supported}\s*!=\s*{value})'
+    admit = rf'(?:{value}\s*==\s*{supported}|{supported}\s*==\s*{value})'
+    gate = re.compile(rf'\bif\s+{reject}\s*\{{[^{{}}]*\breturn\b'
+                      rf'|\bif\s+{admit}\s*\{{[^{{}}]*\b(?:install\w*\s*\(|return\s+true\b)')
+    matches = [p for p, text in code.items() if gate.search(text)]
+    if not matches:
+        return None
+
+    # Keep the established report for projects with a verified gate in their model.
+    model_files = [p for p in sources if p == repo / 'src/model.rs' or p.is_relative_to(repo / 'src/model')]
+    if any(p in model_files for p in matches):
+        references = [p for p in model_files if '13.0.5' in sources[p]]
+        return 'in model', ', '.join(str(p.relative_to(repo)) for p in references[:3])
+    return 'in src/', ', '.join(str(p.relative_to(repo)) for p in matches)
+
+
+def handoff_location(repo):
+    if (repo / 'HANDOFF.md').is_file():
+        return 'HANDOFF.md'
+    # Check the declaration itself: a prohibition on committing the handoff names no location.
+    instructions = read(repo / 'AGENTS.md')
+    pattern = r'\b(?:external\s+)?handoff(?:\s+file)?(?:\s*:\s*|\s+(?:lives|is kept|is stored)\s+(?:at|in|under)\s+)'
+    for paragraph in re.split(r'\n\s*\n', instructions):
+        for match in re.finditer(pattern, ' '.join(paragraph.split()), re.I):
+            tail = match.string[match.end():]
+            path = re.match(r'\x60([^\x60]+)\x60|([^\s;]+)', tail)
+            location = (path.group(1) or path.group(2)).rstrip('.,') if path else ''
+            if Path(location).is_absolute() or location.startswith(('../', '~/')):
+                target = (repo / Path(location).expanduser()).resolve()
+                if not target.is_relative_to(repo.resolve()):
+                    return f'AGENTS.md: {location}'
+            elif re.match(r'^[A-Z]:[\\/]', location, re.I) and os.name != 'nt':
+                return f'AGENTS.md: {location}'
+            named_root = re.match(r"(?:the\s+)?(?:[\w’'-]+\s+){0,6}(?:root|directory|folder|archive)\s+outside\s+"
+                                  r"(?:it|(?:the|this)\s+(?:repository|repo|checkout))\b", tail, re.I)
+            if named_root:
+                return f'AGENTS.md: {named_root[0]}'
+    return None
+
+
+ACCEPTED_RESULT_PREFIX = 'accepted by operator ('
+ACCEPTED_FILE = 'playbook-accepted.toml'
+GUARD_DECLARATION = re.compile(r'^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+'
+                               r'(?P<name>[A-Za-z_]\w*)\s*:\s*(?P<type>[^=]+)=', re.M)
+GUARD_ARRAY = re.compile(r'\[\s*(u8|u32)\s*;\s*(\w+)\s*\]')
+
+
+def read_acceptances(repo):
+    path = repo / ACCEPTED_FILE
+    if not path.exists() and not path.is_symlink():
+        return None, None
+    data = tomllib.loads(path.read_text(encoding='utf-8'))
+    named_rows = set(data) - {'version'}
+    if (type(data.get('version')) is not int or data['version'] != 1
+            or not named_rows or named_rows - {'release-profile', 'site-guards'}):
+        raise ValueError('expected version = 1 and only release-profile or site-guards')
+    for name, field in (('release-profile', 'lto'), ('site-guards', 'sites')):
+        if name not in data:
+            continue
+        rule = data[name]
+        if (not isinstance(rule, dict) or set(rule) != {'date', 'quote', field}
+                or type(rule['date']) is not date
+                or not isinstance(rule['quote'], str) or not rule['quote'].strip()
+                or rule['quote'].splitlines() != [rule['quote']]):
+            raise ValueError(f'invalid {name} fields or operator authorization')
+
+    profile = data.get('release-profile')
+    if profile is not None and profile['lto'] != 'thin':
+        raise ValueError('release-profile only accepts lto = "thin"')
+    guards = data.get('site-guards')
+    if guards is None:
+        return profile, None
+    sites = guards['sites']
+    if not isinstance(sites, list) or not sites:
+        raise ValueError('site-guards.sites must be a nonempty array of tables')
+    accepted = {}
+    for site in sites:
+        if (not isinstance(site, dict) or set(site) != {'path', 'name', 'bytes'}
+                or not isinstance(site['path'], str)
+                or not re.fullmatch(r'src/(?:[\w-]+/)*[\w-]+\.rs', site['path'], re.ASCII)
+                or not isinstance(site['name'], str)
+                or not re.fullmatch(r'[A-Za-z_]\w*', site['name'], re.ASCII)
+                or type(site['bytes']) is not int or not 0 < site['bytes'] < 64):
+            raise ValueError('each guard must name a relative src/*.rs path, Rust identifier, and width 1–63')
+        key = site['path'], site['name']
+        if key in accepted:
+            raise ValueError(f'duplicate site-guards acceptance for {"::".join(key)}')
+        accepted[key] = site['bytes']
+    return profile, (guards, accepted)
+
+
+def acceptance_result(record, evidence):
+    quote = record['quote'].replace('|', r'\|')
+    return f"{ACCEPTED_RESULT_PREFIX}{record['date']})", f'{evidence}. “{quote}”'
+
+
+def release_result(cargo, release, accepted_lto):
+    if not accepted_lto:
+        wrong = {k: toml_value(release, k) for k, v in RELEASE_PROFILE.items()
+                 if toml_value(release, k) not in v}
+        return ('fail' if wrong else 'pass',
+                f'Cargo.toml [profile.release] differs: {wrong}' if wrong
+                else 'Cargo.toml [profile.release] as required')
+    try:
+        parsed = tomllib.loads(cargo).get('profile', {})
+        profile = parsed.get('release', {}) if isinstance(parsed, dict) else {}
+        if not isinstance(profile, dict):
+            raise ValueError('[profile.release] is not a table')
+    except ValueError as err:
+        return 'fail', f'Cargo.toml: {err}'
+    required = {'opt-level': 's', 'lto': accepted_lto['lto'], 'codegen-units': 1, 'panic': 'abort'}
+    wrong = {key: profile.get(key) for key, value in required.items()
+             if type(profile.get(key)) is not type(value) or profile[key] != value}
+    if wrong:
+        return 'fail', f'Cargo.toml [profile.release] expected {required}; found {wrong}'
+    return acceptance_result(accepted_lto, 'Cargo.toml [profile.release] opt-level = "s", lto = "thin"')
+
+
+def site_guard_result(repo, sources, all_src, accepted):
+    guards = [g for g in re.findall(r'guard:\s*\[([^\]]*)\]', all_src, re.S)
+              if 'u8' not in g]  # skip the field's type, e.g. [u8; 64]
+    sizes = [guard_size(g, all_src) for g in guards]
+    inline_ok = all(size == 64 for size in sizes)
+    inline_evidence = f'{len(sizes)} guard(s) in src/, sizes {sorted(set(sizes)) or "none"}'
+    if accepted is None:
+        return ('pass' if sizes and inline_ok else 'fail', inline_evidence)
+
+    record, accepted_sites = accepted
+    errors = [] if inline_ok else [f'unlisted or unresolved inline guards: {inline_evidence}']
+    for (path, name), wanted in sorted(accepted_sites.items()):
+        source = sources.get(repo / path, '')
+        source = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+        lines = source.splitlines()
+        ignored = test_lines(lines) if not is_test_path(Path(path)) else range(1, len(lines) + 1)
+        source = '\n'.join(line for number, line in enumerate(lines, 1) if number not in ignored)
+        declarations = [match['type'].strip() for match in GUARD_DECLARATION.finditer(source)
+                        if match['name'] == name]
+        if not declarations:
+            errors.append(f'missing accepted guard {path}::{name}')
+        elif len(declarations) > 1:
+            errors.append(f'duplicate guard declaration {path}::{name}')
+        else:
+            guard = GUARD_ARRAY.fullmatch(declarations[0])
+            width = (1 if guard[1] == 'u8' else 4) * guard_size(f'0; {guard[2]}', source) if guard else 0
+            if width != wanted:
+                observed = str(width) if width else 'unresolved'
+                errors.append(f'{path}::{name} expected {wanted} bytes, found {observed}')
+    if errors:
+        return 'fail', '; '.join(errors)
+    sites = ', '.join(f'{path}::{name} ({width} bytes)'
+                      for (path, name), width in sorted(accepted_sites.items()))
+    return acceptance_result(record, sites)
+
+
 def rows_for(repo, nro_path, base=None, traces=()):
     rows = []
 
     def row(name, tag, ok, evidence):
         rows.append((name, tag, 'pass' if ok else 'fail', evidence))
+
+    try:
+        accepted_lto, accepted_guards = read_acceptances(repo)
+    except (OSError, ValueError) as err:
+        row(ACCEPTED_FILE, 'M', False, f'invalid acceptance: {err}')
+        accepted_lto, accepted_guards = None, None
 
     cargo = read(repo / 'Cargo.toml')
     crate_types = re.search(r'crate-type\s*=\s*\[([^\]]*)\]', cargo)
@@ -640,10 +922,9 @@ def rows_for(repo, nro_path, base=None, traces=()):
     row('crate-type is ["cdylib"] only (no rlib)', 'M', types == ['cdylib'],
         f'Cargo.toml crate-type = {types or "missing"}')
     release = section(cargo, 'profile.release')
-    wrong = {k: toml_value(release, k) for k, v in RELEASE_PROFILE.items()
-             if toml_value(release, k) not in v}
-    row('release profile opt-level "s" (or "z", measured), lto, codegen-units 1, panic abort', 'M', not wrong,
-        'Cargo.toml [profile.release]' + (f' differs: {wrong}' if wrong else ' as required'))
+    status, evidence = release_result(cargo, release, accepted_lto)
+    rows.append(('release profile opt-level "s" (or "z", measured), lto, codegen-units 1, panic abort',
+                 'M', status, evidence))
     if toml_value(release, 'opt-level') == '"z"':
         # What makes "z" allowed can't be read from the repo: the agent records each measurement (CHECKLIST).
         rows.append(('opt-level "z" measured: resident before and after; the stack analysis and the svc-clobber check '
@@ -663,18 +944,11 @@ def rows_for(repo, nro_path, base=None, traces=()):
     # Recursive: plugins that split model/runtime into folders (src/model/, src/runtime/) keep these items below src/.
     sources = {p: read(p) for p in sorted((repo / 'src').rglob('*.rs'))}
     all_src = '\n'.join(sources.values())
-    model_dir = repo / 'src' / 'model'
-    model_files = [p for p in [repo / 'src' / 'model.rs'] if p.is_file()] + \
-        (sorted(model_dir.rglob('*.rs')) if model_dir.is_dir() else [])
-    version_files = [p for p in model_files if '13.0.5' in read(p)]
-    row('supported version 13.0.5 in model', 'M', bool(version_files),
-        ', '.join(str(p.relative_to(repo)) for p in version_files[:3])
-        or ('13.0.5 not found in ' + (', '.join(str(p.relative_to(repo)) for p in model_files[:3]) or 'src/model.rs / src/model/')))
-    guards = [g for g in re.findall(r'guard:\s*\[([^\]]*)\]', all_src, re.S)
-              if 'u8' not in g]  # skip the field's type, `[u8; 64]`
-    sizes = [guard_size(g, all_src) for g in guards]
-    row('every site guard is 64 bytes', 'M', bool(sizes) and all(s == 64 for s in sizes),
-        f'{len(sizes)} guard(s) in src/, sizes {sorted(set(sizes)) or "none"}')
+    version = supported_version_evidence(repo, sources)
+    scope, evidence = version or ('in src/', 'no production 13.0.5 gate found in src/')
+    row('supported version 13.0.5 ' + scope, 'M', bool(version), evidence)
+    status, evidence = site_guard_result(repo, sources, all_src, accepted_guards)
+    rows.append(('every site guard is 64 bytes', 'M', status, evidence))
     allocator = 'GlobalAlloc' in all_src and 'heap_allocations' in all_src
     row('counting allocator reports heap_allocations', 'M', allocator, 'src/**/*.rs')
     tests = len(re.findall(r'#\[test\]', all_src))
@@ -696,7 +970,8 @@ def rows_for(repo, nro_path, base=None, traces=()):
                  'pass' if tests_py else 'agent',
                  f'tools/: {", ".join(scripts) or "none"}'
                  + ('' if tests_py else '; no test_*.py: N/A only if no numbers are cited')))
-    row('handoff file present', 'M', (repo / 'HANDOFF.md').exists(), 'HANDOFF.md')
+    handoff = handoff_location(repo)
+    row('handoff file present', 'M', bool(handoff), handoff or 'no HANDOFF.md or external location in AGENTS.md')
 
     remote = git(repo, 'remote', 'get-url', 'origin') or ''
     row('remote is Forgejo, not GitHub', 'M',
@@ -749,19 +1024,35 @@ def rows_for(repo, nro_path, base=None, traces=()):
     trace_row = 'Design report traces every operator clause to a test that exists'
     if traces:
         defined = defined_tests(repo)
-        problems, total = [], 0
-        for trace in traces:
-            table = trace_tables(read(Path(trace)))
+        problems, total, qualified, linked = [], 0, 0, []
+        for trace in map(Path, traces):
+            table = list(trace_entries(read(trace)))
             if not table:
-                problems.append(f'{Path(trace).name}: no table with an operator-clause and a test column')
-            for clause, names in table:
+                problems.append(f'{trace.name}: no table with an operator-clause and a test column')
+            for clause, names, metadata in table:
                 total += 1
-                if not names:
+                if not clause:
+                    problems.append(f'{trace.name}: no operator clause named')
+                elif not names or not all(names):
                     problems.append(f'"{clause[:50]}": no test named')
-                problems += [f'"{clause[:40]}": `{n}` not found' for n in names if n not in defined]
+                elif metadata:
+                    qualified += 1
+                    failures, evidence = qualified_trace_evidence(trace, names, metadata)
+                    problems += [f'"{clause[:40]}": {failure}' for failure in failures]
+                    linked.extend(evidence)
+                else:
+                    problems += [f'"{clause[:40]}": `{name}` not found'
+                                 for name in names if name.split('::')[-1] not in defined]
+        evidence = f'{total} clause(s)'
+        if not qualified:
+            evidence += ', every test found'
+        elif qualified < total:
+            evidence += ', local tests found in source'
+        if qualified:
+            evidence += f', {qualified} with cross-repository linked evidence: ' + ', '.join(dict.fromkeys(linked))
         row(trace_row, 'M', not problems,
             '; '.join(problems[:6]) + (f' (+{len(problems) - 6} more)' if len(problems) > 6 else '')
-            if problems else f'{total} clause(s), every test found')
+            if problems else evidence)
     else:
         rows.append((trace_row, 'M', 'agent', 'pass --trace <design report with the requirement-trace table>'))
     for name, tag in AGENT_ROWS:
@@ -780,8 +1071,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve()
     rows = rows_for(repo, args.nro, args.base, args.trace)
-    lines = [f'# Compliance report: {repo.name}', '',
-             '| Requirement | Tag | Result | Evidence |', '| --- | --- | --- | --- |']
+    lines = [f'# Compliance report: {repo.name}', '']
+    accepted = [(name, result, evidence) for name, _, result, evidence in rows
+                if result.startswith(ACCEPTED_RESULT_PREFIX)]
+    if accepted:
+        lines += ['## Operator acceptances', '']
+        lines += [f'- {name} — {result}. {evidence}' for name, result, evidence in accepted]
+        lines.append('')
+    lines += ['| Requirement | Tag | Result | Evidence |', '| --- | --- | --- | --- |']
     lines += [f'| {name} | {tag} | {result} | {evidence} |' for name, tag, result, evidence in rows]
     failed = [name for name, tag, result, _ in rows if tag == 'M' and result == 'fail']
     agent = sum(result == 'agent' for _, _, result, _ in rows)

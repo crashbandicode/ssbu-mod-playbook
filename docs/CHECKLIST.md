@@ -31,6 +31,11 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
 - **M** Release profile `opt-level = "s"`, `lto = true`,
   `codegen-units = 1`, `panic = "abort"`; `skyline = "=0.6.0"`; toolchain
   `1.98.1`.
+  - A plugin can record the operator's approval for thin LTO with `opt-level = "s"` in
+    `playbook-accepted.toml`. The checker prints the date and verbatim quote for the matching value.
+    Set `version = 1`; in `[release-profile]` set `lto = "thin"`, an unquoted ISO `date` and a
+    one-line verbatim `quote`. Other release settings still have to pass. The only other permitted
+    acceptance is the site-guards row below.
   - `opt-level = "z"` instead of `"s"` only when measured, all four recorded (an agent row in the report): the
     resident before and after; the stack analysis on the `"z"` ELF, which reads prologues LLVM's machine outliner
     split into `OUTLINED_FUNCTION_*`; the svc-clobber check on it, following those bodies (an outlined body may read
@@ -65,15 +70,20 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   backticked function names (`| Operator clause | Design | Test |`). A requirement "the same as X" is proven by a
   parity test that runs X and the new path through one table of cases. Every row names a test and every named test
   exists. The design report is a working file beside the handoff; the README and shipped docs still carry no operator
-  quotes. Evidence: `compliance.py --trace <design report>`.
+  quotes. For a test in another repository, add `Repository`, `Commit` and `Receipt` columns. Give
+  the external repository, Git revision, exact test name in the Test column, and a link to its
+  receipt. The report labels these references cross-repository. Evidence: `compliance.py --trace <design report>`.
 
 ## Hook safety
 
 - **M** Version guard: the game reads `13.0.5` or nothing is installed and
-  the log says `result=unsupported_version`.
+  the log says `result=unsupported_version`. The checker looks for the production version gate anywhere under `src/`.
 - **M** 64-byte guard on every hooked site, every called function and every
   relied-on instruction; a mismatch leaves that site alone and the log names
-  it.
+  it. A site-specific operator approval in `playbook-accepted.toml` identifies each shorter guard
+  in `[[site-guards.sites]]` by its `path`, declaration `name` and `bytes`, with `date` and `quote`
+  in `[site-guards]`. The checker verifies these declarations and continues to check the usual inline
+  guards. A recorded site that disappears or changes width fails.
 - **M** Card scan before the site is chosen: `tools/build/scan-offsets.py`
   over the card copy, for the site and, for a virtual function, its vtable
   slot. Evidence: the scan's output and the copy's date.
@@ -249,7 +259,9 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   old one lives ([WORKFLOW](WORKFLOW.md), "Design changes and recorded
   decisions").
 - **M** The handoff file current at each checkpoint: branch, commit,
-  evidence, live state, next commands; no secrets.
+  evidence, live state, next commands; no secrets. Use `HANDOFF.md` in the plugin or declare the
+  external location in `AGENTS.md`, for example `External handoff: ../evidence/HANDOFF.md`.
+  The checker prints the declared location.
 
 ## Release and card (C: the operator ordered it)
 
