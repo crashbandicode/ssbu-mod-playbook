@@ -1019,6 +1019,54 @@
         }
       ],
       "outcome": "visual"
+    },
+    {
+      "id": "fighters-give-items",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 14,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_items_respawn.py:give_items",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "fighters-respawn",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 14,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:page",
+        "tr.menu:row_id",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open"
+      ],
+      "steps": [
+        {
+          "run": "rows_items_respawn.py:respawn",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
     }
   ]
 }

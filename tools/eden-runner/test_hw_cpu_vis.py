@@ -35,6 +35,19 @@ def smash(recovery, start=50, move=53, fighter=0, after_damage=67.64):
 
 class NativeGateTests(unittest.TestCase):
 
+    def test_respawn_needs_a_ko_then_the_selected_revival(self):
+        from rows_items_respawn import respawn_result
+        def pair(frame, status, y, situation):
+            return [actor(frame, status, y=y, situation=situation), actor(frame, kind=2)]
+        ko = pair(10, 470, -145.30588, 5)
+        on = [ko, pair(15, 182, 70, 2), pair(18, 182, 70, 2)]
+        off = [ko, pair(15, 14, 169.715, 2), pair(18, 22, 47.199, 0), pair(22, 0, 47.199, 0)]
+        self.assertEqual(respawn_result(on, True)['rest']['frame'], 18)
+        self.assertEqual(respawn_result(off, False)['rest']['y'], 47.199)
+        for trace, enabled in [(on[1:], True), (on[:2], True), (on, False), (off, True), (off[:3], False)]:
+            with self.subTest(trace=trace, enabled=enabled), self.assertRaises(ValueError):
+                respawn_result(trace, enabled)
+
     def test_action_positions_use_the_fenced_role_pair_and_reject_mismatches(self):
         from native import action_positions
         from unittest.mock import Mock
