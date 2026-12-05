@@ -207,6 +207,33 @@ class JoinTests(TestCase):
                 join.run(io, cap=6)
             self.assertEqual(len(io.inputs), int(ambiguous_ack))
 
+    def test_unclassified_dialog_cannot_establish_membership_on_either_seat(self):
+        for role in ("host", "guest"):
+            with self.subTest(role=role):
+                hosts = [host(), host(2), prompt(), prompt(8)]
+                guests = [guest(), guest(4), request_wait()]
+                for offset in range(3):
+                    hosts.append(host(11 + 2 * offset, size="2/8",
+                                      dialog="unknown" if role == "host" else "none"))
+                    guests.append(membership(12 + 2 * offset,
+                                             dialog="unknown" if role == "guest" else "none"))
+                io = IO(hosts=hosts, guests=guests)
+                with self.assertRaisesRegex(RuntimeError, "timed out waiting for both native members"):
+                    join.run(io, cap=3)
+                self.assertNotIn("joined", [phase for phase, _ in io.evidence])
+                self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
+    def test_transient_unclassified_dialog_on_each_seat_resolves_before_join(self):
+        io = IO(hosts=[host(), host(2), prompt(), prompt(8),
+                       host(11, size="2/8", dialog="unknown"), host(13, size="2/8"), host(15, size="2/8")],
+                guests=[guest(), guest(4), request_wait(), membership(12), membership(14, dialog="unknown"),
+                        membership(16)])
+        effect = join.run(io, cap=3, ready_guest=lambda *_: self.fail("waiting did not authorize CSS input"))
+        self.assertEqual((effect["host"]["frame"], effect["guest"]["frame"]), (15, 16))
+        self.assertEqual((effect["host"]["values"]["dialog"], effect["guest"]["values"]["dialog"]), ("none", "none"))
+        self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+        self.assertEqual([phase for phase, _ in io.evidence].count("joined"), 1)
+
     def test_membership_reads_must_finish_before_the_deadline(self):
         io = IO()
         read = io.read
