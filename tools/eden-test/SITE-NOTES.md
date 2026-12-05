@@ -7,6 +7,15 @@ On the operator’s Linux setup, the Yoga procedure updates the host checkout by
 From another box, use `/home/intpa/eden-runs/_eden-test/hosts.json` or add `--ssh`:
 `/usr/bin/python3 -I -B tools/eden-test/eden_test.py go --host yoga --label my-run --owner "Claude devin-<lane>/my-run" --nro /path/libtraining_rooms.nro --elf /path/libtraining_rooms.so --trace-point libtraining_rooms.nro!edge_juggle_attempt --trace-point libtraining_rooms.nro!planner_chose --rows tools/eden-test/example`
 
+## Fixed runs roots and profile IDs
+
+| Executor | Runs root | Profile IDs |
+| --- | --- | --- |
+| Linux | `/home/intpa/eden-runs` | `surface` (default Linux settings), `yoga`, `xps` (changes render resolution) |
+| Windows | `C:/home/intpa/eden-runs` | `ally` |
+
+Provision the listed runs root for your account. Use the chosen ID in both `host` and `go --host`, and your own machine name in `hostname`.
+
 ## Switch using the same lifecycle
 
 Use `eden_test.py --backend switch` with the existing `new`, `up`, `run`,

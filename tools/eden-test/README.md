@@ -63,14 +63,16 @@ python3 -I -B tools/eden-test/eden_test.py check RUN
 | Where to look | What it tells you |
 | --- | --- |
 | `dry-run.log`, `lifecycle-up.log` | Packet or launch refusal. Correct the reported input, pin, display or claim before continuing. |
-| `out/` | Per-row verdicts, observations and film. A failed or unrun row is visible here even if teardown succeeds. Check the film yourself for picture-only claims. |
+| `REPORT.md`, `out/` | Per-row verdicts, observations and film. A failed or unrun row is visible here even if teardown succeeds. Check the film yourself for picture-only claims. |
 | `RESULTS.md`, `out/down-cleanup.json` | Run summary after Down and which files were pruned or retained. Review any pending ledger release. |
 
 You supply the private inputs, choose a packet whose starting state you can reproduce, and inspect failed rows and visual claims. Finish with Down after a split run. Keep the evidence when a run stops unexpectedly.
 
 ## Current runner limits
 
-The compiled-in run roots are `/home/intpa/eden-runs` on Linux and `C:/home/intpa/eden-runs` on Windows. An administrator must provision the applicable path for your account. Linux accepts the profile IDs `surface`, `yoga` and `xps`. Windows uses `ally`. Choose `surface` for the default Linux settings. The profile ID selects lifecycle defaults independently of your actual hostname. The XPS profile also changes the default render resolution. Owner labels require an accepted engine prefix and a single session identifier. A full run on an independently provisioned machine remains unverified.
+- The runner uses fixed Linux and Windows runs roots and built-in profile IDs. See the [required paths and IDs](SITE-NOTES.md#fixed-runs-roots-and-profile-ids) before setting up your host. The profile ID selects lifecycle defaults independently of your hostname.
+- Use a ledger owner in the form `<Engine> <session>/<stream>`. The accepted engines are OpenCode, Codex, Claude and Cursor. Keep the session and stream together without spaces.
+- A complete run on an independently provisioned machine remains unverified.
 
 [Operator site notes](SITE-NOTES.md) cover the original machines, private paths, remote staging and incident history.
 
