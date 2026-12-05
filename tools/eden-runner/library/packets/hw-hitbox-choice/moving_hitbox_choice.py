@@ -177,18 +177,19 @@ def feedback(ctx):
     return d
 
 
-def restore(ctx):
+def restore(ctx, finish_session=False):
     d = {}
     prior = common.read_prior(ctx, "choice-jab", "jab-record-review-clear-witness")
     with choice.take(ctx, "moving-restore", d, cap=160) as cue:
         for key,value in prepared(ctx)["original_options"].items():
             choice.option(ctx, key, value)
-        terrain.load_saved_course(ctx, prior["cleared"], d, cue)
-        common.stop(ctx)
-        routes.play(ctx, "reset-lra")
-        restored = d["restored_pose"] = choice.player(ctx)
-        if not common.same_pose(prior["original_pose"], restored):
-            raise RuntimeError("Pikachu did not return to the pre-course pose")
-        course_io.inventory(ctx)
-        d["scratch_ledger"] = course_io.ledger(ctx)
+        # The full family continues from the post-Jab scratch course into Thunder.
+        # A targeted moving-only run instead returns the original native draft.
+        source = "original_course" if finish_session else "cleared"
+        terrain.load_saved_course(ctx, prior[source], d, cue)
+        restored = dict(prior)
+        if not finish_session:
+            restored["original_targets"] = len(prior["cleared"]["layout"]["targets"])
+            restored["original_course"] = prior["cleared"]
+        choice.finish_restore(ctx, restored, d)
     return d

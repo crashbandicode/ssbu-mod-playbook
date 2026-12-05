@@ -1538,7 +1538,11 @@ class Runner:
         judge_pending = self.judge_config() and not skipped_pending
         blockers = []
         if row.get('outcome') == 'visual':
-            blockers.append({'kind': 'visual', 'source': 'row', 'text': 'visual read pending'})
+            for name in row.get('visual_captures', []):
+                blockers.append({'kind': 'visual', 'source': 'row', 'capture': name,
+                                 'text': f'visual read pending for {name}'})
+            if not blockers:
+                blockers.append({'kind': 'visual', 'source': 'row', 'text': 'visual read pending'})
         blockers.extend({'kind': kind, 'source': spec, 'text': f'hook {spec}: {marker}'}
                         for spec, kind, marker in self.unverified_hooks)
         required = bool(self.plan.get('require_effect')) or (is_test and 'target' in self.plan)
@@ -4390,6 +4394,11 @@ def record_read(manifest, out, row_id, reader, verdict, text, still, capture=Non
         if issue is not None:
             raise ValueError(f"the capture {selected['row']}/{selected['file']} is not usable evidence: "
                              f"still file is {issue}")
+        named = [item for item in visual if 'capture' in item]
+        matched = [item for item in named if selected['row'] == row_id and item['capture'] == selected['name']]
+        if named and not matched:
+            raise ValueError('the still does not match a pending named capture of this row')
+        cleared = [item for item in visual if 'capture' not in item] + matched
         read['capture'] = selected
         previous = receipt.get('visual_read')
         history = list(receipt.get('visual_reads') or [])
@@ -4400,12 +4409,14 @@ def record_read(manifest, out, row_id, reader, verdict, text, still, capture=Non
             receipt.update(status='FAILED', status_reason=f'visual read by {reader}: {text}', review=False)
             return
         receipt['cleared'] = list(receipt.get('cleared') or []) + [
-            {**blocker, 'reader': reader, 'utc': read['utc']} for blocker in visual]
-        remaining = [blocker for blocker in blockers if blocker.get('kind') != 'visual']
+            {**blocker, 'reader': reader, 'utc': read['utc']} for blocker in cleared]
+        remaining = [blocker for blocker in blockers if blocker not in cleared]
         receipt['blockers'] = remaining
         if remaining:
-            receipt.update(status='RAN-UNVERIFIED', review=True, review_kind='unverified',
-                           status_reason=remaining[0]['text'])
+            nonvisual = next((item for item in remaining if item['kind'] != 'visual'), None)
+            receipt.update(status='RAN-UNVERIFIED', review=True,
+                           review_kind='unverified' if nonvisual else 'visual',
+                           status_reason=(nonvisual or remaining[0])['text'])
         else:
             receipt.update(status='PASS', status_reason=f'visual read by {reader}: {text}', review=False)
             receipt.pop('review_kind', None)
