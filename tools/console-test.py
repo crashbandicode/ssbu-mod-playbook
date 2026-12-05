@@ -70,6 +70,7 @@ def prerequisites(config, base, *, replay=False):
     if not obs.get('source') or not obs.get('scene'):
         issues.append('rig.obs: name your Switch capture source and scene')
     if os.name == 'nt':
+        location('PowerShell 7 MSI', r'C:\Program Files\PowerShell\7\pwsh.exe')
         try:
             serial_version = importlib.metadata.version('pyserial')
         except importlib.metadata.PackageNotFoundError:
