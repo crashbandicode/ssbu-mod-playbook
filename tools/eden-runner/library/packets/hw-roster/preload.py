@@ -44,15 +44,17 @@ def loading_choice(ctx, key, selected):
             raise RuntimeError(f"Loading group has no {key} setting")
         visited.add(following["focus"])
         roster.touch(ctx, "down")
-    visited = set()
-    while True:
-        current = roster.menu(ctx, row_id=key)["list.value"].strip(" <>[]")
-        if current.casefold() == target.casefold():
-            break
-        if current in visited:
-            raise RuntimeError(f"{key} has no {target} setting")
-        visited.add(current)
-        roster.touch(ctx, "right")
+    choices = [label.casefold() for label in CHOICES[key]]
+    current = roster.menu(ctx, row_id=key)
+    index = choices.index(current["list.value"].strip(" <>[]").casefold())
+    while index != selected:
+        step = 1 if index < selected else -1
+        ack = int(current["ack"]) + 1
+        roster.touch(ctx, "right" if step == 1 else "left")
+        current = roster.menu(ctx, row_id=key, ack=ack, **{"ack.result": "handled"})
+        index += step
+        if current["list.value"].strip(" <>[]").casefold() != choices[index]:
+            raise RuntimeError(f"{key} expected {CHOICES[key][index]} on the way to {target}, got {current['list.value']}")
     if collapsed:
         visited = set()
         while (current := roster.menu(ctx, open=1, depth=0))["focus"] != header["focus"]:

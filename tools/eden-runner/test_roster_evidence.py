@@ -131,6 +131,53 @@ class RosterEvidence(unittest.TestCase):
         with patch.object(roster.routes, "native_state", side_effect=samples):
             self.assertEqual([s["frame"] for s in roster.partner_pair(object(), 1, True)], [363986, 364045])
 
+    def test_preload_choice_walks_clamped_options_in_both_directions(self):
+        for key, choices in preload.CHOICES.items():
+            cases = [(len(choices) - 1, 0), (0, len(choices) - 1)]
+            if key == "cycle_preload_ready_fighters":
+                cases.append((choices.index("10"), choices.index("8")))
+            for start, target in cases:
+                with self.subTest(key=key, start=start, target=target), ExitStack() as mocks:
+                    rows = list(preload.CHOICES)
+                    row = -2   # Respawn, Loading group header, then its expanded rows.
+                    index = start
+                    ack = 438
+                    actions = []
+                    replies = []
+
+                    def touch(_ctx, button):
+                        nonlocal row, index, ack
+                        if button == "down":
+                            row += 1
+                        else:
+                            self.assertEqual(rows[row], key)
+                            actions.append(button)
+                            index = max(0, min(len(choices)-1, index + {"left": -1, "right": 1}[button]))
+                        ack += 1
+
+                    def menu(_ctx, **expected):
+                        observed = {"open": "1", "depth": "0", "page": "fighters_stages", "ack": str(ack),
+                                    "ack.result": "handled", "row_id": rows[row] if row >= 0 else "",
+                                    "focus": "fighters_stages/-/20/row" if row == -1 else f"row/{row}",
+                                    "list.value": f"<  {choices[index]}  >"}
+                        for name, wanted in expected.items():
+                            self.assertEqual(observed.get(name), str(wanted))
+                        if "ack" in expected:
+                            replies.append((expected["ack"], expected.get("ack.result")))
+                        return observed
+
+                    def settings(_ctx):
+                        return json.dumps({"menu": {key: [int(i == index) for i in range(len(choices))]}}).encode()
+
+                    for fn, effect in (("touch", touch), ("menu", menu), ("settings", settings)):
+                        mocks.enter_context(patch.object(roster, fn, side_effect=effect))
+                    mocks.enter_context(patch.object(roster, "root_row"))
+                    mocks.enter_context(patch.object(preload.routes, "tr_close"))
+                    preload.loading_choice(Mock(), key, target)
+                    self.assertEqual(index, target)
+                    self.assertEqual(actions, ["left" if target < start else "right"] * abs(target - start))
+                    self.assertEqual(replies, [(n, "handled") for n in range(ack-len(actions)+1, ack+1)])
+
     def test_preload_grades_actual_prepress_cohort(self):
         for header, body, expected in [("Fighters", "Ready 8/8", "resident"),
                                       ("Fighters", "Loading 7/8", "refill"),
