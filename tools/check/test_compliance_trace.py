@@ -1,9 +1,13 @@
+import contextlib
+import io
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
-from compliance import rows_for
+from compliance import main, rows_for
 
 
 class ExternalDesignTrace(unittest.TestCase):
@@ -84,6 +88,41 @@ class ExternalDesignTrace(unittest.TestCase):
         with self.receipt.open('a', encoding='utf-8', newline='\n') as handle:
             handle.write('Dirty worktree\n')
         self.assertEqual(self.grade()[2], 'fail')
+
+    def test_checkout_only_symlink_and_absolute_path_fail(self):
+        self.write_receipt()
+        alias = self.plugin / 'alias.txt'
+        try:
+            alias.symlink_to(self.receipt.name)
+        except (OSError, NotImplementedError):
+            self.skipTest('symlinks unavailable')
+        for target in (alias.name, self.receipt.as_posix()):
+            with self.subTest(target=target):
+                self.assertEqual(self.grade(receipt=f'[Receipt](<{target}>)')[2], 'fail')
+
+    def test_fenced_and_indented_examples_are_not_test_results(self):
+        self.write_receipt()
+        identity, table = self.receipt.read_text(encoding='utf-8').split('\n\n', 1)
+        for example in ('```markdown\n' + table + '```\n',
+                        '~~~markdown\n' + table + '~~~\n',
+                        ''.join('    ' + line for line in table.splitlines(keepends=True))):
+            with self.subTest(example=example):
+                self.receipt.write_text(identity + '\n\n' + example, encoding='utf-8', newline='\n')
+                self.git('add', 'green.txt')
+                self.git('commit', '-qm', 'Record example', '--allow-empty')
+                self.assertEqual(self.grade()[2], 'fail')
+
+    def test_report_receipt_link_resolves_from_output_directory(self):
+        self.write_receipt()
+        self.grade()
+        with tempfile.TemporaryDirectory(prefix='outside checkout ') as outside:
+            report = Path(outside) / 'report.md'
+            with contextlib.redirect_stdout(io.StringIO()):
+                main([str(self.plugin), '--trace', str(self.trace), '--out', str(report)])
+            text = report.read_text(encoding='utf-8')
+            link = re.search(r'\[committed receipt\]\(<([^>]+)>\)', text)
+            self.assertIsNotNone(link, text)
+            self.assertEqual((report.parent / unquote(link[1])).resolve(), self.receipt.resolve())
 
     def test_every_named_test_must_pass(self):
         names = '`test_glyph_height`, `test_capitals`'

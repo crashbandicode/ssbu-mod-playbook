@@ -73,19 +73,22 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   any external verification needed for a reproducible check as verification
   evidence, separate from the player docs. For an external test, add
   `Repository`, `Commit` and `Receipt` columns with the owner/repository, full
-  commit SHA, and a relative link to a receipt committed in the repository
-  being checked. The receipt must identify that repository and commit in
+  commit SHA, and a relative link to a regular file tracked in the repository
+  being checked. Use the real file path. Absolute paths and symbolic links
+  fail this check. The receipt must identify that repository and commit in
   `Repository:` and `Commit:` lines and list each named test with its result
-  in a `Test | Result` table. Only an exact `PASS` counts. The checker reads
-  the receipt from the committed source without making a network request.
+  in a `Test | Result` table outside examples. Only an exact `PASS` counts.
+  The checker reads the committed receipt without making a network request.
   Evidence: `compliance.py --trace <design report>`.
 
 ## Hook safety
 
 - **M** Version guard: the game reads `13.0.5` or nothing is installed and
-  the log says `result=unsupported_version`. The checker follows the
-  production Skyline startup path to the comparison and checks that
-  unsupported versions cannot reach hook installation.
+  the log says `result=unsupported_version`. The machine row uses a source
+  heuristic for the Skyline startup path. Review the code to confirm that
+  the gate compares the version returned by the game and that rejection
+  precedes every installer. Import aliases and function pointers can hide
+  calls, and a getter can return a constant after querying the game.
 - **M** 64-byte guard on every hooked site, every called function and every
   relied-on instruction; a mismatch leaves that site alone and the log names
   it. A site-specific operator approval in the playbook's acceptance registry

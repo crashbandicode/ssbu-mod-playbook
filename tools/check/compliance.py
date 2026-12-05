@@ -16,7 +16,12 @@ to ...", "unavailable", "only when") must carry `// restriction: <ID>` on its
 line or the 3 lines above, and <ID> must be approved in docs/RESTRICTIONS.md.
 --trace <file>: a design report whose requirement-trace table maps each of the
 operator's clauses to tests. For tests outside the checked repository, name the
-repository and pinned commit and link the evidence for those tests."""
+repository and pinned commit and link a tracked local receipt for those tests.
+
+The 13.0.5 startup row is a source heuristic. Confirm boot order and the
+compared value by reading the code. Import aliases and function pointers can
+hide a call, and the heuristic cannot prove that a native version query's
+result is the value compared."""
 import argparse
 from datetime import date
 from fractions import Fraction
@@ -31,7 +36,7 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 # opt-level "z" is allowed when measured (CHECKLIST: resident, the stack analysis on the "z" ELF, a timed Eden run;
 # TrainingRooms rc.8 R6, 2026-11-11).
@@ -322,19 +327,59 @@ def trace_tables(text):
 
 
 def committed_trace_receipt(repo, trace, target):
-    """Return the committed receipt text only when the local file is the same."""
+    """Verify the linked path itself is a regular file from this checkout's HEAD."""
     try:
         url = urlsplit(target)
-        if not url.path or url.scheme or url.netloc or url.query:
-            return ''
-        path = (trace.parent / unquote(url.path)).resolve().relative_to(repo.resolve())
-    except (OSError, ValueError):
-        return ''
-    committed = git_show(repo, 'HEAD', path.as_posix())
-    return committed if committed and read(repo / path) == committed else ''
+        relative = unquote(url.path)
+        if not relative or url.scheme or url.netloc or url.query or url.fragment \
+                or re.search(r'(?:^/|^[A-Za-z]:|\\|\x00)', relative):
+            return None
+        components = iter(Path(relative).parts)
+        for component in components:
+            if component != '..':
+                break
+        if '..' in components:  # Do not silently erase a checkout-only intermediate path.
+            return None
+        root = repo.resolve()
+        path = Path(os.path.abspath(trace.parent / relative))
+        name = path.relative_to(root).as_posix()
+        if path.resolve(strict=True) != path or not path.is_file():
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    entry = git(repo, 'ls-tree', 'HEAD', '--', f':(literal){name}')
+    if not entry or not re.match(r'^100(?:644|755) blob [0-9a-f]+\t', entry):
+        return None
+    committed = git_show(repo, 'HEAD', name)
+    return (path, committed) if committed and read(path) == committed else None
 
 
-def qualified_trace_evidence(repo, trace, names, metadata):
+def receipt_results(body):
+    """Read the identity and recorded results, excluding Markdown examples."""
+    body = re.sub(r'<!--.*?(?:-->|$)', '', body, flags=re.S)
+    body = re.sub(r'^[ ]{0,3}(\x60{3,}|~{3,})[^\n]*\n.*?(?:^[ ]{0,3}\1[ ]*$|\Z)',
+                  '', body, flags=re.M | re.S)
+    lines = [line for line in body.splitlines() if not line.startswith(('    ', '\t'))]
+    actual = '\n'.join(lines)
+    repos = re.findall(r'^Repository:[ \t]*([^\s]+)[ \t]*$', actual, re.M)
+    pins = re.findall(r'^Commit:[ \t]*([0-9a-fA-F]{40}|[0-9a-fA-F]{64})[ \t]*$', actual, re.M)
+    results = {}
+    for i, heading in enumerate(lines[:-1]):
+        if not heading.lstrip().startswith('|') or table_cells(heading)[:2] != ['Test', 'Result']:
+            continue
+        divider = table_cells(lines[i + 1])
+        if not divider or not all(re.fullmatch(r':?-{3,}:?', cell) for cell in divider):
+            continue
+        for line in lines[i + 2:]:
+            if not line.lstrip().startswith('|'):
+                break
+            cells = table_cells(line)
+            if len(cells) >= 2 and re.fullmatch(r'\x60[A-Za-z_][\w.:-]*\x60', cells[0]):
+                results.setdefault(cells[0][1:-1], set()).add(cells[1])
+    return repos, pins, results
+
+
+def qualified_trace_evidence(repo, trace, names, metadata, report_dir):
     repository = metadata['repository'].strip('`')
     commit = metadata['commit'].strip('`').lower()
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository) or not GIT_PIN.fullmatch(commit):
@@ -346,16 +391,20 @@ def qualified_trace_evidence(repo, trace, names, metadata):
     results, links = {}, []
     for angled, plain in re.findall(r'\[[^\]\n]+\]\(\s*' + MARKDOWN_DEST, metadata['receipt']):
         target = angled or plain
-        body = committed_trace_receipt(repo, trace, target)
-        if not body:
+        receipt = committed_trace_receipt(repo, trace, target)
+        if receipt is None:
             continue
-        repos = re.findall(r'^Repository:\s*([^\s]+)\s*$', body, re.M)
-        pins = re.findall(r'^Commit:\s*([0-9a-fA-F]{40}|[0-9a-fA-F]{64})\s*$', body, re.M)
+        path, body = receipt
+        repos, pins, recorded = receipt_results(body)
         if repos != [repository] or len(pins) != 1 or pins[0].lower() != commit:
             return [f'committed receipt does not corroborate {repository}@{commit}'], []
-        for name, result in re.findall(r'^\s*\|\s*`([A-Za-z_][\w.:-]*)`\s*\|\s*([^|\r\n]+)\|', body, re.M):
-            results.setdefault(name, set()).add(result.strip())
-        links.append(f'{repository}@{pins[0].lower()} [committed receipt](<{target}>)')
+        for name, statuses in recorded.items():
+            results.setdefault(name, set()).update(statuses)
+        try:
+            href = quote(Path(os.path.relpath(path, report_dir)).as_posix(), safe='/')
+        except ValueError:
+            href = path.as_uri()  # Windows report on a different drive.
+        links.append(f'{repository}@{commit} [committed receipt](<{href}>)')
     if not links:
         return ['external tests need a linked, locally committed receipt'], []
     missing = [name for name in names if results.get(name) != {'PASS'}]
@@ -1074,7 +1123,7 @@ def site_guard_result(repo, sources, all_src, accepted):
     return acceptance_result(record, sites)
 
 
-def rows_for(repo, nro_path, base=None, traces=()):
+def rows_for(repo, nro_path, base=None, traces=(), *, report_dir=None):
     rows = []
 
     def row(name, tag, ok, evidence):
@@ -1208,7 +1257,7 @@ def rows_for(repo, nro_path, base=None, traces=()):
                     problems.append(f'"{clause[:50]}": no test named')
                 elif metadata:
                     qualified += 1
-                    failures, evidence = qualified_trace_evidence(repo, trace, names, metadata)
+                    failures, evidence = qualified_trace_evidence(repo, trace, names, metadata, report_dir or Path.cwd())
                     problems += [f'"{clause[:40]}": {failure}' for failure in failures]
                     linked.extend(evidence)
                 else:
@@ -1241,7 +1290,8 @@ def main(argv=None):
     parser.add_argument('--out', help='also write the report here')
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve()
-    rows = rows_for(repo, args.nro, args.base, args.trace)
+    report_dir = Path(args.out).resolve().parent if args.out else Path.cwd()
+    rows = rows_for(repo, args.nro, args.base, args.trace, report_dir=report_dir)
     lines = [f'# Compliance report: {repo.name}', '']
     accepted = [(name, result, evidence) for name, _, result, evidence in rows
                 if result.startswith(ACCEPTED_RESULT_PREFIX)]
@@ -1258,7 +1308,7 @@ def main(argv=None):
     text = '\n'.join(lines) + '\n'
     sys.stdout.write(text)
     if args.out:
-        Path(args.out).write_text(text, encoding='utf-8')
+        Path(args.out).write_text(text, encoding='utf-8', newline='\n')
     return 1 if failed else 0
 
 
