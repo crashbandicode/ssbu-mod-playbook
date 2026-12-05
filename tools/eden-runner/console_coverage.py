@@ -135,18 +135,51 @@ def report(history, register, packets, proofs, audited=()):
                 "mappings":mappings, "eden_receipts":[dict(family=f, row=r, **v)
                     for f, r in sorted(linked) for v in qualified[f, r]]}
     november = {}
+    features = []
+    def receipt_ids(line):
+        return list(dict.fromkeys(re.findall(r"\(rows/([^/()]+)/verdict\.json\)", line)))
     for line in register.splitlines():
+        numbered = re.match(r"^\| (\d+) \| (.*?) \| (PASS|PARTIAL|PRODUCT FAIL|PENDING-SETUP|EXCLUDED) \|", line)
+        if numbered:
+            ids = receipt_ids(line)
+            features.append(dict(coverage("#" + numbered[1], ids), title=numbered[2], historical_grade=numbered[3],
+                                 cited_procedures=ids))
+            continue
         match = re.match(r"^\| (EF-[A-Z]+-\d+) \| (.*?) \| (PASS|PARTIAL|PENDING-SETUP|PRODUCT FAIL|EXCLUDED|NOT PORTED) \|", line)
         if match:
-            receipt = re.search(r"\[Physical receipt\]\(rows/([^/()]+)/verdict\.json\)", line)
-            aliases = [receipt[1]] if receipt and receipt[1] in prior else []
+            aliases = receipt_ids(line)
             november[match[1]] = (match[3], aliases)
     priority = [dict(coverage(k), historical_receipt=v["receipt"]) for k,v in sorted(prior.items())]
     rest = [dict(coverage(k, aliases), historical_grade=grade) for k,(grade, aliases) in sorted(november.items())]
-    return {"priority": priority, "november":rest, "counts":{
+    return {"priority": priority, "november":rest, "features":features, "counts":{
         label: {"procedures":len(items), "mapped":sum(i["mapped"] for i in items),
                 "all_linked_rows_passed":sum(i["all_linked_rows_passed"] for i in items)}
-        for label,items in (("priority", priority), ("november", rest))}}
+        for label,items in (("priority", priority), ("november", rest), ("features", features))}}
+
+
+def markdown(result):
+    """Keep the historical population, runnable coverage and actual Eden receipts distinct."""
+    def cell(value):
+        return str(value).replace("|", "&#124;").replace("\n", " ")
+    lines = ["# Console procedure coverage", "",
+             "A shared row can exercise several historical procedures. The Eden column counts distinct linked rows with a verified PASS on a named release. A successful execution can cover only part of a historical procedure. Consult its listed limits.", ""]
+    for label, title in (("priority","Historical v0.5.1 PASS procedures"),
+                         ("november","November runbook"), ("features","Hardware feature register")):
+        counts = result["counts"][label]
+        lines += ["## " + title, "", f"{counts['mapped']} of {counts['procedures']} entries link to runnable rows. "
+                  f"All linked rows have a recorded Eden PASS for {counts['all_linked_rows_passed']} entries.", "",
+                  "| Procedure | Historical grade | Shared rows | Eden PASS | Coverage limits |",
+                  "| --- | --- | --- | ---: | --- |"]
+        for item in result[label]:
+            rows = sorted({mapping['family'] + '/' + row for mapping in item['mappings'] for row in mapping['rows']})
+            gaps = list(dict.fromkeys(str(mapping['remaining']) for mapping in item['mappings'] if mapping['remaining']))
+            if not rows:
+                gaps.append("No executable row linked in the current catalogs")
+            lines.append("| " + " | ".join(map(cell, [item['id'] + (" " + item["title"] if "title" in item else ""),
+                item.get("historical_grade","PASS"), ", ".join(rows) or "—",
+                f"{item['eden_pass_rows']}/{item['linked_rows']}", ". ".join(gaps) or "See the row predicate"])) + " |")
+        lines.append("")
+    return "\n".join(lines)
 
 
 def main():
@@ -157,11 +190,14 @@ def main():
     parser.add_argument("--proof", action="append", nargs=3, metavar=("FAMILY","RUN_MANIFEST","OUT"), default=[])
     parser.add_argument("--audited", action="append", nargs=2, metavar=("AUDIT_INDEX","CAMPAIGN_ROOT"), default=[])
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--markdown", type=Path, help="also write the human-readable per-procedure table")
     opts = parser.parse_args()
     result = report(load(opts.inventory), opts.register.read_text(), [(k,Path(p)) for k,p in opts.packet],
                     [(k,Path(p),Path(o)) for k,p,o in opts.proof],
                     (r for p,root in opts.audited for r in audited_results(Path(p),Path(root))))
     atomic_json(opts.out, result)
+    if opts.markdown:
+        opts.markdown.write_text(markdown(result), encoding="utf-8")
     print(json.dumps(result["counts"]))
 
 

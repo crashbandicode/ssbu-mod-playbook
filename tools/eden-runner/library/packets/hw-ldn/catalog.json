@@ -67,7 +67,10 @@
       ],
       "seats": 2,
       "effect": "The admitted guest uses native BTT to save one red target, remove it, load the journalled layout and verify that the same target is restored before the stock match.",
-      "uncovered": "Requires the same confirmed paired visit and an empty on-stage layout inventory. New-pin execution is pending."
+      "uncovered": "Requires the same confirmed paired visit and an empty on-stage layout inventory. New-pin execution is pending.",
+      "historical_receipts": [
+        "rows/v051-LDN-SAVE/verdict.json"
+      ]
     },
     {
       "id": "LDN-PAIRED-SESSION",

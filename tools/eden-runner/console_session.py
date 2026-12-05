@@ -140,7 +140,10 @@ def validate(config, *, dry_run=False):
         raise ValueError("before and installed plugin lineups disagree")
     gates = []
     names = set()
+    boot_probes = []
     for packet in config["packets"]:
+        if not boot_probes or packet.get("new_boot"):
+            boot_probes.append([])
         name = packet["name"]
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name) or name in names:
             raise ValueError("invalid or duplicate packet name")
@@ -171,13 +174,24 @@ def validate(config, *, dry_run=False):
         if (not selected or len(set(selected)) != len(selected) or not set(selected) <= ids
                 or not set(packet.get("measure_after", ())) <= set(selected)):
             raise ValueError(f"{name}: invalid selection or control probe")
+        boot_probes[-1].extend((name, row) for row in packet.get("measure_after", ()))
+        if packet.get("managed_peer") and "ldn-native-join" in selected:
+            boot_probes[-1].append((name, "ldn-native-join"))
+        ordered = packet.get("ordered_leave", False)
+        if type(ordered) is not bool or (ordered and (
+                not packet.get("managed_peer") or selected[-1] != console_rows.PAIRED_MATCH
+                or next(row for row in reversed(rows) if row["id"] in selected)["id"] != console_rows.PAIRED_MATCH)):
+            raise ValueError(f"{name}: ordered_leave requires the managed paired match as the final selected row")
         for row in rows:
             console_rows.footprint(row)
         if not plan.get("session_recording", {}).get("per_row_files") or plan["session_recording"].get("on") != "sw":
             raise ValueError(f"{name}: needs per-row OBS files on sw")
         gates.append({"packet": name, "selected": selected, "sha256": hash_file(manifest),
                       "inputs": runner.packet_gate.inputs_identity(manifest.parent, plan)})
-    return {"packets": gates, "plugins": pins, "baseline_sha256": hash_file(ftp["baseline"])}
+    if not all(boot_probes):
+        raise ValueError("each owned title boot needs a native gameplay control measurement")
+    return {"packets": gates, "boot_control_probes": boot_probes, "plugins": pins,
+            "baseline_sha256": hash_file(ftp["baseline"])}
 
 
 class Console:

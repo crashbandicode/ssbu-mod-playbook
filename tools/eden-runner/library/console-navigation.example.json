@@ -120,20 +120,33 @@
       {"reference": "rig/finalboot-launch-user.png", "frame": [1280, 720], "roi": [412, 366, 839, 520], "sha256": "71e54b9a8d6926b94cca248b91b81866cbbe919e54a211b7ddc412e4677acb7d", "tolerance": 4, "source": "Dec 5 physical rig receipt"},
       {"reference": "rig/shared-launch-gate.png", "frame": [1280, 720], "roi": [412, 366, 839, 520], "sha256": "ab4a0e88ec9870cdf61b55382185f55136b8626c815c5639bd62fc41973f6cdc", "tolerance": 4, "source": "Dec 5 physical rig receipt"}
     ],
+    "leave-partners": [
+      {"reference": "rig/finalroom-native-restored.png", "frame": [1280, 720], "roi": [26, 117, 279, 166], "sha256": "1d44ca969363256fb225898512087b21b3f5aa5604dc6dc8a0356a2ff6e0bbc3", "tolerance": 3, "source": "Dec 5 physical solo host, v051-ldn-bridge-solo"},
+      {"reference": "rig/ordered-guest-training-partners.png", "frame": [1280, 720], "roi": [26, 117, 279, 166], "sha256": "6b860200fb606a2f8dc26a1b089dcdf7991f793cf593ac81ad0ea7d26cb3b496", "tolerance": 3, "source": "Dec 5 physical Switch guest, 2026-12-05 01-08-33.mp4 at 718.5 s"}
+    ],
     "leave-focus": [
-      {"reference": "rig/finalroom-leave-focus.png", "frame": [1280, 720], "roi": [26, 2, 290, 73], "sha256": "aea0d94b3b025eeae3b52bbd2d5919f47c17665ff82c2716516337caae8143a8", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+      {"reference": "rig/finalroom-leave-focus.png", "frame": [1280, 720], "roi": [26, 2, 290, 73], "sha256": "aea0d94b3b025eeae3b52bbd2d5919f47c17665ff82c2716516337caae8143a8", "tolerance": 3, "source": "Dec 5 physical solo host, v051-ldn-bridge-solo"},
+      {"reference": "rows/v051-ldn-joined-match/ordered-leave.png", "frame": [1280, 720], "roi": [26, 2, 290, 73], "sha256": "47aff9bb3d0b596f57f25f8ba4e1e9650c4b52fd1cb39f4c55231af6e40e4cd1", "tolerance": 3, "source": "Dec 5 physical Switch guest, v051-ldn-joined-match"}
     ],
     "leave-no": [
-      {"reference": "rig/finalroom-close-room-prompt.png", "frame": [1280, 720], "roi": [209, 100, 1104, 692], "sha256": "0a336f61e88548516deca6797cd7f2d98429f482e79e9bb9c4557cbd83f24492", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+      {"reference": "rig/finalroom-close-room-prompt.png", "frame": [1280, 720], "roi": [390, 246, 890, 337], "sha256": "0a336f61e88548516deca6797cd7f2d98429f482e79e9bb9c4557cbd83f24492", "tolerance": 3, "source": "Dec 5 physical solo host, v051-ldn-bridge-solo", "confirm_roi": [240, 512, 623, 587]}
     ],
     "leave-yes": [
-      {"reference": "rig/finalroom-close-room-yes.png", "frame": [1280, 720], "roi": [209, 100, 1104, 692], "sha256": "4e3b6d70d7fb469f8923e7abe064b858e50250be1dcae39aa476116183f3e545", "tolerance": 3, "source": "Dec 5 physical rig receipt"}
+      {"reference": "rig/finalroom-close-room-yes.png", "frame": [1280, 720], "roi": [390, 246, 890, 337], "sha256": "4e3b6d70d7fb469f8923e7abe064b858e50250be1dcae39aa476116183f3e545", "tolerance": 3, "source": "Dec 5 physical solo host, v051-ldn-bridge-solo", "confirm_roi": [659, 512, 1040, 587]}
+    ],
+    "leave-guest-no": [
+      {"reference": "rows/v051-ldn-joined-match/normal-leave-confirm.png", "frame": [1280, 720], "roi": [390, 246, 890, 337], "sha256": "a7274a95087bb9804db091380c2a329a3c5c15dd64bd22f8ea17a61a0073160a", "tolerance": 3, "source": "Dec 5 physical Switch guest, v051-ldn-joined-match", "confirm_roi": [240, 512, 623, 587]}
+    ],
+    "leave-guest-yes": [
+      {"reference": "rig/ordered-guest-leave-yes.png", "frame": [1280, 720], "roi": [390, 246, 890, 337], "sha256": "ad849e299e2f19bfe1706c771841770e7871b32328351d3f56610e3d31a3eca4", "tolerance": 3, "source": "Dec 5 physical Switch guest, 2026-12-05 01-08-33.mp4 at 733.0 s", "confirm_roi": [659, 512, 1040, 587]}
     ],
     "room-list": [
-      {"reference": "rig/finalroom-list-gate.png", "frame": [960, 540], "roi": [22, 96, 586, 417], "sha256": "8c35af4af5087eeaf914d62dbfdc7fda7a7d5be11b4af1235fa8ebf8d9509601", "tolerance": 4, "source": "Dec 5 physical rig receipt"}
+      {"reference": "rig/finalroom-list-gate.png", "frame": [960, 540], "roi": [72, 7, 363, 37], "sha256": "8c35af4af5087eeaf914d62dbfdc7fda7a7d5be11b4af1235fa8ebf8d9509601", "tolerance": 3, "source": "Dec 5 physical solo host, v051-ldn-bridge-solo"},
+      {"reference": "rows/v051-ldn-probe-xps/after-guest-leave.png", "frame": [1280, 720], "roi": [96, 9, 485, 49], "sha256": "e819a61aedf379c5ce9defbb77bc0a51b79017b00b1a980b1a1a138350f4fbeb", "tolerance": 3, "source": "Dec 5 physical Switch guest, v051-ldn-probe-xps"}
     ],
     "smash-main": [
-      {"reference": "rig/finalroom-main-positive.png", "frame": [960, 540], "roi": [9, 98, 442, 448], "sha256": "2f05f64ed963e472b4dad2078568758119468ddff6edc5fd163d732fdd5b6f50", "tolerance": 5, "source": "Dec 5 physical rig receipt"}
+      {"reference": "rig/finalroom-main-positive.png", "frame": [960, 540], "roi": [9, 98, 442, 448], "sha256": "2f05f64ed963e472b4dad2078568758119468ddff6edc5fd163d732fdd5b6f50", "tolerance": 5, "source": "Dec 5 physical rig receipt"},
+      {"reference": "rows/v051-ldn-probe-xps/after-list-main.png", "frame": [1280, 720], "roi": [12, 131, 589, 597], "sha256": "04d1d6f5e1f0f2a2f626d90d4846b2c9f7c639771b63f3706c6ba4b0b6b9e198", "tolerance": 5, "source": "Dec 5 physical Switch guest, v051-ldn-probe-xps"}
     ],
     "smash-title": [
       {"reference": "rig/admission-v051-cold-title.png", "frame": [960, 540], "roi": [200, 101, 772, 459], "sha256": "cb6d928ba6387600bfba29ab108deb662f55fa9b4d3e763abeeac62d34070e3a", "tolerance": 4, "source": "Dec 5 physical rig receipt"},

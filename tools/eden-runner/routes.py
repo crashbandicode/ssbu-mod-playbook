@@ -7085,8 +7085,19 @@ def _set_fighter(ctx, fighter, seat, cap, metrics):
     timings = {'menu': round((time.monotonic() - started) * 1000)}
     phase = time.monotonic()
     writer_line = _wait_writer(ctx, writer, until)
-    settings = json.loads(_fetch_settings(ctx, cap=max(.01, until - time.monotonic())))
-    picked = _roster_value(settings, action, entry['kind'])
+    settings_bytes = _fetch_settings(ctx, cap=max(.01, until - time.monotonic()))
+    settings = json.loads(settings_bytes)
+    try:
+        picked = _roster_value(settings, action, entry['kind'])
+    except RuntimeError:
+        # The bridge reuses its file mirror. Retain the exact writer and vector
+        # before another native read can replace evidence for this selection.
+        _save(ctx, f'fighter-readback-{action}', {
+            'writer': writer_line, 'file_sha256': hashlib.sha256(settings_bytes).hexdigest(),
+            'key': action, 'observed': settings.get('menu', {}).get(action),
+            'wanted': entry, 'grid_moves': moves,
+        })
+        raise
     timings['settings'] = round((time.monotonic() - phase) * 1000)
     phase = time.monotonic()
     roster = _live_fighter(ctx, seat, entry['kind'], max(.01, until - time.monotonic()))

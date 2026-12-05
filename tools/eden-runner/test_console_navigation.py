@@ -47,13 +47,14 @@ class NavigationTests(unittest.TestCase):
     class FakeClient:
         def __init__(self, root, path, stale=False):
             self.root, self.path = root, path
-            self.actions, self.calls = [], []
+            self.actions, self.calls, self.durations = [], [], []
             self.current, self.stale = path[0], stale
 
         def request(self, method, params):
             self.calls.append(method)
             if method == 'input.button':
                 self.actions.append(params['button'])
+                self.durations.append(params['duration_ms'])
                 if len(self.actions) < len(self.path):
                     self.current = self.path[len(self.actions)]
                 return {'ok': True, 'result': {}}
@@ -123,6 +124,25 @@ class NavigationTests(unittest.TestCase):
         good, result = self.route('leave', [start, no, yes, ends[0]])
         self.assertEqual(good.actions, ['a', 'right', 'a'])
         self.assertEqual(result['state'], ends[0])
+
+    def test_joined_guest_recognizes_its_own_prompt_and_stops_on_host_prompt(self):
+        path = ['leave-partners', 'leave-focus', 'leave-guest-no', 'leave-guest-yes', 'room-list']
+        client, result = self.route('leave-guest', path)
+        self.assertEqual(result['state'], 'room-list')
+        self.assertEqual(client.actions, ['up', 'a', 'right', 'a'])
+        self.assertEqual(client.durations, [88] * 4)
+        refused, result = self.route('leave-guest', ['leave-focus', 'leave-no'])
+        self.assertIsInstance(result, NavigationBlocked)
+        self.assertEqual(refused.actions, ['a'])
+        self.assertTrue(Path(result.evidence['still']).is_file())
+
+    def test_rooms_list_back_requires_positive_list_screen(self):
+        client, result = self.route('leave-list-back', ['room-list', 'smash-main'])
+        self.assertEqual(result['state'], 'smash-main')
+        self.assertEqual(client.actions, ['b'])
+        refused, result = self.route('leave-list-back', ['smash-main'])
+        self.assertIsInstance(result, NavigationBlocked)
+        self.assertEqual(refused.actions, [])
 
     def test_previous_known_dialog_can_render_during_a_real_transition(self):
         entries, ends, transitions = ROUTES['leave']

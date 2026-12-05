@@ -1,6 +1,7 @@
 """Execute the same packet on a claimed Switch, with per-row file custody and bindings."""
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import console_evidence
@@ -173,6 +174,92 @@ def carry_observations(packet, paths, destination, baseline):
                     {"from": str(prior), "sha256": hashlib.sha256(contents).hexdigest(), "preclose": history})
 
 
+PAIRED_MATCH = "ldn-already-joined"
+ROOM_FIELDS = ("ldn.net.key", "ldn.net.bssid", "ldn.net.session")
+
+
+def _leave_owner(block, role, boot, expected):
+    values = block.get("values", {})
+    if ((block.get("name"), block.get("filtered"), block.get("boot")) != ("ssbu.ui", False, boot)
+            or (values.get("screen"), values.get("observation.active"), values.get("ldn.role"),
+                values.get("ldn.net.nodes")) != ("ldn.waiting", "yes", role, {"host": "1/8", "guest": "2/8"}[role])
+            or any(values.get(k) not in (known, "unknown") for k, known in
+                   (("input.owner", "native"), ("input.ready", "yes"), ("dialog", "none")))
+            or (role == "host" and values.get("ldn.request_pending") != "no")):
+        raise RuntimeError("Ordered Leave requires the admitted native Waiting role and input owner")
+    for key, size in zip(ROOM_FIELDS, (8, 12, 32)):
+        value = values.get(key)
+        if not isinstance(value, str) or not re.fullmatch(f"[0-9a-f]{{{size}}}", value) or not int(value, 16):
+            raise RuntimeError("Ordered Leave requires the native room identity")
+        if value != expected.get(key):
+            raise RuntimeError("Ordered Leave room identity does not match the prior Waiting witness")
+    if boot != expected.get("boot"):
+        raise RuntimeError("Ordered Leave boot does not match the prior Waiting witness")
+
+
+def ordered_room_leave(ctx, rig, boot, role, owner):
+    """Leave only the physical seat, with separate native Waiting, Rooms List and Main witnesses."""
+    import routes
+    if role not in ("host", "guest") or ctx.on != "sw" or not routes.on_switch(ctx) or rig.state.get("navigation_stop"):
+        raise RuntimeError("Ordered Leave requires an active, unblocked physical seat")
+    path = Path(ctx.row_dir) / "ordered-native-leave.json"
+    proof = {"role": role, "expected": owner}
+    io = routes.BridgePickerIO(ctx)
+
+    def read_state(label, provider):
+        block = io.read(provider, 6).block
+        proof[label] = block
+        atomic_json(path, proof)
+        if (block.get("name"), block.get("filtered"), block.get("boot")) != (provider, False, boot):
+            raise RuntimeError("Ordered Leave provider or boot changed")
+        return block
+
+    def navigation(route, label):
+        ctx.check_stop()
+        proof[label] = rig.dismiss_dialog(route, context="ordered-leave")
+        atomic_json(path, proof)
+
+    try:
+        menu = read_state("menu", "tr.menu")["values"]
+        practice = read_state("practice", "tr.practice")["values"]
+        if (menu.get("scene"), menu.get("open"), practice.get("game"), practice.get("phase")) != (
+                "lobby", "0", "none", "idle"):
+            raise RuntimeError("Ordered Leave requires closed TrainingRooms and idle practice")
+        _leave_owner(read_state("waiting", "ssbu.ui"), role, boot, owner)
+        proof["open_native_menu"] = {"button": "plus", "duration_ms": 88}
+        atomic_json(path, proof)
+        ctx.press("plus", 88)
+        navigation("leave" if role == "host" else "leave-guest", "rooms_list_picture")
+        listing = read_state("rooms_list", "ssbu.ui")["values"]
+        if (listing.get("screen"), listing.get("observation.active")) != ("ldn.room_list", "yes"):
+            raise RuntimeError("Ordered Leave did not reach the native Local Wireless Rooms List")
+        navigation("leave-list-back", "main_picture")
+        main = read_state("main", "ssbu.ui")["values"]
+        if (main.get("screen"), main.get("observation.active")) != ("main_menu", "yes"):
+            raise RuntimeError("Ordered Leave did not reach active native Main")
+    except Exception as error:
+        proof["error"] = str(error)
+        if hasattr(error, "evidence"):
+            proof["navigation_stop"] = error.evidence
+        atomic_json(path, proof)
+        raise
+    return proof
+
+
+def postmatch_owner(tool, directory, boot):
+    if PAIRED_MATCH not in tool.executed_rows:
+        raise RuntimeError("Ordered Leave needs this invocation's completed paired match")
+    row = read(directory / (PAIRED_MATCH + ".json"), {})
+    if not (row.get("status") == "PASS" or
+            (row.get("status"), row.get("gates_status")) == ("RAN-UNVERIFIED", "PASS")):
+        raise RuntimeError("Ordered Leave needs the paired match's successful native gates")
+    evidence = read(directory / PAIRED_MATCH / "paired-native.json", {})
+    guest = evidence.get("effects", {}).get("returned", {}).get("members", {}).get("guest", {})
+    owner = {"boot": guest.get("boot"), **{k: guest.get("values", {}).get(k) for k in ROOM_FIELDS}}
+    _leave_owner(guest, "guest", boot, owner)
+    return owner
+
+
 def play_packet(spec, rig, baseline, directory):
     manifest = Path(spec["manifest"]).resolve()
     directory = Path(directory)
@@ -192,11 +279,32 @@ def play_packet(spec, rig, baseline, directory):
                          on_failure="stop", instances_sha256=hashlib.sha256(instance_bytes).hexdigest())
     journal = read(rig.run / "journal.json")
     observer = Observations(rig.run, journal["physical_identity"]["boot"])
+    tool.ldn_ordered_leave = lambda ctx, role, owner: ordered_room_leave(ctx, rig, observer.boot, role, owner)
     def tap(button, ms):
         tool.call("sw", "input.button", {"button": button, "state": "tap", "duration_ms": ms, "lease_ms": ms + 500})
     if peer:
         peer.attach(tool)
         tool.ldn_join_dialog = rig.join_failure
+
+        def measure_joined(result):
+            import ldn_admission
+            visit = result["room"]
+            host_boot, guest_boot = visit["boots"]["host"], visit["boots"]["guest"]
+            if guest_boot != observer.boot:
+                raise RuntimeError("control-map observer belongs to another guest boot")
+            peer.verify("peer", host_boot)
+            def same_guest(block):
+                guest = ldn_admission._block(block, guest_boot)
+                host = ldn_admission._block(tool.peer_ui("peer", 5), host_boot)
+                ldn_admission._host_ready(host, "2/8")
+                if ((guest.get("ldn.role"), guest.get("ldn.net.nodes")) != ("guest", "2/8")
+                        or ldn_admission._identity(guest) != tuple(visit["network"])
+                        or ldn_admission._identity(host) != tuple(visit["network"])):
+                    raise RuntimeError("control measurement crossed the admitted Local Wireless room")
+            measurement = console_mapping.measure(observer, tap, rig.run / "control-mapping.json", joined_guest=same_guest)
+            atomic_json(directory / "joined-control-mapping.json", {"visit":visit, "mapping":measurement})
+
+        tool.measure_joined_guest = measure_joined
     tool.require_row_recording = True
     tool.session_checks = RowChecks(baseline, directory.parent, observer, spec.get("measure_after", ()), tap)
     try:
@@ -205,7 +313,15 @@ def play_packet(spec, rig, baseline, directory):
             ctx = runner.StepContext(tool, "sw")
             ctx.row_dir = directory
             routes.back_to_main(ctx)
-        return tool.run(set(spec["rows"]) if "rows" in spec else None)
+        result = tool.run(set(spec["rows"]) if "rows" in spec else None)
+        if result == "DONE" and spec.get("ordered_leave") is True:
+            if not peer:
+                raise RuntimeError("Post-match ordered Leave requires the managed native host")
+            owner = postmatch_owner(tool, directory, observer.boot)
+            ctx = runner.StepContext(tool, "sw")
+            ctx.row_dir = directory
+            tool.ldn_ordered_leave(ctx, "guest", owner)
+        return result
     finally:
         for client in tool.clients.values():
             client.close()

@@ -144,23 +144,30 @@ def leave(ctx, owner):
         editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
         routes.tr_menu_in_room(ctx, then="close")
         data["before_leave"] = waiting(ctx, owner)
-        ctx.play("ldn-leave-stock")
-        until = time.monotonic() + 10
-        while (remaining := until - time.monotonic()) > 0:
-            block = editor.state(ctx, "ssbu.ui", cap=remaining)
-            if block["boot"] != owner["boot"]:
-                raise RuntimeError("Native boot changed after stock Leave")
-            values = block["values"]
-            if values.get("observation.active") == "yes":
-                if values.get("screen") == "ldn.room_list":
-                    ctx.play("ldn-rooms-back")
-                    break
-                if values.get("screen") == "main_menu":
-                    break
-            time.sleep(.1)
+        if routes.on_switch(ctx):
+            ordered_leave = getattr(ctx.runner, "ldn_ordered_leave", None)
+            if ordered_leave is None:
+                raise RuntimeError("Physical room departure requires the ordered Leave route")
+            data["ordered_leave"] = ordered_leave(ctx, "host", owner)
+            main = data["ordered_leave"]["main"]
         else:
-            routes.to_main(ctx, cap=25)
-        main = editor.state(ctx, "ssbu.ui", {"screen": "main_menu", "observation.active": "yes"}, cap=12)
+            ctx.play("ldn-leave-stock")
+            until = time.monotonic() + 10
+            while (remaining := until - time.monotonic()) > 0:
+                block = editor.state(ctx, "ssbu.ui", cap=remaining)
+                if block["boot"] != owner["boot"]:
+                    raise RuntimeError("Native boot changed after stock Leave")
+                values = block["values"]
+                if values.get("observation.active") == "yes":
+                    if values.get("screen") == "ldn.room_list":
+                        ctx.play("ldn-rooms-back")
+                        break
+                    if values.get("screen") == "main_menu":
+                        break
+                time.sleep(.1)
+            else:
+                routes.to_main(ctx, cap=25)
+            main = editor.state(ctx, "ssbu.ui", {"screen": "main_menu", "observation.active": "yes"}, cap=12)
         if main["boot"] != owner["boot"]:
             raise RuntimeError("Main menu belongs to another boot after leaving the room")
         data["main_after_leave"] = main

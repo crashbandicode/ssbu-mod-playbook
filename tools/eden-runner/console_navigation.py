@@ -16,7 +16,8 @@ POLL_SECONDS = .25
 SHOT_WIDTH = 1280
 SHA256 = re.compile(r'[0-9a-f]{64}')
 DIALOG_CONTEXT = {'join-failure': 'join-request', 'join-unable': 'join-request', 'join-2618-0502': 'join-request',
-                  'host-stage-hint': 'create-room', 'leave': 'ordered-leave'}
+                  'host-stage-hint': 'create-room', 'leave': 'ordered-leave',
+                  'leave-guest': 'ordered-leave', 'leave-list-back': 'ordered-leave'}
 
 
 class NavigationBlocked(RuntimeError):
@@ -58,11 +59,14 @@ CLOSE_GAME = {
     'home-running': ('x', ('close-software',)),
     'close-software': ('a', ('home-smash',)),
 }
-LEAVE_ROOM = {
-    'leave-focus': ('a', ('leave-no',)),
-    'leave-no': ('right', ('leave-yes',)),
-    'leave-yes': ('a', ('room-list', 'smash-main')),
-}
+def _leave(no, yes):
+    return {
+        'leave-partners': ('up', ('leave-focus',)),
+        'leave-focus': ('a', (no,)),
+        no: ('right', (yes,)),
+        yes: ('a', ('room-list',)),
+    }
+
 ROUTES = {
     'observe-checkout-screen': (('smash-main', 'smash-training', 'smash-title', 'ftp-active'),
                                 ('smash-main', 'smash-training', 'smash-title', 'ftp-active'), {}),
@@ -73,7 +77,9 @@ ROUTES = {
     'game-home-close-dbi-sd-ftp': (('smash-main', 'smash-training', 'smash-title', 'home-running'),
                                    ('ftp-active',), {**CLOSE_GAME, **TO_DBI}),
     'dbi-exit-home': (('ftp-active', 'dbi-9', 'dbi-13', 'home-album'), ('home-album',), FROM_DBI),
-    'leave': (('leave-focus',), ('room-list', 'smash-main'), LEAVE_ROOM),
+    'leave': (('leave-focus', 'leave-partners'), ('room-list',), _leave('leave-no', 'leave-yes')),
+    'leave-guest': (('leave-focus', 'leave-partners'), ('room-list',), _leave('leave-guest-no', 'leave-guest-yes')),
+    'leave-list-back': (('room-list',), ('smash-main',), {'room-list': ('b', ('smash-main',))}),
     'join-failure': (('join-unable', 'join-2618-0502'), ('join-rooms-list',),
                      {name: ('a', ('join-rooms-list',)) for name in ('join-unable', 'join-2618-0502')}),
     'join-unable': (('join-unable',), ('join-rooms-list',), {'join-unable': ('a', ('join-rooms-list',))}),
@@ -83,7 +89,7 @@ ROUTES = {
                         {'host-stage-hint': ('a', ('stage-vote-ready',))}),
 }
 DIALOGS = frozenset(('close-software', 'launch-user', 'leave-no', 'leave-yes',
-                     'join-unable', 'join-2618-0502', 'host-stage-hint'))
+                     'leave-guest-no', 'leave-guest-yes', 'join-unable', 'join-2618-0502', 'host-stage-hint'))
 ALL_STATES = frozenset(state for entries, ends, edges in ROUTES.values()
                        for state in (*entries, *ends, *edges,
                                      *(next_state for _, following in edges.values() for next_state in following)))
@@ -224,6 +230,7 @@ class Navigator:
         if name in DIALOG_CONTEXT and context != DIALOG_CONTEXT[name]:
             raise ValueError(f'{name!r} needs an explicit {DIALOG_CONTEXT[name]!r} context')
         entries, ends, transitions = ROUTES[name]
+        duration = 88 if context == 'ordered-leave' else 120
         self.out.mkdir(parents=True, exist_ok=True)
         self.run = Path(tempfile.mkdtemp(prefix=f'{name}-', dir=self.out))
         self.step = 0
@@ -237,9 +244,10 @@ class Navigator:
             button, expected = transitions[state]
             # Journal before the only physical action. A lost ACK never triggers a second tap.
             began = time.time()
-            self._log({'send': button, 'from': state, 'wall': began, 'after_sha256': screen['sha256']})
+            self._log({'send': button, 'duration_ms': duration, 'from': state, 'wall': began,
+                       'after_sha256': screen['sha256']})
             result = self.client.request('input.button', {'button': button, 'state': 'tap',
-                                                           'duration_ms': 120, 'lease_ms': 620})
+                                                           'duration_ms': duration, 'lease_ms': duration + 500})
             accepted = result.get('ok') is True
             self._log({'send': button, 'accepted': accepted, 'wall': time.time()})
             if not accepted:
