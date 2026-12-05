@@ -271,7 +271,7 @@ def validate(config, *, dry_run=False, session_out=None):
     grant = config.get("manual_guest_authorization")
     if grant is not None and not needs_manual_guest:
         raise ValueError("manual guest authorization needs the selected assisted Join row")
-    if needs_manual_guest and not dry_run:
+    if needs_manual_guest:
         from ldn_admission import manual_pick_authorization
         manual_pick_authorization(grant, session_out)
     if not all(boot_probes):
