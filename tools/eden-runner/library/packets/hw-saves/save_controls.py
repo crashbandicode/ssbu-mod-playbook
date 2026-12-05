@@ -116,6 +116,11 @@ def set_range(ctx, desired):
         delta = desired[side] - now[side]
         for _ in range(abs(delta)):
             menu = cloud.press(ctx, menu, "up" if delta > 0 else "down")
+        slider = {"page": "saves", "depth": "1", "row_id": key}
+        require(all(menu.values.get(k) == v for k, v in slider.items()), "CPU damage range editor lost focus")
+        # Back deselects the numeric handle at the same depth. The normal close then pops the slider.
+        menu = native.tap_menu(ctx, menu, "tap-b1")
+        require(all(menu.values.get(k) == v for k, v in slider.items()), "CPU damage range did not return to slider hover")
         routes.tr_close(ctx)
         require(units(native.settings(ctx)[key])[side] == desired[side], "damage bound did not reach native value")
 
