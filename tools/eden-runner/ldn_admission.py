@@ -164,7 +164,8 @@ def _guest_css(values):
 
 def run(io, *, cap, ready_guest=None):
     """Execute on two owned clients with fresh bridge reads and one dispatch per side."""
-    deadline = io.now() + cap
+    started = io.now()
+    deadline = started + cap
     host, guest = io.read("host"), io.read("guest")
     hv, gv = _block(host), _block(guest)
     hb, gb = host["boot"], guest["boot"]
@@ -186,7 +187,8 @@ def run(io, *, cap, ready_guest=None):
     final = _block(current, gb)
     _require(current["frame"] >= guest["frame"] and int(final["observation"]) >= int(gv["observation"])
              and _selection(final, token[0], name) == select, "native room selection changed before dispatch")
-    _require(io.now() < deadline, "timed out before request dispatch")
+    requested = io.now()
+    _require(requested < deadline, "timed out before request dispatch")
     io.send("guest", "a", 100)
     io.save("requested", {"host": host, "guest": current})
     while io.now() < deadline:
@@ -211,7 +213,8 @@ def run(io, *, cap, ready_guest=None):
         final = _same_host(last, hb, token, name)
         _require(last["frame"] >= sample["frame"] and int(final["observation"]) >= int(cv["observation"])
                  and _pending(last, final, host, select[2]) == (slot, True), "native challenger changed before approval")
-        _require(io.now() < deadline, "timed out before approval dispatch")
+        approved = io.now()
+        _require(approved < deadline, "timed out before approval dispatch")
         io.send("host", "a", 100)
         io.save("approved", last)
         break
@@ -246,6 +249,12 @@ def run(io, *, cap, ready_guest=None):
                          and int(gv["observation"]) > int(current["values"]["observation"]),
                          "both native membership observations must be newer than their input fences")
                 data = {"room": {"network": token, "boots": {"host": hb, "guest": gb}}, "host": a, "guest": b}
+                observed = io.now()
+                data["timing_seconds"] = {
+                    "admission_to_membership": observed - started,
+                    "request_to_approval": approved - requested,
+                    "approval_to_membership": observed - approved,
+                }
                 io.save("joined", data)
                 return data
         elif ready_guest is not None and _guest_css(gv):
