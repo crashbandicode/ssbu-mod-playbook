@@ -1,6 +1,6 @@
 # Practice and roster row status
 
-These results cover TrainingRooms `22126d5dd` on Eden, including setup and restore. Use the row IDs with the packet names below. The three recording rows require a console with working name entry.
+These results cover TrainingRooms `22126d5dd` on Eden, including setup and restore. Use the row IDs with the packet names below. Of 67 rows, 59 passed. Four require a console, two need a visual judgment, one exposes a known product defect, and one could not be repaired in two rounds. Three roster passes have a separate diagnostic-log limitation recorded below.
 
 ## Eggs-ercise and Juggler
 
@@ -93,6 +93,6 @@ Packet `hw-roster` · 28 rows
 | `cycle-cpu-solo` | PASS | The marked CPU step showed one climber and the unmarked step showed the pair. Log continuity was not certifiable because the log rotated past the row window. |
 | `cycle-player-solo` | PASS | Direct selection kept the pair. The marked player step showed one climber and the unmarked step restored the pair. Log continuity was not certifiable because the log rotated past the row window. |
 | `cycle-six-preloaded` | PASS | All six CPU successors appeared. P1 stayed Pikachu. |
-| `cycle-preload-comparison` | Rerun in progress | The first run missed full residency before its first timed press. The second uses the five-second observations from the console procedure. |
+| `cycle-preload-comparison` | not repaired after two rounds | After returning to Samus, the final run showed `Loaded 8/9 (1 waiting for memory)`. Neither run reached a fresh, zero-cold `Ready 8/8` before the first timed press. |
 | `original-climbers-visible` | PASS | The original c04 lead and HUD persisted through pair, solo and pair. Log continuity was not certifiable because the log rotated past the row window. |
 | `original-climbers-owned` | PASS | The red c04 lead and HUD persist through pair, solo and pair. |
