@@ -4254,6 +4254,32 @@ def _control_observer(ctx):
     return observer
 
 
+def waiting_speed_popup(ctx, direction, steps, opening, selected):
+    """Operate the existing R + Up speed control and release both buttons after each change."""
+    held = []
+    try:
+        for button in ("r", "up"):
+            ctx.call("input.button", {"button":button, "state":"press", "duration_ms":9000, "lease_ms":9000})
+            held.append(button)
+        time.sleep(.240)
+        opening()
+        for _ in range(steps):
+            ctx.press(direction, 108)
+        selected()
+        time.sleep(.35)
+    finally:
+        for button in reversed(held):
+            ctx.call("input.button", {"button":button, "state":"release", "duration_ms":1, "lease_ms":150})
+    time.sleep(.30)
+
+
+def verify_room_speed_series(series, restored):
+    rates = [sample["callbacks_per_second"] for sample in series]
+    if (series[-1]["delta"] != 0 or rates[-2] <= 0 or restored["delta"] <= 0
+            or any(a <= b for a, b in zip(rates, rates[1:]))):
+        raise RuntimeError(f"Expected ordered live CPU rates, zero at One Frame and movement after restore: {rates}")
+
+
 def measure_gameplay(ctx, actions):
     """Observe the active tag's assigned buttons using isolated pad holds during idle Training."""
     import console_mapping
@@ -7664,8 +7690,8 @@ def record_parity_main(ctx):
     return _save(ctx, "stock-main-witness", evidence)
 
 
-def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
-    """Reach the stock Battlefield Training fixture using native menus on either backend."""
+def parity_main(ctx, *, room_setup=None, packet_dir=None):
+    """Admit the pinned parity lineup and reach stock Main without starting practice."""
     target = ctx.runner.plan["target"]["plugin"]
     packet_dir = Path(ctx.runner.base) if packet_dir is None else packet_dir
     pins = json.loads((packet_dir / "card-pins.json").read_bytes())["plugins"]
@@ -7694,11 +7720,16 @@ def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
         if str(ctx.call("settings.get",{"key":"core.volume"})["value"]) != "0":
             raise RuntimeError("Volume 0 did not persist before boot")
         load_game(ctx,gdb_port=gdb,cap=420,min_fps=1)
-    return parity_training_loaded(ctx, after_main=after_main)
+    return _parity_main_loaded(ctx)
 
 
-def parity_training_loaded(ctx, *, after_main=None):
-    """Continue an admitted loaded title from its native opening through stock Training."""
+def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
+    admission = parity_main(ctx, room_setup=room_setup, packet_dir=packet_dir)
+    return _parity_main_training(ctx, admission, after_main=after_main)
+
+
+def _parity_main_loaded(ctx):
+    """Continue an admitted loaded title from its native opening through Main."""
     if on_switch(ctx):
         ready = bridge_alive(ctx)
         main = switch_boot(ctx)
@@ -7706,6 +7737,15 @@ def parity_training_loaded(ctx, *, after_main=None):
         bridge_on(ctx)
         ready = bridge_alive(ctx)
         main = to_main(ctx)
+    return {"bridge": ready, "main": main}
+
+
+def parity_training_loaded(ctx, *, after_main=None):
+    return _parity_main_training(ctx, _parity_main_loaded(ctx), after_main=after_main)
+
+
+def _parity_main_training(ctx, admission, *, after_main=None):
+    ready, main = admission["bridge"], admission["main"]
     (after_main or record_parity_main)(ctx)
     selection = reach_training(ctx,p1="Pikachu",cpu="Link",stage="Battlefield",cap=245)
     native = native_state(ctx,fresh=("scene","fighters"),cap=8)

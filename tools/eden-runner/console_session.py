@@ -76,6 +76,12 @@ def prepare(config_path, out):
         if family == "hw-btt" and packet.get("cold"):
             for field in ("cold", "cold_layout", "cold_save", "cold_control_save"):
                 args.extend(("--" + field.replace("_", "-"), packet[field]))
+        if family == "hw-btt" and packet.get("solo"):
+            args.extend(("--solo", packet["solo"]))
+            if packet.get("solo_combo"):
+                args.extend(("--solo-combo", packet["solo_combo"]))
+            if packet.get("solo_follow_big"):
+                args.append("--solo-follow-big")
         if family in ("hw-cpu-vis", "hw-saves"):
             args += ["--bridge-tree", path(config["bridge_tree"]), "--pins", rig["pins"]]
         if not builder.exists() and (builder.parent/"dependencies.json").is_file():
@@ -91,8 +97,9 @@ def prepare(config_path, out):
             args.append("--hardware")
             if packet.get("pair"):
                 args.extend(("--pair", path(packet["pair"])))
-            if packet.get("guest_course"):
-                args.append("--guest-course")
+            for option in ("guest_course", "guest_panel", "guest_speed", "guest_ready"):
+                if packet.get(option):
+                    args.append("--" + option.replace("_", "-"))
             if packet.get("tile_tree"):
                 args.extend(("--tile-tree", path(packet["tile_tree"])))
             if packet.get("unpublished_create"):
@@ -142,7 +149,8 @@ def validate(config, *, dry_run=False):
     names = set()
     boot_probes = []
     for packet in config["packets"]:
-        if not boot_probes or packet.get("new_boot"):
+        fresh_boot = not boot_probes or bool(packet.get("new_boot"))
+        if fresh_boot:
             boot_probes.append([])
         name = packet["name"]
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name) or name in names:
@@ -174,6 +182,10 @@ def validate(config, *, dry_run=False):
         if (not selected or len(set(selected)) != len(selected) or not set(selected) <= ids
                 or not set(packet.get("measure_after", ())) <= set(selected)):
             raise ValueError(f"{name}: invalid selection or control probe")
+        if "solo-first-entry" in ids and (
+                not fresh_boot or selected[0] != "solo-first-entry"
+                or ("solo-first-hitboxes" in selected and "solo-first-entry" not in packet.get("measure_after", ()))):
+            raise ValueError(f"{name}: first solo practice must start the boot and measure Attack in Waiting")
         boot_probes[-1].extend((name, row) for row in packet.get("measure_after", ()))
         if packet.get("managed_peer") and "ldn-native-join" in selected:
             boot_probes[-1].append((name, "ldn-native-join"))
@@ -342,13 +354,15 @@ class Console:
         atomic_json(self.baseline / "preclose.json", current)
 
     def restore(self):
-        # The terminal directory and every original byte are independently checked via DBI.
+        if (not self.done("baseline") or
+                any(e["stage"] == "launched" for e in self.history) and not self.done("game-closed-sd-only")):
+            raise RuntimeError("terminal fixture restore requires a pre-title baseline and witnessed software Close")
+        self.rig._owned()
+        boots = [path for path in (self.out / "rig").glob("boot-*")
+                 if re.fullmatch(r"boot-[1-9][0-9]*", path.name) and path.is_dir() and path.resolve() == path]
+        declared = console_rows.terminal_footprint(self.baseline, *boots)
         with self.sd() as ftp:
-            journal = console_rows.read(self.rig.run / "journal.json", {}) if self.done("admitted") else {}
-            boot = journal.get("physical_identity", {}).get("boot")
-            preclose = fixtures.closed_native_outputs(ftp, self.baseline, boot, load(self.baseline / "preclose.json"))
-            atomic_json(self.baseline / "preclose.json", preclose)
-            fixtures.restore(ftp, self.baseline, preclose)
+            fixtures.restore(ftp, self.baseline, declared)
 
     def recover(self):
         if not self.done("baseline") or not self.done("sd-only"):
@@ -358,17 +372,7 @@ class Console:
         self.rig.claim(existing=True)
         self.rig.resume_checkout()
         if self.done("admitted"):
-            if self.done("preclose") or not any(e["stage"] == "preclose" for e in self.history):
-                self.cleanup()
-            else:
-                # A lost provider can prevent the final live read. Recover only from
-                # the same owned boot, verified software Close, and positive file custody.
-                self.stage("down", self.rig.down, retry=True)
-                if not self.done("game-closed-sd-only"):
-                    self.stage("game-closed-sd-only", self.rig.close_to_dbi)
-                self.stage("closed-file-custody", self.closed_file_custody, retry=True)
-                self.stage("data-restored", self.restore, retry=True)
-                self.finish_checkout()
+            self.cleanup()
             return
         # Before launch, an interrupted rename may already have installed the exact
         # original pin. Re-read the entire journaled inventory before removing it.
@@ -393,42 +397,11 @@ class Console:
             self.stage("game-closed-sd-only", self.rig.close_to_dbi)
         else:
             raise RuntimeError("launch has no verified bridge-install receipt")
-        if not self.done("admitted"):
-            with self.sd() as ftp:
-                actual = fixtures.inventory(ftp)
-            original = load(self.baseline / "baseline.json")
-            if (actual["files"].keys() - original["files"].keys()
-                    or actual["directories"].keys() - original["directories"].keys()):
-                raise RuntimeError("failed admission left unknown files; retain card inventory for the owner")
-            atomic_json(self.baseline / "preclose.json", {})
-            self.stage("data-restored", self.restore, retry=True)
-            self.finish_checkout()
-
-    def closed_file_custody(self):
-        if not self.done("game-closed-sd-only"):
-            raise RuntimeError("offline custody requires witnessed software Close")
-        with self.sd() as ftp:
-            live = fixtures.inventory(ftp)["files"]
-        class ClosedRead:
-            def file_digest(self, name, *, allow_absent=False):
-                item = live.get(name)
-                if item is None and not allow_absent:
-                    raise RuntimeError("missing native file: " + name)
-                return item["sha256"] if item else None
-        observer = ClosedRead()
-        console_rows.reconcile_file_intents(self.baseline, self.rig.run, observer)
-        for name, digest in console_rows.native_owned(self.rig.run).items():
-            if observer.file_digest(name) != digest:
-                raise RuntimeError("closed output differs from native write receipt: " + name)
-            fixtures.record_owned(self.baseline, "native-course", name, digest)
-        owned = load(self.baseline / "owned.json")
-        atomic_json(self.baseline / "preclose.json", {name: v["sha256"] for name,v in owned.items()})
-        atomic_json(self.baseline / "closed-custody.json", {"source":"SD readback after witnessed Close",
-                    "live":live, "claimed":owned, "missing_live_preclose":True})
+        self.stage("data-restored", self.restore, retry=True)
+        self.finish_checkout()
 
     def cleanup(self):
-        self.stage("preclose", self.preclose, retry=True)
-        self.stage("down", self.rig.down)
+        self.stage("down", self.rig.down, retry=True)
         self.stage("game-closed-sd-only", self.rig.close_to_dbi)
         self.stage("data-restored", self.restore, retry=True)
         self.finish_checkout()

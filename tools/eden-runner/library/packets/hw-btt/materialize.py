@@ -92,10 +92,53 @@ def cold_project(plan, instance, mode, layout_path, save_id, control_id):
             "rows": [*initial, row]}
 
 
+def solo_project(plan, instance, mode, combo_path=None, follow_big=False):
+    if mode not in ("first", "big"):
+        raise ValueError("Unknown solo BTT route")
+    if combo_path is not None and (mode != "first" or not re.fullmatch(r"combos/[a-z0-9_-]+\.json", combo_path)):
+        raise ValueError("Solo Rename requires a declared compatible Combo JSON path")
+    if follow_big and mode != "first":
+        raise ValueError("Same-boot Big Battlefield follows the first solo room")
+    stage = 0 if mode == "first" else 2
+    rows = [
+        ("solo-" + mode + "-entry", "enter", {"stage": stage}, 12),
+    ]
+    if mode == "first":
+        rows.append(("solo-first-hitboxes", "hitboxes", {}, 8))
+        if combo_path is not None:
+            rows.append(("solo-combo-rename", "rename", {"path": combo_path}, 8))
+    else:
+        rows.append(("solo-big-course", "course", {}, 8))
+    rows.append(("solo-" + mode + "-leave", "leave", {"stage": stage}, 6))
+    if follow_big:
+        rows[0][2]["follow_big"] = True
+        rows.extend([
+            ("solo-big-entry", "change_to_big", {}, 10),
+            ("solo-big-course", "course", {}, 8),
+            ("solo-big-leave", "leave_and_restore", {}, 10),
+        ])
+    state, selected = plan["start"], []
+    for row_id, name, args, budget in rows:
+        row = supplemental(row_id, name, row_id + "-observed", budget)
+        row.update(start=state, on=instance)
+        row["steps"][0].update(run=f"solo_room_effects.py:{name}", args=args)
+        if name in ("hitboxes", "change_to_big", "leave_and_restore"):
+            row["footprint"] = [{"path": "settings.json", "restore": "baseline"}]
+        selected.append(row)
+        state = row["end"]
+    segments = {name: segment for name, segment in plan.get("segments", {}).items()
+                if name in ("ldn-leave-stock", "ldn-rooms-back")}
+    return {**plan, "about": "Native solo room from the admitted title; no stock Training entry",
+            "native_settings_only": True, "setup": [], "segments": segments, "rows": selected}
+
+
 def materialize(out, instance, tree, *, commit=SOURCE, nro_sha256=TRAINING_ROOMS, pins=None,
                 release_nro=None, release_elf=None,
                 room_port=None, hardware=False, include_gamecube=False, cold=None,
-                cold_layout="layouts/layout-1-battlefield.json", cold_save="save-1", cold_control_save="save-2"):
+                cold_layout="layouts/layout-1-battlefield.json", cold_save="save-1", cold_control_save="save-2",
+                solo=None, solo_combo=None, solo_follow_big=False):
+    if (solo and (cold or include_gamecube)) or (solo_combo is not None or solo_follow_big) and solo != "first":
+        raise ValueError("Solo room, cold BTT and GameCube selections are separate")
     spec = importlib.util.spec_from_file_location("tr_smoke_materialize", COMMON / "materialize.py")
     shared = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(shared)
@@ -106,6 +149,22 @@ def materialize(out, instance, tree, *, commit=SOURCE, nro_sha256=TRAINING_ROOMS
         include_gamecube=include_gamecube,
     )
     plan = project(plan, instance, hardware=hardware)
+    if solo is not None:
+        plan = solo_project(plan, instance, solo, solo_combo, solo_follow_big)
+        donors = {HERE: ("solo_room_effects.py",),
+                  HERE.with_name("hw-cpu-vis"): ("room_display.py", "native.py", "predicates.py",
+                                                 "rows_display.py", "rows_cpu.py"),
+                  HERE.with_name("hw-recordings"): ("hw_recordings.py",)}
+        for folder, files in donors.items():
+            for name in files:
+                (out / name).write_bytes((folder / name).read_bytes())
+        donor = HERE.with_name("hw-recordings")
+        segment = "record-next-group"
+        manifest = json.loads((donor / "rows.json").read_bytes())
+        source = manifest["segments"][segment]
+        path = source["file"]
+        (out / path).write_bytes((donor / path).read_bytes())
+        plan["segments"][segment] = source
     if cold is not None:
         plan = cold_project(plan, instance, cold, cold_layout, cold_save, cold_control_save)
         donors = {HERE: ("cold_btt.py",),
@@ -138,4 +197,7 @@ if __name__ == "__main__":
     cli.add_argument("--cold-layout", default="layouts/layout-1-battlefield.json")
     cli.add_argument("--cold-save", default="save-1")
     cli.add_argument("--cold-control-save", default="save-2")
+    cli.add_argument("--solo", choices=("first", "big"))
+    cli.add_argument("--solo-combo", help="Declared compatible Mario Combo, e.g. combos/combo-1.json")
+    cli.add_argument("--solo-follow-big", action="store_true")
     materialize(**vars(cli.parse_args()))

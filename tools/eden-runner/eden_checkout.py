@@ -64,6 +64,9 @@ class ProfileFiles:
         with dest.open("wb") as target:
             shutil.copyfileobj(contents, target)
 
+    def mkd(self, name):
+        self.file(name).mkdir()
+
     def rmd(self, name):
         self.file(name).rmdir()
 
@@ -198,7 +201,7 @@ def bind(tool, session, instances_path, instance):
     tool.session_checks = EdenRowChecks(tool, session, instance)
 
 
-def restore_private(run, session, instance, *, stopped=None):
+def restore_private(run, session, instance, *, stopped):
     data = session / "data"
     old = json.loads((data / "eden.json").read_bytes())
     instances = json.loads((run / "state/instances.json").read_bytes())
@@ -206,33 +209,22 @@ def restore_private(run, session, instance, *, stopped=None):
     if (profile.resolve() != profile or not profile.is_relative_to(run.resolve() / "work")
             or str(profile) != old["profile"] or instance != old["instance"]):
         raise RuntimeError("closed profile does not belong to this fixture checkout")
-    target = profile if stopped is None else stopped
-    disk = ProfileFiles(target / "user/sdmc/ultimate/TrainingRooms", allow_missing=old.get("root_absent", False))
-    if stopped is not None:
-        # Lifecycle moves the completed private profile here before restoring its
-        # boot snapshot. Preserve the original output bytes before checkout.
-        preserved = data / "terminal-output"
-        if not (preserved / "baseline.json").exists():
-            import tempfile
-            with tempfile.TemporaryDirectory(dir=data) as temp:
-                snapshot = Path(temp) / "terminal"
-                fixtures.checkout(disk, snapshot)
-                snapshot.rename(preserved)
-    from console_rows import native_owned, read, reconcile_file_intents
-    if not any(e.get("operation") == "verified" for e in read(data / "restore.json", [])):
-        reconcile_file_intents(data, run, ClosedFiles(disk))
-    for name, digest in native_owned(run).items():
-        if read(data / "owned.json", {}).get(name, {}).get("sha256") != digest:
-            fixtures.record_owned(data, "native-game", name, digest)
-    owned = read(data / "owned.json", {})
-    preclose = {n: entry["sha256"] for n, entry in owned.items()}
-    boot = read(data / "startup-boot.json", {}).get("boot")
-    preclose = fixtures.closed_native_outputs(disk, data, boot, preclose)
-    fixtures.restore(disk, data, preclose)
+    disk = ProfileFiles(stopped / "user/sdmc/ultimate/TrainingRooms", allow_missing=old.get("root_absent", False))
+    # Lifecycle moves the completed private profile here before restoring its
+    # boot snapshot. Preserve the original output bytes before checkout.
+    preserved = data / "terminal-output"
+    if not (preserved / "baseline.json").exists():
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=data) as temp:
+            snapshot = Path(temp) / "terminal"
+            fixtures.checkout(disk, snapshot)
+            snapshot.rename(preserved)
+    from console_rows import terminal_footprint
+    fixtures.restore(disk, data, terminal_footprint(data, run))
     if old.get("root_absent") and disk.root.exists():
         disk.root.rmdir()  # Only an empty directory can return to its original absence.
     atomic_json(data / "restored-profile.json", {"profile": str(profile), "instance": instance,
-                "terminal_profile": str(target), "terminal_observed": stopped is not None})
+                "terminal_profile": str(stopped), "terminal_observed": True})
 
 
 def restore_after_down(run):
@@ -279,32 +271,26 @@ def main(argv=None):
         args.instances = args.instances or Path(old["instances_path"])
         run = args.instances.resolve().parent.parent
         marker = run / "state/fixture-checkout.json"
-        if marker.is_file():
-            active = json.loads(marker.read_bytes())
-            if active["session"] != str(args.session.resolve()) or active["instance"] != args.instance:
-                raise ValueError("checkout is from another session")
-            if json.loads((run / "state/lifecycle.json").read_bytes()).get("phase") == "down":
-                restore_after_down(run)
-                return 0
-    elif not args.instances or not args.instance:
+        if not marker.is_file():
+            raise RuntimeError("terminal fixture recovery needs the original owned lifecycle marker")
+        active = json.loads(marker.read_bytes())
+        if active["session"] != str(args.session.resolve()) or active["instance"] != args.instance:
+            raise ValueError("checkout is from another session")
+        restore_after_down(run)
+        return 0
+    if not args.instances or not args.instance:
         parser.error("baseline requires --instances and --instance")
     disk, identity = closed_profile(args.instances, args.instance)
-    if args.mode == "baseline":
-        manifest = fixtures.checkout(disk, data)
-        atomic_json(data / "eden.json", {**identity, "root_absent": disk.missing,
-                                       "instances_path": str(args.instances.resolve())})
-        inventory = {path: info["sha256"] for path, info in manifest["files"].items()}
-        spec = args.session / "parity-session.json"
-        previous = json.loads(spec.read_bytes()) if spec.exists() else {}
-        for key, folder in (("save_inventory", "saves"), ("layout_inventory", "layouts")):
-            previous[key] = {p: h for p, h in inventory.items() if PurePosixPath(p).parent == PurePosixPath(folder)
-                             and p.endswith(".json")}
-        atomic_json(spec, {**previous, "file_inventory": inventory})
-    else:
-        old = json.loads((data / "eden.json").read_bytes())
-        if identity["profile"] != old["profile"] or identity["instance"] != old["instance"]:
-            raise RuntimeError("fresh instance does not own this baseline's profile")
-        restore_private(args.instances.resolve().parent.parent, args.session, args.instance)
+    manifest = fixtures.checkout(disk, data)
+    atomic_json(data / "eden.json", {**identity, "root_absent": disk.missing,
+                                   "instances_path": str(args.instances.resolve())})
+    inventory = {path: info["sha256"] for path, info in manifest["files"].items()}
+    spec = args.session / "parity-session.json"
+    previous = json.loads(spec.read_bytes()) if spec.exists() else {}
+    for key, folder in (("save_inventory", "saves"), ("layout_inventory", "layouts")):
+        previous[key] = {p: h for p, h in inventory.items() if PurePosixPath(p).parent == PurePosixPath(folder)
+                         and p.endswith(".json")}
+    atomic_json(spec, {**previous, "file_inventory": inventory})
     return 0
 
 

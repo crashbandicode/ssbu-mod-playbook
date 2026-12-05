@@ -10,7 +10,6 @@ import math
 from pathlib import PurePosixPath
 import time
 
-from PIL import Image
 
 import native
 import routes
@@ -41,6 +40,8 @@ STOCK_TEXT_LIMIT = .30
 
 
 def text_distance(image, reference):
+    from PIL import Image
+
     left, top, right, bottom = reference["box"]
     width = right - left
     expected = [bit == "1" for row in reference["rows"]
@@ -50,6 +51,8 @@ def text_distance(image, reference):
 
 
 def screen(ctx, key, *, must_match=True, label=None, related=()):
+    from PIL import Image
+
     path = ctx.shot(label or key.replace("_", "-"))
     with Image.open(path) as image:
         distances = {field: text_distance(image, GLYPHS[field]) for field in (key, *related)}
@@ -63,6 +66,51 @@ def screen(ctx, key, *, must_match=True, label=None, related=()):
 def pad(ctx, button):
     ctx.press(button, 100)
     time.sleep(.08)
+
+
+def keyboard_text(ctx, expected, window=None):
+    cls = "QtSoftwareKeyboardDialog"
+    widgets = ctx.call("ui.tree", {"target": cls, "visible_only": True})
+    dialogs = [obj for obj in widgets if obj.get("class") == cls and obj.get("visible")
+               and obj.get("enabled") and obj.get("id") == obj.get("window") and obj.get("modality")]
+    require(len(dialogs) == 1, "expected exactly one visible Eden software keyboard")
+    identity = dialogs[0]["id"]
+    require(window is None or identity == window, "Eden software keyboard changed during naming")
+
+    def value(name, kind, prop):
+        matches = [obj for obj in widgets if obj.get("name") == name and obj.get("class") == kind
+                   and obj.get("window") == identity and obj.get("visible")]
+        require(len(matches) == 1, f"Eden software keyboard is missing {name}")
+        return matches[0].get("properties", {}).get(prop, {}).get("value")
+
+    text = value("text_edit_osk", "QTextEdit", "plainText")
+    length = value("label_characters_box", "QLabel", "text")
+    require(text == expected and length == f"{len(expected)}/48",
+            f"Eden software keyboard expected {expected!r}, observed {text!r} ({length})")
+    return {"window": identity, "text": text, "length": length}
+
+
+def enter_eden_name(ctx):
+    initial = keyboard_text(ctx, "Setup")
+    window = initial["window"]
+    before = Path(ctx.shot("keyboard-initial")).name
+    # R moves the applet caret; it leaves the on-screen key selection at row 0, column 0.
+    for _ in range(len(initial["text"])):
+        pad(ctx, "r")
+    keyboard_text(ctx, initial["text"], window)
+    edits = []
+    for count in range(len(initial["text"]) - 1, -1, -1):
+        pad(ctx, "b")
+        edits.append(keyboard_text(ctx, initial["text"][:count], window))
+    for count, group in enumerate(KEYBOARD[1:], 1):
+        for button, times in group:
+            for _ in range(times):
+                pad(ctx, button)
+        native.state(ctx, "tr.menu", NAMING)
+        edits.append(keyboard_text(ctx, NAME[:count], window))
+    return {"backend": "eden-pad-qt-observation", "initial": initial, "initial_still": before,
+            "edits": edits, "confirmation": edits[-1],
+            "still": Path(ctx.shot("keyboard-hw69")).name}
 
 
 def menu_row(ctx, title, *, navigate=True):
@@ -185,6 +233,58 @@ def idle(ctx):
     return native.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
 
 
+def clear_eden_stock_pause(ctx):
+    # The named keyboard may accept Plus and hand the remaining hold back to stock Training.
+    screen = native.state(ctx, "ssbu.ui", {"input.owner": "native"})
+    if screen["screen"] == "training" and screen["pause.open"] == "no":
+        return
+    require(screen["screen"] == "pause" and screen["pause.open"] == "yes"
+            and screen["pause.panel"] == "base", "unexpected owner after Eden naming")
+    pad(ctx, "plus")
+    native.state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no", "input.owner": "native"})
+
+
+def restore_saved(ctx, read, reset, saved, bound, raw, doc, inventory, set_value, proof, cue):
+    moved = proof["samples"]["B"] = reset()
+    proof["displacement"] = displaced(saved, moved)
+    menu_row(ctx, "Setup library")
+    pad(ctx, "a")
+    native.state(ctx, "tr.menu", SETUP_EDITOR)
+    count = 1 + sum(PurePosixPath(path).parent == PurePosixPath("setups") for path in inventory)
+    proof["setup_selected"] = find_setup(ctx, count)
+    pad(ctx, "a")
+    native.state(ctx, "tr.menu", SETUP_EDITOR)
+    proof["setup_name"] = screen(ctx, "actions_name")
+    proof["restore_selected"] = screen(ctx, "restore_here", related=("restore_selected",))
+    cue("hw69: Restore here")
+    pad(ctx, "a")
+    routes.tr_close(ctx)
+    proof["restore_notice"] = native.state(ctx, "tr.menu", {
+        "open": "0", "notice.header": "Setup library",
+        "notice.body": "Setup chosen: both fighters move there when you close the menu",
+    })
+    actual, comparison = wait_pose(ctx, read, [doc[role] for role in ROLES])
+    coherent([moved, actual])
+    proof["samples"]["restored"] = actual
+    proof["restore_comparison"] = comparison
+    require(binding(ctx) == bound and observed_file(ctx, FILE) == raw,
+            "restoring the setup changed its bytes or the Load binding")
+
+    set_value("save_state_enable", (1,), "toggle", "saves")
+    before = menu_row(ctx, SAVE_ROW)
+    pad(ctx, "a")
+    after = menu_row(ctx, SAVE_ROW, navigate=False)
+    require(int(after["ack"]) == int(before["ack"]) + 1 and after["ack.result"] == "handled",
+            "the Save States Off input was not acknowledged")
+    off_glyph = "off_refusal" if routes.on_switch(ctx) else "off_refusal_eden"
+    proof["off_refusal"] = screen(ctx, off_glyph, label="off-refusal")
+    cue("Save States is Off (Saves page); no naming keyboard")
+    routes.tr_close(ctx)
+    require(binding(ctx) == bound and observed_file(ctx, FILE) == raw,
+            "Save States Off changed its bytes or the Load binding")
+    verify_files(ctx, inventory)
+
+
 def run(ctx):
     read = partial(native.roles, ctx)
     idle(ctx)
@@ -226,64 +326,40 @@ def run(ctx):
                 menu_row(ctx, SAVE_ROW)
                 pad(ctx, "a")
                 native.state(ctx, "tr.menu", NAMING)
-                screen(ctx, "keyboard_initial")
-                for group in KEYBOARD:
-                    for button, times in group:
-                        for _ in range(times):
-                            pad(ctx, button)
-                    native.state(ctx, "tr.menu", NAMING)
-                proof["typed"] = screen(ctx, "keyboard_hw69", related=("keyboard_hw69_length",))
+                if routes.on_switch(ctx):
+                    screen(ctx, "keyboard_initial")
+                    for group in KEYBOARD:
+                        for button, times in group:
+                            for _ in range(times):
+                                pad(ctx, button)
+                        native.state(ctx, "tr.menu", NAMING)
+                    proof["typed"] = screen(ctx, "keyboard_hw69", related=("keyboard_hw69_length",))
+                else:
+                    proof["typed"] = enter_eden_name(ctx)
                 cue("Native name keyboard: hw69")
                 pad(ctx, "plus")
-                proof["save_menu"] = native.state(ctx, "tr.menu", {
-                    "open": "1", "page": "saves", "keyboard": "0", "editor": "",
-                })
+                notice = {"notice.header": "Setup library", "notice.body": f"Saved setup {NAME}"}
+                if routes.on_switch(ctx):
+                    proof["save_menu"] = native.state(ctx, "tr.menu", {
+                        "open": "1", "page": "saves", "keyboard": "0", "editor": "",
+                    })
+                else:
+                    proof["save_menu"] = native.state(ctx, "tr.menu", {
+                        "keyboard": "0", "editor": "", **notice,
+                    })
+                    if proof["save_menu"]["open"] == "0":
+                        clear_eden_stock_pause(ctx)
                 raw = observed_file(ctx, FILE)
                 doc, proof["file_pose_comparison"] = setup_record(raw, saved)
                 proof["file"] = {"path": FILE, "bytes": len(raw), "sha256": claim(ctx, FILE, raw)}
                 require(binding(ctx) == bound, "saving the setup changed the Load binding")
-                routes.tr_close(ctx)
-                proof["saved_notice"] = native.state(ctx, "tr.menu", {
-                    "open": "0", "notice.header": "Setup library", "notice.body": f"Saved setup {NAME}",
-                })
+                if proof["save_menu"]["open"] == "1":
+                    routes.tr_close(ctx)
+                    proof["saved_notice"] = native.state(ctx, "tr.menu", {"open": "0", **notice})
+                idle(ctx)
 
-                moved = proof["samples"]["B"] = reset()
-                proof["displacement"] = displaced(saved, moved)
-                menu_row(ctx, "Setup library")
-                pad(ctx, "a")
-                native.state(ctx, "tr.menu", SETUP_EDITOR)
-                count = 1 + sum(PurePosixPath(path).parent == PurePosixPath("setups") for path in inventory)
-                proof["setup_selected"] = find_setup(ctx, count)
-                pad(ctx, "a")
-                native.state(ctx, "tr.menu", SETUP_EDITOR)
-                proof["setup_name"] = screen(ctx, "actions_name")
-                proof["restore_selected"] = screen(ctx, "restore_here", related=("restore_selected",))
-                cue("hw69: Restore here")
-                pad(ctx, "a")
-                proof["restore_notice"] = native.state(ctx, "tr.menu", {
-                    "notice.header": "Setup library",
-                    "notice.body": "Setup chosen: both fighters move there when you close the menu",
-                })
-                routes.tr_close(ctx)
-                actual, comparison = wait_pose(ctx, read, [doc[role] for role in ROLES])
-                coherent([moved, actual])
-                proof["samples"]["restored"] = actual
-                proof["restore_comparison"] = comparison
-                require(binding(ctx) == bound and observed_file(ctx, FILE) == raw,
-                        "restoring the setup changed its bytes or the Load binding")
-
-                set_value("save_state_enable", (1,), "toggle", "saves")
-                before = menu_row(ctx, SAVE_ROW)
-                pad(ctx, "a")
-                after = menu_row(ctx, SAVE_ROW, navigate=False)
-                require(int(after["ack"]) == int(before["ack"]) + 1 and after["ack.result"] == "handled",
-                        "the Save States Off input was not acknowledged")
-                proof["off_refusal"] = screen(ctx, "off_refusal")
-                cue("Save States is Off (Saves page); no naming keyboard")
-                routes.tr_close(ctx)
-                require(binding(ctx) == bound and observed_file(ctx, FILE) == raw,
-                        "Save States Off changed its bytes or the Load binding")
-                verify_files(ctx, {**inventory, **owned})
+                restore_saved(ctx, read, reset, saved, bound, raw, doc, {**inventory, **owned},
+                              set_value, proof, cue)
             finally:
                 # X is the native name keyboard's Cancel. Never send it outside that specific editor.
                 if native.state(ctx, "tr.menu", {"scene": "training"})["keyboard"] == "1":

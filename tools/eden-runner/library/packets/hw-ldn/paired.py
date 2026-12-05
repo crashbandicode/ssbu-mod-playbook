@@ -340,7 +340,7 @@ def _return(seats, visit, profiles, limit, write):
     raise RuntimeError("Native result/return was not qualified within the declared budget; no Join was sent")
 
 
-def already_joined(ctx, return_cap=720, guest_native_film=False):
+def already_joined(ctx, return_cap=720, guest_native_film=False, guest_panel=False, guest_speed=False):
     """One stock L+R, one independent movement per seat, qualified same-room return."""
     if not 30 <= return_cap <= 900 or isinstance(return_cap, bool):
         raise ValueError("The native result cap must be 30–900 seconds")
@@ -353,11 +353,11 @@ def already_joined(ctx, return_cap=720, guest_native_film=False):
             raise ValueError("Eden match film needs the local guest's native recorder")
         with film.take(seats["guest"], "owned-guest-native-match", return_cap + 90,
                        stop_after_body=True, backend="native") as cue:
-            return _already_joined(ctx, return_cap, settings, profiles, seats, cue)
-    return _already_joined(ctx, return_cap, settings, profiles, seats)
+            return _already_joined(ctx, return_cap, settings, profiles, seats, cue, guest_panel=guest_panel, guest_speed=guest_speed)
+    return _already_joined(ctx, return_cap, settings, profiles, seats, guest_panel=guest_panel, guest_speed=guest_speed)
 
 
-def _already_joined(ctx, return_cap, settings, profiles, seats, cue=lambda _: None):
+def _already_joined(ctx, return_cap, settings, profiles, seats, cue=lambda _: None, *, guest_panel=False, guest_speed=False):
     if ctx.on != seats["host"].on:
         raise RuntimeError("Run paired effects through the host instance")
     host_instance, guest_instance = seats["host"].instance, seats["guest"].instance
@@ -392,6 +392,13 @@ def _already_joined(ctx, return_cap, settings, profiles, seats, cue=lambda _: No
         room_before[role] = _room_options(seat)
         room_before[role]["practice"] = _practice_sample(seat, blocks[role], state)
     write("room-options-before", room_before)
+    if guest_speed:
+        import joined_speed
+        half_rate = joined_speed.before(seats, visit, write)
+    if guest_panel:
+        import joined_panel
+        cue("Two guest training partners attack before the match")
+        panel_settings = joined_panel.before(seats, visit, write)
     # Re-read the two native roles after acquiring both pictures.
     if joined(_ui(seats["host"]), _ui(seats["guest"])) != visit:
         raise RuntimeError("Membership changed before native Start")
@@ -409,6 +416,9 @@ def _already_joined(ctx, return_cap, settings, profiles, seats, cue=lambda _: No
         write(role + "-stock-match", {"scene": state["scene"], "picture": str(seat.shot("paired-stock-match"))})
         early_counters[role] = _practice_sample(seat, current_ui, state)
         write("match-counters-initial", early_counters)
+    if guest_speed:
+        timer_first = joined_speed.timer(seats["guest"], "start")
+        write("stock-timer-first", timer_first)
     # Both devices must independently observe the correct local fighter moving.
     for role, direction in (("guest", -1), ("host", 1)):
         for other, seat in seats.items():
@@ -423,6 +433,15 @@ def _already_joined(ctx, return_cap, settings, profiles, seats, cue=lambda _: No
                                for observer in seats}, "lease_ms": MOTION_MS}
         result["pictures"] = {other: str(seat.shot("paired-" + role + "-move")) for other, seat in seats.items()}
         write(role + "-movement", result)
+    if guest_speed:
+        # The historical comparison occupied 98.54 s of the seven-minute match.
+        while time.monotonic() - timer_first["after"] < 98.54:
+            ctx.check_stop()
+            same_visit(_ui(seats["guest"]), visit, "guest")
+            if not native_match(routes.native_state(seats["guest"], fresh=("scene",), cap=4)):
+                raise RuntimeError("the native stock match ended during the timer comparison")
+            time.sleep(.5)
+        write("stock-timer-second", joined_speed.timer(seats["guest"], "end"))
     late_counters = {}
     for role, seat in seats.items():
         current_ui = _ui(seat)
@@ -447,4 +466,9 @@ def _already_joined(ctx, return_cap, settings, profiles, seats, cue=lambda _: No
         comparisons[role] = {key: "unchanged" if first[key] == last[key] else "changed"
                              for key in first.keys() & last.keys()} if first and last else {}
     write("room-settings-comparison", comparisons)
+    if guest_speed:
+        joined_speed.after(seats, visit, half_rate, write)
+    if guest_panel:
+        cue("Return to the two guest partner settings and restore one stopped partner")
+        joined_panel.after(seats, visit, panel_settings, write)
     return full

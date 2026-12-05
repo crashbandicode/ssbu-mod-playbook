@@ -6,8 +6,9 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from native import approach, observe, reset, restoring, roles, taking, tap_action, select_train
+from native import action_positions, approach, observe, reset, restoring, roles, select_train, speed, taking, tap_action
 import predicates as p
+import routes
 
 YES_NO = ("Yes", "No", "Random")
 STRENGTH = ("None", "Normal", "Medium", "High")
@@ -26,21 +27,46 @@ def quiet_options(set_value):
     set_value("crouch", (1,), "toggle")
 
 
-def jab_trial(ctx, proof, mark, label, read, *, seconds=2.5):
-    reset(ctx, read)
-    samples = proof["samples"][label] = [approach(ctx, read)]
+def jab_from(ctx, proof, mark, label, baseline, seconds):
+    samples = proof["samples"][label] = [baseline]
     mark(label)
     tap_action(ctx, "attack", 60)
-    observe(ctx, samples, read, seconds)
+    observe(ctx, samples, partial(action_positions, ctx, baseline), seconds)
     return samples
 
 
+def jab_trial(ctx, proof, mark, label, read, *, seconds=2.5):
+    reset(ctx, read)
+    return jab_from(ctx, proof, mark, label, approach(ctx, read), seconds)
+
+
 def followup(ctx):
-    with taking(ctx, "cpu-hitstun-followup", 135) as (proof, mark), restoring(ctx, proof) as set_value:
+    read = partial(roles, ctx)
+    with taking(ctx, "cpu-hitstun-followup", 205) as (proof, mark), restoring(ctx, proof) as set_value:
         mash(set_value, (1,))
         set_value("follow_up", (6,))
-        trial = jab_trial(ctx, proof, mark, "Jab; Jump then Neutral Air", partial(roles, ctx))
-        proof["gate"] = p.jab_air(trial)
+        normal = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
+        p.require(abs(normal["ratio"] - 1) < .08, "need ordinary speed before the primary Hitstun trial")
+        proof["ordinary_speed"] = normal
+        trial = jab_trial(ctx, proof, mark, "x1: Jab; Jump then Neutral Air", read)
+        ordinary = p.jab_air_observations(trial)
+        proof["ordinary_statuses"] = ordinary
+        if ordinary["jump_frame"] is None:
+            reset(ctx, read)
+            start = approach(ctx, read)
+            p.require(abs(p.gap(start) - p.gap(trial[0])) <= 1,
+                      "quarter-speed control did not match the ordinary Jab spacing")
+            proof["quarter_speed"] = speed(ctx, "left", .25)
+            try:
+                qualified = read()
+                fields = ("kind", "x", "y", "lr", "dmg", "status", "situation")
+                p.require(all(before[key] == after[key] for before, after in zip(start, qualified) for key in fields),
+                          "fighter poses changed while selecting quarter speed")
+                slow = jab_from(ctx, proof, mark, "x¼ control: independently sample jump", qualified, 4)
+                proof["quarter_statuses"] = p.jab_air(slow)
+            finally:
+                proof["restored_speed"] = speed(ctx, "right", 1)
+        proof["gate"] = {"ordinary": ordinary, "quarter_control": proof.get("quarter_statuses")}
     return proof
 
 

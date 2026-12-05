@@ -1,6 +1,5 @@
 """DBI SD-only checkout for a physical console session. Baselines live on the host."""
 import hashlib
-import io
 import re
 import json
 from pathlib import Path, PurePosixPath
@@ -225,123 +224,95 @@ def observe_native_outputs(out, boot, read_bytes):
     atomic_json(journal, {"boot": boot, "files": observed, "rotated": bool(rotated)})
 
 
-def closed_native_outputs(ftp, out, boot, preclose):
-    """After a witnessed game Close, qualify rotation before removing any owned files."""
+def declared_path(name):
+    parts = components(name)
+    if name not in ROOT_BOOKKEEPING and (len(parts) != 2 or parts[0] not in OWNED_DIRS):
+        raise ValueError("fixture path is outside declared TrainingRooms data: " + name)
+    return name
+
+
+def restore(ftp, out, declared=()):
+    """Return a stopped, exclusively claimed fixture to its pre-title baseline."""
+    from tempfile import TemporaryDirectory
+
     out = Path(out)
-    journal = out / "restore.json"
-    if not boot or (journal.exists() and any(entry["operation"] in
-            {"restoring", "removing", "verified"} for entry in json.loads(journal.read_bytes()))):
-        return preclose
-    root = listing(ftp)
-    def read_bytes(name):
-        if name not in root:
-            return None
-        kind, size = root[name]
-        if kind != "-":
-            raise RuntimeError("native diagnostic is not a file: " + name)
-        buffer = io.BytesIO()
-        retrieve(ftp, name, size, buffer)
-        return buffer.getvalue()
-
-    observe_native_outputs(out, boot, read_bytes)
-    owned = json.loads((out / "owned.json").read_bytes())
-    return {**preclose, **{name: value["sha256"] for name, value in owned.items() if name in NATIVE_OUTPUTS}}
-
-
-def closed_log_digest(ftp, name, actual, prefix):
-    left = prefix["bytes"]
-    hashed = hashlib.sha256()
-    class Prefix:
-        def write(self, block):
-            nonlocal left
-            count = min(left, len(block))
-            hashed.update(block[:count])
-            left -= count
-    digest = retrieve(ftp, name, actual["bytes"], Prefix())
-    if left or hashed.hexdigest() != prefix["sha256"] or digest != actual["sha256"]:
-        raise RuntimeError("native log changed before its append boundary: " + name)
-    return digest
-
-
-def restore(ftp, out, preclose):
-    """Preflight all names and digests before any write. Resume only journaled mutations."""
-    out = Path(out)
-    baseline = json.loads((out / "baseline.json").read_text())
-    owned = json.loads((out / "owned.json").read_text())
+    baseline = json.loads((out / "baseline.json").read_bytes())
     journal_path = out / "restore.json"
-    journal = json.loads(journal_path.read_text()) if journal_path.exists() else []
+    journal = json.loads(journal_path.read_bytes()) if journal_path.exists() else []
 
     def mark(operation, relative=None, **evidence):
         journal.append({"operation": operation, "path": relative, **evidence})
         atomic_json(journal_path, journal)
 
     live = inventory(ftp)
-    prefix_path = out / "log-prefixes.json"
-    prefixes = json.loads(prefix_path.read_bytes()) if prefix_path.exists() else {}
-    original = baseline["files"]
-    if set(preclose) - (set(original) | set(owned)):
-        raise RuntimeError("unaccounted preclose path")
-    if any(preclose.get(n) != entry["sha256"] for n, entry in owned.items()):
-        raise RuntimeError("owned output changed after its row receipt")
-    started = {(entry["operation"], entry["path"]) for entry in journal}
-    expected_dirs = {folder: set(names) for folder, names in baseline["directories"].items()}
-    extra_dirs = set()
-    pending = {}
-    for relative, receipt in owned.items():
-        parts = components(relative)
-        folder = "/".join(parts[:-1])
-        if (relative not in ROOT_BOOKKEEPING and (len(parts) != 2 or folder not in OWNED_DIRS)
-                or relative in original or relative in baseline["directories"]):
-            raise RuntimeError("invalid owner claim: " + relative)
-        if folder not in expected_dirs and folder in live["directories"]:
-            if folder in original:
-                raise RuntimeError("owned directory collides with original: " + folder)
-            extra_dirs.add(folder)
-            expected_dirs[""].add(folder)
-            expected_dirs[folder] = set()
-        if relative in live["files"]:
-            expected_dirs[folder].add(parts[-1])
-            if live["files"][relative]["sha256"] != receipt["sha256"]:
-                prefix = prefixes.get(relative, {})
-                if relative not in APPEND_LOGS or prefix.get("sha256") != receipt["sha256"]:
-                    raise RuntimeError("owned output digest changed: " + relative)
-                closed = closed_log_digest(ftp, relative, live["files"][relative], prefix)
-                mark("close-appended", relative, prefix=prefix, closed_sha256=closed)
-                receipt = {**receipt, "sha256": closed}
-            pending[relative] = receipt
-        elif ("removing", relative) not in started:
-            raise RuntimeError("owned output absent before removal: " + relative)
-    for name in original.keys() - live["files"].keys():
-        folder, _, base = name.rpartition("/")
-        expected_dirs[folder].discard(base)
-    if {p: sorted(v) for p, v in expected_dirs.items()} != live["directories"]:
-        raise RuntimeError("unaccounted directory or file in TrainingRooms")
-    rewrite = []
+    allowed = ROOT_BOOKKEEPING | {declared_path(name) for name in declared}
+    parents = {name.partition("/")[0] for name in allowed if "/" in name}
+    original, current = baseline["files"], live["files"]
+    original_dirs, current_dirs = set(baseline["directories"]), set(live["directories"])
+    changed = {p for p in original.keys() | current.keys() if original.get(p) != current.get(p)}
+    changed_dirs = original_dirs ^ current_dirs
+    foreign = (changed - allowed) | (changed_dirs - parents) | (current.keys() & original_dirs) | (original.keys() & current_dirs)
+    if foreign:
+        entries = [{"path": p, "baseline": original.get(p, "directory" if p in original_dirs else None),
+                    "closed": current.get(p, "directory" if p in current_dirs else None)} for p in sorted(foreign)]
+        mark("out-of-footprint", entries=entries)
+        raise RuntimeError("closed TrainingRooms changes outside the declared footprint: " + ", ".join(sorted(foreign)))
+
     for relative, file in original.items():
-        actual = live["files"].get(relative, {}).get("sha256")
-        digest = file["sha256"]
         with (out / "contents" / relative).open("rb") as copy:
-            if hashlib.file_digest(copy, "sha256").hexdigest() != digest:
+            if hashlib.file_digest(copy, "sha256").hexdigest() != file["sha256"]:
                 raise RuntimeError("local baseline changed: " + relative)
-        if actual != digest:
-            rewrite.append(relative)
+
+    # Validate retained copies even if an interrupted delete already completed.
+    archives = {op["path"]: (op["bytes"], op["sha256"]) for op in journal if op["operation"] == "archived"}
+    removed = out / "terminal-removed"
+    omitted = {op["path"] for op in journal if op["operation"] == "removing"} - archives.keys() - current.keys()
+    if omitted:
+        raise RuntimeError("terminal removal has no retained archive: " + ", ".join(sorted(omitted)))
+    for relative, (size, digest) in archives.items():
+        path = removed / relative
+        with path.open("rb") as copy:
+            if path.stat().st_size != size or hashlib.file_digest(copy, "sha256").hexdigest() != digest:
+                raise RuntimeError("terminal archive changed: " + relative)
+        if relative in current and current[relative] != {"bytes": size, "sha256": digest}:
+            raise RuntimeError("closed output changed after archival: " + relative)
+
+    new_files = sorted(current.keys() - original.keys())
+    for relative in new_files:
+        if relative in archives:
+            continue
+        file = current[relative]
+        path = removed / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=path.parent) as staging:
+            candidate = Path(staging) / "archive"
+            with candidate.open("xb") as copy:
+                digest = retrieve(ftp, relative, file["bytes"], copy)
+            with candidate.open("rb") as copy:
+                if digest != file["sha256"] or hashlib.file_digest(copy, "sha256").hexdigest() != digest:
+                    raise RuntimeError("closed output archive differs: " + relative)
+            candidate.replace(path)
+        mark("archived", relative, **file)
+
     mark("qualified")
-    for relative in rewrite:
-        mark("restoring", relative, before=live["files"].get(relative, {}).get("sha256"), after=original[relative]["sha256"],
-             preclose_sha=preclose.get(relative))
+    for folder in sorted(original_dirs - current_dirs):
+        mark("creating-directory", folder)
+        ftp.mkd(ROOT + "/" + folder)
+    for relative in sorted(changed & original.keys()):
+        mark("restoring", relative, before=current.get(relative, {}).get("sha256"), after=original[relative]["sha256"])
         with (out / "contents" / relative).open("rb") as copy:
             ftp.storbinary("STOR " + ROOT + "/" + relative, copy)
         if retrieve(ftp, relative, original[relative]["bytes"]) != original[relative]["sha256"]:
             raise RuntimeError("restored bytes differ: " + relative)
         mark("restored", relative, sha256=original[relative]["sha256"])
-    for relative, receipt in pending.items():
-        file = live["files"][relative]
-        if retrieve(ftp, relative, file["bytes"]) != receipt["sha256"]:
-            raise RuntimeError("owned output changed before removal: " + relative)
+    for relative in new_files:
+        file = current[relative]
+        if retrieve(ftp, relative, file["bytes"]) != file["sha256"]:
+            raise RuntimeError("closed output changed before removal: " + relative)
         mark("removing", relative)
         ftp.delete(ROOT + "/" + relative)
         mark("removed", relative)
-    for folder in sorted(extra_dirs):
+    for folder in sorted(current_dirs - original_dirs, reverse=True):
         if listing(ftp, folder):
             raise RuntimeError("run-created directory is not empty: " + folder)
         ftp.cwd(ROOT)
@@ -349,5 +320,5 @@ def restore(ftp, out, preclose):
         ftp.rmd(ROOT + "/" + folder)
         mark("removed-directory", folder)
     if inventory(ftp) != baseline:
-        raise RuntimeError("final directory or content differs from baseline")
+        raise RuntimeError("final TrainingRooms tree differs from baseline")
     mark("verified")

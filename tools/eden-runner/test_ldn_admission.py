@@ -97,6 +97,17 @@ class JoinTests(TestCase):
         self.assertEqual(data["room"]["boots"], {"host": HOST, "guest": GUEST})
         self.assertEqual([x[0] for x in io.evidence][-1], "joined")
 
+    def test_join_wall_clock_includes_both_pad_holds_and_the_two_final_reads(self):
+        io = IO()
+        original = io.send
+        def send(role, button, ms):
+            original(role, button, ms)
+            io.stamp += ms / 1000
+        io.send = send
+        result = join.run(io, cap=6)
+        self.assertEqual(result["timing_seconds"], {"admission_to_membership": .2,
+                         "request_to_approval": .1, "approval_to_membership": .1})
+
     def test_approved_native_css_is_readied_once_under_the_same_host_and_room(self):
         css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
                                 "input.owner": "native", "input.ready": "yes", "dialog": "none"})

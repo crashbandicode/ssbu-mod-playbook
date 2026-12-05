@@ -7,9 +7,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import room_controls as control
 import routes
-import smoke_common as common
 
 GLYPHS = json.loads(Path(__file__).with_name("room-panel-glyphs.json").read_bytes())
 LIMIT = .30
@@ -32,7 +30,7 @@ def caption_distances(path, names):
 
 def screen(ctx, label, names, *, visible=True):
     time.sleep(.24)
-    path = common.still(ctx, label)
+    path = str(ctx.shot(label))
     distances = caption_distances(path, names)
     if visible != all(value <= LIMIT for value in distances.values()):
         raise RuntimeError(f"Unqualified stock panel in {label}: {distances}")
@@ -64,6 +62,8 @@ def changed_damage(before, after):
 
 
 def run(ctx):
+    import room_controls as control
+    import smoke_common as common
     data = {}
     owner = data["owner"] = control.idle(ctx, None)["identity"]
     initial = routes._current_settings(ctx, 8)["menu"]

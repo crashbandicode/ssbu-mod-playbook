@@ -33,7 +33,26 @@ def footprint(row):
         if item.get("restore") not in (None, "baseline", "remove-owned") or not (
                 "restore" in item or "requires_preclose" in item):
             raise ValueError("footprint needs an original, an owned output, or a preceding cold pair")
+        if item.get("restore"):
+            files.declared_path(name)
     return entries
+
+
+def terminal_footprint(baseline, *directories):
+    """Exact paths declared before input, independent of bridge grading receipts."""
+    rows = read(Path(baseline) / "fixture-footprint.json", {})
+    names = {name for paths in rows.values() for name in paths}
+    for directory in directories:
+        directory = Path(directory)
+        for name, intent in read(directory / "parity-file-intents.json", {}).items():
+            if intent.get("was_absent") is True and intent.get("row"):
+                names.add(name)
+        # The course helper inserts the path before sending Save, then attaches its measured digest.
+        names.update(read(directory / "parity-course-cleanup.json", {}))
+        for name, entry in read(directory / "recording-footprint.json", {}).get("files", {}).items():
+            if entry.get("state") in ("reserved", "created"):
+                names.add(name)
+    return {files.declared_path(name) for name in names}
 
 
 def native_owned(directory):
@@ -90,7 +109,8 @@ class RowChecks:
 
     def before(self, row, receipt):
         history = read(self.history_path, {})
-        for item in footprint(row):
+        entries = footprint(row)
+        for item in entries:
             name = item["path"]
             if item.get("restore") == "baseline" and name not in self.original:
                 if name not in files.ROOT_BOOKKEEPING:
@@ -107,6 +127,13 @@ class RowChecks:
                 if (not prior or not prior["preclose_sha"] or prior["boot"] == self.observer.boot
                         or self.observer.file_digest(name) != prior["preclose_sha"]):
                     raise runner.UnmetRecovery(f"{setter}/{name}: cold boot or preclose hash differs")
+
+        declared = sorted(item["path"] for item in entries if item.get("restore"))
+        if declared:
+            path = self.baseline / "fixture-footprint.json"
+            seen = read(path, {})
+            previous = seen.get(row["id"], [])
+            atomic_json(path, {**seen, row["id"]: sorted(set(previous) | set(declared))})
 
     def after(self, row, receipt):
         key = row["id"]

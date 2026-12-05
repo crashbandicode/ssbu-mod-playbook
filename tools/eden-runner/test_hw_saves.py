@@ -92,6 +92,72 @@ class StockSaves(unittest.TestCase):
         self.assertEqual(controls.units([80,86]), [160,172])
         self.assertEqual(saved,before)
 
+    def test_cpu_damage_range_backs_out_of_both_numeric_handles_before_closing(self):
+        key = "save_damage_limits_cpu"
+        state = [0, 150]
+        events = []
+        screen = ["page"]
+        side = [0]
+
+        def values():
+            return SimpleNamespace(values={"open": "1", "page": "saves", "row_id": key, "action": key,
+                                           "depth": "0" if screen[0] == "page" else "1"})
+
+        def go(ctx, *, page, path):
+            self.assertEqual((page, path, screen[0]), ("saves", [key], "page"))
+            side[0] = 0
+
+        def tap(ctx, menu, button):
+            events.append(button)
+            if button == "tap-a1":
+                screen[0] = {"page": "hover", "hover": "editing"}[screen[0]]
+            elif button == "main-menu-down":
+                self.assertEqual(screen[0], "hover")
+                side[0] = 1
+            elif button == "tap-b1":
+                self.assertEqual(screen[0], "editing")
+                screen[0] = "hover"
+            return values()
+
+        def adjust(ctx, menu, direction):
+            self.assertEqual(screen[0], "editing")
+            events.append(direction)
+            state[side[0]] += 1 if direction == "up" else -1
+            return values()
+
+        def close(ctx):
+            self.assertEqual(screen[0], "hover", "Back on the numeric editor keeps depth at one")
+            events.append("close")
+            screen[0] = "page"
+
+        with patch.object(controls.native, "settings", side_effect=lambda ctx: {
+                key: [state[0] // 2, state[1] // 2, state[0] % 2, state[1] % 2]}), \
+             patch.object(controls.native, "menu", side_effect=lambda ctx: values()), \
+             patch.object(controls.native, "tap_menu", side_effect=tap), \
+             patch.object(controls.cloud, "press", side_effect=adjust), \
+             patch.object(controls.routes, "tr_goto", side_effect=go), \
+             patch.object(controls.routes, "tr_close", side_effect=close):
+            controls.set_range(None, [1, 149])
+
+        self.assertEqual(state, [1, 149])
+        self.assertEqual(events, ["tap-a1", "tap-a1", "up", "tap-b1", "close",
+                                  "tap-a1", "main-menu-down", "tap-a1", "down", "tap-b1", "close"])
+
+    def test_cpu_damage_range_refuses_generic_back_when_the_slider_was_already_popped(self):
+        key = "save_damage_limits_cpu"
+        def view(depth):
+            return SimpleNamespace(values={"open": "1", "page": "saves", "row_id": key, "depth": str(depth)})
+
+        with patch.object(controls.native, "settings", return_value={key: [0, 150]}), \
+             patch.object(controls.native, "menu", return_value=view(0)), \
+             patch.object(controls.native, "tap_menu", side_effect=[view(1), view(1), view(0)]), \
+             patch.object(controls.cloud, "press", return_value=view(1)), \
+             patch.object(controls.routes, "tr_goto"), \
+             patch.object(controls.routes, "tr_close") as close:
+            with self.assertRaisesRegex(ValueError, "did not return to slider hover"):
+                controls.set_range(None, [1, 300])
+        close.assert_not_called()
+
     def test_ko_requires_native_respawn_and_separates_binding_control(self):
         p = {"kind":8,"x":31.46796,"y":24.129,"lr":1,"situation":0,"status":0}
         cpu = dict(p,kind=2,x=40,lr=-1)

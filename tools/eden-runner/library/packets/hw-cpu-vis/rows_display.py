@@ -1,6 +1,7 @@
 """Executable visualization rows with native inputs and marked film review."""
 from contextlib import contextmanager
 from functools import partial
+import json
 from pathlib import Path
 import sys
 import time
@@ -8,27 +9,12 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import predicates as p
-from native import (DISPLAY, P1_CPU, action_button, await_setting, menu, observe, play, reset, restoring, roles, save,
-                    select_train, set_option, settings, state, taking, tap, tap_action, tap_menu)
+from native import (DISPLAY, P1_CPU, action_button, await_setting, held, menu, observe, play, reset, restoring,
+                    roles, save, select_train, set_option, settings, speed, state, taking, tap, tap_action, tap_menu)
 from rows_cpu import jab_trial, quiet_options
 import routes
 
 PAGES = ("fighters_stages", "display_controls", "cpu", "saves", "recording")
-
-
-@contextmanager
-def held(ctx, *buttons, until=3500):
-    acquired = []
-    try:
-        for button in buttons:
-            ctx.call("input.button", {"button": button, "state": "press",
-                                      "duration_ms": until, "lease_ms": until})
-            acquired.append(button)
-        yield
-    finally:
-        for button in reversed(acquired):
-            ctx.call("input.button", {"button": button, "state": "release",
-                                      "duration_ms": 1, "lease_ms": 150})
 
 
 def menu_cycle(ctx):
@@ -143,18 +129,6 @@ def advantage(ctx, variant):
     return proof
 
 
-def speed(ctx, direction, expected):
-    p.require(settings(ctx)["game_speed"] == [int(i in (5, 8)) for i in range(16)],
-              "card speed chord was not R+D-pad Up")
-    with held(ctx, "r", "up", until=5500):
-        time.sleep(.24)
-        for _ in range(3):
-            ctx.press(direction, 108)
-    actual = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
-    p.require(abs(actual["ratio"] - expected) < .08, f"native logic rate did not match {expected}: {actual}")
-    return actual
-
-
 def fighter_action(ctx, proof, mark, read, label, action, move, milliseconds=100, seconds=2):
     proof["samples"][label] = samples = [read()]
     mark(label)
@@ -211,30 +185,49 @@ def fireball(ctx):
     return proof
 
 def save_notice(ctx):
-    p.require(not routes.on_switch(ctx), "physical Save notice needs the named save custody procedure")
-    root = routes.instance_path(ctx, "sdmc:ultimate/TrainingRooms/settings.json").parent
-    p.require(settings(ctx)["save_state_save"] == [int(i in (6, 9)) for i in range(16)],
+    from cloud import binding, chord, index, next_save, saves
+    from save_support import claim, observed_file, reserve
+
+    values = settings(ctx)
+    p.require(values["save_state_save"] == [int(i in (6, 9)) for i in range(16)],
               "card Save chord was not ZL+D-pad Down")
-    p.require(settings(ctx)["save_state_enable"] == [1, 0], "save state disabled")
-    p.require(not (root / "save_states.json").exists()
-              and not any((root / "saves").glob("*.json")), "requires a fresh private save fixture")
-    with taking(ctx, "display-save-notice", 60) as (proof, mark):
-        reset(ctx, partial(roles, ctx))
-        mark("ZL+Down 120 ms; Save State")
-        with held(ctx, "zl", "down", until=800):
-            time.sleep(.12)
-        proof["native"] = state(ctx, "tr.menu", {"open": "0", "notice.header": "Save State",
-                                                 "notice.body": "Saved"}, cap=3)
-        mark("Save State / Saved on its own dark plate")
-        end = time.monotonic() + 8
-        while time.monotonic() < end:
-            files = [*root.glob("save_states.json"), *(root / "saves").glob("*.json")]
-            if files:
-                from native import digest
-                proof["saved_files"] = {str(file.relative_to(root)): digest(file) for file in files}
-                break
-            time.sleep(.1)
-        p.require(proof.get("saved_files"), "native notice lacked a private save file")
+    p.require(values["save_state_enable"] == [1, 0], "save state disabled")
+    records = saves(ctx)
+    old = index(ctx).get("bound_save")
+    scratch = next_save(records)
+    path = f"saves/{scratch}.json"
+    reserve(ctx, path)
+    with taking(ctx, "display-save-notice", 90) as (proof, mark):
+        try:
+            if old:
+                binding(ctx, records, old, False)
+            reset(ctx, partial(roles, ctx))
+            mark("ZL+Down 120 ms; Save State")
+            chord(ctx, "down")
+            try:
+                proof["native"] = state(ctx, "tr.menu", {
+                    "open": "0", "notice.header": "Save State", "notice.body": "Saved",
+                }, cap=3)
+                mark("Save State / Saved on its own dark plate")
+            finally:
+                deadline = time.monotonic() + 8
+                while index(ctx).get("bound_save") != scratch:
+                    ctx.check_stop()
+                    p.require(time.monotonic() < deadline, "native Save did not bind its reserved file")
+                    time.sleep(.08)
+                raw = observed_file(ctx, path)
+                records[scratch] = json.loads(raw)
+                proof["saved_files"] = {path: claim(ctx, path, raw)}
+        finally:
+            current = index(ctx).get("bound_save")
+            if old and current != old:
+                p.require(current in (None, scratch), "a different numbered Save was bound")
+                binding(ctx, records, old, True)
+            elif not old and current == scratch:
+                p.require(scratch in records, "the unverified native file cannot be unbound")
+                binding(ctx, records, scratch, False)
+            proof["binding_after"] = index(ctx).get("bound_save")
+            p.require(proof["binding_after"] == old, "the original numbered Load binding changed")
     return proof
 
 

@@ -167,14 +167,20 @@ def crouch(poses):
     return {"status": [0, 18, 0]}
 
 
-def jab_air(samples):
+def jab_air_observations(samples):
     hit = contact(samples, 39)
-    jump = next((cpu["frame"] for _, cpu in samples if cpu["frame"] > hit["frame"]
-                 and cpu["status"] in (10, 11)), None)
-    air = next((cpu for _, cpu in samples if jump is not None and cpu["frame"] > jump
+    air = next((cpu["frame"] for _, cpu in samples if cpu["frame"] > hit["frame"]
                 and cpu["status"] == 54 and cpu["situation"] != 0), None)
-    require(air is not None, "no observed jump followed by aerial after the jab")
-    return {"hit_frame": hit["frame"], "jump_frame": jump, "aerial_frame": air["frame"]}
+    require(air is not None, "no observed aerial after the jab")
+    jump = next((cpu["frame"] for _, cpu in samples if hit["frame"] < cpu["frame"] < air
+                 and cpu["status"] in (10, 11)), None)
+    return {"hit_frame": hit["frame"], "jump_frame": jump, "aerial_frame": air}
+
+
+def jab_air(samples):
+    timing = jab_air_observations(samples)
+    require(timing["jump_frame"] is not None, "no observed jump followed by aerial after the jab")
+    return timing
 
 
 def hide_contact(shown, hidden, restored):

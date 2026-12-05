@@ -216,9 +216,11 @@
     {
       "id": "v051-LDN-SAVE",
       "physical_receipt": "rows/v051-LDN-SAVE/verdict.json",
-      "rows": [],
-      "effect": "",
-      "uncovered": "Named in-room Save/Load with native Big Battlefield is separate from Training; current solo motion uses Battlefield."
+      "rows": [
+        "solo-big-course"
+      ],
+      "effect": "Solo host on native Big Battlefield saves one measured red, erases it, then loads that exact named file.",
+      "uncovered": "Shared row not yet flown on Eden."
     },
     {
       "id": "v051-LDN-SNAP",
@@ -233,10 +235,11 @@
       "id": "v051-solo-LDN-BTT",
       "physical_receipt": "rows/v051-solo-LDN-BTT/verdict.json",
       "rows": [
-        "solo-room-motion"
+        "solo-room-motion",
+        "solo-big-course"
       ],
       "effect": "Current solo Battlefield host runs placement motion, retain/read/Ready and snap.",
-      "uncovered": "Original Big Battlefield Save/remove/Load and Ready handback/fresh A not yet exercised."
+      "uncovered": "Shared Big Battlefield Save/remove/Load and Ready handback/fresh A row not yet flown on Eden; stricter original signed snap remains a separate observation."
     },
     {
       "id": "v051-solo-LDN-62",
@@ -306,6 +309,24 @@
       "rows": [],
       "effect": "",
       "uncovered": "Both native pads and matching roles require a peer. No solo substitute."
+    },
+    {
+      "id": "v051-LDN-48",
+      "physical_receipt": "rows/v051-LDN-48/verdict.json",
+      "rows": [
+        "solo-combo-rename"
+      ],
+      "effect": "In an admitted native solo room, an original eligible default-Mario Combo reaches the real Rename keyboard; one B cancels and the Combo family, index, and settings stay byte-identical.",
+      "uncovered": "Shared row not yet flown on Eden."
+    },
+    {
+      "id": "v051-LDN-66",
+      "physical_receipt": "rows/v051-LDN-66/verdict.json",
+      "rows": [
+        "solo-first-hitboxes"
+      ],
+      "effect": "First practice after title is the solo host on native Battlefield; same Mario Jab matched Hitboxes Off and On, then restores original flags.",
+      "uncovered": "Shared row not yet flown on Eden."
     }
   ],
   "delegated": {
@@ -321,11 +342,7 @@
     ],
     "recording": [
       "v051-EF-SAV-03",
-      "v051-EF-SAV-04",
-      "v051-LDN-48"
-    ],
-    "visualization": [
-      "v051-LDN-66"
+      "v051-EF-SAV-04"
     ]
   }
 }

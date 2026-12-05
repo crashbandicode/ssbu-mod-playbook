@@ -1,4 +1,5 @@
 """Behavioral gates for the shared CPU and visualization rows."""
+import importlib.util
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,7 +9,8 @@ import unittest
 from unittest.mock import patch
 
 PACKET = Path(__file__).resolve().parent / "library/packets/hw-cpu-vis"
-sys.path.insert(0, str(PACKET))
+for name in ("hw-saves", "tr-smoke", "hw-cpu-vis"):
+    sys.path.insert(0, str(PACKET.with_name(name)))
 import predicates
 
 
@@ -32,6 +34,114 @@ def smash(recovery, start=50, move=53, fighter=0, after_damage=67.64):
 
 
 class NativeGateTests(unittest.TestCase):
+
+    def test_action_positions_use_the_fenced_role_pair_and_reject_mismatches(self):
+        from native import action_positions
+        from unittest.mock import Mock
+
+        ctx = Mock()
+        proof = sample(12, fighter=8)
+        proof[1]["kind"] = 2
+        frames = {"frame": 47, "positions": {
+            i: {**{key: str(value) for key, value in actor.items()}, "frame": "48"}
+            for i, actor in enumerate(proof)
+        }}
+        with patch("native.routes.fenced_positions", return_value=frames) as native:
+            sample_now = action_positions(ctx, proof)
+            self.assertEqual([(a["kind"], a["frame"]) for a in sample_now], [(8, 48), (2, 48)])
+            native.assert_called_once_with(ctx, cap=2)
+            frames["positions"][1]["frame"] = "49"
+            with self.assertRaisesRegex(ValueError, "one native frame"):
+                action_positions(ctx, proof)
+            frames["positions"][1]["frame"] = "48"
+            frames["positions"][1]["kind"] = "43"
+            with self.assertRaisesRegex(ValueError, "fighter roles"):
+                action_positions(ctx, proof)
+
+
+    def test_stock_damage_restores_the_initial_stock_pause_focus(self):
+        from rows_grid import stock_cpu_damage
+        from unittest.mock import Mock, call
+
+        ctx = Mock()
+        read = Mock(side_effect=[sample(1), sample(2, damage=5)])
+        count, damage = {"focus.id": "cpu_count", "focus.index": "0"}, {"focus.id": "cpu_damage"}
+        with (patch("rows_grid.state", side_effect=[count, damage, damage, count, {}]) as ui,
+              patch("rows_grid.play") as move, patch("rows_grid.routes.play") as adjust):
+            result = stock_cpu_damage(ctx, read, 5)
+        self.assertEqual(result["after"][1]["dmg"], 5)
+        self.assertEqual(move.call_args_list, [call(ctx, "main-menu-down"), call(ctx, "main-menu-up")])
+        adjust.assert_called_once_with(ctx, "main-menu-right", among=("main-menu-right", "main-menu-left"))
+        self.assertEqual(ui.call_args_list[-2].args[2]["focus.id"], "cpu_count")
+        self.assertEqual(ctx.press.call_args_list, [call("plus", 100), call("plus", 100)])
+
+    def test_same_report_physical_smash_uses_only_the_measured_attack_bit(self):
+        from rows_grid import smash_segment
+        from hashlib import file_digest, sha256
+
+        spec = importlib.util.spec_from_file_location("cpu_vis_test_materializer", PACKET / "materialize.py")
+        materializer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(materializer)
+
+        with TemporaryDirectory() as folder:
+            output = Path(folder)
+            (output / "segments").mkdir()
+            plan = {"segments": {f"cpu-smash-{axis}": {
+                "file": f"segments/cpu-smash-{axis}.edenmacro.json", "cap": 8,
+                "sha256": sha256((PACKET / f"segments/cpu-smash-{axis}.edenmacro.json").read_bytes()).hexdigest(),
+            } for axis in ("right", "up")}}
+            materializer.smash_segments(PACKET, output, plan)
+            self.assertEqual(len(plan["segments"]), 18)
+            for axis, sticks in (("up", [0, 1, 0, 0]), ("right", [1, 0, 0, 0])):
+                for button, mask in (("x", 4), ("r", 128), ("zr", 512), ("a", 1)):
+                    name = smash_segment(axis, button)
+                    item = plan["segments"][name]
+                    path = output / item["file"]
+                    doc = json.loads(path.read_bytes())
+                    self.assertEqual(doc["events"][0]["frame"], 0)
+                    self.assertEqual(doc["events"][0]["sticks"], sticks)
+                    self.assertEqual(doc["events"][0]["buttons"], mask)
+                    self.assertEqual(doc["events"][1]["frame"], 6)
+                    self.assertEqual(doc["events"][1]["buttons"], 0)
+                    with path.open("rb") as stream:
+                        self.assertEqual(file_digest(stream, "sha256").hexdigest(), item["sha256"])
+            broken = {"segments": {key: dict(value) for key, value in plan["segments"].items()}}
+            broken["segments"]["cpu-smash-up"]["sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "source hash differs"):
+                materializer.smash_segments(PACKET, output, broken)
+        with self.assertRaisesRegex(ValueError, "Attack"):
+            smash_segment("up", "plus")
+
+
+    def test_save_notice_new_slot_is_reserved_before_chord_and_prior_binding_is_restored(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from rows_display import save_notice
+
+        ctx = Mock()
+        events = []
+        proof = {}
+        prior = {"save-1": {"name": "Save 1"}}
+        raw = b'{"name":"Save 2"}'
+        with (patch("rows_display.settings", return_value={
+                  "save_state_enable": [1, 0], "save_state_save": [int(i in (6, 9)) for i in range(16)],
+              }), patch("rows_display.taking", return_value=nullcontext((proof, Mock()))),
+              patch("rows_display.reset"), patch("rows_display.state", return_value={"notice.body": "Saved"}),
+              patch("cloud.saves", return_value=prior),
+              patch("cloud.index", side_effect=[{"bound_save": "save-1"}, {"bound_save": "save-2"},
+                                                 {"bound_save": "save-2"}, {"bound_save": "save-1"}]),
+              patch("cloud.binding", side_effect=lambda _ctx, _docs, key, enable:
+                    events.append(("binding", key, enable))),
+              patch("cloud.chord", side_effect=lambda *_: events.append(("pad", "ZL+Down"))),
+              patch("save_support.reserve", side_effect=lambda _ctx, key: events.append(("reserve", key))),
+              patch("save_support.observed_file", return_value=raw),
+              patch("save_support.claim", side_effect=lambda _ctx, key, _raw: events.append(("claim", key)) or "sha")):
+            result = save_notice(ctx)
+        self.assertEqual(events, [("reserve", "saves/save-2.json"), ("binding", "save-1", False),
+                                  ("pad", "ZL+Down"), ("claim", "saves/save-2.json"),
+                                  ("binding", "save-1", True)])
+        self.assertEqual(result["saved_files"], {"saves/save-2.json": "sha"})
+
     def test_floor_requires_landed_up_smash_order_and_crossing_roll(self):
         real = smash([(151, 104, 15, .01, False), (173, 104, -12, .01, False)])
         self.assertEqual(predicates.floor_recovery(real, "roll")["recovery_frames"], [151, 173])
@@ -105,6 +215,18 @@ class NativeGateTests(unittest.TestCase):
                     [sample(10, fighter=24, x=54), tilt, settle]]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 predicates.wind_whiffs([start, tilt, settle], bad)
+
+
+    def test_ordinary_followup_record_keeps_the_unobserved_jump_explicit(self):
+        parts = [sample(10), sample(21, 39, 71, damage=1.764),
+                 sample(29, 39, 54, y=23, airborne=True, damage=1.764)]
+        self.assertEqual(predicates.jab_air_observations(parts), {
+            "hit_frame": 21, "jump_frame": None, "aerial_frame": 29,
+        })
+        with self.assertRaisesRegex(ValueError, "jump"):
+            predicates.jab_air(parts)
+        with self.assertRaisesRegex(ValueError, "aerial"):
+            predicates.jab_air_observations(parts[:-1])
 
     def test_followup_requires_air_attack_after_native_jump(self):
         trial = [sample(10), sample(16, 39, 71, damage=1.764),
@@ -199,6 +321,12 @@ class NativeGateTests(unittest.TestCase):
 
 
 class PhysicalAdapterTests(unittest.TestCase):
+    def test_card_virtual_jump_uses_the_r_binding(self):
+        import native
+
+        with patch.object(native.routes, "on_switch", return_value=False):
+            self.assertEqual(native.action_button(None, "jump"), "r")
+
     def test_approach_verifies_side_platform_before_qualifying_contact(self):
         import native
         p1_under = actor(10, x=31.467415, y=.010259508, kind=8)

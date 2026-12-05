@@ -65,6 +65,10 @@ class BaselineTests(unittest.TestCase):
         output = stopped / "user/sdmc/ultimate/TrainingRooms"
         output.mkdir(parents=True)
         (output / "settings.json").write_bytes(b"edited in game")
+        outputs = ("cycle_preload.ini", "events.log", "practice-diagnostics.log", "practice-gates.log",
+                   "recording-index.json", "replay_capture.ini", "practice-diagnostics.previous.log")
+        for name in outputs:
+            (output / name).write_bytes(name.encode())
         session = self.root / "fixture"
         data = session / "data"
         original = self.root / "original"
@@ -81,6 +85,11 @@ class BaselineTests(unittest.TestCase):
         eden_checkout.restore_after_down(run)
         self.assertEqual((output / "settings.json").read_bytes(), b"before")
         self.assertEqual((data / "terminal-output/contents/settings.json").read_bytes(), b"edited in game")
+        for name in outputs:
+            self.assertFalse((output / name).exists())
+            self.assertEqual((data / "terminal-removed" / name).read_bytes(), name.encode())
+        self.assertFalse((data / "startup-boot.json").exists())
+        self.assertFalse((data / "native-diagnostics.json").exists())
         self.assertFalse(profile.exists())
         self.assertEqual(json.loads((data / "restored-profile.json").read_bytes())["terminal_profile"], str(stopped))
 
@@ -89,14 +98,14 @@ class BaselineTests(unittest.TestCase):
         (self.sd / "events.log").write_bytes(b"native close")
         (self.sd / "layouts/b.json").write_bytes(b"owned")
         fixtures.record_owned(self.data, "save", "layouts/b.json", sha(b"owned"))
-        fixtures.restore(self.disk, self.data, {"layouts/b.json": sha(b"owned"), "settings.json": sha(b"row change")})
+        fixtures.restore(self.disk, self.data, {"layouts/b.json"})
         self.assertEqual(fixtures.inventory(self.disk), self.baseline)
         journal = json.loads((self.data / "restore.json").read_bytes())
         self.assertEqual(journal[-1]["operation"], "verified")
         op = next(e for e in journal if e["path"] == "events.log" and e["operation"] == "restoring")
         self.assertEqual((op["before"], op["after"]), (sha(b"native close"), sha(b"initial log")))
 
-    def test_startup_files_with_native_close_append_and_prefix_replacement(self):
+    def test_terminal_restoration_keeps_unwitnessed_closed_log_bytes(self):
         (self.sd / "events.log").unlink()
         data = self.root / "cold-empty"
         original = fixtures.checkout(self.disk, data)
@@ -110,12 +119,9 @@ class BaselineTests(unittest.TestCase):
         preclose = {"events.log": sha(log.read_bytes())}
         fixtures.preclose_log(data, "events.log", log, preclose["events.log"])
         log.write_bytes(b"other boot, unrelated bytes")
-        with self.assertRaisesRegex(RuntimeError, "append boundary"):
-            fixtures.restore(self.disk, data, preclose)
-        self.assertTrue(log.exists())
-        log.write_bytes(b"first boot plus game close")
-        fixtures.restore(self.disk, data, preclose)
+        fixtures.restore(self.disk, data)
         self.assertEqual(fixtures.inventory(self.disk), original)
+        self.assertEqual((data / "terminal-removed/events.log").read_bytes(), b"other boot, unrelated bytes")
 
     def test_live_append_measurements_preserve_first_observed_prefix(self):
         log = self.root / "events.log"
@@ -145,10 +151,11 @@ class BaselineTests(unittest.TestCase):
         current.rename(previous)
         current.write_bytes(b"second chunk")
         gate.write_bytes(b"first gate")
-        preclose = fixtures.closed_native_outputs(self.disk, self.data, "boot1", {})
-        self.assertEqual(preclose[fixtures.PREVIOUS], sha(b"first chunk finished"))
-        self.assertTrue(json.loads((self.data / "native-diagnostics.json").read_bytes())["rotated"])
-        fixtures.restore(self.disk, self.data, preclose)
+        observe("boot1")
+        native = console_rows.read(self.data / "owned.json")
+        self.assertEqual(native[fixtures.PREVIOUS]["sha256"], sha(b"first chunk finished"))
+        self.assertTrue(console_rows.read(self.data / "native-diagnostics.json")["rotated"])
+        fixtures.restore(self.disk, self.data)
         self.assertEqual(fixtures.inventory(self.disk), self.baseline)
 
     def test_missing_rotation_witness_and_gate_replacement_refuse_custody(self):
@@ -167,22 +174,91 @@ class BaselineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "migration marker"):
             fixtures.observe_native_outputs(self.data, "new-boot", data.get)
 
+    def test_terminal_restore_reports_outside_changes_and_leaves_all_bytes_untouched(self):
+        (self.sd / "settings.json").write_bytes(b"authorised")
+        (self.sd / "layouts/a.json").write_bytes(b"outside a declared row")
+        outside = self.sd / "outside.json"
+        outside.write_bytes(b"never owned")
+        with self.assertRaisesRegex(RuntimeError, "outside.*footprint"):
+            fixtures.restore(self.disk, self.data, {})
+        self.assertEqual((self.sd / "settings.json").read_bytes(), b"authorised")
+        self.assertEqual((self.sd / "layouts/a.json").read_bytes(), b"outside a declared row")
+        self.assertEqual(outside.read_bytes(), b"never owned")
+        journal = console_rows.read(self.data / "restore.json")
+        self.assertEqual({e["path"] for e in journal[-1]["entries"]}, {"layouts/a.json", "outside.json"})
+
+    def test_terminal_restore_resumes_after_delete_ack_is_lost(self):
+        for name in ("events.log", "recording-index.json", "replay_capture.ini"):
+            (self.sd / name).write_bytes(name.encode())
+        delete = self.disk.delete
+
+        def lost_ack(name):
+            delete(name)
+            raise OSError("lost delete acknowledgement")
+
+        with patch.object(self.disk, "delete", side_effect=lost_ack), \
+             self.assertRaisesRegex(OSError, "lost delete"):
+            fixtures.restore(self.disk, self.data, {})
+        self.assertFalse((self.sd / "recording-index.json").exists())
+        self.assertEqual((self.data / "terminal-removed/recording-index.json").read_bytes(),
+                         b"recording-index.json")
+        fixtures.restore(self.disk, self.data, {})
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+        self.assertEqual((self.data / "terminal-removed/replay_capture.ini").read_bytes(), b"replay_capture.ini")
+
+    def test_terminal_restore_resumes_after_a_partial_original_write(self):
+        (self.sd / "settings.json").write_bytes(b"new settings")
+        created = self.sd / "cycle_preload.ini"
+        created.write_bytes(b"first-boot file")
+
+        def partial(command, _copy):
+            self.assertEqual(command, "STOR " + fixtures.ROOT + "/settings.json")
+            (self.sd / "settings.json").write_bytes(b"orig")
+            raise OSError("transfer ended halfway")
+
+        with patch.object(self.disk, "storbinary", side_effect=partial), \
+             self.assertRaisesRegex(OSError, "halfway"):
+            fixtures.restore(self.disk, self.data)
+        self.assertTrue(created.is_file())
+        self.assertEqual((self.data / "terminal-removed/cycle_preload.ini").read_bytes(), b"first-boot file")
+        fixtures.restore(self.disk, self.data)
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+
+    def test_declared_directory_recreation_keeps_exact_baseline(self):
+        (self.sd / "layouts/a.json").unlink()
+        (self.sd / "layouts").rmdir()
+        fixtures.restore(self.disk, self.data, {"layouts/a.json"})
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+
+    def test_terminal_footprint_combines_only_row_declarations_and_prewrite_reservations(self):
+        obs = MagicMock()
+        checks = console_rows.RowChecks(self.data, self.root, obs)
+        row = {"id":"attempt", "footprint":[
+            {"path":"layouts/a.json", "restore":"baseline"},
+            {"path":"layouts/b.json", "restore":"remove-owned"}]}
+        checks.before(row, {})
+        atomic_json(self.root / "parity-file-intents.json", {"saves/save-1.json": {"row":"attempt", "was_absent":True}})
+        atomic_json(self.root / "parity-course-cleanup.json", {"layouts/c.json":"pending-native-save"})
+        atomic_json(self.root / "recording-footprint.json", {"files":{"macros/started.json":{"state":"reserved"}}})
+        fixtures.record_owned(self.data, "witness-only", "macros/undeclared.json", sha(b"not declared"))
+        self.assertEqual(console_rows.terminal_footprint(self.data, self.root), {
+            "layouts/a.json", "layouts/b.json", "layouts/c.json", "saves/save-1.json", "macros/started.json"})
+        obs.file_digest.assert_not_called()
+
     def test_unexplained_extra_prevents_all_writes(self):
         (self.sd / "settings.json").write_bytes(b"changed")
         (self.sd / "unclaimed.json").write_bytes(b"leave me")
-        with self.assertRaisesRegex(RuntimeError, "unaccounted"):
+        with self.assertRaisesRegex(RuntimeError, "outside the declared footprint"):
             fixtures.restore(self.disk, self.data, {})
         self.assertEqual((self.sd / "settings.json").read_bytes(), b"changed")
 
-    def test_missing_original_restored_and_changed_owned_file_refused(self):
-        (self.sd / "layouts/b.json").write_bytes(b"alien")
-        fixtures.record_owned(self.data, "save", "layouts/b.json", sha(b"owned"))
-        with self.assertRaisesRegex(RuntimeError, "digest changed"):
-            fixtures.restore(self.disk, self.data, {"layouts/b.json": sha(b"owned")})
-        (self.sd / "layouts/b.json").write_bytes(b"owned")
+    def test_declared_original_and_closed_new_bytes_restore_without_matching_bridge_receipt(self):
+        (self.sd / "layouts/b.json").write_bytes(b"closed bytes")
+        fixtures.record_owned(self.data, "save", "layouts/b.json", sha(b"prior bridge read"))
         (self.sd / "layouts/a.json").unlink()
-        fixtures.restore(self.disk, self.data, {"layouts/b.json": sha(b"owned")})
+        fixtures.restore(self.disk, self.data, {"layouts/a.json", "layouts/b.json"})
         self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+        self.assertEqual((self.data / "terminal-removed/layouts/b.json").read_bytes(), b"closed bytes")
 
     def test_run_created_index_and_directory_restored_to_absence(self):
         (self.sd / "macros").mkdir()
@@ -190,8 +266,8 @@ class BaselineTests(unittest.TestCase):
             (self.sd / name).write_bytes(b"owned")
             fixtures.record_owned(self.data, "first", name, sha(b"owned"))
         (self.sd / "macros/foreign.json").touch()
-        owned = {name: sha(b"owned") for name in ("macros/first.json", "recording-index.json")}
-        with self.assertRaisesRegex(RuntimeError, "unaccounted"):
+        owned = {"macros/first.json"}
+        with self.assertRaisesRegex(RuntimeError, "outside the declared footprint"):
             fixtures.restore(self.disk, self.data, owned)
         (self.sd / "macros/foreign.json").unlink()
         fixtures.restore(self.disk, self.data, owned)
@@ -212,7 +288,7 @@ class BaselineTests(unittest.TestCase):
         observer.file_digest.return_value = sha(b"set")
         hooks.after(row, receipt)
         (self.sd / "settings.json").write_bytes(b"set")
-        fixtures.restore(self.disk, data, {"settings.json": sha(b"set")})
+        fixtures.restore(self.disk, data)
         self.assertEqual(fixtures.inventory(self.disk), baseline)
 
     def test_optional_index_absent_before_and_after_is_not_a_cold_hash(self):
@@ -258,8 +334,8 @@ class BaselineTests(unittest.TestCase):
             delete(path)
             raise OSError("lost FTP reply")
         with patch.object(self.disk, "delete", interrupted), self.assertRaisesRegex(OSError, "lost FTP"):
-            fixtures.restore(self.disk, self.data, {name: sha(b"owned")})
-        fixtures.restore(self.disk, self.data, {name: sha(b"owned")})
+            fixtures.restore(self.disk, self.data, {name})
+        fixtures.restore(self.disk, self.data, {name})
         self.assertEqual(fixtures.inventory(self.disk), self.baseline)
 
     def test_no_traversal_or_claiming_a_preexisting_name(self):
@@ -470,7 +546,7 @@ class SessionTests(unittest.TestCase):
                         self.session.run()
                 else:
                     self.session.run()
-            self.assertEqual(timeline, ["claim","start_obs","open_dbi","checkout","add","launch","admit","startup_files","rows","preclose",
+            self.assertEqual(timeline, ["claim","start_obs","open_dbi","checkout","add","launch","admit","startup_files","rows",
                                         "down","close_to_dbi","restore","remove","finish_home","stop_obs","release"])
 
     def test_recovery_before_install_verifies_unchanged_inventory_without_install(self):
@@ -492,22 +568,60 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.session.done("released"))
         self.rig._navigate.assert_called_once_with("verify_sd", "observe-active-ftp")
 
-    def test_recovery_after_failed_admission_preserves_unowned_file(self):
-        import contextlib
-        self.session.baseline.mkdir()
-        atomic_json(self.session.baseline / "baseline.json", {"files":{},"directories":{"":[]}})
-        for name in ("sd-only","baseline","bridge-added","launched"):
+    def test_terminal_restore_without_admission_removes_and_archives_exact_startup_files(self):
+        from contextlib import nullcontext
+        sd = self.out / "sd"
+        sd.mkdir()
+        (sd / "settings.json").write_bytes(b"before title")
+        (sd / "migration.json").write_bytes(b"original migration")
+        disk = ProfileFiles(sd)
+        original = fixtures.checkout(disk, self.session.baseline)
+        names = ("cycle_preload.ini", "events.log", "practice-diagnostics.log",
+                 "practice-gates.log", "recording-index.json", "replay_capture.ini")
+        for name in names:
+            (sd / name).write_bytes(name.encode())
+        (sd / "settings.json").write_bytes(b"title writer")
+        for name in ("sd-only", "baseline", "bridge-added", "launched"):
             self.session.mark(name, "verified")
-        with patch.object(self.session,"sd", side_effect=lambda:contextlib.nullcontext("ftp")), patch.object(
-                fixtures,"inventory",return_value={"files":{"foreign":{}},"directories":{"":["foreign"]}}), patch.object(
-                self.session,"restore") as restore, self.assertRaisesRegex(RuntimeError,"unknown files"):
+        with patch.object(self.session, "sd", return_value=nullcontext(disk)), \
+             patch.object(self.session, "transaction"):
             self.session.recover()
-        restore.assert_not_called()
-        self.rig.close_to_dbi.assert_called_once()
+        self.assertFalse(self.session.done("admitted"))
+        self.assertTrue(self.session.done("released"))
+        self.assertEqual(fixtures.inventory(disk), original)
+        for name in names:
+            self.assertEqual((self.session.baseline / "terminal-removed" / name).read_bytes(), name.encode())
+        journal = console_rows.read(self.session.baseline / "restore.json")
+        for name in names:
+            copied = next(i for i, op in enumerate(journal) if op["path"] == name and op["operation"] == "archived")
+            removed = next(i for i, op in enumerate(journal) if op["path"] == name and op["operation"] == "removing")
+            self.assertLess(copied, removed)
+            self.assertEqual(journal[copied]["sha256"], sha(name.encode()))
+        self.assertFalse(console_rows.read(self.session.baseline / "owned.json"))
+        self.rig._owned.assert_called_once()
 
-    def test_closed_custody_requires_recorded_close_before_any_sd_read(self):
+    def test_recovery_after_failed_admission_preserves_unowned_file(self):
+        from contextlib import nullcontext
+        sd = self.out / "sd"
+        sd.mkdir()
+        disk = ProfileFiles(sd)
+        fixtures.checkout(disk, self.session.baseline)
+        foreign = sd / "foreign"
+        foreign.write_bytes(b"leave this alone")
+        for name in ("sd-only", "baseline", "bridge-added", "launched"):
+            self.session.mark(name, "verified")
+        with patch.object(self.session, "sd", return_value=nullcontext(disk)), \
+             self.assertRaisesRegex(RuntimeError, "outside the declared footprint: foreign"):
+            self.session.recover()
+        self.assertEqual(foreign.read_bytes(), b"leave this alone")
+        self.rig.close_to_dbi.assert_called_once()
+        self.rig.release.assert_not_called()
+
+    def test_terminal_restore_requires_recorded_close_before_any_sd_read(self):
+        self.session.mark("baseline", "verified")
+        self.session.mark("launched", "started")
         with patch.object(self.session, "sd") as sd, self.assertRaisesRegex(RuntimeError, "witnessed"):
-            self.session.closed_file_custody()
+            self.session.restore()
         sd.assert_not_called()
 
     def test_lost_live_provider_reconciles_only_the_named_native_write(self):
@@ -517,25 +631,26 @@ class SessionTests(unittest.TestCase):
         (sd / "layouts").mkdir()
         disk = ProfileFiles(sd)
         original = fixtures.checkout(disk, self.session.baseline)
-        self.rig.run = self.out / "boot"
-        self.rig.run.mkdir()
+        self.rig.run = self.out / "rig/boot-1"
+        self.rig.run.mkdir(parents=True)
         relative = "layouts/course.json"
         (sd / relative).write_bytes(b"game-created course")
         atomic_json(self.rig.run / "parity-file-intents.json", {
             relative: {"row":"native-course", "was_absent":True}})
+        self.session.mark("baseline", "verified")
+        self.session.mark("launched", "verified")
         self.session.mark("game-closed-sd-only", "verified")
         with patch.object(self.session, "sd", side_effect=lambda: nullcontext(disk)):
-            self.session.closed_file_custody()
             unknown = sd / "layouts/another.json"
             unknown.write_bytes(b"unclaimed")
-            with self.assertRaisesRegex(RuntimeError, "unaccounted"):
+            with self.assertRaisesRegex(RuntimeError, "outside the declared footprint"):
                 self.session.restore()
             self.assertEqual((sd / relative).read_bytes(), b"game-created course")
             self.assertEqual(unknown.read_bytes(), b"unclaimed")
             unknown.unlink()
             self.session.restore()
         self.assertEqual(fixtures.inventory(disk), original)
-        self.assertTrue((self.session.baseline / "closed-custody.json").exists())
+        self.assertEqual((self.session.baseline / "terminal-removed" / relative).read_bytes(), b"game-created course")
 
     def test_cold_boot_preserves_distinct_file_ownership_and_verifies_hashes(self):
         self.session.baseline.mkdir()
