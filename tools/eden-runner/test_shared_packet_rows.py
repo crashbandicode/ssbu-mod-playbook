@@ -113,6 +113,46 @@ class FamilyBinding(unittest.TestCase):
                     self.assertEqual((out / rel).read_bytes(), (PACKETS / "tr-smoke" / rel).read_bytes())
             self.assertEqual([r["steps"] for r in plans[0]["rows"]], [r["steps"] for r in plans[1]["rows"]])
 
+    def test_default_roster_and_named_variants_keep_their_native_steps(self):
+        family = PACKETS / "hw-roster"
+        source = json.loads((family / "rows.json").read_bytes())
+        original = {r["id"]: r for r in source["rows"]}
+        optional = {key for key, row in original.items() if row.get("variant_of")}
+        self.assertEqual(len(optional), 12)
+        pins = PACKETS / "tr-smoke/card-pins.json"
+        sha = json.loads(pins.read_bytes())["plugins"]["libtraining_rooms.nro"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i, extra in enumerate((set(), {"form-olimar-cpu"}, optional)):
+                plan = materialize.materialize(root / str(i), "sw", root, "1" * 40, sha,
+                                               packet=family, pins=pins, variants=extra, hardware=True)
+                expected = [key for key in original if key not in optional or key in extra]
+                rows = plan["rows"]
+                self.assertEqual([r["id"] for r in rows], expected)
+                self.assertEqual([r["start"] for r in rows], [plan["start"], *(r["end"] for r in rows[:-1])])
+                for row in rows:
+                    self.assertEqual(row["steps"], original[row["id"]]["steps"])
+                for key in optional:
+                    self.assertTrue(set(original[key]["variant_of"]) <= set(expected))
+            with self.assertRaisesRegex(ValueError, "Unknown variant"):
+                materialize.materialize(root / "bad", "sw", root, "1" * 40, sha, packet=family,
+                                        pins=pins, variants=["misspelled"])
+
+    def test_eggs_reset_starts_after_idle_any_or_explicit_random(self):
+        pins = PACKETS / "tr-smoke/card-pins.json"
+        sha = json.loads(pins.read_bytes())["plugins"]["libtraining_rooms.nro"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for instance in ("sw", "offline"):
+                for extra in ((), ("eggs-random",)):
+                    plan = materialize.materialize(root / f"{instance}-{len(extra)}", instance, root,
+                                                   "1" * 40, sha, packet=PACKETS / "hw-eggs", pins=pins,
+                                                   variants=extra, hardware=instance == "sw")
+                    rows = {r["id"]: r for r in plan["rows"]}
+                    self.assertEqual("eggs-random" in rows, bool(extra))
+                    prior = "eggs-random" if extra else "eggs-any"
+                    self.assertEqual(rows["eggs-reset"]["start"], rows[prior]["end"])
+
     def test_rejects_dependency_outside_packet(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

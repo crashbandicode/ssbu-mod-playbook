@@ -1,6 +1,6 @@
 # Practice and roster row status
 
-These 67 rows target TrainingRooms `22126d5dd`, including setup and restore. Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 38 graded passes. Four rows require a console, four hit known product defects and three remain unrepaired. All 67 await the shared Switch session.
+These 67 rows include setup and restore. Results are from TrainingRooms `22126d5dd` except for the combined Eggs reset, verified on v0.5.2 (`8023a6f1`). Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 39 graded passes. Four rows require a console, four hit known product defects and two remain unrepaired. All 67 await the shared Switch session.
 
 ### Record a visual verdict
 
@@ -14,7 +14,7 @@ python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACK
 
 ## Eggs-ercise and Juggler
 
-Packet `hw-eggs` · 15 rows
+Packet `hw-eggs` · 14 default rows and one named variant
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
@@ -23,8 +23,8 @@ Packet `hw-eggs` · 15 rows
 | `eggs-trace` | PASS (graded) | not yet run | Review shows both saved jab hitboxes, then only the retained slot after the removal. `eggs-jab-trace-1080p-capture.mp4` |
 | `eggs-selected` | PASS (graded) | not yet run | The unselected jab flashes Wrong and leaves the same disc at 0. The selected jab breaks it and raises Valid to 1. `eggs-same-disc-1080p-capture.mp4` |
 | `eggs-any` | PASS (graded) | not yet run | Neutral special reaches the disc and raises the score under Any hit. `eggs-any-special-1080p-capture.mp4` |
-| `eggs-random` | PASS (graded) | not yet run | Read the initial disc and the successor after scoring. Each number belongs to the two saved jabs and the number may repeat. `eggs-two-random-1080p-capture.mp4` |
-| `eggs-reset` | not repaired | not yet run | The score fell from 1 to 0, but the post-reset disc number could not be read. A passing take must show the number on the new live disc. `live-disc-reset-1080p-capture.mp4` |
+| `eggs-random` | PASS (graded) | not yet run | variant, not in the default run. Represented by `eggs-reset`. Read the initial disc and the successor after scoring. Each number belongs to the two saved jabs and the number may repeat. `eggs-two-random-1080p-capture.mp4` |
+| `eggs-reset` | PASS (graded) | not yet run | At 127.112 s the disc shows #1 at zero. At 133.494 s its successor shows #0 at one point. At 139.758 s the reset disc shows #0 at zero. `live-disc-reset-1080p-capture.mp4` |
 | `eggs-cpu` | PASS (graded) | not yet run | The unselected jab increases Wrong at score 0. The selected jab raises Valid and scores on the CPU. `eggs-cpu-jab-1080p-capture.mp4` |
 | `eggs-projectile` | PASS (graded) | not yet run | Jolt hits Link in both halves. With Projectiles Off the score stays 0 and On, it reaches 1. `eggs-jolt-pair-1080p-capture.mp4` |
 | `eggs-timed` | PASS (machine) | not yet run | The native Time! notice and zero remaining frames ended all three rounds. The selected filter retained its first best and the alternate filter kept its own zero. |
@@ -72,6 +72,10 @@ Packet `hw-recordings` · 11 rows
 | `recording-combo-grade` | console-only | not yet run | The drill needs the named combo file from recording-live-combo. |
 | `recording-mismatch` | PASS (graded) | not yet run | Read the mismatch header and highlighted choice. The strip hides during the prompt and returns afterward. `mismatch-cancel-1080p-capture.mp4`, `mismatch-keep-1080p-capture.mp4`, `mismatch-switch-1080p-capture.mp4` |
 
+## Solo room admission and return
+
+For isolated checks, `solo-big-entry` is a variant, not in the default run (represented by `solo-first-entry`), and `solo-big-leave` is a variant, not in the default run (represented by `solo-first-leave`). Both run when a Big Battlefield course needs them. The change-stage chain also checks stage restoration.
+
 ## Roster, forms and cycles
 
 Packet `hw-roster` · 28 rows
@@ -79,23 +83,23 @@ Packet `hw-roster` · 28 rows
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
 | `roster-training` | PASS (machine) | not yet run | Enter Training for the roster tests. |
-| `form-byleth-p1` | PASS (graded) | not yet run | Female Byleth and her P1 portrait replace the original, with CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-corrin-p1` | PASS (graded) | not yet run | Female Corrin and her P1 portrait appear on the left, with CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-hero-p1` | PASS (graded) | not yet run | The alternate Hero has the circlet, tunic, sword and shield. The portrait and MP meter are on P1. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-byleth-p1` | PASS (graded) | not yet run | Female Byleth and her P1 portrait replace the original, with CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
+| `form-corrin-p1` | PASS (graded) | not yet run | Female Corrin and her P1 portrait appear on the left, with CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
+| `form-hero-p1` | PASS (graded) | not yet run | The alternate Hero has the circlet, tunic, sword and shield. The portrait and MP meter are on P1. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
 | `form-ic-cpu` | PASS (graded) | not yet run | CPU shows the purple c00 pair, red c04 pair and returning c00 pair with a matching portrait. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
 | `form-ic-p1` | PASS (graded) | not yet run | The Popo-leads tile returns after wrap. The red climber leads the pair and the P1 portrait shows the pair. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-inkling-p1` | PASS (graded) | not yet run | The orange tile returns after wrap. The applied blue Inkling matches the P1 HUD. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-inkling-p1` | PASS (graded) | not yet run | The orange tile returns after wrap. The applied blue Inkling matches the P1 HUD. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
 | `form-koopalings-p1` | PASS (graded) | not yet run | The Bowser Jr. tile returns after wrap. Larry appears in the clown car and in the matching P1 portrait. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-olimar-cpu` | PASS (graded) | not yet run | CPU changes from Olimar to blue-accented Alph and its HUD reads ALPH. P1 stays Pikachu. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-olimar-p1` | PASS (graded) | not yet run | The applied fighter and P1 HUD change to Alph, with Pikmin on the left and CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-pikachu` | PASS (graded) | not yet run | The P1 Pikachu body and HUD wear the red flower. CPU Link stays unchanged. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-olimar-cpu` | PASS (graded) | not yet run | CPU changes from Olimar to blue-accented Alph and its HUD reads ALPH. P1 stays Pikachu. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1` and `form-pikachu-cpu`. |
+| `form-olimar-p1` | PASS (graded) | not yet run | The applied fighter and P1 HUD change to Alph, with Pikmin on the left and CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
+| `form-pikachu` | PASS (graded) | not yet run | The P1 Pikachu body and HUD wear the red flower. CPU Link stays unchanged. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1` and `form-pikachu-cpu`. |
 | `form-pikachu-cpu` | PASS (graded) | not yet run | The CPU Pikachu body and HUD wear the red hat. P1 Pikachu stays bareheaded. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
 | `form-pokemon-p1` | PASS (graded) | not yet run | The left fighter and its HUD show Squirtle, Ivysaur and Charizard in order. CPU Link stays on the right. `native-shared-members-1080p-capture.mp4` |
 | `form-pyra-p1` | PASS (graded) | not yet run | The left fighter changes from red-haired Pyra to blonde Mythra and the P1 HUD matches each. `native-shared-members-1080p-capture.mp4` |
-| `form-robin-p1` | PASS (graded) | not yet run | Female Robin in the black coat and the matching P1 portrait appear beside CPU Link. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-steve-p1` | PASS (graded) | not yet run | Orange-haired Alex and the P1 portrait match, with the crafting table on the player side. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-villager-p1` | PASS (graded) | not yet run | The pink-haired Villager and flowered dress match the P1 portrait. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
-| `form-wii-fit-p1` | PASS (graded) | not yet run | The short-haired male trainer and P1 portrait replace the female trainer. CPU remains Link. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-robin-p1` | PASS (graded) | not yet run | Female Robin in the black coat and the matching P1 portrait appear beside CPU Link. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
+| `form-steve-p1` | PASS (graded) | not yet run | Orange-haired Alex and the P1 portrait match, with the crafting table on the player side. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
+| `form-villager-p1` | PASS (graded) | not yet run | The pink-haired Villager and flowered dress match the P1 portrait. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
+| `form-wii-fit-p1` | PASS (graded) | not yet run | The short-haired male trainer and P1 portrait replace the female trainer. CPU remains Link. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` Schedule: variant, not in the default run. Represented by `form-koopalings-p1`. |
 | `cycle-player-enabled` | known product defect | not yet run | On TrainingRooms `22126d5dd`, the first All-list cycle selects the current fighter again. [First-press fix, 58f3fa002](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/58f3fa002bd931fa30ebce6b7010c8ec29e18f38) |
 | `cycle-player-numbered` | PASS (machine) | not yet run | Native fighter identities followed Donkey Kong, Link and Ness back to the original Pikachu. CPU Link stayed unchanged. |
 | `cycle-cpu-singleton` | PASS (machine) | not yet run | The singleton Pikachu and parked Donkey Kong both returned twice on the CPU seat. |
@@ -104,5 +108,5 @@ Packet `hw-roster` · 28 rows
 | `cycle-player-solo` | known product defect | not yet run | Direct selection kept the pair. Numbered steps alternated solo and pair and settings restored. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) |
 | `cycle-six-preloaded` | PASS (graded) | not yet run | From each recorded pad press, count empty CPU-body frames until Dark Samus, Yoshi, Kirby, Fox, Pikachu and Luigi respectively appear. P1 stays Pikachu. `cpu-preload-1080p-capture.mp4` |
 | `cycle-preload-comparison` | not repaired | not yet run | Two repair rounds. After returning to Samus, the final run showed `Loaded 8/9 (1 waiting for memory)`. Neither run reached a fresh, zero-cold `Ready 8/8` before the first timed press. |
-| `original-climbers-visible` | known product defect | not yet run | The red c04 lead and HUD persisted through pair, solo and pair in `original-climbers-1080p-capture.mp4`. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) |
+| `original-climbers-visible` | known product defect | not yet run | The red c04 lead and HUD persisted through pair, solo and pair in `original-climbers-1080p-capture.mp4`. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) Schedule: variant, not in the default run. Represented by `original-climbers-owned`. |
 | `original-climbers-owned` | PASS (graded) | not yet run | In the c04 applied, solo and pair captures the red lead and HUD remain, while the second hood disappears and returns. `original-climbers-1080p-capture.mp4` |

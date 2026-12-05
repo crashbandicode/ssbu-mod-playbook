@@ -77,7 +77,7 @@ def diagnostic_symbols(nro, elf, expected_hash):
             "nro_sha256": expected_hash, "elf_sha256": hashlib.sha256(linked).hexdigest()}
 
 
-def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden_diagnostics=False, pins=None, release_nro=None, release_elf=None, room_port=None, include_gamecube=False, packet=None):
+def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden_diagnostics=False, pins=None, release_nro=None, release_elf=None, room_port=None, include_gamecube=False, packet=None, variants=()):
     if not re.fullmatch("[a-zA-Z0-9_-]+", instance):
         raise ValueError("Invalid runner instance")
     if not re.fullmatch("[0-9a-f]{40}",commit) or not re.fullmatch("[0-9a-f]{64}",nro_sha256):
@@ -86,6 +86,21 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
         raise ValueError("Hardware requires the sw instance and shared assertions")
     src = packet.resolve() if packet is not None else Path(__file__).resolve().parent
     plan = json.loads((src/"rows.json").read_bytes())
+    optional = {row["id"] for row in plan["rows"] if row.get("variant_of")}
+    requested = set(variants)
+    if unknown := requested - optional:
+        raise ValueError(f"Unknown variant(s): {', '.join(sorted(unknown))}")
+    if optional:
+        # Reconnect only the synthetic start labels for omitted variants.
+        predecessor = {}
+        selected = []
+        for row in plan["rows"]:
+            row["start"] = predecessor.get(row["start"], row["start"])
+            if row["id"] in optional and row["id"] not in requested:
+                predecessor[row["end"]] = row["start"]
+            else:
+                selected.append(row)
+        plan["rows"] = selected
     plan["target"]["plugin"] = {"tree":str(tree.resolve()),"commit":commit,"nro_sha256":nro_sha256}
     if room_port is not None:
         if hardware or type(room_port) is not int or not 1 <= room_port <= 65535:
@@ -143,6 +158,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("out",type=Path)
     cli.add_argument("--packet", type=Path, help="shared row family directory (defaults to tr-smoke)")
+    cli.add_argument("--variant", action="append", dest="variants", default=[], help="include a named optional row (repeatable)")
     cli.add_argument("--instance",required=True)
     cli.add_argument("--tree",type=Path,required=True)
     cli.add_argument("--commit",required=True)

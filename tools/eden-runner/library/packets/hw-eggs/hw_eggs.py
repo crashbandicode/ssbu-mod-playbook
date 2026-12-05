@@ -9,7 +9,7 @@ import editor_hooks
 import routes
 import smoke_common as common
 import smoke_trace
-from eggs_contact import cpu, disc, prepare_jolt
+from eggs_contact import cpu, disc, prepare_jolt, settle
 from eggs_menu import (GAME, HITBOXES, PRECISION, PROJECTILES, area, choose_trace, clear,
                        focus, menu, options, remove_second, require, rules, scalar,
                        see, select, settings, setup, start, stop)
@@ -65,12 +65,16 @@ def any_hit(ctx):
     return common.save(ctx, "score", data["attacks"][-1]["after"])
 
 
+def play_random_disc(ctx, data, cue):
+    data["trace"] = choose_trace(ctx, count=2)
+    data["rule"] = options(ctx, "Random per target")
+    disc(ctx, data, cue)
+
+
 def random(ctx, leave_live=False):
     data = {}
     with common.take(ctx, "eggs-two-random", data, cap=480) as cue:
-        data["trace"] = choose_trace(ctx, count=2)
-        data["rule"] = options(ctx, "Random per target")
-        disc(ctx, data, cue)
+        play_random_disc(ctx, data, cue)
         if not leave_live:
             stop(ctx)
     return common.save(ctx, "assignable", [e["number"] for e in data["rule"]["selections"]])
@@ -85,9 +89,12 @@ def live_disc_reset(ctx, cue):
     after = see(ctx, **live, score=0)
     positions_after = routes.fenced_positions(ctx)
     require(positions_after["frame"] > positions_before["frame"], "Reset observations did not advance")
-    cue("fresh live disc at zero after L+R+A; inspect its HUD and target")
+    settled_positions = settle(ctx)
+    settled = see(ctx, **live, score=0)
+    cue("settled disc at zero after L+R+A; read its assigned number")
     return {"before": before, "after": after, "positions_before": positions_before,
-            "positions_after": positions_after, "new_disc": str(ctx.shot("reset-fresh-disc"))}
+            "positions_after": positions_after, "settled_positions": settled_positions,
+            "settled": settled, "new_disc": str(ctx.shot("reset-fresh-disc"))}
 
 
 def reset(ctx):
@@ -99,9 +106,7 @@ def reset(ctx):
     with common.film.take(ctx, "live-disc-reset", cap=common.film.NATIVE_MP4_MAX_SECONDS, stop_after_body=True, sample_game=True) as cue:
         if current["game"] == "none" and current["phase"] == "idle":
             setup(ctx)
-            data["trace"] = choose_trace(ctx, count=2)
-            data["rule"] = options(ctx, "Random per target")
-            disc(ctx, data, cue)
+            play_random_disc(ctx, data, cue)
         rule = rules(ctx)
         require(rule.get("options", {}).get("random") and
                 [(s["number"], s["key"]["kind"], s["key"]["slot"], s["key"]["part"])

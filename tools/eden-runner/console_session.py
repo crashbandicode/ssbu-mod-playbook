@@ -105,6 +105,8 @@ def bind_packets(config, out, path):
             args = [sys.executable, str(shared), str(dest), "--packet", str(builder.parent),
                     "--instance", "sw", "--hardware", "--tree", path(config["source_tree"]),
                     "--commit", target["commit"], "--nro-sha256", target["sha256"], "--pins", rig["pins"]]
+            for variant in packet.get("variants", []):
+                args.extend(("--variant", variant))
         if family == "hw-ldn":
             args = [sys.executable, str(builder), str(dest), "--mode", packet["mode"],
                     "--tree", path(config["source_tree"]), "--bridge-tree", path(config["bridge_tree"]),
