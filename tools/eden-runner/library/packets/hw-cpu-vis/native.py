@@ -150,7 +150,7 @@ def tap(ctx, button, milliseconds=88):
                     "duration_ms": milliseconds, "lease_ms": milliseconds + 300})
 
 
-EDEN_BUTTONS = {"attack": "a", "shield": "zl", "grab": "l", "special": "b", "jump": "x"}
+EDEN_BUTTONS = {"attack": "a", "shield": "zl", "grab": "l", "special": "b", "jump": "r"}
 
 
 def action_button(ctx, action):
@@ -165,6 +165,33 @@ def action_button(ctx, action):
 
 def tap_action(ctx, action, milliseconds=88):
     return tap(ctx, action_button(ctx, action), milliseconds)
+
+
+@contextmanager
+def held(ctx, *buttons, until=3500):
+    acquired = []
+    try:
+        for button in buttons:
+            ctx.call("input.button", {"button": button, "state": "press",
+                                      "duration_ms": until, "lease_ms": until})
+            acquired.append(button)
+        yield
+    finally:
+        for button in reversed(acquired):
+            ctx.call("input.button", {"button": button, "state": "release",
+                                      "duration_ms": 1, "lease_ms": 150})
+
+
+def speed(ctx, direction, expected):
+    require(settings(ctx)["game_speed"] == [int(i in (5, 8)) for i in range(16)],
+              "card speed chord was not R+D-pad Up")
+    with held(ctx, "r", "up", until=5500):
+        time.sleep(.24)
+        for _ in range(3):
+            ctx.press(direction, 108)
+    actual = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
+    require(abs(actual["ratio"] - expected) < .08, f"native logic rate did not match {expected}: {actual}")
+    return actual
 
 
 @contextmanager
@@ -202,6 +229,23 @@ def taking(ctx, name, cap):
 
 def roles(ctx, stage="Battlefield", pair=P1_CPU):
     return verify_stage(ctx, stage, pair)
+
+
+def action_positions(ctx, reference):
+    """Read the same actors at a fresh paired callback without reparsing the entire spool."""
+    reply = routes.fenced_positions(ctx, cap=2)
+    pair = []
+    for entry in (0, 1):
+        raw = reply["positions"][entry]
+        pair.append({
+            **{key: int(raw[key]) for key in ("kind", "frame", "status", "situation")},
+            **{key: float(raw[key]) for key in ("x", "y", "lr", "dmg")},
+        })
+    require(pair[0]["frame"] == pair[1]["frame"] >= reply["frame"],
+            "action requires both fighter callbacks on one native frame")
+    require([actor["kind"] for actor in pair] == [actor["kind"] for actor in reference],
+            "wrong fighter roles during action")
+    return pair
 
 
 def observe(ctx, out, read, seconds):

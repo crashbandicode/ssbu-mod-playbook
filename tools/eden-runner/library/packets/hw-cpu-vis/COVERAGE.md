@@ -11,8 +11,8 @@
 | #62, #67, #76 | Waiting-room owner. Native checkpoint is shared. No additional room, peer or match is launched by this packet. |
 | #65, EF-DC-19 | Fresh approved disposable install with six reminders and boot ownership. The current card profile is staged and warmed. |
 | #66, EF-DC-20; #92, EF-DC-24 | Executable `room_display.run` donor at the actual `tr-smoke/smoke_room.waiting` solo checkpoint. Whole combo-bar/strip ownership across all stock dialogs, and final effect pictures, require review. Physical base IDs `v051-LDN-66`, `v051-solo-LDN-panel`. |
-| #69 / v051-EF-SAV-04 | Separate Recording/Saves owner. Current pass is physical named `hw69` plus Save States Off refusal and unchanged binding. No executable counterpart in this checkout. |
-| v051-EF-SAV-03 | Separate Recording/Saves owner. Current pass is physical Cloud Limit Save 3 with Buffs on Load On/Off and untouched Link CPU. No executable counterpart in this checkout. |
+| #69 / v051-EF-SAV-04 | The shared `hw-saves` packet executes named `hw69`, both-fighter restore, unchanged numbered binding, and Save States Off refusal. The physical result remains in the original receipt. |
+| v051-EF-SAV-03 | The shared `hw-saves` packet runs the Cloud Limit controlled Load. Current exact-native rehearsal and the historical physical receipt are separate evidence. |
 | #70, #71 | Recording owner. Current replay-placement parity uses an interior platform and fresh playback at the moved and restored positions. Stock replay write remains out of scope without storage authorization. |
 | #72, #73, #90, #91 | Engineering verification. Startup seam self-check, heap-free hooks, normalized binary growth and native worker affinity require source/ELF evidence. |
 | #74, EF-CPU-34 | Stock CSS path is available; need level mismatch notice and separately an effective native AI-rank read. The historical rank instrument is absent from the current release. |
@@ -31,5 +31,7 @@
 | #104, EF-DC-17 | Prior native Olimar film has the moving purple volume before stock catch flash and independent article pills. Same fixture Off controls and article persistence on the exact new row remain open. |
 | #106 | Roster owner. Prior visual match identifies Wario bike icon on 0.5.0; exact current art follow-up and item grant are independently attributable. |
 | #112 | `display-scrollback` checks timed R3/directional controls, exact 0/15/30/15/0 strip cells and 0/250/500/250/0 ms readbacks, then a fresh native Jab. |
+
+Both materialized backends offer all 40 rows. The five directional Smash rows select a verified segment for the physical boot's measured Attack button. The upload carries the Attack bit and stick vector in one report, and the row also requires the expected active native Smash status. The Save notice row needs the shared fixture checkout so it can reserve and verify a fresh numbered file without replacing a prior Save. Switch admission and final visual grades remain independent of the portable packet gate.
 
 Source sheets [older-ledger.md](/home/intpa/smash-training-lobby/artifacts/phase23/hw-console/recipes/older-ledger.md), [visual-ledger.md](/home/intpa/smash-training-lobby/artifacts/phase23/hw-console/recipes/visual-ledger.md), and [visualization-legend.md](/home/intpa/smash-training-lobby/artifacts/phase23/hw-console/recipes/visualization-legend.md) retain the historical gate and pad details. Path-stable run locators and exact physical receipts are archived beside the campaign handoff.

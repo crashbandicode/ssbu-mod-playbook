@@ -79,10 +79,11 @@
       "description": "Airdodge Direction: Airdodge Direction Up: the launched CPU air-dodges upward and stays high",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-06",
       "backends": [
-        "eden"
+        "eden",
+        "switch"
       ],
       "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
-      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit."
+      "physical_gap": "The sealed same-report macro is selected by the measured current physical Attack binding; the new shared row still needs a physical flight and native Smash receipt."
     },
     {
       "procedure": "EF-CPU-07",
@@ -99,10 +100,11 @@
       "description": "DI Direction (+ the game's own blue DI effect): DI Direction Up: the same three smashes launch the CPU higher; the DI chip shows the game's blue DI effect",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-07",
       "backends": [
-        "eden"
+        "eden",
+        "switch"
       ],
       "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
-      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit.",
+      "physical_gap": "The sealed same-report macro is selected by the measured current physical Attack binding; the new shared row still needs a physical flight and native Smash receipt.",
       "related_rows": [
         "display-direction-art"
       ]
@@ -153,16 +155,17 @@
       "physical": "pending-setup",
       "physical_receipt": null,
       "review": [
-        "Status 53 \u2192 hit \u2192 airborne fall 79 \u2192 grounded roll 104 across P1."
+        "Status 53 → hit → airborne fall 79 → grounded roll 104 across P1."
       ],
       "remaining": [],
       "description": "Tech Options: Tech Options Roll Forwards only: the CPU smashed into the floor tech-rolls past P1",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-11",
       "backends": [
-        "eden"
+        "eden",
+        "switch"
       ],
       "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
-      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit."
+      "physical_gap": "The sealed same-report macro is selected by the measured current physical Attack binding; the new shared row still needs a physical flight and native Smash receipt."
     },
     {
       "procedure": "EF-CPU-12",
@@ -171,16 +174,17 @@
       "physical": "pending-setup",
       "physical_receipt": null,
       "review": [
-        "Status 53 \u2192 hit \u2192 airborne fall 79 \u2192 grounded Getup Attack 89."
+        "Status 53 → hit → airborne fall 79 → grounded Getup Attack 89."
       ],
       "remaining": [],
       "description": "Mistech Options: Mistech Options Getup Attack: after a missed tech the CPU lies on the floor, then attacks as it gets up",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-12",
       "backends": [
-        "eden"
+        "eden",
+        "switch"
       ],
       "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
-      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit."
+      "physical_gap": "The sealed same-report macro is selected by the measured current physical Attack binding; the new shared row still needs a physical flight and native Smash receipt."
     },
     {
       "procedure": "EF-CPU-13",
@@ -197,10 +201,11 @@
       "description": "Hide Tech Animations: Hide Tech Animations On: the CPU vanishes during its tech roll and is shown again at the end",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-13",
       "backends": [
-        "eden"
+        "eden",
+        "switch"
       ],
       "reference": "artifacts/phase23/hw-console/ally-cpu-vis/RESULTS.md",
-      "physical_gap": "Stock Smash requires the proof of a same-report physical left-stick/Attack onset; the existing segment binds a known Eden A bit."
+      "physical_gap": "The sealed same-report macro is selected by the measured current physical Attack binding; the new shared row still needs a physical flight and native Smash receipt."
     },
     {
       "procedure": "EF-CPU-14",
@@ -235,7 +240,7 @@
       "physical": "pending-setup",
       "physical_receipt": null,
       "review": [
-        "Matched landed Link Jab \u2192 CPU Mario status 42 with Neutral and Up. Grade same-phase geometry in the original."
+        "Matched landed Link Jab → CPU Mario status 42 with Neutral and Up. Grade same-phase geometry in the original."
       ],
       "remaining": [
         "Exact release original film and geometry review pending."
@@ -376,7 +381,7 @@
       "physical_receipt": null,
       "review": [],
       "remaining": [
-        "Parry and ledge/tech/mistech require a separately qualified 1\u20133-game-frame trigger. A bounded fenced position wait shows a status, but cannot attribute the adjacent edge to a configured trigger."
+        "Parry and ledge/tech/mistech require a separately qualified 1–3-game-frame trigger. A bounded fenced position wait shows a status, but cannot attribute the adjacent edge to a configured trigger."
       ],
       "description": "Mash Triggers Parry / Ledge Option / Tech Option / Mistech Option",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-cpu-26"
@@ -606,11 +611,14 @@
         "Save State / Saved notice on dark rectangular plate, distinct from strip."
       ],
       "remaining": [
-        "Private blank numbered fixture only; equivalent named Save 2 binding, old table and hash restoration is a separate named-save workflow.",
-        "Physical Save 2 custody and verified Save 1 restoration use the manual named-save procedure; this row only writes a blank private Eden fixture."
+        "The shared row reserves a fresh numbered Save, verifies exact bytes and restores the prior binding. An exact Save 1 / Save 2 historical name comparison is a separate named-save workflow."
       ],
       "description": "Notice plate: Save State notice on a dark plate",
-      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-05"
+      "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-05",
+      "backends": [
+        "eden",
+        "switch"
+      ]
     },
     {
       "procedure": "EF-DC-06",
@@ -632,7 +640,7 @@
       "physical": "pass",
       "physical_receipt": "artifacts/phase23/hw-console/rows/EF-DC-07/verdict.json",
       "review": [
-        "Frame Advantage \u221210 notice with strip hidden; Jab lands."
+        "Frame Advantage −10 notice with strip hidden; Jab lands."
       ],
       "remaining": [],
       "description": "Frame Advantage notice after a jab (strip hidden)",
@@ -886,7 +894,7 @@
       "physical_receipt": null,
       "review": [],
       "remaining": [
-        "Need same-clock native input edge and game action at each admitted speed (all \u226518-frame target). Fenced current game frame alone does not reveal the original input edge."
+        "Need same-clock native input edge and game action at each admitted speed (all ≥18-frame target). Fenced current game frame alone does not reveal the original input edge."
       ],
       "description": "Input Delay counts game frames (#93)",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-25"

@@ -79,6 +79,62 @@ class NamedSetupTests(unittest.TestCase):
         ImageDraw.Draw(final).rectangle((241, 84, 255, 107), fill="white")
         self.assertGreater(subject.text_distance(final, reference), subject.STOCK_TEXT_LIMIT)
 
+    @staticmethod
+    def applet(text, window="keyboard", field_window=None):
+        def widget(name, kind, obj_id, host, **props):
+            return {"name": name, "class": kind, "id": obj_id, "window": host,
+                    "visible": True, "enabled": True,
+                    "properties": {key: {"value": val} for key, val in props.items()}}
+        return [
+            dict(widget("QtSoftwareKeyboardDialog", "QtSoftwareKeyboardDialog", window, window),
+                 modality=2),
+            widget("text_edit_osk", "QTextEdit", "text", field_window or window, plainText=text),
+            widget("label_characters_box", "QLabel", "count", window, text=f"{len(text)}/48"),
+        ]
+
+    def test_eden_native_applets_only_observe_read_only_tree_between_pad_actions(self):
+        ctx = Mock()
+        ctx.shot.return_value = "native.png"
+        ctx.call.side_effect = [self.applet(text) for text in [
+            "Setup", "Setup", "Setu", "Set", "Se", "S", "", "h", "hw", "hw6", "hw69",
+        ]]
+        with patch.object(subject, "pad") as pad, patch.object(subject.native, "state"):
+            proof = subject.enter_eden_name(ctx)
+        self.assertEqual(proof["confirmation"]["text"], "hw69")
+        self.assertEqual(proof["confirmation"]["length"], "4/48")
+        self.assertEqual({call.args[0] for call in ctx.call.call_args_list}, {"ui.tree"})
+        self.assertEqual([call.args[-1] for call in pad.call_args_list[:10]], ["r"]*5 + ["b"]*5)
+        self.assertNotIn("plus", [call.args[-1] for call in pad.call_args_list])
+
+    def test_eden_applets_refuse_ignored_backspace_or_foreign_field(self):
+        for second, third in ((self.applet("Setup"), self.applet("Setup")),
+                              (self.applet("Setup", field_window="foreign"), None)):
+            with self.subTest(second=second, third=third):
+                ctx = Mock()
+                ctx.shot.return_value = "native.png"
+                ctx.call.side_effect = [self.applet("Setup"), second, third]
+                with (patch.object(subject, "pad") as pad, patch.object(subject.native, "state"),
+                      self.assertRaisesRegex(ValueError, "keyboard")):
+                    subject.enter_eden_name(ctx)
+                self.assertTrue(all(call.args[-1] in ("r", "b") for call in pad.call_args_list))
+
+    def test_eden_only_closes_verified_stock_pause_after_naming(self):
+        ctx = Mock()
+        idle = {"screen": "training", "pause.open": "no"}
+        base = {"screen": "pause", "pause.open": "yes", "pause.panel": "base"}
+        with patch.object(subject.native, "state", return_value=idle), patch.object(subject, "pad") as pad:
+            subject.clear_eden_stock_pause(ctx)
+            pad.assert_not_called()
+        with patch.object(subject.native, "state", side_effect=[base, idle]) as read, patch.object(subject, "pad") as pad:
+            subject.clear_eden_stock_pause(ctx)
+            pad.assert_called_once_with(ctx, "plus")
+            self.assertEqual(read.call_args.args[-1],
+                             {"screen": "training", "pause.open": "no", "input.owner": "native"})
+        with (patch.object(subject.native, "state", return_value=dict(base, **{"pause.panel": "detail"})),
+              patch.object(subject, "pad") as pad, self.assertRaisesRegex(ValueError, "unexpected owner")):
+            subject.clear_eden_stock_pause(ctx)
+        pad.assert_not_called()
+
     def test_native_library_walk_never_selects_before_verifying_name(self):
         with (patch.object(subject, "screen", side_effect=[{"matched": False}] * 4
                     + [{"matched": True}]) as screen,
