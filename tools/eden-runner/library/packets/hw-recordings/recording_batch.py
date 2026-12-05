@@ -86,9 +86,16 @@ def readback(ctx, paths):
     files = batch["files"]
     if any(v.get("bytes", 0) > 256 * 1024 for v in files.values()) or sum(asset_sizes(files).values()) > 2 * 1024**2:
         raise RuntimeError("Recording size exceeded the batch limit; output hashes retained for cleanup")
-    summary = {"logical_assets":len(asset_sizes(files)), "asset_bearing_paths":sum(p.startswith(("macros/","combos/","sequences/")) for p in files),
-               "all_created_paths":sum(r["state"] == "created" for r in files.values()),
-               "recording_bytes":sum(asset_sizes(files).values()), "all_file_bytes":sum(r.get("bytes",0) for r in files.values())}
+    # settings/index may be born at game boot before Record. The session owns their root-file restore.
+    footprint = sorted(set(files) | {"settings.json", "recording-index.json"})
+    original_paths = originals(ctx)
+    summary = {"logical_assets":len(asset_sizes(files)),
+               "asset_bearing_paths":sum(p.startswith(("macros/","combos/","sequences/")) for p in files),
+               "row_created_paths":sorted(p for p,r in files.items() if r["state"] == "created"),
+               "all_footprint_paths":footprint, "total_footprint_paths":len(footprint),
+               "baseline_original_paths":[p for p in footprint if p in original_paths],
+               "recording_bytes":sum(asset_sizes(files).values()),
+               "row_created_bytes":sum(r.get("bytes",0) for r in files.values())}
     (Path(ctx.row_dir)/"recording-counts.json").write_text(json.dumps(summary, indent=2)+"\n")
     return data
 

@@ -1,0 +1,310 @@
+{
+  "game_id": "01006A800016E000",
+  "about": "Battlefield Training: trace recording, saved hitbox choices, confirmed removal and Thunder height controls.",
+  "start": "admitted",
+  "early_stop": false,
+  "target": {
+    "plugin": {
+      "tree": "",
+      "commit": "14330b6ea195297f08a1fea2ca46f63b9c2f689e",
+      "nro_sha256": "5bcdf660259de221dea55382eb607001be82cf98b0f9bd30512b29695969b868"
+    },
+    "settings": "record-binding.json"
+  },
+  "segments": {
+    "record-start": {
+      "file": "segments/record-start.edenmacro.json",
+      "sha256": "4a0cc791556821fa33ce878460b33de77381da8455ab39a8a5daa94e09d6f742",
+      "binding": "input_record",
+      "recipe": [
+        {
+          "buttons": "zr+down",
+          "frames": 8,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "record-stop": {
+      "file": "segments/record-stop.edenmacro.json",
+      "sha256": "7416fb5791ea6378cb1ea4892089932ea67657f2c20b646e8f15c47977cab698",
+      "binding": "input_record",
+      "recipe": [
+        {
+          "buttons": "zr+down",
+          "frames": 8,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "attack-jab": {
+      "file": "segments/attack-jab.edenmacro.json",
+      "sha256": "4fb7a25a72c3230604ea969a9401dd3ec4c038d77b46960f4bd17238587450b6"
+    },
+    "attack-thunder": {
+      "file": "segments/attack-thunder.edenmacro.json",
+      "sha256": "bd3a486ea75cfc97d7bea32122e848adbdfe303ac73f639a60873eb1983b424e"
+    },
+    "scrub-fast-right": {
+      "recipe": [
+        {
+          "buttons": "zr+right",
+          "frames": 5,
+          "gap_frames": 23
+        }
+      ],
+      "file": "segments/scrub-fast-right.edenmacro.json",
+      "sha256": "b1dbefed171ee6b0a7a0656eae3a728fd9e007df6e678e914841589b0cdd667c",
+      "compiled": {
+        "by": "recipe_macro.py",
+        "fps": 60,
+        "min_frames": 2
+      }
+    }
+  },
+  "setup": [
+    {
+      "state": "battlefield-training",
+      "via": "hook",
+      "ref": "hw_hitbox_choice.py:training"
+    }
+  ],
+  "rows": [
+    {
+      "id": "training",
+      "on": "offline",
+      "role": "setup",
+      "start": "admitted",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 15,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_hitbox_choice.py:training",
+          "args": {},
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "choice-cold",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "choice-cold-observed",
+      "on_failure": "stop",
+      "budget_min": 2,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_hitbox_choice.py:cold",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "choice-jab",
+      "on": "offline",
+      "role": "test",
+      "start": "choice-cold-observed",
+      "end": "choice-jab-observed",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_hitbox_choice.py:jab",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "choice-thunder-record",
+      "on": "offline",
+      "role": "test",
+      "start": "choice-jab-observed",
+      "end": "choice-thunder-record-observed",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_hitbox_choice.py:thunder_record",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "choice-thunder-top",
+      "on": "offline",
+      "role": "test",
+      "start": "choice-thunder-record-observed",
+      "end": "choice-thunder-top-observed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_hitbox_choice.py:cast",
+          "args": {
+            "mode": "top"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "choice-thunder-any",
+      "on": "offline",
+      "role": "test",
+      "start": "choice-thunder-top-observed",
+      "end": "choice-thunder-any-observed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_hitbox_choice.py:cast",
+          "args": {
+            "mode": "any"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "choice-thunder-wrong",
+      "on": "offline",
+      "role": "test",
+      "start": "choice-thunder-any-observed",
+      "end": "choice-thunder-wrong-observed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_hitbox_choice.py:cast",
+          "args": {
+            "mode": "wrong"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "choice-restore",
+      "on": "offline",
+      "role": "test",
+      "start": "choice-thunder-wrong-observed",
+      "end": "choice-restore-observed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_hitbox_choice.py:restore",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ]
+    }
+  ]
+}

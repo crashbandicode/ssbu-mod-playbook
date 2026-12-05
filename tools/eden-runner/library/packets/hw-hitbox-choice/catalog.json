@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "procedures": [
+    {
+      "procedure": "v051-D04-COLD",
+      "row": "choice-cold",
+      "coverage": "Cold two-action focus wraps to Record",
+      "physical": "artifacts/phase23/hw-console/rows/v051-D04-COLD/verdict.json",
+      "review": "Read native row_id on three successive focused states.",
+      "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    },
+    {
+      "procedure": "v051-D04",
+      "row": "choice-jab",
+      "coverage": "Record a fresh jab and traverse all six actions",
+      "physical": "artifacts/phase23/hw-console/rows/v051-D04/verdict.json",
+      "review": "The warm traversal was separately observed on hardware; cold evidence is the previous row.",
+      "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    },
+    {
+      "procedure": "v051-smoke-e",
+      "row": "choice-jab",
+      "coverage": "Review both Jab keys, remove #1 and confirm clear with Y twice.",
+      "physical": "artifacts/phase23/hw-console/rows/v051-smoke-e/verdict.json",
+      "review": "List #1, first-Y confirmation and second-Y empty state; compare hashed 2 to 1 to 0 course keys.",
+      "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    },
+    {
+      "procedure": "v051-thunder-114",
+      "row": "choice-thunder-record",
+      "coverage": "Select early and late Thunder; remove late only",
+      "physical": "artifacts/phase23/hw-console/rows/v051-thunder-114/verdict.json",
+      "review": "Review both numbered list entries; hash-read both fingerprints.",
+      "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    },
+    {
+      "procedure": "v051-thunder-114",
+      "row": "choice-thunder-top",
+      "coverage": "Early #8 at the upper target",
+      "physical": "artifacts/phase23/hw-console/rows/v051-thunder-114/verdict.json",
+      "review": "Score 1/1, Valid 1.",
+      "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    },
+    {
+      "procedure": "v051-thunder-114",
+      "row": "choice-thunder-any",
+      "coverage": "Middle target accepts late bolt under Any",
+      "physical": "artifacts/phase23/hw-console/rows/v051-thunder-114/verdict.json",
+      "review": "Score 1/1 from the same floor pose.",
+      "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    },
+    {
+      "procedure": "v051-thunder-114",
+      "row": "choice-thunder-wrong",
+      "coverage": "Exact same middle target rejects late bolt under #8",
+      "physical": "artifacts/phase23/hw-console/rows/v051-thunder-114/verdict.json",
+      "review": "Movie shows flash, intact target and positive Wrong counter.",
+      "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    },
+    {
+      "procedure": "v051-thunder-114",
+      "row": "choice-restore",
+      "coverage": "Restore original choices, active draft and pose",
+      "physical": "artifacts/phase23/hw-console/rows/v051-thunder-114/verdict.json",
+      "review": "Final verification plus session-owned scratch ledger.",
+      "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    }
+  ]
+}

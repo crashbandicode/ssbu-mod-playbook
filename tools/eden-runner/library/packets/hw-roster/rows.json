@@ -113,6 +113,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -143,6 +147,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -177,6 +185,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -207,6 +219,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -239,6 +255,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -269,6 +289,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -307,6 +331,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -337,6 +365,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -369,6 +401,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -399,6 +435,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -431,6 +471,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -462,6 +506,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -491,6 +539,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -522,6 +574,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -556,6 +612,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -586,6 +646,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -618,6 +682,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -640,6 +708,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -667,6 +739,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -689,6 +765,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -716,6 +796,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -742,6 +826,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -764,6 +852,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
@@ -791,6 +883,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -817,6 +913,10 @@
         {
           "path": "settings.json",
           "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
         }
       ]
     },
@@ -842,6 +942,10 @@
       "footprint": [
         {
           "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
           "restore": "baseline"
         }
       ]
