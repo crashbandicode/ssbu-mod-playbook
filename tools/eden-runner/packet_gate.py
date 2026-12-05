@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 
+import external_target
 import host_os
 import recipe_macro
 
@@ -901,10 +902,19 @@ def _provider_keys(tree, commit, source, partial=False):
     return keys
 
 
-def _target(plan, base, errors):
+def _target(plan, base, errors, lineup=None):
     target = plan['target']
     if not isinstance(target, dict):
         errors.append('G2 target: target must be an object')
+        return {}, None
+    kind = target.get('kind', 'build')
+    if kind == 'external-release':
+        try:
+            external_target.validate(target, lineup)
+        except ValueError as error:
+            errors.append(f'G2 target: {error}')
+    elif kind != 'build':
+        errors.append(f'G2 target: unsupported kind {kind!r}')
         return {}, None
     required = []
     if base.name == 'rows':
@@ -932,7 +942,9 @@ def _target(plan, base, errors):
     if not isinstance(extra, dict):
         errors.append('G2 target: repos must be an object')
         extra = {}
-    specs = [('plugin', target.get('plugin'), 'plugin')]
+    specs = []
+    if kind == 'build' or 'plugin' in target:
+        specs.append(('plugin', target.get('plugin'), 'plugin'))
     if 'bridge' in target:
         specs.append(('bridge', target['bridge'], 'bridge'))
     for name, spec in extra.items():
@@ -2319,7 +2331,7 @@ def _cases(plan, base, errors, warnings):
     return result
 
 
-def check(plan, base, raw):
+def check(plan, base, raw, *, lineup=None):
     base = Path(base)
     report = {'errors': [], 'warnings': [], 'result': 'NO TARGET', 'packet_sha256': packet_digest(base),
               'gate_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -2335,7 +2347,7 @@ def check(plan, base, raw):
             report['result'] = 'BROKEN'
         return report
     errors = report['errors']
-    repos, settings = _target(plan, base, errors)
+    repos, settings = _target(plan, base, errors, lineup)
     modules = _hooks(plan, base, errors)
     if isinstance(plan['target'], dict):
         providers = _providers(plan, errors, report['warnings'])
