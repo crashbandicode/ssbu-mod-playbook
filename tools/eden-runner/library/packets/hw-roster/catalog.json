@@ -219,6 +219,14 @@
       "physical": "hw-console/rows/v051-HW-IC-owned/verdict.json",
       "review": "Read the c04 lead and HUD on paired, solo and returned bodies.",
       "remaining": "Eden take and review"
+    },
+    {
+      "procedure": "v051-grey-mii",
+      "row": "grey-mii",
+      "coverage": "CPU grid Sora to All skips grey Mii Swordfighter without changing saved ranks; CPU Mario, Donkey Kong, Ness and stock original with P1 Pikachu",
+      "physical": "hw-console/rows/v051-grey-mii/verdict.json",
+      "review": "Inspect the unbadged grey Swordfighter on the blue CPU grid and the 82/83/85/86 rightward sequence.",
+      "remaining": "Bounded native Eden flight and independent review"
     }
   ]
 }

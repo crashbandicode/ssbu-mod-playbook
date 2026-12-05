@@ -183,6 +183,32 @@
       "steps": [
         {
           "run": "hw_eggs.py:random",
+          "check": true,
+          "args": {
+            "leave_live": true
+          }
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-reset",
+      "on": "offline",
+      "role": "test",
+      "start": "eggs-random-complete",
+      "end": "eggs-reset-complete",
+      "on_failure": "stop",
+      "budget_min": 12,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_eggs.py:reset",
           "check": true
         }
       ],
@@ -198,7 +224,7 @@
       "id": "eggs-cpu",
       "on": "offline",
       "role": "test",
-      "start": "eggs-random-complete",
+      "start": "eggs-reset-complete",
       "end": "eggs-cpu-complete",
       "on_failure": "stop",
       "budget_min": 8,
@@ -264,10 +290,69 @@
       ]
     },
     {
-      "id": "eggs-cold-set",
+      "id": "juggler-landed",
       "on": "offline",
       "role": "test",
       "start": "eggs-timed-complete",
+      "end": "juggler-landed-complete",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "steps": [
+        {
+          "run": "hw_juggler.py:run",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "juggler-hit",
+      "on": "offline",
+      "role": "test",
+      "start": "juggler-landed-complete",
+      "end": "juggler-hit-complete",
+      "on_failure": "stop",
+      "budget_min": 9,
+      "reads": [],
+      "steps": [
+        {
+          "run": "routes:measure_gameplay",
+          "args": {
+            "actions": [
+              "attack",
+              "jump"
+            ]
+          },
+          "check": true
+        },
+        {
+          "run": "hw_juggler.py:run",
+          "check": true,
+          "args": {
+            "strike": true
+          }
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "eggs-cold-set",
+      "on": "offline",
+      "role": "test",
+      "start": "juggler-hit-complete",
       "end": "eggs-cold-set-complete",
       "on_failure": "stop",
       "budget_min": 5,

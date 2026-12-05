@@ -65,14 +65,57 @@ def any_hit(ctx):
     return common.save(ctx, "score", data["attacks"][-1]["after"])
 
 
-def random(ctx):
+def random(ctx, leave_live=False):
     data = {}
     with common.take(ctx, "eggs-two-random", data, cap=480) as cue:
         data["trace"] = choose_trace(ctx, count=2)
         data["rule"] = options(ctx, "Random per target")
         disc(ctx, data, cue)
-        stop(ctx)
+        if not leave_live:
+            stop(ctx)
     return common.save(ctx, "assignable", [e["number"] for e in data["rule"]["selections"]])
+
+
+def live_disc_reset(ctx, cue):
+    live = {"game": "eggs", "phase": "live", "step": "disc_target"}
+    before = see(ctx, **live, score=1)
+    positions_before = routes.fenced_positions(ctx)
+    cue("live disc with one point before physical L+R+A")
+    routes.play(ctx, "reset-lra")
+    after = see(ctx, **live, score=0)
+    positions_after = routes.fenced_positions(ctx)
+    require(positions_after["frame"] > positions_before["frame"], "Reset observations did not advance")
+    cue("fresh live disc at zero after L+R+A; inspect its HUD and target")
+    return {"before": before, "after": after, "positions_before": positions_before,
+            "positions_after": positions_after, "new_disc": str(ctx.shot("reset-fresh-disc"))}
+
+
+def reset(ctx):
+    entry = settings(ctx)
+    require(entry["file"]["menu"]["lra_reset"] == [1, 0], "The physical reset fixture enables L+R+A Reset")
+    current = see(ctx)
+    data = {"entry_sha256": entry["sha256"]}
+    data["fullscreen"] = common.film.fullscreen(ctx)
+    with common.film.take(ctx, "live-disc-reset", cap=650, stop_after_body=True, sample_game=True) as cue:
+        if current["game"] == "none" and current["phase"] == "idle":
+            setup(ctx)
+            data["trace"] = choose_trace(ctx, count=2)
+            data["rule"] = options(ctx, "Random per target")
+            disc(ctx, data, cue)
+        rule = rules(ctx)
+        require(rule.get("options", {}).get("random") and
+                [(s["number"], s["key"]["kind"], s["key"]["slot"], s["key"]["part"])
+                 for s in rule.get("selections", [])] == [(0, 8, 0, 0), (1, 8, 1, 0)],
+                "Expected the two numbered Pikachu jab parts under Random per target")
+        before = settings(ctx)
+        data["reset"] = live_disc_reset(ctx, cue)
+        after = settings(ctx)
+        require(after["sha256"] == before["sha256"], "Reset changed saved Eggs settings")
+        data["before_reset_sha256"], data["after_reset_sha256"] = before["sha256"], after["sha256"]
+        stop(ctx)
+        data["stopped"] = see(ctx, game="none", phase="idle")
+        data["stopped_sha256"] = settings(ctx)["sha256"]
+    return common.save(ctx, "reset", data)
 
 
 def cpu_jab(ctx):

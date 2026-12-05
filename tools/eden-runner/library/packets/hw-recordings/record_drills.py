@@ -31,7 +31,7 @@ def new_name(ctx, folder, prefix):
 
 
 def positive_contact(ctx, attack, segment):
-    before = contact_setup(ctx, ("Mario", "Ryu"), left_facing=True)
+    before = contact_setup(ctx, ("Mario", "Ryu"), face_target=True)
     ctx.play(f"{segment}-{attack}", among=("two-jabs-a","two-jabs-x","two-jabs-y"))
     until = time.monotonic() + 4
     while time.monotonic() < until:
@@ -42,7 +42,7 @@ def positive_contact(ctx, attack, segment):
 
 
 def late_contact(ctx, attack):
-    start = contact_setup(ctx, ("Mario", "Ryu"), left_facing=True)
+    start = contact_setup(ctx, ("Mario", "Ryu"), face_target=True)
     samples = []
     ctx.call("input.button", {"button":attack, "state":"tap", "duration_ms":50, "lease_ms":550})
     until = time.monotonic() + 5
@@ -77,12 +77,12 @@ def saved(ctx):
     after_attempt = option(ctx, "combo_after", "Keep playing")
     key = new_name(ctx, "combos", "combo")
     path = f"combos/{key}.json"
-    batch.reserve(ctx, "recording-live-combo", (path,), batch.originals(ctx))
     attack = controls(ctx)["attack"]
     try:
         with take(ctx, "live-jab-link", 75) as cue:
             contact = positive_contact(ctx, attack, "two-jabs")
             cue("first-link")
+            batch.reserve(ctx, "recording-live-combo", (path,), batch.originals(ctx))
             section(ctx, 9, 1)
             at(ctx, "recording/page/9/1", 0)  # + Save last combo is the first action.
             ctx.press("a", 88)

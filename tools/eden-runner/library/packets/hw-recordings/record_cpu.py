@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -52,6 +53,40 @@ def cpu_moved_with_recorded_stick(previous_x, body, stick, start_damage):
             and (float(body["x"]) - previous_x) * stick > 0)
 
 
+def observe_both(ctx, cue):
+    """Arm fresh native position callbacks before the real joint chord."""
+    samples, errors = [], []
+    ready, finished = threading.Event(), threading.Event()
+
+    def sample():
+        try:
+            while not finished.is_set():
+                samples.append(pair(ctx))
+                ready.set()
+        except Exception as exc:
+            errors.append(exc)
+            ready.set()
+
+    worker = threading.Thread(target=sample)
+    worker.start()
+    try:
+        if not ready.wait(8):
+            raise RuntimeError("No native position fence before the joint chord")
+        if errors:
+            raise errors[0]
+        ctx.play("play-both")
+        both = menu(ctx, **{"playback.indicator":"both"})
+        cue("both-indicated")
+        time.sleep(3.5)  # The qualified take contains the complete 93-frame body recording.
+    finally:
+        finished.set()
+        worker.join()
+        save(ctx, "joint-fenced-samples", samples)
+    if errors:
+        raise errors[0]
+    return both, samples
+
+
 def joint(ctx):
     training(ctx)
     selected = role_ids(ctx)
@@ -96,25 +131,18 @@ def joint(ctx):
             cue("cpu-ended")
         with take(ctx, "joint-native-play", 55) as cue:
             before = displaced(ctx,start)
-            ctx.play("play-both")
-            both = menu(ctx, **{"playback.indicator":"both"})
-            cue("both-indicated")
-            samples = []
-            seen = [False,False]
-            until = time.monotonic()+7
-            while time.monotonic()<until:
-                sample = pair(ctx)
-                samples.append(sample)
-                for i in (0,1):
-                    seen[i] |= int(sample["positions"][i]["status"]) == 39
-                if all(seen) and float(sample["positions"][1]["dmg"]) > 0:
-                    break
-            else:
+            both, samples = observe_both(ctx, cue)
+            seen = [any(int(s["positions"][i]["status"]) == 39 for s in samples) for i in (0, 1)]
+            same_frame = [s["positions"][0]["frame"] for s in samples
+                          if s["positions"][0]["frame"] == s["positions"][1]["frame"]
+                          and all(int(s["positions"][i]["status"]) == 39 for i in (0, 1))]
+            if not all(seen) or not any(float(s["positions"][1]["dmg"]) > 0 for s in samples):
                 raise RuntimeError("Joint playback lacked both native jabs and positive Link damage")
             menu(ctx, **{"playback.indicator":""})
             cue("ended", still=True)
         return save(ctx, "both-role-effects", {"macro":p1,"cpu_before":cpu_before,"cpu_indicator":cpu_indicator,
-                    "cpu_samples":cpu_samples,"both_before":before,"both":both,"both_samples":samples})
+                    "cpu_samples":cpu_samples,"both_before":before,"both":both,"both_samples":samples,
+                    "simultaneous_native_jab_frames":same_frame})
     finally:
         active(ctx, selected["cpu"], "cpu")
         checkboxes(ctx, "Mash", "mash_state", old_mash)

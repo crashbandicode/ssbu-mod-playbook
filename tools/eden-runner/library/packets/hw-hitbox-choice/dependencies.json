@@ -13,6 +13,7 @@
     "smoke_terrain.py",
     "smoke_trace.py",
     "smoke_one_frame.py",
-    "item_ram.py"
+    "item_ram.py",
+    "native_settings.py"
   ]
 }

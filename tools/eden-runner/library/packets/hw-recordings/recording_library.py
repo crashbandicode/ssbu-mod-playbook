@@ -5,7 +5,7 @@ import time
 from PIL import Image
 import routes
 
-from hw_recordings import menu
+from hw_recordings import menu, save
 
 
 def section(ctx, group, column):
@@ -40,7 +40,40 @@ def at(ctx, list_id, index):
 KEYS = ("1234567890@", "qwertyuiop+", "asdfghjkl_:", "zxcvbnm,.-/")
 
 
+EDEN_KEYS = ("1234567890-", "qwertyuiop/", "asdfghjkl:'", "zxcvbnm,.?!")
+
+def eden_name_text(nodes):
+    by_id = {n["id"]: n for n in nodes}
+    for edit in nodes:
+        prop = {"text_edit_osk":"plainText", "line_edit_osk":"text"}.get(edit.get("name"))
+        if not edit.get("visible") or not prop:
+            continue
+        node = edit
+        while node:
+            if (node["class"] == "QtSoftwareKeyboardDialog" and node["visible"]
+                    and node["properties"]["isActiveWindow"]["value"]):
+                return edit["properties"][prop]["value"]
+            node = by_id.get(node.get("parent"))
+    raise RuntimeError("The private Eden instance has no active naming dialog with a visible text field")
+
+
+def observe_name(ctx, expected):
+    until = time.monotonic() + 3
+    while True:
+        text = eden_name_text(ctx.call("ui.tree"))
+        if text == expected:
+            return
+        if time.monotonic() >= until:
+            raise RuntimeError(f"After pad entry expected {expected!r}, saw {text!r}")
+        time.sleep(.05)
+
+
 def keyboard_cursor(ctx):
+    if not routes.on_switch(ctx):
+        # The native Qt applet opens at (0,0), the 1 key. Verify a fresh blank field.
+        observe_name(ctx, "")
+        return (0, 0)
+
     # The stock keyboard's cyan selection and physical 1280x720 cell centers
     # were measured by hw-console/rig/stock_name_keys.py on the recording session.
     image = routes.frame(ctx, "stock-name-keyboard")
@@ -65,13 +98,40 @@ def keyboard_cursor(ctx):
 
 def type_name(ctx, start, name):
     row, col = start
-    for ch in name:
-        r, c = next((i, line.index(ch)) for i, line in enumerate(KEYS) if ch in line)
+    eden = not routes.on_switch(ctx)
+    layout = EDEN_KEYS if eden else KEYS
+    for offset, ch in enumerate(name):
+        r, c = next((i, line.index(ch)) for i, line in enumerate(layout) if ch in line)
         for direction, count in (("down" if r >= row else "up", abs(r-row)),
                                  ("right" if c >= col else "left", abs(c-col))):
             for _ in range(count):
                 ctx.press(direction, 90)
                 time.sleep(.07)  # 90-ms press + release/gap completes the physical 210-ms cadence.
         ctx.press("a", 100)
+        if eden:
+            observe_name(ctx, name[:offset + 1])
         row, col = r, c
-    ctx.press("plus", 100)
+    if eden:
+        # Submit on the native OK cell. The Plus shortcut also opened stock Training pause.
+        for _ in range(3 - row):
+            ctx.press("down", 90)
+            time.sleep(.07)
+        left, right = col + 1, 11 - col
+        for _ in range(min(left, right)):
+            ctx.press("left" if left <= right else "right", 90)
+            time.sleep(.07)
+        ctx.press("a", 100)
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            nodes = ctx.call("ui.tree")
+            if not any(n["class"] == "QtSoftwareKeyboardDialog" and n["visible"]
+                       and n["properties"]["isActiveWindow"]["value"] for n in nodes):
+                save(ctx, "native-name-submit", {"typed":name, "submit":"pad A on OK", "closed":True})
+                break
+            time.sleep(.05)
+        else:
+            text = eden_name_text(nodes)
+            save(ctx, "native-name-submit", {"typed":name, "submit":"pad A on OK", "closed":False, "observed":text})
+            raise RuntimeError(f"Native OK did not close the naming dialog; printed {text!r}")
+    else:
+        ctx.press("plus", 100)

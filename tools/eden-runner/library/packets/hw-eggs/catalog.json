@@ -80,6 +80,30 @@
       "physical": "hw-console/rows/v051-COLD-EG-READ/verdict.json",
       "review": "Numbered egg and Valid 1",
       "remaining": "Yoga record-read passed on 2026-12-05 (22126d5d). The shared runner awaits a fresh hardware session."
+    },
+    {
+      "procedure": "v051-EF-FS-14",
+      "row": "eggs-reset",
+      "coverage": "Physical reset on a live scored Random disc changes Eggs 1 to 0 and leaves disc_target live with identical settings bytes.",
+      "physical": "hw-console/rows/v051-EF-FS-14/verdict.json",
+      "review": "Live numbered scoring disc before and after the same-boot reset.",
+      "remaining": "New Eden execution and independent review."
+    },
+    {
+      "procedure": "v051-juggler",
+      "row": "juggler-landed",
+      "coverage": "Link starts airborne at 60%. Neutral landing ends attempt one with zero hits. Native Retry returns Ready at zero attempts.",
+      "physical": "hw-console/rows/v051-juggler/verdict.json",
+      "review": "Preview arrangement and zero-hit result.",
+      "remaining": "New Eden execution and independent review."
+    },
+    {
+      "procedure": "v051-juggler-hit",
+      "row": "juggler-hit",
+      "coverage": "Same-attempt increase in both hits and Link damage after the measured Jump and Attack overlap. Restore CPU level, wizard geometry, both starting fighters and original settings.",
+      "physical": "hw-console/rows/v051-juggler-hit/verdict.json",
+      "review": "Preview and mapped airborne strike on the original native movie.",
+      "remaining": "New Eden execution and independent review."
     }
   ]
 }

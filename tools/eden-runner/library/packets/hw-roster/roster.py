@@ -423,3 +423,38 @@ def climber_cycle(ctx, seat):
             swapping(ctx, original["trio_practice"][0] == 1)
         evidence_end(ctx, baseline, result)
     return routes._save(ctx, "climber-cycle", result)
+
+
+def grey_visits(ctx):
+    cell(ctx, 82)  # Sora, immediately before the three Mii tiles.
+    visits = []
+    for expected in (82, 83, 85, 86):
+        if visits:
+            touch(ctx, "right")
+        visits.append(int(menu(ctx, open=1, depth=1, **{"editor.sel": expected})["editor.sel"]))
+    return visits
+
+
+def grey_mii(ctx):
+    baseline, result = evidence_start(ctx)
+    original = parked_cpu(ctx, ctx.runner.parity_boots[ctx.on])
+    with film.take(ctx, "grey-mii", cap=320, stop_after_body=True, sample_game=True) as cue:
+        set_list(ctx, 1, ["Mario", "Donkey Kong", "Ness"])
+        numbered = settings(ctx)
+        result["numbered_sha256"] = digest(numbered)
+        roster_grid(ctx, 1)
+        result["visits"] = grey_visits(ctx)
+        cue("CPU grid at All after skipping grey Mii Swordfighter; inspect the unbadged tile")
+        result["grid"] = str(ctx.shot("blue-mii-grid"))
+        close_grid(ctx)
+        observed = settings(ctx)
+        result["after_focus_sha256"] = digest(observed)
+        if observed != numbered:
+            raise RuntimeError("Focus changed the numbered CPU list or another saved setting")
+        result["parked_cpu"] = original
+        result["steps"] = [cycle(ctx, 1, kind) for kind in (0, 1, 10, original)]
+        cue("original stock CPU after Mario, Donkey Kong and Ness")
+        restore_lists(ctx, baseline)
+        pick(ctx, 1, "Link")
+        evidence_end(ctx, baseline, result)
+    return routes._save(ctx, "grey-mii", result)

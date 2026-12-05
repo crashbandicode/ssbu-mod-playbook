@@ -166,10 +166,148 @@
       ]
     },
     {
+      "id": "moving-prepare",
+      "on": "offline",
+      "role": "setup",
+      "start": "choice-jab-observed",
+      "end": "moving-prepare-observed",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "steps": [
+        {
+          "run": "moving_hitbox_choice.py:setup",
+          "args": {},
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "moving-selected",
+      "on": "offline",
+      "role": "test",
+      "start": "moving-prepare-observed",
+      "end": "moving-selected-observed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "moving_hitbox_choice.py:selected",
+          "args": {},
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "moving-any",
+      "on": "offline",
+      "role": "test",
+      "start": "moving-selected-observed",
+      "end": "moving-any-observed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "moving_hitbox_choice.py:ordinary",
+          "args": {},
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "moving-feedback-floor",
+      "on": "offline",
+      "role": "test",
+      "start": "moving-any-observed",
+      "end": "moving-feedback-floor-observed",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "steps": [
+        {
+          "run": "moving_hitbox_choice.py:feedback",
+          "args": {},
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "moving-restore",
+      "on": "offline",
+      "role": "setup",
+      "start": "moving-feedback-floor-observed",
+      "end": "moving-restore-observed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "steps": [
+        {
+          "run": "moving_hitbox_choice.py:restore",
+          "args": {},
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
       "id": "choice-thunder-record",
       "on": "offline",
       "role": "test",
-      "start": "choice-jab-observed",
+      "start": "moving-restore-observed",
       "end": "choice-thunder-record-observed",
       "on_failure": "stop",
       "budget_min": 5,
