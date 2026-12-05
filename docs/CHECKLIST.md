@@ -203,6 +203,39 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   `${var}` in a script file.
 - **M** Each run's outputs kept under its label.
 
+## Physical console
+
+- **C** (a physical Switch run is in scope) The operator confirms one rig owner
+  and the authorized card scope before live input. Keep the claim through
+  checkout, including a failed or interrupted run. The user handles physical
+  connection, disconnection and card exposure. [Console testing](CONSOLE-TESTING.md)
+- **C** (a console session is authorized) Retain the shared row packet, exact
+  release and lineup pins, fixture hashes, private navigation reference hashes
+  and dry-run result from its own output directory. Validate the new shared
+  procedures on Eden separately. Bind the pad mode, actual capture,
+  fresh default-Off install, deliberate activation and native provider reads
+  to the same physical boot. Leave any inherited bridge backup untouched.
+- **C** (a console session reaches rows) Use bridge-first gates with current
+  boot, generation and complete native replies. Keep dispatch, observed effect
+  and human visual grades distinct. Record the exact known dialog, authorized
+  row context and confirmed resume gate. For an unexpected dialog, stop input
+  and retain the untouched screen and evidence for operator handback. Continue independent rows when their setup
+  remains qualified.
+- **C** (a console row makes a picture or timing claim) Use the owned OBS user
+  unit with CPUWeight=10000 and the existing profile. Retain the original, row
+  interval, boundary counters, one-second OBS samples, decoded samples and
+  SHA-256. Stop below 60 GB free on the actual recording volume. Report
+  measured one-second losses over five frames and have a reader document the
+  visible result. Use fenced native game evidence
+  for simulation timing. Book measured rig, capture and review durations
+  with overlaps named. Mark estimates and any unmeasured intervals.
+- **C** (an authorized console session alters card files or stages a bridge)
+  Journal each SD-only operation, maintain independent originals and a
+  run-owned ledger, then verify restored hashes and original directory names
+  with fresh readback after normal close. Reopen only the verified original
+  claim for an interrupted checkout. Release only after verified checkout of
+  the card, final HOME, neutral pad and stopped owned capture unit.
+
 ## Evidence and docs
 
 - **M** The README has one paragraph, a captioned full-screen demo (a

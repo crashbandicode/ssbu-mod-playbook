@@ -153,7 +153,13 @@ class PhysicalTests(unittest.TestCase):
         result = switch_hw.restore_fixture(self.run, self.journal, connect=lambda *a, **kw: wire)
         self.assertFalse(result['ok'])
 
-    def test_positive_up_replays_hw_run_one_pad_and_requires_authenticated_mirror(self):
+    def test_default_up_reads_existing_fixture_without_acquiring_its_backup(self):
+        self.check_physical_up(own_backup=False)
+
+    def test_explicit_fixture_owner_backs_up_and_verifies_authenticated_mirror(self):
+        self.check_physical_up(own_backup=True)
+
+    def check_physical_up(self, own_backup):
         run = self.run / 'session'
         run.mkdir()
         (run / 'parity-session.json').write_text('{"layout_inventory":{},"save_inventory":{}}')
@@ -171,7 +177,7 @@ class PhysicalTests(unittest.TestCase):
         pad.request.side_effect = request
         def capture(args, **kwargs):
             self.assertIn('--physical-boot', args)
-            self.assertEqual(json.loads((run / 'journal.json').read_text())['fixture_state'], 'owned')
+            self.assertEqual(json.loads((run / 'journal.json').read_text())['fixture_state'], 'owned' if own_backup else 'read_only')
             (run / 'bridge/settings.json').write_bytes(DATA)
             return SimpleNamespace(pid=200)
         wire = Wire()
@@ -183,12 +189,20 @@ class PhysicalTests(unittest.TestCase):
               patch.object(switch_hw.subprocess, 'Popen', side_effect=capture)):
             switch_hw.up(run, 'fake', 'hw:1', 'owner', bridge_host='hw:6980', log_file=log,
                          pins=run / 'pins', card_receipt=run / 'card', tr_version=CONTRACT['expected_tr'],
-                         guard_mask=CONTRACT['required_guards'])
+                         guard_mask=CONTRACT['required_guards'], **({'own_bridge_backup': True} if own_backup else {}))
         self.assertEqual(wire.sent, ['providers', 'state ssbu.ui', 'state tr.menu', 'file settings.json', 'file save_states.json',
-                                     'file recording-index.json', 'backup'])
+                                     'file recording-index.json'] + (['backup'] if own_backup else []))
         self.assertEqual(json.loads((run / 'journal.json').read_text())['version'], ARCHIVE['hw-run-1_version'])
         self.assertTrue(json.loads((run / 'instances.json').read_text())['sw']['hardware'])
         self.assertEqual(json.loads((run / 'parity-session.json').read_text())['bridge']['boot'], BOOT)
+
+    def test_read_only_requests_cannot_acquire_or_restore_a_backup_or_move_bodies(self):
+        for request in (b'providers', b'state tr.practice', b'pos', b'file settings.json'):
+            switch_hw.validate_physical_request(request, read_only=True)
+        for request in (b'backup', b'restore', b'pos 0 1 2', b'save', b'load', b'set x 1',
+                        b'item 1', b'bridge off', b'file settings.json\nrestore'):
+            with self.subTest(request=request), self.assertRaises(ValueError):
+                switch_hw.validate_physical_request(request, read_only=True)
 
     def test_save_file_baseline_requires_clean_bytes_or_explicit_enoent(self):
         for name in switch_hw.SAVE_FILES:

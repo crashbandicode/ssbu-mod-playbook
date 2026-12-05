@@ -1,0 +1,77 @@
+# Console testing
+
+Use the shared runner to execute the same native rows on a physical Switch and in Eden. A console grade requires the pinned card release, actual pad input, fresh bridge facts, and a visual review of any claimed picture. Keep the console, dock capture, pad and card access with one rig owner from handover through checkout.
+
+## Prepare the session
+
+1. Select the rows and variants for this release. Use the checked-in packet and its qualified starting fixtures, build pins, recorded inputs and shared route gates. Name screen or fixture dependencies so another owner can tell which rows can continue after a stop. The [native smoke packet](../tools/eden-runner/library/packets/tr-smoke/README.md) shows the shared row structure. Run backend dry-runs and retain the actual Eden row receipts for new shared procedures.
+2. Stage the exact game/update, plugin SHA-256s, expected card inventory and bridge version/ABI/guard mask. Prepare an independent local copy and hash inventory of every original file and directory the rows can alter. Declare the temporary bridge, any run-owned names and the restoration scope. Existing backups, unlisted paths and other card content stay outside the transaction. Pin the pad firmware and mode, the Skyline log source, the bridge endpoint, and the OBS Switch scene, program and output volume.
+3. Prepare the private session file and dry-run it before handover. Set `rig.navigation_profile` to the copied profile with its pinned native images. Keep those images and rig addresses private. The example lists the native states, reference hashes and compared image regions. The dry-run verifies the declared contract, reference bytes and selected packet offline. Use separate fresh output directories for dry-run and live run. [Navigation profile format](../tools/eden-runner/library/console-navigation.example.json)
+4. The operator confirms one rig handover and the authorized card scope before the live command. The user connects and disconnects the Switch, confirms the initial HOME screen and available DBI SD access, and handles physical reseating or manual recovery. Keep credentials out of the session file, handoff and evidence.
+
+```powershell
+& /usr/bin/python3 -I -B tools/eden-runner/console_session.py dry-run SESSION.json --out DRY-RUN-DIRECTORY
+& /usr/bin/python3 -I -B tools/eden-runner/console_session.py run SESSION.json --out LIVE-RUN-DIRECTORY
+```
+
+Use the required [host shell and resource limits](WORKFLOW.md) for these commands. The session uses the canonical runner internally. Keep the live output directory, the session configuration and the journals together. Inspect the last acknowledged phase and observed screen after a stop. Reconcile an ambiguous transaction or action before issuing another write or pad input.
+
+## Admission and rows
+
+- Claim the rig before live actions. The session starts `/usr/bin/obs` in its own systemd user unit with `CPUWeight=10000`, using the existing OBS profile and scene collection. It verifies the unit invocation, native capture scene, source and recording directory. Close any unrelated OBS process before handing over the rig. The session can reopen its own previously verified invocation during checkout. Verify the independent physical plugin and fixture readbacks. When the operator authorizes the temporary bridge, restrict the FTP transaction to the exposed SD path, verify the staged bytes, and independently reread the complete installed lineup. Keep the original files and inventory available locally for checkout.
+- Qualify the actual captured Switch screen, pad firmware, selected mode and neutral state. Start the single Skyline capture before launch. Bind the release’s fresh boot-default-Off install line, the deliberate physical bridge chord, the allowed Title or post-chord Main screen, and the native hello to the same boot and generation. Require matching version, ABI, guards, provider schemas and fresh reply fences. Check the original fixture scope before granting any write-capable setup. A retained open fixture uses the approved read-only admission path and the separate local backup. The inherited guest backup and manifest remain untouched.
+- Start another row only from its qualified native scene and fixture. Prefer bridge observations for facts a provider exposes. Check the schema, boot, generation, complete CRC, freshness, owner and any declared advancing frame or revision. A transport ACK confirms the request. A live movement or game effect requires the corresponding native sample. For One Frame, arm the position fence first and correlate both fighters’ callback frame with the physical input. Bridge transport clocks can advance during a simulation hold.
+- Use the recorded pad segment and verify the first action, each transition, the actual effect and the stated end condition. Preserve a failed attempt before bounded recovery, continue independent rows where safe and rerun dependent rows only after reacquiring their preconditions. Admit exact known stock dialog handling only when defined in the session and backed by a current seen dialog and approved action. The dialog allowlist covers the native `Unable to join` Close and the pinned system `2618-0502` OK in an active join request, the first host stage-vote OK during room creation, and Yes only for the exact confirmation of an ordered Leave. Require current native evidence, the declared row context and the post-action screen. Keep each hint receipt. Any other dialog or an ambiguous screen stops input and retains the untouched screen, still and reason for operator handback.
+- In Local Wireless, verify the intended host and guest in the game. A paired row requires the native request, host approval and actual in-game membership before match Start. An emulator room count or a dispatched pad macro is still an intermediate receipt. Keep a solo room, a paired join, a played match, and the return path as distinct claims. [Shared route gates](ROUTES.md)
+
+## Film and verdicts
+
+Take evidence from the owned OBS Switch program. Capture the qualified starting screen, action and result, and keep the finalized original. One recorder covers the session. The runner splits row files and writes pre/post output and render counters to `recording.jsonl`. The rig samples the actual counters and free space each second in `rig/obs-stats.jsonl`; it refuses to begin or stops the owned recording below 60,000,000,000 free bytes on the recording volume. A stop retains the attempt and blocks further row input. The certifier checks frame count, stream timing, SHA-256 and three sampled decodes. It flags any measured one-second interval in the row with more than five output or render skips. Inspect start, effect and end frames, with up to three visual crop intervals per row. Record any evidence gap and grade what was actually observed. OBS frame rate is capture cadence. For gameplay timing, use the appropriate fenced native simulation evidence. [Video evidence](GIFS.md)
+
+Separate dispatch, setup, runtime result and visual judgment in the report. For a visual row, use the canonical runner’s `record-read` command with the packet manifest, `--out` packet directory, `--rows` row ID, `--reader`, `--verdict`, observed `--text` and `--still` under the row directory. Bind a still from another row with `--capture` when the packet declares the reuse. The independent clause grades are **PASS**, **PRODUCT FAIL**, **PENDING-SETUP**, **NOT PORTED** and **EXCLUDED**. A row is **PARTIAL** when some clauses pass, others remain open or out of scope, and no clause has a product failure. The raw runner can report **RAN-UNVERIFIED** pending an effect judgment. Reuse an original only where its raw observations cover each cited clause. Report the number and kind of rows in the packet. A screen, configuration or controller variant without its own evidence remains open.
+
+## Checkout
+
+Carry out the scoped cleanup after success or a stop. Capture the final live readbacks and close Smash through the witnessed HOME → X → Close path before the authorized card checkout. Preserve the normal close log and inspect it for panic, abort, crash and unmapped accesses. Restore the authorized files from their independently hashed originals, remove only ledger-owned additions whose identity still agrees, and verify complete original file and layout/save inventories and the intended plugin lineup by fresh readback. Leave the inherited bridge backup alone. Retain each journal step and unresolved difference.
+
+Finalize the owned recording, verify the final HOME screen and neutral pad, and stop only the session’s Skyline logger and OBS user unit. Release the rig claim after verification. If checkout is interrupted, keep the claim and journals. For a qualified interrupted session with the game closed and the known card scope available, reopen its persisted claim and recover from its baseline. An unrecognized dialog requires operator handback before recovery input.
+
+```powershell
+& /usr/bin/python3 -I -B tools/eden-runner/console_session.py restore-from-baseline LIVE-RUN-DIRECTORY
+& /usr/bin/python3 -I -B tools/eden-runner/console_session.py report LIVE-RUN-DIRECTORY
+```
+
+Report generation is offline. Keep `results.json` and `RESULTS.md` with packet-level `console-evidence.json`, `CONSOLE-RESULTS.md` and the raw originals, attempts and counters. Record the release pin, boot label, row and clause grades, film integrity, checkout disposition and operator interventions.
+
+## Measured time and booking estimates
+
+Separate rig occupancy, the union of live row intervals, operator interactions and offline work on the critical path. A file can contain setup, a pause, or a blocked interval. Only timestamped interactions support a hands-on total. Recording is normally concurrent with the row. Multiple rows can cite one recording and one setup. During a paired visit, one interval can occupy two rigs. Keep that wall time once in the session clock and charge the overlap to each rig’s booking.
+
+### December 5, 2026 physical sample
+
+The historical session was recipe-driven across the 0.5.0 and 0.5.1 releases. It supplies observed timing for a prior campaign. No full automated console pass has been timed.
+
+| Quantity | Observed | Receipt |
+| --- | ---: | --- |
+| Minimum observed rig occupancy | 8 h 29 min 50.757 s | First witnessed pad input at 00:15:50.646Z through final restore and HOME verification at 08:45:41.404Z. `rig/receipts.jsonl`, `transients-closed.json`. |
+| Recorder wall span | 8 h 23 min 41.379 s | OBS start 00:21:46.780Z through finalized stop 08:45:28.158Z. `recording.jsonl`. |
+| Sum of unique MP4 durations | 8 h 23 min 39.583 s | 166 unique, readable finalized originals. Sum `cuts[].stream.duration` keyed by `media`. `film-inventory.json`. |
+| First setup window | 14 min 23.309 s | First witnessed pad input through first scored footer cut open at 00:30:13.955Z. Includes rig, DBI, bridge installation, boot, qualification and Training entry. `rig/receipts.jsonl`, `film-inventory.json` label `D01-footer`. |
+| Final checkout window | 4 min 33.262 s | Cleanup cut open at 08:41:08.141Z through final HOME/restore receipt. `film-inventory.json` label `v051-cleanup`, `transients-closed.json`. |
+| Successful paired visit block | 12 min 37.075 s | OBS boundary clocks, 06:08:32.895Z to 06:21:09.970Z, within the overall session. This is the successful XPS/console block and has separate earlier network attempts. `rows/v051-LDN-67/verdict.json`. |
+
+The receipts are relative to the retained TrainingRooms campaign directory `artifacts/phase23/hw-console/`. Its `MORNING-REPORT.md` counts 117 feature claims across both builds (38 PASS, 26 PARTIAL, 39 PENDING-SETUP and 14 EXCLUDED). The 48 v0.5.0 and 109 v0.5.1 procedure receipts include controls, repeated cases and bound media. The November register is a separate 112-procedure denominator. None of these counts measures hands-on time or the current shared packet’s execution rate.
+
+### Representative pass estimate
+
+For the historical 122-unit planning baseline (116 numbered claims and six integrated smoke groups), budget **about 4 h 52 min to 6 h 48 min** for one representative execution at a prepared native starting state, one measured setup window and one checkout window. This is a scenario obtained by applying measured physical windows to the prior 35/46/41 workload split. The current packet’s count belongs in its own dry-run report. Reclassify new features and expansions before booking.
+
+| Work class | Units | Example observed wall boundaries | Price per unit |
+| --- | ---: | --- | ---: |
+| Quick menu/check | 35 | Cut open to closed, `EF-DC-01-menu` to `EF-DC-08-hud` | 23.957–36.542 s |
+| Action with native readback | 46 | OBS counter bracket, `v051-D03` to `v051-target-options` | 52.017–159.019 s |
+| Multi-stage representative | 41 | OBS counter bracket, `v051-path-load` to `v051-EF-FS-04` | 321.029–360.078 s |
+
+Compute each endpoint as `35 × quick + 46 × action + 41 × multi + 863.309 + 273.262` seconds. The quick timings use the named `film-inventory.json` cut end minus start. The other timings use `obs.after.wall − obs.before.wall` in each named `rows/<row>/verdict.json`. The row boundaries already include concurrent native film. The older proxy source is the retained `artifacts/phase23/hw-parity/ESTIMATE-DRAFT.md`.
+
+Add separately booked paired joins, additional cold boots and card exchanges, fixture changes beyond the sampled setup/checkout, remaining feature variants, retries, and any film export or review on the critical path. Avoid counting known overlaps twice. Use the slower concurrent lane plus the serial review when budgeting parallel Eden and Switch work. Unsupported or unqualified rows still need a demonstrated route and an independent time budget. The estimate gives a reservation model. A measured full-pass duration is still open.

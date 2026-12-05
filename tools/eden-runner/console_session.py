@@ -1,0 +1,330 @@
+"""Run a physical parity campaign. Dry-run validates local inputs without opening a device."""
+import argparse
+import contextlib
+import ftplib
+import hashlib
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import sys
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import console_fixtures as fixtures
+import console_rows
+import parity_admission
+import parity_ftp
+import runner
+from physical_bridge import atomic_json
+
+
+def load(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def hash_file(path):
+    with Path(path).open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def completed_add(journal, pins):
+    if not journal or journal[-1]["phase"] != "verified":
+        raise ValueError("bridge install transaction is incomplete")
+    files = next(op["files"] for op in reversed(journal) if op["phase"] == "after")
+    receipt = {"state": "verified_in_place", "all_operations_closed": True, "plugin_names_verify": sorted(files),
+               "verify": {parity_admission.PLUGIN_DIR + "/" + name: value for name, value in files.items()}}
+    parity_admission.verify_lineup(pins, receipt)
+    return receipt
+
+
+def prepare(config_path, out):
+    """Bind checked-in packets using local source pins. This opens no rig clients."""
+    import subprocess
+    config = load(config_path)
+    def path(value):
+        return str((config_path.resolve().parent / value).resolve())
+    rig = config["rig"]
+    for field in ("pins", "navigation_profile"):
+        rig[field] = path(rig[field])
+    if isinstance(rig["parity_session"], str):
+        rig["parity_session"] = path(rig["parity_session"])
+    for field in ("baseline", "source"):
+        config["ftp"][field] = path(config["ftp"][field])
+    for packet in config["packets"]:
+        if "manifest" in packet:
+            packet["manifest"] = path(packet["manifest"])
+            continue
+        family = packet["family"]
+        if not re.fullmatch(r"hw-[a-z0-9-]+", family) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", packet["name"]):
+            raise ValueError("unexpected packet family or selection name")
+        builder = HERE / "library" / "packets" / family / "materialize.py"
+        dest = out / "materialized" / packet["name"]
+        args = [sys.executable, str(builder), str(dest), "--instance", "sw", "--hardware",
+                "--tree", path(config["source_tree"])]
+        if family == "hw-cpu-vis":
+            args += ["--bridge-tree", path(config["bridge_tree"]), "--pins", rig["pins"]]
+        subprocess.run(args, check=True)
+        packet["manifest"] = str(dest / "rows.json")
+    return config
+
+
+def validate(config):
+    if config.get("schema") != 1 or not config.get("packets"):
+        raise ValueError("session needs schema 1 and a packet order")
+    rig = config["rig"]
+    from console_navigation import validate_profile
+    validate_profile(rig["navigation_profile"])
+    ftp = config["ftp"]
+    if (ftp["host"].casefold() != rig["bridge_host"].rpartition(":")[0].casefold()
+            or not 1 <= int(ftp["port"]) <= 65535):
+        raise ValueError("SD FTP must name the nominated console")
+    pins = load(rig["pins"])["plugins"]
+    base = load(ftp["baseline"])
+    bridge = pins[parity_ftp.NAME]
+    if (bridge not in (parity_ftp.SHA, parity_ftp.CANDIDATE_SHA)
+            or Path(ftp["source"]).stat().st_size != parity_ftp.SIZE or hash_file(ftp["source"]) != bridge):
+        raise ValueError("bridge source differs from the approved pin")
+    baseline = base.get("files", {})
+    if base.get("phase") != "verified" or len(baseline) != 20 or len(pins) != 21 or {
+            name: entry["sha256"] for name, entry in baseline.items()} != {n: sha for n, sha in pins.items() if n != parity_ftp.NAME}:
+        raise ValueError("before and installed plugin lineups disagree")
+    gates = []
+    names = set()
+    for packet in config["packets"]:
+        name = packet["name"]
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name) or name in names:
+            raise ValueError("invalid or duplicate packet name")
+        names.add(name)
+        manifest = Path(packet["manifest"])
+        plan = load(manifest)
+        gate = runner.up_check(manifest)
+        if gate["errors"]:
+            raise ValueError(f"{name}: {gate['errors']}")
+        if plan["target"]["plugin"]["nro_sha256"] != pins[parity_admission.TR]:
+            raise ValueError(f"{name}: TrainingRooms pin differs")
+        if load(manifest.parent / "card-pins.json")["plugins"] != pins:
+            raise ValueError(f"{name}: packet plugin set differs")
+        rows = runner.expand_library(plan)["rows"]
+        ids = {r["id"] for r in rows}
+        selected = packet.get("rows", [r["id"] for r in rows])
+        if (not selected or len(set(selected)) != len(selected) or not set(selected) <= ids
+                or not set(packet.get("measure_after", ())) <= set(selected)):
+            raise ValueError(f"{name}: invalid selection or control probe")
+        for row in rows:
+            console_rows.footprint(row)
+        if not plan.get("session_recording", {}).get("per_row_files") or plan["session_recording"].get("on") != "sw":
+            raise ValueError(f"{name}: needs per-row OBS files on sw")
+        gates.append({"packet": name, "selected": selected, "sha256": hash_file(manifest),
+                      "inputs": runner.packet_gate.inputs_identity(manifest.parent, plan)})
+    return {"packets": gates, "plugins": pins, "baseline_sha256": hash_file(ftp["baseline"])}
+
+
+class Console:
+    def __init__(self, config, out, rig):
+        self.config, self.out, self.rig = config, Path(out), rig
+        self.baseline = self.out / "data"
+        self.pins = load(config["rig"]["pins"])
+        self.history_path = self.out / "session-journal.json"
+        self.history = load(self.history_path) if self.history_path.exists() else []
+
+    def mark(self, stage, state, **detail):
+        import datetime
+        event = {"stage": stage, "state": state, "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(), **detail}
+        self.history.append(event)
+        atomic_json(self.history_path, self.history)
+
+    def done(self, name):
+        return any(e["stage"] == name and e["state"] == "verified" for e in self.history)
+
+    def stage(self, name, action, *, retry=False):
+        if self.done(name):
+            return
+        if any(e["stage"] == name for e in self.history) and not retry:
+            raise RuntimeError(f"{name}: interrupted; inspect the existing transaction before further input")
+        self.mark(name, "started")
+        try:
+            action()
+        except BaseException as exc:
+            self.mark(name, "stopped", reason=str(exc))
+            raise
+        self.mark(name, "verified")
+
+    @contextlib.contextmanager
+    def sd(self):
+        spec = self.config["ftp"]
+        with ftplib.FTP(timeout=15) as ftp:
+            ftp.connect(spec["host"], spec["port"])
+            ftp.login()
+            yield ftp
+
+    def checkout(self):
+        with self.sd() as ftp:
+            fixtures.checkout(ftp, self.baseline)
+
+    def transaction(self, mode):
+        ftp = self.config["ftp"]
+        out = self.out / ("bridge-" + mode)
+        current = self.out / "bridge-add" / "journal.json"
+        if out.exists():
+            prior = load(out / "journal.json")
+            if prior[0].get("mode") != mode or prior[-1]["phase"] != "verified":
+                raise RuntimeError(f"{out}: incomplete FTP transaction; retain the rig and all readbacks")
+        else:
+            parity_ftp.run(SimpleNamespace(mode=mode, host=ftp["host"], port=ftp["port"], out=out,
+                            baseline=Path(ftp["baseline"]), source=Path(ftp["source"]), current=current if mode=="remove" else None,
+                            training_sha=self.pins["plugins"][parity_admission.TR], bridge_sha=self.pins["plugins"][parity_ftp.NAME]))
+        if mode == "add":
+            atomic_json(self.out / "installed.json", completed_add(load(current), self.pins))
+        else:
+            after = next(e["files"] for e in reversed(load(out / "journal.json")) if e["phase"]=="after")
+            if after != load(ftp["baseline"])["files"]:
+                raise RuntimeError("removed bridge but baseline plugin readback differs")
+
+    def admission_config(self):
+        original = load(self.baseline / "baseline.json")["files"]
+        owned = load(self.baseline / "owned.json")
+        active = {**original, **owned}
+        spec = self.config["rig"]["parity_session"]
+        spec = dict(spec) if isinstance(spec, dict) else load(spec)
+        spec["file_inventory"] = {name: item["sha256"] for name, item in original.items()}
+        for field, folder in (("layout_inventory", "layouts"), ("save_inventory", "saves")):
+            spec[field] = {name: item["sha256"] for name, item in active.items() if
+                           re.fullmatch(folder + r"/[^/]+\.json", name)}
+        return spec
+
+    def packets(self):
+        for packet in self.config["packets"]:
+            name = packet["name"]
+            if packet.get("new_boot"):
+                self.stage("cold-" + name, lambda: self.rig.cold_restart(parity_session=self.admission_config(),
+                                                                          card_receipt=self.out / "installed.json"))
+            directory = self.rig.run / ("packet-" + name)
+            index = self.out / "packet-paths.json"
+            paths = load(index) if index.exists() else {}
+            paths[name] = str(directory)
+            atomic_json(index, paths)
+            def execute():
+                result = console_rows.play_packet(packet, self.rig, self.baseline, directory)
+                if result != "DONE":
+                    raise RuntimeError(f"{name}: runner ended {result}")
+            self.stage("packet-" + name, execute)
+
+    def preclose(self):
+        from console_observe import Observations
+        journal = load(self.rig.run / "journal.json")
+        obs = Observations(self.rig.run, journal["physical_identity"]["boot"])
+        owned = load(self.baseline / "owned.json")
+        # Include native saves whose write completed during a row interrupted before after().
+        for name, digest in console_rows.native_owned(self.rig.run).items():
+            if owned.get(name, {}).get("sha256") != digest:
+                observed = obs.file_digest(name)
+                if observed != digest:
+                    raise RuntimeError("unverified native output: " + name)
+                fixtures.record_owned(self.baseline, "native-course", name, digest)
+        owned = load(self.baseline / "owned.json")
+        named = {name for changes in console_rows.read(self.baseline / "row-hashes.json", {}).values() for name in changes}
+        current = {name: obs.file_digest(name) for name in sorted(named | owned.keys())}
+        if any(current[n] != entry["sha256"] for n, entry in owned.items()):
+            raise RuntimeError("run-owned output changed after the final row")
+        atomic_json(self.baseline / "preclose.json", current)
+
+    def restore(self):
+        # The terminal directory and every original byte are independently checked via DBI.
+        with self.sd() as ftp:
+            fixtures.restore(ftp, self.baseline, load(self.baseline / "preclose.json"))
+
+    def cleanup(self):
+        self.stage("preclose", self.preclose, retry=True)
+        self.stage("down", self.rig.down)
+        self.stage("game-closed-sd-only", self.rig.close_to_dbi)
+        self.stage("data-restored", self.restore, retry=True)
+        self.stage("bridge-removed", lambda: self.transaction("remove"), retry=True)
+        self.stage("home", self.rig.finish_home)
+        self.stage("obs-stopped", self.rig.stop_obs)
+        checkout = {"verified": True, "plugins": str(self.out / "bridge-remove/journal.json"),
+                    "fixtures": str(self.baseline / "restore.json")}
+        self.stage("released", lambda: self.rig.release(checkout))
+
+    def run(self):
+        self.stage("claimed", self.rig.claim)
+        self.stage("recording", self.rig.start_obs)
+        self.stage("sd-only", self.rig.open_dbi)
+        self.stage("baseline", self.checkout)
+        self.stage("bridge-added", lambda: self.transaction("add"), retry=True)
+        self.rig.config.update(card_receipt=self.out / "installed.json", parity_session=self.admission_config())
+        self.stage("launched", self.rig.launch)
+        self.stage("admitted", self.rig.admit)
+        try:
+            self.packets()
+        finally:
+            if self.rig.state.get("navigation_stop"):
+                self.mark("handback", "stopped", reason="unrecognized native dialog", observation=self.rig.state["navigation_stop"])
+            else:
+                self.cleanup()
+
+
+def report(config, out):
+    paths = console_rows.read(out / "packet-paths.json", {})
+    docs = []
+    for spec in config["packets"]:
+        directory = Path(paths.get(spec["name"], out / "unflown" / spec["name"]))
+        docs.append((spec["name"], console_rows.certify_packet(spec, directory, out / "rig" / "obs-stats.jsonl")))
+    totals = {grade: sum(doc["totals"][grade] for _, doc in docs) for grade in console_rows.console_evidence.GRADES}
+    row_totals = {grade: sum(doc["row_totals"][grade] for _, doc in docs) for grade in console_rows.console_evidence.ROW_GRADES}
+    atomic_json(out / "results.json", {"totals": totals, "row_totals": row_totals, "packets": [name for name, _ in docs]})
+    text = ["# Console session", "", "| Grade | Rows | Clauses |", "| --- | ---: | ---: |"] + [
+        f"| {grade} | {count} | {totals.get(grade, '—')} |" for grade, count in row_totals.items()]
+    for name, _ in docs:
+        folder = Path(paths.get(name, out / "unflown" / name))
+        text += ["", "## " + name, "", (folder / "CONSOLE-RESULTS.md").read_text()]
+    (out / "RESULTS.md").write_text("\n".join(text) + "\n")
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("mode", choices=("dry-run", "run", "restore-from-baseline", "report"))
+    cli.add_argument("session", type=Path, help="configuration for run/dry-run, output directory for restore/report")
+    cli.add_argument("--out", type=Path)
+    args = cli.parse_args(argv)
+    if args.mode in ("restore-from-baseline", "report"):
+        out = args.session.resolve()
+        config = load(out / "session.json")
+    else:
+        if not args.out:
+            cli.error("specify a fresh --out on host storage")
+        out = args.out.resolve()
+        out.mkdir(mode=0o700, parents=True, exist_ok=False)
+        config = prepare(args.session, out)
+        plan = validate(config)
+        atomic_json(out / "session.json", config)
+        atomic_json(out / "dry-run.json", plan)
+        if args.mode == "dry-run":
+            print(f"Dry-run validated {len(plan['packets'])} packet(s): {out}")
+            return 0
+    if args.mode == "report":
+        report(config, out)
+        return 0
+    from console_rig import RigAdapter
+    rig = RigAdapter(config["rig"], out)
+    session = Console(config, out, rig)
+    try:
+        if args.mode == "restore-from-baseline":
+            if not session.done("baseline") or not session.done("bridge-added"):
+                raise RuntimeError("no verified session checkout and bridge-add receipt; inspect the transaction journal")
+            rig.claim(existing=True)
+            session.cleanup()
+        else:
+            session.run()
+    finally:
+        rig.close()
+        if session.done("admitted"):
+            report(config, out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -176,6 +176,48 @@ def confirmed_split(ctx, label):
     return result
 
 
+def session_row_receipt(ctx, receipt):
+    """This take belongs to the live runner row. Certification follows OBS file close."""
+    current = getattr(ctx.runner, 'current_row', None) or {}
+    file = getattr(ctx.runner, 'session_file', None) or {}
+    return bool(physical_instance(ctx) and file.get('path') and file.get('row') == current.get('id')
+                and receipt.get('session_row') == current.get('id') and receipt.get('source') == file['path']
+                and receipt.get('pending_finalization') is True and isinstance(receipt.get('started_ms'), (float, int))
+                and receipt.get('ended_ms', -1) >= receipt['started_ms'])
+
+
+@contextmanager
+def obs_row_marks(ctx, name, cap, before, after, stop_after_body, on_started):
+    import routes
+    file = ctx.runner.session_file or {}
+    row = ctx.runner.current_row['id']
+    if file.get('row') != row or not file.get('path') or not isinstance(file.get('file_rec_ms'), (int, float)):
+        raise RuntimeError('missing confirmed OBS split before row input')
+    marks = []
+    def cue(label):
+        result = ctx.call('recording.session_mark', {'label': f'{row}:{name}:{label}'})
+        ms = result.get('rec_ms')
+        if not result.get('active') or not isinstance(ms, (int, float)) or ms < file['file_rec_ms']:
+            raise RuntimeError('OBS failed to mark the active row file')
+        marks.append({'label': label, 'rec_ms': ms, 'seconds': (ms-file['file_rec_ms'])/1000})
+    cue('take-start')
+    until = time.monotonic() + cap
+    if on_started:
+        on_started(None)
+    time.sleep(before)
+    yield cue
+    time.sleep(after)
+    if time.monotonic() > until:
+        raise RuntimeError('OBS row take exceeded its cap')
+    while not stop_after_body and (remaining := until-time.monotonic()) > 0:
+        ctx.check_stop()
+        time.sleep(min(.25, remaining))
+    cue('take-end')
+    routes._save(ctx, name + '-take', {'backend': 'obs', 'source': file['path'], 'session_row': row,
+                 'pending_finalization': True, 'started_ms': marks[0]['rec_ms'], 'ended_ms': marks[-1]['rec_ms'],
+                 'marks': marks})
+
+
 @contextmanager
 def obs_take(ctx, name, cap, before, after, stop_after_body, on_started):
     import routes
@@ -249,7 +291,8 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
     if physical_instance(ctx):
         if backend not in (None, 'obs', 'native'):
             raise ValueError('physical film backend must be obs')
-        with obs_take(ctx, name, cap, before, after, stop_after_body, on_started) as cue:
+        capture = obs_row_marks if getattr(ctx.runner, 'session_checks', None) else obs_take
+        with capture(ctx, name, cap, before, after, stop_after_body, on_started) as cue:
             yield cue
         return
     if backend == 'desktop':

@@ -1,0 +1,434 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import console_rig as rig
+
+
+class RigAdapterTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+        (self.out / 'movies').mkdir()
+        self.timeline = []
+        self.config = {'owner': 'test-owner', 'device': '/dev/tty-test', 'log_host': 'console:6969',
+                       'bridge_host': 'console:6970', 'firmware': 'switch-pad/test', 'mode': 'pro',
+                       'tr_version': 'test-build', 'guard_mask': 1, 'pins': self.out / 'pins.json',
+                       'parity_session': {'layout_inventory': {}, 'save_inventory': {}},
+                       'navigation_profile': self.out / 'navigation.json',
+                       'obs': {'scene': 'switch', 'source': 'native-input', 'directory': self.out / 'movies'}}
+        self.claim_file = self.out / 'claim.json'
+        self.service_up = False
+        self.service_invocation = 'fake-invocation'
+        self.free_space = 100_000_000_000
+        self.commands = []
+        self.engine = self.FakeObs(self.out / 'movies', self.timeline)
+        self.pad = self.FakePad(self.timeline)
+        self.patch('console_rig.console_navigation.validate_profile', return_value={})
+        self.patch('console_rig.switch_hw.claim_rig', side_effect=self.claim)
+        self.patch('console_rig.switch_hw.require_claim', side_effect=self.require)
+        self.patch('console_rig.switch_hw._client', return_value=self.pad)
+        self.patch('console_rig.switch_hw.up', side_effect=self.up)
+        self.patch('console_rig.switch_hw.down', side_effect=self.down)
+        self.patch('console_rig._open_obs', return_value=self.engine)
+        self.patch('console_rig._unit_status', side_effect=self.service)
+        self.patch('console_rig._user_command', side_effect=self.command)
+        self.patch('console_rig.host_os.argv_has', return_value=True)
+        self.patch('console_rig.shutil.disk_usage', side_effect=self.space)
+        self.patch('console_rig.console_navigation.Navigator', side_effect=self.navigator)
+        self.a = rig.RigAdapter(self.config, self.out)
+        self.addCleanup(self.a.close)
+
+    def patch(self, target, **kw):
+        p = patch(target, **kw)
+        with self.subTest(dependency=target):
+            value = p.start()
+        self.addCleanup(p.stop)
+        return value
+
+    def space(self, directory):
+        self.assertEqual(directory, self.out / 'movies')
+        return SimpleNamespace(free=self.free_space)
+
+    def service(self, unit):
+        if not self.service_up:
+            return {'LoadState': 'not-found'}
+        return {'LoadState': 'loaded', 'ActiveState': 'active', 'Transient': 'yes', 'MainPID': '421',
+                'InvocationID': self.service_invocation, 'CPUWeight': '10000'}
+
+    def command(self, *argv):
+        self.commands.append(argv)
+        if argv[0].endswith('pgrep'):
+            return SimpleNamespace(returncode=1)
+        if argv[0].endswith('systemd-run'):
+            self.assertIn('--property=CPUWeight=10000', argv)
+            self.assertEqual(argv[-1:], ('/usr/bin/obs',))
+            self.timeline.append('unit start')
+            self.service_up = True
+        elif argv[0].endswith('systemctl') and 'stop' in argv:
+            self.timeline.append('unit stop')
+            self.service_up = False
+        else:
+            raise AssertionError(argv)
+        return SimpleNamespace(returncode=0)
+
+    def claim(self, run, device, owner):
+        self.timeline.append('claim')
+        if self.claim_file.exists():
+            raise RuntimeError('foreign claim')
+        self.claim_file.write_text(json.dumps({'run': str(run), 'owner': owner, 'device': device, 'since': 'test'}))
+        return {'claim': str(self.claim_file), 'claim_since': 'test', 'owner': owner, 'device': device}
+
+    def require(self, run, claim):
+        actual = json.loads(self.claim_file.read_text())
+        if (actual['run'], actual['owner'], actual['device'], actual['since']) != (
+                claim['session_root'], claim['owner'], claim['device'], claim['claim_since']):
+            raise RuntimeError('changed claim')
+        return self.claim_file, actual
+
+    def up(self, run, *args, **kw):
+        self.timeline.append('up')
+        self.assertTrue(self.engine.active)
+        self.assertEqual(kw['session_claim']['claim'], str(self.claim_file))
+        self.assertFalse(kw['own_bridge_backup'])
+        self.assertEqual(kw['session_claim']['session_root'], str(self.a.root))
+        expected = run / 'skyline.log'
+        self.assertEqual(Path(kw['log_file']), expected)
+        self.assertEqual(kw['boot_log_start'], 0)
+        boot = '7' if run == self.a.root else '8'
+        (run / 'journal.json').write_text(json.dumps({'fixture_state': 'read_only', 'physical_identity': {'boot': boot}}))
+        (run / 'instances.json').write_text(json.dumps({'sw': {'socket': 'usb:///dev/tty-test'}}))
+
+    def down(self, run):
+        self.timeline.append('down')
+        file = run / 'journal.json'
+        current = json.loads(file.read_text())
+        current['down_result'] = {'reset': True, 'released': False, 'bridge_restore': {'state': 'read_only', 'sent': False}}
+        file.write_text(json.dumps(current))
+
+    def navigator(self, client, profile, out):
+        test = self
+        class Nav:
+            def route(self, name, *, context=None):
+                test.timeline.append(name)
+                state = {'home-dbi-sd-ftp': 'ftp-active', 'dbi-exit-launch-game': 'smash-title',
+                         'game-home-close-dbi-sd-ftp': 'ftp-active', 'dbi-exit-home': 'home-album'}[name]
+                return {'state': state, 'receipt': 'local'}
+        return Nav()
+
+    class FakePad:
+        def __init__(self, timeline):
+            self.timeline = timeline
+
+        def request(self, method, params=None):
+            self.timeline.append(method)
+            values = {'backend': 'usb', 'state': 'reachable', 'fw': 'switch-pad/test', 'mode': 'pro',
+                      'usb_mounted': '1'}
+            return {'ok': True, 'result': values if method == 'status' else {}}
+
+        def close(self):
+            pass
+
+    class FakeObs:
+        def __init__(self, root, timeline):
+            self.root, self.timeline = root, timeline
+            self.client = self
+            self.current_file, self.active = None, False
+            self.serial = 0
+            self.source, self.scene = 'native-input', 'switch'
+            self.events = []
+
+        def new_file(self):
+            self.serial += 1
+            target = self.root / f'rec-{self.serial}.mp4'
+            target.write_bytes(bytes(range(self.serial)))
+            self.current_file = str(target)
+
+        def newest_output(self):
+            files = sorted(self.root.glob('rec-*.mp4'))
+            return files[-1] if files else None
+
+        def pump(self, timeout):
+            pass
+
+        def take_events(self, kind):
+            selected = [event for event in self.events if event['type'] == kind]
+            self.events = [event for event in self.events if event['type'] != kind]
+            return selected
+
+        def request(self, method, params=None):
+            return {'GetRecordStatus': {'outputActive': self.active, 'outputDuration': self.serial * 1000},
+                    'GetRecordDirectory': {'recordDirectory': str(self.root)},
+                    'GetCurrentProgramScene': {'currentProgramSceneName': self.scene},
+                    'GetSceneItemList': {'sceneItems': [{'sourceName': self.source, 'sceneItemEnabled': True,
+                                                        'inputKind': 'v4l2_input'}]},
+                    'GetStats': {'outputSkippedFrames': 1, 'renderSkippedFrames': 1,
+                                 'outputTotalFrames': 10, 'renderTotalFrames': 11}}[method]
+
+        def handle(self, method, params):
+            if method == 'recording.session_start':
+                self.timeline.append('OBS start')
+                self.active = True
+                self.new_file()
+                self.events.append({'type': 'RecordStateChanged', 'wall': rig.time.time(),
+                                    'data': {'outputState': 'OBS_WEBSOCKET_OUTPUT_STARTING'}})
+                return {'path': self.current_file, 'started_wall': rig.time.time(), 'already_active': False}
+            if method == 'recording.session_mark':
+                return {'rec_ms': self.serial * 1000, 'active': True, 'wall': rig.time.time()}
+            if method == 'recording.session_split':
+                old = self.current_file
+                self.new_file()
+                return {'active': True, 'split_ok': True, 'new_path': self.current_file, 'prev_path': old,
+                        'wall': rig.time.time(), 'file_wall': rig.time.time(), 'file_rec_ms': 1000 * self.serial,
+                        'closed': [{'path': old, 'finalized': True}], 'late_paths': []}
+            if method == 'recording.session_stop':
+                self.active = False
+                self.timeline.append('OBS stop')
+                return {'was_active': True, 'finalized': True, 'path': self.current_file,
+                        'stopped_wall': rig.time.time(), 'late_paths': []}
+            raise AssertionError(method)
+
+        def close(self):
+            pass
+
+    def test_terminal_release_preserves_claim_until_verified_shutdown_and_checkout(self):
+        self.a.claim()
+        self.a.start_obs()
+        self.a.open_dbi()
+        with patch.object(self.a, '_start_skyline', side_effect=lambda: self.timeline.append('Skyline starts')), \
+                patch.object(self.a, '_stop_skyline', return_value={'clean': True}):
+            self.a.launch()
+            self.a.admit(card_receipt=self.out / 'card.json')
+            self.a.down()
+            self.assertTrue(self.claim_file.is_file())
+            self.a.close_to_dbi()
+        self.a.finish_home()
+        self.a.stop_obs()
+        with self.assertRaisesRegex(RuntimeError, 'checkout'):
+            self.a.release({'verified': False})
+        self.assertTrue(self.claim_file.is_file())
+        with self.assertRaisesRegex(RuntimeError, 'session-owned plugins'):
+            self.a.release({'verified': True})
+        plugins = self.out / 'bridge-remove' / 'journal.json'
+        fixtures = self.out / 'data' / 'restore.json'
+        plugins.parent.mkdir()
+        fixtures.parent.mkdir()
+        plugins.write_text(json.dumps([{'mode': 'remove'}, {'phase': 'verified'}]))
+        fixtures.write_text(json.dumps([{'operation': 'restored'}]))
+        checkout = {'verified': True, 'plugins': plugins, 'fixtures': fixtures}
+        with self.assertRaisesRegex(RuntimeError, 'no terminal verification'):
+            self.a.release(checkout)
+        self.assertTrue(self.claim_file.is_file())
+        fixtures.write_text(json.dumps([{'operation': 'verified'}]))
+        self.a.release(checkout)
+        self.assertFalse(self.claim_file.exists())
+        self.assertLess(self.timeline.index('Skyline starts'), self.timeline.index('dbi-exit-launch-game'))
+        self.assertLess(self.timeline.index('down'), self.timeline.index('game-home-close-dbi-sd-ftp'))
+        self.assertLess(self.timeline.index('dbi-exit-home'), self.timeline.index('OBS stop'))
+        self.assertLess(self.timeline.index('OBS stop'), self.timeline.index('unit stop'))
+        self.assertGreaterEqual(len((self.a.root / 'obs-stats.jsonl').read_text().splitlines()), 1)
+
+    def test_existing_output_is_foreign_before_start(self):
+        self.a.claim()
+        self.engine.active = True
+        with self.assertRaisesRegex(RuntimeError, 'already recording'):
+            self.a.start_obs()
+        self.assertNotIn('OBS start', self.timeline)
+        self.assertNotIn('OBS stop', self.timeline)
+
+    def test_runner_marks_stats_and_closes_its_file_without_stopping_owned_obs(self):
+        self.a.claim()
+        started = self.a.start_obs()
+        c = self.a.runner_client('usb:///dev/tty-test')
+        first = c.request('recording.session_start')['result']
+        self.assertEqual(first['path'], started['path'])
+        before = c.request('recording.session_split', {'label': 'qa:row-start'})['result']
+        self.assertLessEqual(before['obs']['wall'], before['wall'])
+        after = c.request('recording.session_mark', {'label': 'qa:row-end'})['result']
+        self.assertGreaterEqual(after['obs']['wall'], after['wall'])
+        self.assertEqual(after['obs']['source'], 'native-input')
+        row_end = c.request('recording.session_stop')['result']
+        self.assertTrue(row_end['finalized'])
+        self.assertEqual(row_end['path'], before['new_path'])
+        self.assertTrue(self.engine.active)
+        self.assertNotIn('OBS stop', self.timeline)
+        c.close()
+        self.assertIsNone(self.a._pad)
+        self.assertIsNot(c, self.a.runner_client('usb:///dev/tty-test'))
+
+    def test_cold_restart_preserves_a_single_claim_and_observes_new_boot(self):
+        self.a.claim()
+        self.a.start_obs()
+        with patch.object(self.a, '_start_skyline', side_effect=lambda: self.timeline.append('Skyline starts')), \
+                patch.object(self.a, '_stop_skyline', return_value={'clean': True}):
+            self.a.launch()
+            first = self.a.admit(card_receipt=self.out / 'card.json')
+            second = self.a.cold_restart(card_receipt=self.out / 'card.json')
+        self.assertNotEqual(first['boot'], second['boot'])
+        self.assertEqual(self.a.run, self.a.root / 'boot-2')
+        self.assertEqual(self.timeline.count('claim'), 1)
+        self.assertEqual(self.timeline.count('OBS start'), 1)
+        self.assertEqual(self.timeline.count('up'), 2)
+        self.assertEqual(self.timeline.count('game-home-close-dbi-sd-ftp'), 1)
+        self.assertTrue((self.a.root / 'journal.json').is_file())
+        self.assertTrue(self.claim_file.is_file())
+
+    def test_restore_reopens_claim_exact_recorder_and_interrupted_packet(self):
+        with self.assertRaisesRegex(RuntimeError, 'no persisted console claim'):
+            self.a.claim(existing=True)
+        self.a.claim()
+        self.a.start_obs()
+        with patch.object(self.a, '_start_skyline'):
+            self.a.launch()
+        self.a.admit(card_receipt=self.out / 'card.json')
+        c = self.a.runner_client('usb:///dev/tty-test')
+        c.request('recording.session_start')
+        opened = c.request('recording.session_split', {'label': 'interrupted:row-start'})['result']['new_path']
+        self.a.close()
+        self.engine.current_file = None
+        b = rig.RigAdapter(self.config, self.out)
+        self.addCleanup(b.close)
+        b.claim(existing=True)
+        b.down()
+        self.assertEqual(b._boot()['interrupted_recording']['path'], opened)
+        self.assertEqual(self.timeline.count('claim'), 1)
+        self.assertEqual(self.timeline.count('down'), 1)
+        self.assertNotIn('OBS stop', self.timeline)
+        self.assertTrue(self.engine.active)
+        self.assertTrue(self.claim_file.is_file())
+
+    def test_restore_refuses_mismatched_config_and_foreign_file(self):
+        self.a.claim()
+        self.a.start_obs()
+        self.a.close()
+        wrong = rig.RigAdapter({**self.config, 'device': '/dev/other'}, self.out)
+        with self.assertRaisesRegex(RuntimeError, 'private console configuration'):
+            wrong.claim(existing=True)
+        b = rig.RigAdapter(self.config, self.out)
+        self.addCleanup(b.close)
+        b.claim(existing=True)
+        self.engine.new_file()
+        self.engine.current_file = None
+        with self.assertRaisesRegex(RuntimeError, 'rebind'):
+            b.stop_obs()
+        self.assertNotIn('OBS stop', self.timeline)
+
+    def test_existing_unit_is_refused_and_only_own_invocation_can_stop(self):
+        self.a.claim()
+        self.service_up = True
+        with self.assertRaisesRegex(RuntimeError, 'without a session receipt'):
+            self.a.start_obs()
+        self.assertFalse(self.commands)
+        self.service_up = False
+        self.a.start_obs()
+        self.service_invocation = 'replacement'
+        with self.assertRaisesRegex(RuntimeError, 'session ownership'):
+            self.a._stop_service()
+        self.assertNotIn('unit stop', self.timeline)
+
+    def test_owned_disk_monitor_stops_exact_recording_before_further_input(self):
+        self.a.claim()
+        original = self.a.start_obs()['path']
+        self.free_space = rig.MIN_RECORDING_FREE - 1
+        self.a._watch_thread.join(timeout=3)
+        self.assertFalse(self.a._watch_thread.is_alive())
+        samples = [json.loads(line) for line in (self.a.root / 'obs-stats.jsonl').read_text().splitlines()]
+        self.assertGreaterEqual(len(samples), 2)
+        self.assertEqual(samples[-1]['free_bytes'], self.free_space)
+        self.assertGreaterEqual(samples[-1]['wall'] - samples[0]['wall'], .8)
+        self.assertEqual(self.a.state['recording_fault']['stop']['path'], original)
+        self.assertTrue(self.a.state['obs']['finalized'])
+        self.assertFalse(self.engine.active)
+        c = self.a.runner_client('usb:///dev/tty-test')
+        with self.assertRaisesRegex(RuntimeError, 'below 60 GB'):
+            c.request('input.button', {'button': 'a'})
+        self.assertNotIn('input.button', self.timeline)
+        self.assertNotIn('unit stop', self.timeline)
+        self.assertTrue(self.claim_file.is_file())
+
+    def test_below_floor_refuses_before_starting_service_or_recording(self):
+        self.a.claim()
+        self.free_space = rig.MIN_RECORDING_FREE - 1
+        with self.assertRaisesRegex(RuntimeError, 'at least 60 GB'):
+            self.a.start_obs()
+        self.assertFalse(self.commands)
+        self.assertNotIn('OBS start', self.timeline)
+
+    def test_unexpected_screen_evidence_stops_any_later_pad_request(self):
+        self.a.claim()
+        self.a.start_obs()
+        with patch('console_rig.console_navigation.Navigator') as mock_nav:
+            mock_nav.return_value.route.side_effect = rig.console_navigation.NavigationBlocked(
+                'native screen mismatch', {'still': '/private/still.png'})
+            with self.assertRaises(rig.console_navigation.NavigationBlocked):
+                self.a.open_dbi()
+        self.assertEqual(self.a.state['navigation_stop']['still'], '/private/still.png')
+        c = self.a.runner_client('usb:///dev/tty-test')
+        with self.assertRaisesRegex(RuntimeError, 'operator handback'):
+            c.request('input.button', {'button': 'a'})
+        self.assertNotIn('input.button', self.timeline)
+
+    def test_changed_obs_program_refuses_stop(self):
+        self.a.claim()
+        self.a.start_obs()
+        self.engine.scene = 'another'
+        with self.assertRaisesRegex(RuntimeError, 'program'):
+            self.a.stop_obs()
+        self.assertTrue(self.engine.active)
+
+
+class RealClaimFenceTests(unittest.TestCase):
+    def test_exact_root_child_and_wrong_identity_before_pad_or_directory_creation(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            session = root / 'session'
+            session.mkdir()
+            child = session / 'boot-2'
+            child.mkdir()
+            file = root / 'claim.json'
+            identity = {'run': str(session), 'owner': 'owner', 'device': '/dev/pad', 'since': 'stamp'}
+            file.write_text(json.dumps(identity))
+            journal = {'session_root': str(session), 'claim': str(file), 'claim_since': 'stamp',
+                       'owner': 'owner', 'device': '/dev/pad'}
+            linked = session / 'boot-3'
+            linked.symlink_to(child, target_is_directory=True)
+            root_link = root / 'alias'
+            root_link.symlink_to(session, target_is_directory=True)
+            copy = root / 'claim-copy.json'
+            copy.write_text(json.dumps(identity))
+            with patch.object(rig.switch_hw, 'CLAIM', file):
+                for allowed in (session, child):
+                    self.assertEqual(rig.switch_hw.require_claim(allowed, journal), (file, identity))
+                for invalid, candidate in (
+                    (root / 'sibling', journal), (child / 'boot-5', journal), (linked, journal),
+                    (root_link, {**journal, 'session_root': str(root_link)}),
+                    (root / 'foreign' / 'boot-2', {**journal, 'session_root': str(root / 'foreign')}),
+                    (child, {**journal, 'device': '/dev/wrong'}), (child, {**journal, 'owner': 'other'}),
+                    (child, {**journal, 'claim': str(copy)}), (child, {**journal, 'claim_since': 'old'}),
+                ):
+                    with self.subTest(invalid=invalid, candidate=candidate), self.assertRaises(RuntimeError):
+                        rig.switch_hw.require_claim(invalid, candidate)
+                for actual_device, actual_owner in (('/dev/wrong', 'owner'), ('/dev/pad', 'other')):
+                    unused = session / 'boot-4'
+                    with patch.object(rig.switch_hw, '_client') as pad, self.assertRaisesRegex(
+                            RuntimeError, 'claim differs'):
+                        rig.switch_hw.up(unused, actual_device, 'host:6969', actual_owner, session_claim=journal)
+                    self.assertFalse(unused.exists())
+                    pad.assert_not_called()
+                (child / 'journal.json').write_text(json.dumps(journal))
+                with patch.object(rig.switch_hw, '_client') as pad, self.assertRaisesRegex(
+                        RuntimeError, 'outside its owned session'):
+                    rig.switch_hw.down(linked)
+                pad.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
+
