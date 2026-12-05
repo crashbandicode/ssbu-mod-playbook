@@ -35,6 +35,8 @@ def prerequisites(config, base, *, replay=False):
     if not isinstance(packets, list) or not packets or not all(isinstance(p, dict) for p in packets):
         issues.append('packets: select at least one object with a packet family or manifest')
         packets = []
+    if any(p.get('manual_guest_pick') is True for p in packets) and not config.get('manual_guest_authorization'):
+        issues.append('manual_guest_authorization: record who authorized the guest fighter pick for this session')
     authored = [p for p in packets if 'manifest' not in p]
     if authored and not replay:
         location('source_tree', config.get('source_tree'), directory=True)

@@ -4443,6 +4443,8 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, help='output folder (default: <manifest folder>/out)')
     parser.add_argument('--fixture', type=Path, help='replay: directory containing fixture.json')
     parser.add_argument('--eden-peer', type=Path, help='run a paired rehearsal with a booked remote Eden host')
+    parser.add_argument('--manual-guest-authorization', type=Path,
+                        help='run: explicit operator authorization JSON for this owned Eden visit')
     parser.add_argument('--fixture-session', type=Path, help='run: baseline the owned Eden profile before load and verify declared cold pairs')
     parser.add_argument('--capture-fixtures', action='store_true',
                         help='save an offline fixture for each passing row')
@@ -4531,6 +4533,20 @@ def main(argv=None):
         only = set(args.rows.split(','))
     peer = None
     try:
+        import ldn_admission
+        active_rows = [row for row in expand_library(json.loads(manifest.read_bytes()))["rows"]
+                       if only is None or row["id"] in only]
+        manual_pick = ldn_admission.pick_requires_authorization(active_rows)
+        if manual_pick != (args.manual_guest_authorization is not None):
+            raise ValueError("selected hand-driven Join requires its run-start --manual-guest-authorization")
+        manual_authorization = None
+        if manual_pick:
+            if (args.mode != "run" or not args.eden_peer or args.instances.name != "instances.json"
+                    or args.instances.parent.name != "state" or args.instances.parent.parent / "out" != out
+                    or args.on_failure == "continue"):
+                raise ValueError("manual guest authorization requires the canonical owned paired Eden run and stop-on-failure")
+            manual_authorization = ldn_admission.bind_manual_pick_authorization(
+                json.loads(args.manual_guest_authorization.read_bytes()), args.instances.parent.parent)
         factory = None
         if args.eden_peer:
             import console_peer
@@ -4552,6 +4568,8 @@ def main(argv=None):
                       client_factory=factory, instances_sha256=instances_sha256)
         if peer:
             peer.attach(tool)
+        if manual_authorization:
+            tool.ldn_manual_authorization = manual_authorization
         tool.capture_fixtures = bool(args.capture_fixtures or args.mode == 'capture-fixture')
         if args.fixture_session:
             import eden_checkout

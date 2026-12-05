@@ -287,7 +287,7 @@ def postmatch_owner(tool, directory, boot):
     return owner
 
 
-def play_packet(spec, rig, baseline, directory):
+def play_packet(spec, rig, baseline, directory, *, manual_guest_authorization=None):
     manifest = Path(spec["manifest"]).resolve()
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -312,6 +312,14 @@ def play_packet(spec, rig, baseline, directory):
     if peer:
         peer.attach(tool)
         tool.ldn_join_dialog = rig.join_failure
+        if manual_guest_authorization:
+            tool.ldn_manual_authorization = manual_guest_authorization
+
+            def hold_manual_guest(receipt):
+                rig.state["navigation_stop"] = receipt
+                rig._save()
+
+            tool.ldn_manual_hold = hold_manual_guest
 
         def measure_joined(result):
             import ldn_admission

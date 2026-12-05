@@ -1,4 +1,5 @@
 """One bridge-authorized native Local Wireless request to an owned peer."""
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -163,6 +164,50 @@ def _guest_css(values):
 
 
 MANUAL_PICK_CAP_SECONDS = 90
+
+
+class ManualPickExpired(RuntimeError):
+    """The supplied pilot interval expired and cannot be resumed."""
+
+
+def pick_requires_authorization(rows):
+    return any(step.get("run") == "routes_online:ldn_join"
+               and step.get("args", {}).get("manual_guest_pick") is True
+               for row in rows for step in row["steps"])
+
+
+def manual_pick_authorization(grant, session):
+    fields = {"session", "operator", "authorized_at", "verbatim"}
+    if (not isinstance(grant, dict) or set(grant) != fields
+            or not all(isinstance(value, str) and value.strip() for value in grant.values())):
+        raise ValueError("Manual guest pick authorization requires session, operator, authorized_at and verbatim")
+    if session is None or grant["session"] != str(Path(session).resolve()):
+        raise ValueError("Manual guest pick authorization belongs to a different session")
+    if datetime.fromisoformat(grant["authorized_at"]).utcoffset() is None:
+        raise ValueError("Manual guest pick authorization must record a time with its UTC offset")
+    return grant.copy()
+
+
+def _write_once(path, data):
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(data, stream, indent=2)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def bind_manual_pick_authorization(grant, session):
+    session = Path(session).resolve()
+    record = manual_pick_authorization(grant, session)
+    path = session / "ldn-manual-guest-pick-grant.json"
+    used = session / "ldn-manual-guest-pick-used.json"
+    _require(not used.exists() and not used.is_symlink(), "this session already used its manual guest pick")
+    try:
+        _write_once(path, record)
+    except FileExistsError:
+        if path.is_symlink() or json.loads(path.read_bytes()) != record:
+            raise ValueError("This run already recorded a different manual guest pick authorization")
+    return session, record
 
 
 def _pilot_css(values):
@@ -337,6 +382,13 @@ class BridgeJoin:
         self.evidence = {}
         self.request_dispatched = False
         self.dialog_checked = False
+        self.manual_authorization = None
+        self.manual_dispatch = None
+
+    def enable_manual_pick(self):
+        self.manual_authorization = getattr(self.context.runner, "ldn_manual_authorization", None)
+        _require(self.manual_authorization is not None, "hand-driven guest pick lacks this run's startup authorization")
+        self.save("manual-guest-pick-authorization", self.manual_authorization[1])
 
     def read(self, role):
         seat = self.seats[role]
@@ -377,23 +429,25 @@ class BridgeJoin:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
         except OSError as error:
             raise RuntimeError("Local Wireless Join: the owned pilot picture could not be retained") from error
-        handoff = {"guest": before, "picture": str(picture), "sha256": digest,
-                   "cap_seconds": MANUAL_PICK_CAP_SECONDS}
         check_host()
         started = self.now()
+        handoff = {"guest": before, "picture": str(picture), "sha256": digest,
+                   "cap_seconds": MANUAL_PICK_CAP_SECONDS, "deadline_monotonic": started + MANUAL_PICK_CAP_SECONDS}
         self.save("manual-guest-pick-start", handoff)
         print(json.dumps({"status": "MANUAL GUEST FIGHTER PICK", **handoff}), flush=True)
-        while self.now() - started < handoff["cap_seconds"]:
+        state = before
+        while self.now() - started < MANUAL_PICK_CAP_SECONDS:
             self.check()
             state = self.read("guest")
+            elapsed = self.now() - started
+            if elapsed >= MANUAL_PICK_CAP_SECONDS:
+                break
             values = _block(state, before["boot"], require_active=False)
             screen = values.get("screen")
             if (screen, values.get("observation.active")) == ("ldn.waiting", "yes"):
                 _require(state["frame"] > before["frame"]
                          and int(values["observation"]) > int(before["values"]["observation"]),
                          "guest Waiting predates the pictured fighter pick")
-                elapsed = self.now() - started
-                _require(elapsed < MANUAL_PICK_CAP_SECONDS, "hand-driven guest pick timed out")
                 check_host(include_deadline=False)
                 self.save("manual-guest-pick-end", {"guest": state, "seconds": elapsed})
                 return elapsed
@@ -402,7 +456,41 @@ class BridgeJoin:
                      "unexpected native guest screen during the hand-driven pick")
             check_host(include_deadline=False)
             self.delay()
-        raise RuntimeError("Local Wireless Join: hand-driven guest pick timed out")
+        self.expire_manual_pick(before, state)
+
+    def expire_manual_pick(self, before, last):
+        session, grant = self.manual_authorization
+        expired = {"authorization": grant, "pilot_seconds": MANUAL_PICK_CAP_SECONDS,
+                   "before": before, "last": last, "dispatch": self.manual_dispatch}
+        receipt = session / "ldn-manual-guest-pick-expired.json"
+        _write_once(receipt, expired)
+        self.save("manual-guest-pick-expired", expired)
+        leave = {"outcome": "hold", "receipt": str(receipt)}
+        try:
+            self.check()
+            waiting = self.read("guest")
+            values = _block(waiting, before["boot"])
+            _require((values.get("screen"), values.get("ldn.role"), values.get("ldn.net.nodes"),
+                      values.get("input.owner"), values.get("dialog")) ==
+                     ("ldn.waiting", "guest", "2/8", "native", "none")
+                     and waiting["frame"] > before["frame"]
+                     and int(values["observation"]) > int(before["values"]["observation"])
+                     and _identity(values) == tuple(self.manual_dispatch["room"]),
+                     "verified same-room native guest Waiting is unavailable for qualified Leave")
+            cleanup = getattr(self.context.runner, "ldn_ordered_leave", None)
+            _require(callable(cleanup), "this seat has no qualified native Leave route")
+            owner = {"boot": waiting["boot"], **{k: values[k] for k in ("ldn.net.key", "ldn.net.bssid", "ldn.net.session")}}
+            leave = {"outcome": "left", "receipt": str(receipt),
+                     "leave": cleanup(self.seats["guest"], "guest", owner)}
+        except Exception as error:
+            leave["reason"] = str(error) + "; witnessed owner handback required"
+            hold = getattr(self.context.runner, "ldn_manual_hold", None)
+            if callable(hold):
+                hold(leave)
+        finally:
+            _write_once(session / "ldn-manual-guest-pick-leave.json", leave)
+            self.save("manual-guest-pick-leave", leave)
+        raise ManualPickExpired("Local Wireless Join: hand-driven guest pick timed out after 90 seconds")
 
     def owned(self, boot):
         return self.context.runner.verify_ldn_peer(self.seats["host"].on, boot)
@@ -411,6 +499,13 @@ class BridgeJoin:
         self.context.check_stop()
 
     def once(self, host, guest, room):
+        if self.manual_authorization is not None:
+            session, grant = self.manual_authorization
+            self.manual_dispatch = {"authorization": grant, "host_boot": host, "guest_boot": guest, "room": room}
+            try:
+                _write_once(session / "ldn-manual-guest-pick-used.json", self.manual_dispatch)
+            except FileExistsError as error:
+                raise RuntimeError("Local Wireless Join: this session already used its manual guest pick") from error
         key = hashlib.sha256(json.dumps([host, guest, room]).encode()).hexdigest()
         receipt = self.journal / (key + ".json")
         receipt.parent.mkdir(parents=True, exist_ok=True)

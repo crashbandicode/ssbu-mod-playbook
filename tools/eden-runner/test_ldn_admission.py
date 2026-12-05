@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 import hashlib
 import io
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -220,7 +221,7 @@ class JoinTests(TestCase):
                     shot=lambda label: (shots.append(label), picture)[1])}
                 later = membership(12) if not stop else block(GUEST, 12, screen="system.error", dialog="system.error")
                 states = deque([before, later])
-                ticks = iter((42, 43, 44, 45))
+                ticks = iter((42, 43, 44, 45, 46))
                 probe.now = lambda: next(ticks)
                 probe.check = lambda: None
                 probe.read = lambda role: states.popleft()
@@ -242,7 +243,114 @@ class JoinTests(TestCase):
                 if stop:
                     self.assertNotIn("manual-guest-pick-end", evidence)
                 else:
-                    self.assertEqual(evidence["manual-guest-pick-end"], {"guest": later, "seconds": 3})
+                    self.assertEqual(evidence["manual-guest-pick-end"], {"guest": later, "seconds": 4})
+
+    def test_manual_grant_is_bound_and_can_be_consumed_only_once_across_visits(self):
+        with TemporaryDirectory() as root:
+            session = Path(root)
+            grant = {"session": root, "operator": "Pilot supervisor",
+                     "authorized_at": "2026-12-05T18:07:50Z", "verbatim": "One hand-driven pick."}
+            with self.assertRaisesRegex(ValueError, "different session"):
+                join.manual_pick_authorization(grant | {"session": "/foreign"}, session)
+            with self.assertRaisesRegex(ValueError, "UTC offset"):
+                join.manual_pick_authorization(grant | {"authorized_at": "2026-12-05T18:07:50"}, session)
+            receipt = join.bind_manual_pick_authorization(grant, session)
+            self.assertEqual(receipt[1], grant)
+            self.assertEqual(json.loads((session / "ldn-manual-guest-pick-grant.json").read_bytes()), grant)
+            adapter = join.BridgeJoin.__new__(join.BridgeJoin)
+            adapter.manual_authorization = receipt
+            adapter.journal = session / "per-visit"
+            adapter.once(HOST, GUEST, (KEY, BSSID, SESSION))
+            used = json.loads((session / "ldn-manual-guest-pick-used.json").read_bytes())
+            self.assertEqual(used["authorization"], grant)
+            self.assertEqual((used["host_boot"], used["guest_boot"]), (HOST, GUEST))
+            with self.assertRaisesRegex(RuntimeError, "already used"):
+                adapter.once(HOST, "0x3234567890abcdef", ("abcdef02", BSSID, SESSION))
+            with self.assertRaisesRegex(RuntimeError, "already used"):
+                join.bind_manual_pick_authorization(grant, session)
+
+    def test_unqualified_css_expiry_holds_without_input_and_writes_durable_receipt(self):
+        with TemporaryDirectory() as root:
+            session = Path(root)
+            css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                                     "focus.source": "tile.cursor", "dialog": "unknown", "input.owner": "unknown"})
+            granted = {"session": root, "operator": "Pilot supervisor",
+                       "authorized_at": "2026-12-05T18:07:50Z", "verbatim": "One hand-driven pick."}
+            adapter = join.BridgeJoin.__new__(join.BridgeJoin)
+            adapter.context = SimpleNamespace(runner=SimpleNamespace(
+                ldn_ordered_leave=lambda *_: self.fail("Leave cannot input from an unowned picker")))
+            adapter.manual_authorization = (session, granted)
+            adapter.manual_dispatch = {"host_boot": HOST, "guest_boot": GUEST, "room": [KEY, BSSID, SESSION]}
+            adapter.evidence = {}
+            adapter.save = lambda key, value: adapter.evidence.update({key: value})
+            adapter.check = lambda: None
+            adapter.read = lambda _: css
+            adapter.send = lambda *_: self.fail("expiry dispatched controller input")
+            with self.assertRaisesRegex(join.ManualPickExpired, "timed out"):
+                adapter.expire_manual_pick(css, css)
+            stopped = json.loads((session / "ldn-manual-guest-pick-expired.json").read_bytes())
+            self.assertEqual((stopped["pilot_seconds"], stopped["authorization"]), (90, granted))
+            self.assertEqual(adapter.evidence["manual-guest-pick-leave"]["outcome"], "hold")
+            self.assertIn("witnessed owner handback", adapter.evidence["manual-guest-pick-leave"]["reason"])
+
+    def test_expiry_calls_only_the_qualified_leave_for_a_fresh_same_room_guest(self):
+        for values, leaves in (({"input.owner": "native"}, True),
+                               ({"input.owner": "unknown"}, False),
+                               ({"input.owner": "native", "ldn.net.key": "abcdef02"}, False)):
+            with self.subTest(values=values), TemporaryDirectory() as root:
+                session = Path(root)
+                css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                                         "focus.source": "tile.cursor", "dialog": "unknown", "input.owner": "unknown"})
+                waiting = membership(15, **values)
+                adapter = join.BridgeJoin.__new__(join.BridgeJoin)
+                departures, holds = [], []
+                guest_seat = object()
+                adapter.seats = {"guest": guest_seat}
+                adapter.context = SimpleNamespace(runner=SimpleNamespace(
+                    ldn_ordered_leave=lambda *args: (departures.append(args), {"main": "observed"})[1],
+                    ldn_manual_hold=holds.append))
+                adapter.manual_authorization = (session, {"session": root})
+                adapter.manual_dispatch = {"host_boot": HOST, "guest_boot": GUEST, "room": [KEY, BSSID, SESSION]}
+                adapter.evidence = {}
+                adapter.save = lambda key, value: adapter.evidence.update({key: value})
+                adapter.check = lambda: None
+                adapter.read = lambda _: waiting
+                adapter.send = lambda *_: self.fail("expiry independently dispatched controller input")
+                with self.assertRaises(join.ManualPickExpired):
+                    adapter.expire_manual_pick(css, waiting)
+                receipt = json.loads((session / "ldn-manual-guest-pick-leave.json").read_bytes())
+                if leaves:
+                    self.assertEqual(departures, [(guest_seat, "guest", {
+                        "boot": GUEST, "ldn.net.key": KEY, "ldn.net.bssid": BSSID, "ldn.net.session": SESSION})])
+                    self.assertEqual(receipt["outcome"], "left")
+                    self.assertFalse(holds)
+                else:
+                    self.assertFalse(departures)
+                    self.assertEqual(receipt["outcome"], "hold")
+                    self.assertEqual(holds, [receipt])
+
+    def test_actual_pilot_loop_expires_at_ninety_even_if_waiting_was_read(self):
+        with TemporaryDirectory() as root:
+            picture = Path(root) / "owned-pilot.png"
+            picture.write_bytes(b"captured CSS")
+            before = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                                       "focus.source": "tile.cursor", "dialog": "unknown", "input.owner": "unknown"})
+            late = membership()
+            adapter = join.BridgeJoin.__new__(join.BridgeJoin)
+            adapter.seats = {"guest": SimpleNamespace(shot=lambda _: picture)}
+            adapter.read = lambda _: late
+            adapter.save = lambda phase, _: self.assertNotEqual(phase, "manual-guest-pick-end")
+            adapter.check = lambda: None
+            ticks = iter((5, 94, 95))
+            adapter.now = lambda: next(ticks)
+            expired = []
+            def expire(first, last):
+                expired.append((first, last))
+                raise join.ManualPickExpired("timed out")
+            adapter.expire_manual_pick = expire
+            with redirect_stdout(io.StringIO()), self.assertRaises(join.ManualPickExpired):
+                adapter.manual_guest_pick(before, lambda **_: None)
+            self.assertEqual(expired, [(before, late)])
 
     def test_transient_host_challenger_during_pilot_pick_ends_handoff(self):
         css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
