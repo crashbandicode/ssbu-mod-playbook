@@ -416,5 +416,12 @@
       ],
       "outcome": "visual"
     }
+  ],
+  "setup": [
+    {
+      "state": "battlefield-training",
+      "via": "hook",
+      "ref": "routes:parity_training"
+    }
   ]
 }
