@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""One command for an Eden test run: eden-lifecycle + eden-runner + harvest + a short RESULTS.md.
+"""Prepare, run and collect shared test rows on Eden or a physical Switch.
 
   eden_test.py go --host <host> --label <label> --nro <file> --rows <rows> [--card-lineup <dir>]  stage, Up, run, report (no Down)
   eden_test.py run <run> --rows <id>   rerun one row; eden_test.py report <run>   show the updated report
 
-Run it ON the host that runs Eden (the Surface locally; the Yoga with `ssh tr-yoga python3 ~/ssbu-mod-playbook/...`,
+For the default Eden backend, run it ON the host that runs Eden (the Surface locally; the Yoga with `ssh tr-yoga python3 ~/ssbu-mod-playbook/...`,
 after `git -C ~/ssbu-mod-playbook pull --ff-only` there and copying the rows folder over).
 
   eden_test.py new  --from <previous config.json> --label lr-14 --rows <rows folder>   new run folder + config
@@ -4057,8 +4057,78 @@ def cmd_down(run, keep_state=False, forced_over_runner=None):
                   'running down again completes it')
 
 
+def _switch_new(source, run):
+    command = PLAYBOOK / 'tools/console-test.py'
+    return subprocess.call([sys.executable, '-I', '-B', str(command), str(source), '--dry-run', '--out', str(run)])
+
+
+def _switch_phase(mode, run):
+    key = 'SWITCH_REMOTE_DIR'
+    previous = os.environ.get(key)
+    config = json.loads((run / 'session.json').read_bytes())
+    client = config.get('rig', {}).get('switch_remote_dir')
+    if client:
+        path = Path(client)
+        if not path.is_absolute():
+            raise ValueError('rig.switch_remote_dir must be absolute so interrupted sessions can reopen it')
+        os.environ[key] = str(path.resolve())
+    try:
+        if str(RUNNER.parent) not in sys.path:
+            sys.path.insert(0, str(RUNNER.parent))
+        from console_session import eden_phase
+        return eden_phase(mode, run)
+    finally:
+        if client and previous is None:
+            os.environ.pop(key, None)
+        elif client:
+            os.environ[key] = previous
+
+
+def _switch_main(argv):
+    cli = argparse.ArgumentParser(prog=f'{Path(sys.argv[0]).name} --backend switch',
+                                  description='Prepare or run the shared packet on the selected Switch rig.')
+    sub = cli.add_subparsers(dest='mode', required=True)
+    for mode in ('new', 'all'):
+        p = sub.add_parser(mode, help='prepare the run' if mode == 'new' else 'prepare, Up, run and Down')
+        p.add_argument('--from', dest='from_config', type=Path, required=True, help='private Switch session JSON')
+        p.add_argument('--label', required=True)
+        p.add_argument('--out', type=Path, metavar='RUN', help='whole run directory (default: eden-runs/LABEL)')
+    actions = {
+        'check': 'verify the prepared packet and local pins offline',
+        'up': 'claim the handed-over rig and admit the game',
+        'run': 'execute the prepared rows on the admitted rig',
+        'down': 'restore the baseline and release the rig',
+        'pace': 'read recorded row progress without controlling the rig',
+    }
+    for mode, help_text in actions.items():
+        sub.add_parser(mode, help=help_text).add_argument('run', type=Path)
+    args = cli.parse_args(argv)
+    if args.mode not in ('new', 'all'):
+        return _switch_phase(args.mode, args.run.resolve())
+    try:
+        _target_label(args.label)
+    except ValueError as error:
+        cli.error(str(error))
+    run = (args.out or (RUNS / args.label)).resolve()
+    if run.name != args.label:
+        cli.error('--out must name the run directory with basename --label')
+    status = _switch_new(args.from_config.resolve(), run)
+    return status if status or args.mode == 'new' else _switch_phase('all', run)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    selector.add_argument('--backend', choices=('eden', 'switch'),
+                          help='test backend (default: eden; place before the subcommand)')
+    if raw and raw[0].split('=', 1)[0] == '--backend':
+        size = 1 if '=' in raw[0] else 2
+        backend = selector.parse_args(raw[:size]).backend
+        raw = raw[size:]
+        if backend == 'switch':
+            return _switch_main(raw)
+    parser = argparse.ArgumentParser(description=__doc__, parents=[selector], allow_abbrev=False,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='mode', required=True)
     for name in ('new', 'all'):
         p = sub.add_parser(name)
@@ -4162,9 +4232,10 @@ def main(argv=None):
     p.add_argument('--retry', action='store_true')
     p.add_argument('--rows', help='comma-separated row ids to run again in this boot, passed or failed; the earlier '
                                   'receipt is kept as out/<id>.rerun-<n>.json')
-    raw = list(sys.argv[1:] if argv is None else argv)
     tail_log = raw[-1] if len(raw) >= 2 and raw[-2] == '--go-log' else None
     args = parser.parse_args(raw[:-2] if tail_log is not None else raw)
+    if args.backend is not None:
+        parser.error('give --backend once, before the subcommand')
     if args.mode in ('go', 'remote'):
         if tail_log is not None:
             args.go_log = tail_log

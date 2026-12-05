@@ -36,6 +36,87 @@ import test_setup_calls as setup_tests  # noqa: E402
 _REAL_PENDING_PRUNE_QUERY = getattr(eden_test, '_query_pending_prunes', None)
 
 
+class SwitchEntrypointTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_new_has_eden_shape_and_uses_offline_console_preparation(self):
+        source = self.root / 'rig.json'
+        with mock.patch.object(eden_test, 'RUNS', self.root / 'eden-runs'), \
+             mock.patch.object(eden_test, '_switch_new', return_value=0, create=True) as new, \
+             mock.patch.object(eden_test, '_switch_phase', create=True) as phase:
+            self.assertEqual(eden_test.main(['--backend', 'switch', 'new',
+                                            '--from', str(source), '--label', 'first']), 0)
+        new.assert_called_once_with(source, self.root / 'eden-runs/first')
+        phase.assert_not_called()
+
+    def test_prepared_lifecycle_and_offline_phases_forward_status(self):
+        run = self.root / 'booked'
+        for command in ('check', 'up', 'run', 'down', 'pace'):
+            with self.subTest(command=command), \
+                 mock.patch.object(eden_test, '_switch_phase', return_value=3, create=True) as phase:
+                self.assertEqual(eden_test.main(['--backend=switch', command, str(run)]), 3)
+                phase.assert_called_once_with(command, run)
+
+    def test_all_stops_at_refused_new_before_sending_any_live_phase(self):
+        source, run = self.root / 'rig.json', self.root / 'custom/first'
+        argv = ['--backend', 'switch', 'all', '--from', str(source), '--label', 'first', '--out', str(run)]
+        for prepared in (0, 2):
+            with self.subTest(prepared=prepared), \
+                 mock.patch.object(eden_test, '_switch_new', return_value=prepared, create=True) as new, \
+                 mock.patch.object(eden_test, '_switch_phase', return_value=3, create=True) as phase:
+                self.assertEqual(eden_test.main(argv), prepared or 3)
+                new.assert_called_once_with(source, run)
+                if prepared:
+                    phase.assert_not_called()
+                else:
+                    phase.assert_called_once_with('all', run)
+
+    def test_rejects_unsupported_row_overrides_before_any_backend_call(self):
+        with redirect_stderr(io.StringIO()), \
+             mock.patch.object(eden_test, '_switch_phase', create=True) as phase, \
+             self.assertRaises(SystemExit) as exit_:
+            eden_test.main(['--backend', 'switch', 'run', str(self.root / 'booked'), '--rows', 'some-row'])
+        self.assertEqual(exit_.exception.code, 2)
+        phase.assert_not_called()
+
+    def test_explicit_eden_is_the_same_existing_backend_as_the_default(self):
+        run = self.root / 'eden-guest'
+        with mock.patch.object(eden_test, 'cmd_check', return_value=4) as check:
+            self.assertEqual(eden_test.main(['check', str(run)]), 4)
+            self.assertEqual(eden_test.main(['--backend', 'eden', 'check', str(run)]), 4)
+        self.assertEqual(check.call_args_list, [mock.call(run, False, False), mock.call(run, False, False)])
+
+    def test_ambiguous_backend_selection_never_dispatches(self):
+        run = str(self.root / 'booked')
+        for prefix in (['--back', 'switch'], ['--backend', 'eden', '--backend', 'switch']):
+            with self.subTest(prefix=prefix), redirect_stderr(io.StringIO()), \
+                 mock.patch.object(eden_test, 'cmd_check') as eden, \
+                 mock.patch.object(eden_test, '_switch_phase') as switch:
+                with self.assertRaises(SystemExit) as exit_:
+                    eden_test.main([*prefix, 'check', run])
+                self.assertEqual(exit_.exception.code, 2)
+                eden.assert_not_called()
+                switch.assert_not_called()
+
+    def test_shared_dispatch_reaches_console_session_api_with_the_rig_client_environment(self):
+        import console_session
+        run, client = self.root / 'booked', self.root / 'rig-client'
+        run.mkdir()
+        (run / 'session.json').write_text(json.dumps({'rig': {'switch_remote_dir': str(client)}}))
+        def check(mode, path):
+            self.assertEqual(os.environ['SWITCH_REMOTE_DIR'], str(client))
+            self.assertEqual((mode, path), ('check', run))
+            return 2
+        with mock.patch.dict(os.environ, {'SWITCH_REMOTE_DIR': 'prior'}), \
+             mock.patch.object(console_session, 'eden_phase', side_effect=check, create=True) as phase:
+            self.assertEqual(eden_test.main(['--backend', 'switch', 'check', str(run)]), 2)
+            phase.assert_called_once_with('check', run)
+            self.assertEqual(os.environ['SWITCH_REMOTE_DIR'], 'prior')
+
+
 class FakeMux:
     def __init__(self, host, **_kwargs):
         self.host = host

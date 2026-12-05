@@ -3,6 +3,19 @@
 From another box, use `/home/intpa/eden-runs/_eden-test/hosts.json` or add `--ssh`:
 `/usr/bin/python3 -I -B tools/eden-test/eden_test.py go --host yoga --label my-run --owner "Claude devin-<lane>/my-run" --nro /path/libtraining_rooms.nro --elf /path/libtraining_rooms.so --trace-point libtraining_rooms.nro!edge_juggle_attempt --trace-point libtraining_rooms.nro!planner_chose --rows tools/eden-test/example`
 
+## Switch using the same lifecycle
+
+Use `eden_test.py --backend switch` with the existing `new`, `up`, `run`,
+`down` and `all` subcommands. `new --from RIG.json --label LABEL` prepares the
+session and runs its offline gates. `up RUN` takes the operator’s handed-over
+rig and admits the game. `run RUN` executes the session’s shared rows.
+`down RUN` completes checkout. `all` combines those steps from a new session.
+`check RUN` revalidates the prepared packet offline. `pace RUN` shows recorded
+row progress per packet. Eden’s hand-input and process-cap counters are
+specific to Eden.
+The private rig config selects the packets and their starting fixtures.
+[Full physical setup and command examples](../../docs/CONSOLE-TESTING.md)
+
 ## A Windows host (the Ally)
 
 2026-11-27. Use the same `go` command with `--host ally --ssh intpa@dreamland-ally
