@@ -89,8 +89,16 @@ def level(ctx, wanted):
     if current != wanted:
         focus(ctx, "game.7", "juggle_difficulty")
         ctx.press("a", 88)
-        for _ in range((wanted - current) % 9):
-            ctx.press("x", 85)
+        grid = {"open": 1, "editor": "PracticeCpu(Juggler)", "editor.sel": 86, "editor.sel_key": ""}
+        menu(ctx, **grid)
+        ctx.press("a", 88)
+        popup = {"open": 1, "editor": "PracticeCpu(Juggler)", "editor.sel": 0}
+        menu(ctx, **popup, **{"editor.sel_key": f"CPU {current}"})
+        for step in range((wanted - current) % 9):
+            ctx.press("x", 88)
+            menu(ctx, **popup, **{"editor.sel_key": f"CPU {(current + step) % 9 + 1}"})
+        ctx.press("b", 88)
+        menu(ctx, **grid)
         ctx.press("b", 88)
         menu(ctx, open=1, action="juggle_difficulty", **{"list.value":f"Current CPU · CPU {wanted}  >"})
         routes.tr_close(ctx)
