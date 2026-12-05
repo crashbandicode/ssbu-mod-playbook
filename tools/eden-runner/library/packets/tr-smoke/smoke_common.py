@@ -310,10 +310,10 @@ def controls(ctx, held_menu=False):
     return data
 
 @contextmanager
-def take(ctx, name, data, *, cap=180):
+def take(ctx, name, data, *, cap=180, sample_game=False):
     data["fullscreen"] = film.fullscreen(ctx)
     try:
-        with film.take(ctx,name,cap=cap,stop_after_body=True,fps=60) as cue:
+        with film.take(ctx,name,cap=cap,stop_after_body=True,fps=60,sample_game=sample_game) as cue:
             cue("start")
             yield cue
             cue("end")

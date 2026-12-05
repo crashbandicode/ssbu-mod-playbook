@@ -175,7 +175,7 @@ def run(ctx, strike=False):
     require(options["juggle_cpu_fighter"][0] == options["juggle_attempts"][0] == options["juggle_difficulty"][0] == 1,
             "Original current CPU, 10 attempts and CPU-level mode required")
     data = {"settings_before":original["sha256"], "pair_before":original_pair, "mapped":controls}
-    with common.take(ctx, "juggler-airborne-hit" if strike else "juggler-neutral-retry", data, cap=210) as cue:
+    with common.take(ctx, "juggler-airborne-hit" if strike else "juggler-neutral-retry", data, cap=210, sample_game=True) as cue:
         original_level = level(ctx, 1 if strike else 9)
         setup_page(ctx)
         data["original_geometry"] = initial_preview(ctx)
