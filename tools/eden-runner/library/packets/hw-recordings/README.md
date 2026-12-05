@@ -9,7 +9,18 @@ Materialize this packet with `tr-smoke/materialize.py --packet <hw-recordings>`,
 
 Run the packet through the parity session so its pre-input data snapshot exists before the first button. `parity-session.json.file_inventory` contains original relative paths and hashes. Each newly allocated file is reserved in `recording-footprint.json` before its pad action. A returned file must pass the bridge's length and SHA checks before entering `parity-owned-files.json`. The macro JSON, position track and named start save belong together. The shared session restores baseline files byte-for-byte after the title closes and removes only new files with their recorded hashes. Keep failed-run receipts intact for `restore-from-baseline`.
 
-The complete plan creates **four recording assets**: two role takes, one chain and one live combo. Those assets occupy **six recording-content paths** (four JSON files and two position tracks). They create **eight data paths**, or **nine if an index is first created**. The count includes two position tracks and two start saves. The existing settings/index can also change and are included in the terminal comparison. `recording-counts.json` reports the actual logical count, created paths, recording bytes and total bytes after each creation. The session limit is eight paths containing recording data and 2 MiB of recordings; each file is checked against 256 KiB.
+The original recording sequence creates two role takes, one chain and one live combo. Including the first-use recording adds one macro, one position track and one linked start save. The full packet creates five logical recording assets across eight recording-content paths. Three linked start saves bring the count to eleven new paths, or twelve if the game first creates its recording index. The missing-start row deletes its own start save during play and retains the original bytes in its receipt. The existing settings/index can also change and are included in the terminal comparison. `recording-counts.json` reports the actual logical count, created paths, recording bytes and total bytes after each creation. The session limit is eight paths containing recording data and 2 MiB of recordings; each file is checked against 256 KiB.
+
+### Recording library checks
+
+For the four checks below, start Battlefield Training with Pikachu and Link on a disposable session whose recording index has never shown the shortcut reminder. The game accepts an absent index or an existing index with the marker unset. Preserve the original index and save library through the normal checkout. Select the rows in the order shown. Their shared fixture is one stationary Player 1 recording made on the pad. The regular recording procedures can still be selected on a used index.
+
+| Ledger | Row | Action and verdict |
+| --- | --- | --- |
+| 36 | `recording-first-reminder` | Record, wait for the shortcut reminder to clear, then stop. Play the new take. The runner checks its persisted marker, first notice, active playback and absence of a second reminder. |
+| 28 | `recording-file-active` | Reopen the inactive macro, press Right for 88 ms to assign it to Player 1, then Left for 88 ms to clear it. The runner checks the file value and both role IDs at each change, then restores the initial assignment. |
+| 27 | `recording-file-indicators` | In the recording, compare the Save states and Macros counts with `file-indicators.json`, read the list footer, then read the macro breadcrumb, orange floppy before its linked start name, and file controls. Use the three registered captures at `saves-count`, `macros-count-footer` and `file-start-footer`. |
+| 35 | `recording-missing-start` | Delete the run-owned linked start save through its file menu. Play the stationary take from a different position. The runner checks the game notice, active playback, both fighter positions and the remaining save hashes. |
 
 | Runner row | Input and evidence |
 | --- | --- |

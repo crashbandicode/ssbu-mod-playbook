@@ -70,9 +70,8 @@ def player_tag_center(raw, width, height):
     return candidates[0] if len(candidates) == 1 else None
 
 
-def floor_disc(ctx, label, player):
+def floor_disc(shot, player):
     # Sampled orange and red artwork from both certified captures. Only used for aiming.
-    shot = ctx.shot(label)
     with shot.open("rb") as src:
         width, height = struct.unpack(">II", src.read(24)[16:24])
     pixels = subprocess.check_output([film.ffmpeg_path(), "-v", "error", "-threads", "1", "-i", str(shot),
@@ -132,7 +131,8 @@ def disc(ctx, data, cue, weapon=False):
         p = descend_platform(ctx, initial)
         data.setdefault("floor_setup", []).append({"spawn": launch, "before": initial, "after": p})
         if p["situation"] == "0" and abs(float(p["y"])) < 1:
-            x = floor_disc(ctx, f"spawn-{launch}", p)
+            initial_capture = ctx.shot(f"spawn-{launch}")
+            x = floor_disc(initial_capture, p)
             if x is not None:
                 side = 1 if x > float(p["x"]) else -1
                 cue("settled floor egg before first attack; read the assigned number when Random is enabled")
@@ -153,8 +153,10 @@ def disc(ctx, data, cue, weapon=False):
                                                            "pose": pose, "before": before, "after": after})
                     if after["score"] == "1":
                         cue("one point; compare the surviving disc, impact and successor in the original")
+                        data["first_capture"] = str(initial_capture)
                         data["scored_capture"] = str(ctx.shot("first-point"))
                         settle(ctx)
+                        cue("settled successor at one point; read its assigned number")
                         data["next_capture"] = str(ctx.shot("settled-successor"))
                         return
                     require(after["score"] == "0", f"Unexpected score: {after}")

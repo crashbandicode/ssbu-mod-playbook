@@ -154,10 +154,123 @@
       ]
     },
     {
-      "id": "recording-popup-roles",
+      "id": "recording-first-reminder",
       "on": "offline",
       "role": "test",
       "start": "battlefield-training",
+      "end": "player-library-fixture",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_notices.py:first_reminder",
+          "check": true,
+          "effect": true
+        }
+      ]
+    },
+    {
+      "id": "recording-file-active",
+      "on": "offline",
+      "role": "test",
+      "start": "player-library-fixture",
+      "end": "restored-active-macro",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_file.py:file_active",
+          "check": true,
+          "effect": true
+        }
+      ]
+    },
+    {
+      "id": "recording-file-indicators",
+      "on": "offline",
+      "role": "test",
+      "start": "restored-active-macro",
+      "end": "inspected-macro",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_file_display.py:file_display",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "visual_captures": [
+        "recording-file-indicators-saves-count",
+        "recording-file-indicators-macros-count-footer",
+        "recording-file-indicators-file-start-footer"
+      ]
+    },
+    {
+      "id": "recording-missing-start",
+      "on": "offline",
+      "role": "test",
+      "start": "inspected-macro",
+      "end": "tested-missing-start",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_notices.py:missing_start",
+          "check": true,
+          "effect": true
+        }
+      ]
+    },
+    {
+      "id": "recording-popup-roles",
+      "on": "offline",
+      "role": "test",
+      "start": "tested-missing-start",
       "end": "recording-popup-closed",
       "on_failure": "stop",
       "budget_min": 3,

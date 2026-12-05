@@ -1,0 +1,60 @@
+"""Check both role assignments and the physical active-file actions."""
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+import hashlib
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "hw-roster"), str(HERE.parent / "tr-smoke"), str(HERE.parents[2])]
+import record_file as row
+
+
+class ActiveFile(TestCase):
+    def test_file_changes_only_player_and_restores_selection(self):
+        from contextlib import ExitStack
+        macro = b'{"start_save": "start"}'
+        assigned = {"player": "owned", "cpu": "another"}
+        actions = []
+        def press(key, ms):
+            actions.append((key, ms))
+            assigned["player"] = "owned" if key == "right" else None
+        def read_menu(ctx, **fields):
+            return {"open": "1", "list": "recording/file",
+                    "list.value": "On · Player 1" if assigned["player"] else "Off"}
+        def focused(ctx, page, position):
+            return {"list.value": "Start · On"} if position == 0 else read_menu(ctx)
+        ctx = SimpleNamespace(press=press)
+        with ExitStack() as mocks:
+            for name, fn in {
+                "training": lambda ctx: {"recording.page.role": "cpu"},
+                "index": lambda ctx: {"active": dict(assigned)},
+                "file_bytes": lambda ctx, path: macro if path.startswith("macros/") else b'{"name": "Start"}',
+                "take": lambda *a: nullcontext(lambda label: None),
+                "focus_macro": Mock(), "close_file": Mock(),
+                "enter_macro": lambda ctx: {"list.count": "10"},
+                "at": focused, "menu": read_menu, "save": lambda ctx, name, data: data,
+            }.items():
+                mocks.enter_context(patch.object(row, name, fn))
+            for name, val in {
+                "load": lambda ctx: {"roles": {"player": "owned"}},
+                "shared_owners": lambda ctx: {"macros/owned.json": hashlib.sha256(macro).hexdigest()},
+                "index_receipt": lambda *a: {"active": dict(assigned)},
+            }.items():
+                mocks.enter_context(patch.object(row.batch, name, val))
+            result = row.file_active(ctx)
+        self.assertEqual(actions, [(d, 88) for d in ("left", "right", "left", "right")])
+        for state in ("right", "left"):
+            self.assertEqual(result[state]["active"]["cpu"], "another")
+        self.assertEqual(result["reopened"]["player"], None)
+        self.assertEqual(result["right"]["active"]["player"], "owned")
+        self.assertEqual(result["left"]["active"]["player"], None)
+        self.assertEqual(result["restored"], result["before"])
+
+    def test_a_change_to_cpu_cannot_pass_the_player_file_check(self):
+        with patch.object(row, "index", return_value={"active": {"player": "owned", "cpu": None}}), \
+             patch.object(row.time, "monotonic", side_effect=[0, 8]):
+            with self.assertRaisesRegex(RuntimeError, "both active role IDs"):
+                row.wait_active(None, {"player": "owned", "cpu": "other"})

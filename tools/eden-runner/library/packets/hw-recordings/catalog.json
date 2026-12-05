@@ -96,6 +96,30 @@
       "physical": "hw-console/rows/v051-mismatch-macro/verdict.json",
       "review": "In `mismatch-cancel`, at `strip-before`, `prompt-strip-hidden` and `strip-back`, confirm the timing strip is visible, disappears beneath Fighter Mismatch with Keep current fighter and Switch to recorded fighter, and returns after B. The hook checks both fighters after the choices. Use record-read once for each of before-prompt, mismatch-cancel-prompt-strip-hidden, after-cancel.",
       "remaining": "The previous Eden picture verdict was PASS. Grade this run from its own named cues."
+    },
+    {
+      "procedure": "TR-36",
+      "row": "recording-first-reminder",
+      "coverage": "The first Record shows the shortcut reminder. A later Play starts without repeating it.",
+      "review": "Use a genuinely unseen recording index on the disposable session. The runner checks the notice text, the persisted marker and the second chord during active playback."
+    },
+    {
+      "procedure": "TR-28",
+      "row": "recording-file-active",
+      "coverage": "On the macro file screen, Right assigns it to Player 1 and Left clears it.",
+      "review": "The runner compares both role IDs after each physical direction and restores the original player selection."
+    },
+    {
+      "procedure": "TR-27",
+      "row": "recording-file-indicators",
+      "coverage": "The Recording page shows the library counts. The macro file identifies its linked start save and shows its controls.",
+      "review": "Read the counts on the list and the file breadcrumb, orange floppy beside the linked name, and footer on the open macro."
+    },
+    {
+      "procedure": "TR-35",
+      "row": "recording-missing-start",
+      "coverage": "After its linked start save is deleted, the recording plays at the current position and explains why.",
+      "review": "The runner checks the exact missing-save notice, the active player recording and fenced positions before, during and after playback."
     }
   ]
 }
