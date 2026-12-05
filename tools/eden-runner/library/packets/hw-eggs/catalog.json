@@ -71,7 +71,7 @@
       "coverage": "X saves defaults; Y restores changed filters and retained jab",
       "physical": "hw-console/rows/v051-eggs-defaults-cold-set/verdict.json",
       "review": "Restored selected list",
-      "remaining": "Eden execution and independent visual read"
+      "remaining": "Yoga record-read passed on 2026-12-05 (22126d5d). The shared runner awaits a fresh hardware session."
     },
     {
       "procedure": "v051-COLD-EG-READ",
@@ -79,7 +79,7 @@
       "coverage": "Fresh boot, identical settings SHA, no Review row, retained jab scores",
       "physical": "hw-console/rows/v051-COLD-EG-READ/verdict.json",
       "review": "Numbered egg and Valid 1",
-      "remaining": "Eden execution and independent visual read"
+      "remaining": "Yoga record-read passed on 2026-12-05 (22126d5d). The shared runner awaits a fresh hardware session."
     }
   ]
 }
