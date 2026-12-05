@@ -68,6 +68,51 @@ class RosterEvidence(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "boot"):
                 roster.parked_cpu(ctx, "different")
 
+    def test_cycle_solo_uses_the_native_default_for_each_untouched_role(self):
+        for seat, key in enumerate(roster.SOLO):
+            with self.subTest(seat=seat), ExitStack() as stack:
+                ctx = Mock()
+                other = roster.SOLO[1 - seat]
+                live = {other: [1, 0], "trio_practice": [0, 1]}
+                original = json.dumps({"menu": live}).encode()
+
+                def press(_ctx, button):
+                    self.assertEqual(button, "y")
+                    live[key] = [0, 1] if live.get(key) == [1, 0] else [1, 0]
+
+                def stub(obj, name, **kwargs):
+                    return stack.enter_context(patch.object(obj, name, **kwargs))
+
+                for name in ("set_list", "swapping", "pick", "partner", "partner_pair",
+                             "cycle", "restore_lists", "cell", "close_grid", "evidence_end"):
+                    stub(roster, name)
+                stub(roster, "settings", side_effect=lambda _ctx: json.dumps({"menu": live}).encode())
+                stub(roster, "evidence_start", return_value=(original, {}))
+                grid = stub(roster, "roster_grid")
+                buttons = stub(roster, "touch", side_effect=press)
+                stub(roster.routes, "fighter_entry", return_value={"kind": 75, "tile": 15})
+                stub(roster.film, "take", return_value=nullcontext(Mock()))
+                stub(roster.routes, "_save", side_effect=lambda ctx, name, value: value)
+
+                roster.solo(ctx, seat, False)
+                grid.assert_not_called()
+                result = roster.climber_cycle(ctx, seat)
+                self.assertEqual([case["marked"] for case in result["cases"]], [True, False])
+                self.assertEqual([call.args[1] for call in grid.call_args_list], [seat, seat])
+                self.assertEqual(buttons.call_count, 2)
+                self.assertEqual(live[key], [0, 1])
+                self.assertEqual(live[other], [1, 0])
+
+    def test_cycle_solo_requires_the_explicit_toggle_write(self):
+        with ExitStack() as stack:
+            for name in ("roster_grid", "cell", "touch", "close_grid"):
+                stack.enter_context(patch.object(roster, name))
+            stack.enter_context(patch.object(roster.routes, "fighter_entry", return_value={"tile": 15}))
+            stack.enter_context(patch.object(roster, "settings", side_effect=[
+                b'{"menu":{"solo_popo_cpu":[1,0]}}', b'{"menu":{}}']))
+            with self.assertRaisesRegex(RuntimeError, "Solo mark did not change"):
+                roster.solo(Mock(), 1, False)
+
     def test_solo_requires_the_climber_on_the_selected_seat(self):
         with patch.object(roster.routes, "native_state", return_value={
                 "roster": {1: {"kind": 2, "nana": False}}, "roster_frames": {1: 362245}}):

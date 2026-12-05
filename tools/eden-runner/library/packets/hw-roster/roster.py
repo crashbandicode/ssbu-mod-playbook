@@ -401,16 +401,19 @@ def singleton(ctx):
     return routes._save(ctx, "singleton", result)
 
 
+def solo_enabled(menu, seat):
+    # The native roster editor enables an optional kept flag only for [1, 0].
+    return menu.get(SOLO[seat]) == [1, 0]
+
+
 def solo(ctx, seat, wanted):
-    key = SOLO[seat]
-    before = json.loads(settings(ctx))["menu"][key]
-    if before == [int(wanted), int(not wanted)]:
+    if solo_enabled(json.loads(settings(ctx))["menu"], seat) == wanted:
         return
     roster_grid(ctx, seat)
     cell(ctx, routes.fighter_entry("Ice Climbers")["tile"])
     touch(ctx, "y")
     close_grid(ctx)
-    if json.loads(settings(ctx))["menu"][key] != [int(wanted), int(not wanted)]:
+    if json.loads(settings(ctx))["menu"].get(SOLO[seat]) != [int(wanted), int(not wanted)]:
         raise RuntimeError("The chosen cycle's Solo mark did not change")
 
 
@@ -436,7 +439,7 @@ def climber_cycle(ctx, seat):
             case["still"] = str(ctx.shot("numbered-solo" if marked else "numbered-pair"))
             pick(ctx, seat, ("Pikachu", "Link")[seat])
         restore_lists(ctx, baseline)
-        solo(ctx, seat, original[SOLO[seat]][0] == 1)
+        solo(ctx, seat, solo_enabled(original, seat))
         if seat == 0:
             swapping(ctx, original["trio_practice"][0] == 1)
         evidence_end(ctx, baseline, result)
