@@ -124,6 +124,37 @@ class FallbackChecks(unittest.TestCase):
         self.fallback = Mock()
         self.fallback.done.return_value = False
 
+    def test_split_up_switches_to_the_same_verified_fallback_until_down(self):
+        from contextlib import ExitStack
+        self.candidate.out = self.out
+        self.candidate.history = []
+        self.fallback.history = []
+        self.candidate.up.side_effect = smoke.ProviderSmokeFailed("missing field")
+        self.candidate.done.side_effect = lambda phase: phase == "released"
+        session.atomic_json(self.out / "bridge-provider-smoke.json", {
+            "state": "FAILED", "bridge_sha256": session.EDEN_JOIN_BRIDGE[0]})
+        with ExitStack() as stack, patch.object(session, "verify_prepared"), patch.object(
+                session, "fallback_session", return_value=nullcontext(self.fallback)):
+            owner = session.PhaseOwner(self.candidate, stack)
+            self.assertEqual(owner.phase("up"), 0)
+            self.candidate.finish.assert_called_once()
+            self.fallback.up.assert_called_once()
+            self.assertEqual(owner.phase("run"), 0)
+            self.fallback.run_rows.assert_called_once()
+            self.candidate.run_rows.assert_not_called()
+            self.assertEqual(owner.phase("down"), 0)
+            self.fallback.recover.assert_called_once()
+
+    def test_split_up_unknown_screen_cannot_launch_fallback(self):
+        self.candidate.history = []
+        self.candidate.up.side_effect = RuntimeError("unknown screen")
+        with patch.object(session, "fallback_session") as create:
+            owner = session.PhaseOwner(self.candidate, None)
+            with self.assertRaisesRegex(RuntimeError, "unknown screen"):
+                owner.phase("up")
+            create.assert_not_called()
+            self.candidate.finish.assert_called_once()
+
     def test_fallback_only_after_verified_candidate_release(self):
         self.candidate.run.side_effect = smoke.ProviderSmokeFailed("wrong provider")
         self.candidate.done.side_effect = lambda phase: phase == "released"

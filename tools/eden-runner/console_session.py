@@ -276,7 +276,7 @@ def validate(config, *, dry_run=False, session_out=None):
                 not fresh_boot or selected[0] != "solo-first-entry"
                 or ("solo-first-hitboxes" in selected and "solo-first-entry" not in packet.get("measure_after", ()))):
             raise ValueError(f"{name}: first solo practice must start the boot and measure Attack in Waiting")
-        boot_probes[-1].extend((name, row) for row in packet.get("measure_after", ()))
+        boot_probes[-1].extend([name, row] for row in packet.get("measure_after", ()))
         if packet.get("managed_peer") and "ldn-native-join" in selected:
             join = next(row for row in rows if row["id"] == "ldn-native-join")
             if not any(step.get("args", {}).get("manual_guest_pick") is True for step in join["steps"]
@@ -284,7 +284,7 @@ def validate(config, *, dry_run=False, session_out=None):
                 raise ValueError(f"{name}: paired Join needs a person at the guest fighter pick; "
                                  "materialize this row with manual_guest_pick enabled")
             needs_manual_guest = True
-            boot_probes[-1].append((name, "ldn-native-join"))
+            boot_probes[-1].append([name, "ldn-native-join"])
         ordered = packet.get("ordered_leave", False)
         if type(ordered) is not bool or (ordered and (
                 not packet.get("managed_peer") or selected[-1] != console_rows.PAIRED_MATCH
@@ -663,21 +663,26 @@ def fallback_session(candidate, out):
         rig.close()
 
 
+def begin_fallback(candidate, out, error):
+    if not candidate.done("released") or not candidate.config.get("bridge_fallback"):
+        raise error
+    receipt = console_rows.read(out / "bridge-provider-smoke.json", {})
+    if receipt.get("state") != "FAILED" or receipt.get("bridge_sha256") != EDEN_JOIN_BRIDGE[0]:
+        raise RuntimeError("fallback needs a failed smoke receipt from the nominated bridge") from error
+    spec = candidate.config["bridge_fallback"]
+    pending = spec["paired_not_run"]
+    snapshot = {"state": "active" if spec["session"]["packets"] else "no-nonpaired-packets",
+                "reason": str(error), "bridge_sha256": parity_ftp.CANDIDATE_SHA,
+                "paired_not_run": [{"status": "NOT-RUN", **item} for item in pending]}
+    atomic_json(out / FALLBACK_MARKER, snapshot)
+    return spec
+
+
 def run_session(candidate, out):
     try:
         candidate.run()
     except console_provider_smoke.ProviderSmokeFailed as error:
-        if not candidate.done("released") or not candidate.config.get("bridge_fallback"):
-            raise
-        receipt = console_rows.read(out / "bridge-provider-smoke.json", {})
-        if receipt.get("state") != "FAILED" or receipt.get("bridge_sha256") != EDEN_JOIN_BRIDGE[0]:
-            raise RuntimeError("fallback needs a failed smoke receipt from the nominated bridge") from error
-        spec = candidate.config["bridge_fallback"]
-        pending = spec["paired_not_run"]
-        snapshot = {"state": "active" if spec["session"]["packets"] else "no-nonpaired-packets",
-                    "reason": str(error), "bridge_sha256": parity_ftp.CANDIDATE_SHA,
-                    "paired_not_run": [{"status": "NOT-RUN", **item} for item in pending]}
-        atomic_json(out / FALLBACK_MARKER, snapshot)
+        spec = begin_fallback(candidate, out, error)
         if spec["session"]["packets"]:
             with fallback_session(candidate, out) as fallback:
                 try:
@@ -733,6 +738,74 @@ def report(config, out):
     (out / "RESULTS.md").write_text("\n".join(text) + "\n")
 
 
+def verify_prepared(config, out, *, offline=False):
+    plan = validate(config, dry_run=offline, session_out=out)
+    if plan != load(out / "dry-run.json"):
+        raise RuntimeError("the packet inputs or admission plan changed after new")
+
+
+class PhaseOwner:
+    """The same process owns the pad claim and OBS sampler through split phases."""
+
+    def __init__(self, candidate, resources):
+        self.candidate = candidate
+        self.session = candidate
+        self.resources = resources
+
+    def admit(self, session):
+        if session.history:
+            raise RuntimeError("up requires a fresh prepared session")
+        session.stage("claimed", session.rig.claim)
+        try:
+            session.up()
+        except BaseException:
+            session.finish()
+            raise
+
+    def phase(self, mode):
+        candidate = self.candidate
+        if mode == "up":
+            try:
+                self.admit(candidate)
+            except console_provider_smoke.ProviderSmokeFailed as error:
+                spec = begin_fallback(candidate, candidate.out, error)
+                self.session = None
+                if spec["session"]["packets"]:
+                    self.session = self.resources.enter_context(fallback_session(candidate, candidate.out))
+                    self.admit(self.session)
+            return 0
+        if mode not in ("run", "down"):
+            raise ValueError("unsupported split phase")
+        try:
+            if mode == "run" and self.session:
+                verify_prepared(candidate.config, candidate.out)
+                self.session.run_rows()
+            elif mode == "down":
+                if self.session:
+                    self.session.recover()
+        except PacketFailed as error:
+            print(error, file=sys.stderr)
+            return 3
+        finally:
+            if self.session and self.session is not candidate and self.session.done("admitted"):
+                report(self.session.config, self.session.out)
+            if candidate.done("admitted"):
+                report(candidate.config, candidate.out)
+        return 0
+
+
+@contextlib.contextmanager
+def open_eden_owner(out):
+    from console_rig import RigAdapter
+    out = Path(out).resolve()
+    config = load(out / "session.json")
+    verify_prepared(config, out)
+    with contextlib.ExitStack() as resources:
+        rig = RigAdapter(config["rig"], out)
+        resources.callback(rig.close)
+        yield PhaseOwner(Console(config, out, rig), resources)
+
+
 def eden_phase(mode, run):
     """Reopen a prepared Switch run. Read-only phases never construct a rig."""
     out = Path(run).resolve()
@@ -747,11 +820,12 @@ def eden_phase(mode, run):
     if mode not in ("up", "run", "down", "all", "check"):
         raise ValueError("unknown Switch lifecycle phase " + mode)
     if mode != "down":
-        plan = validate(config, dry_run=mode == "check", session_out=out)
-        if plan != load(out / "dry-run.json"):
-            raise RuntimeError("the packet inputs or admission plan changed after new")
+        verify_prepared(config, out, offline=mode == "check")
         if mode == "check":
             return 0
+    if mode in ("up", "run"):
+        from console_phases import execute
+        return execute(mode, out)
     from console_rig import RigAdapter
     rig = RigAdapter(config["rig"], out)
     session = Console(config, out, rig)
@@ -760,23 +834,8 @@ def eden_phase(mode, run):
             if session.history:
                 raise RuntimeError("all requires a fresh prepared run")
             run_session(session, out)
-        elif mode == "up":
-            if session.history:
-                raise RuntimeError("up requires a fresh prepared run")
-            session.stage("claimed", rig.claim)
-            try:
-                session.up()
-            except BaseException:
-                session.finish()
-                raise
-        elif mode == "down":
-            if session.history:
-                recover_session(session, out)
-        else:
-            if not session.done("admitted") or session.done("released"):
-                raise RuntimeError("run requires a successful up on this session")
-            rig.claim(existing=True)
-            session.run_rows()
+        elif session.history:
+            recover_session(session, out)
     except PacketFailed as error:
         print(error, file=sys.stderr)
         return 3
