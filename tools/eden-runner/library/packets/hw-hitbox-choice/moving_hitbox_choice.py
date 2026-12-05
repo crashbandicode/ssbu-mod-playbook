@@ -31,9 +31,10 @@ def verify_course(layout, *, any_hit, feedback, original=None):
     if original and (targets != original["targets"] or paths != original["paths"]):
         raise RuntimeError("The selected and ordinary controls have different native geometry")
     rules = layout["precision"]
-    options = rules["options"]
-    if (rules["selections"] != [JAB] or bool(options.get("any")) != any_hit
-            or options["random"] or options["flash"] != feedback or options["counters"] != feedback):
+    # CourseOptions serializes Any hit in place of the random field.
+    expected_options = {"flash": feedback, "counters": feedback}
+    expected_options["any" if any_hit else "random"] = any_hit
+    if rules["selections"] != [JAB] or rules["options"] != expected_options:
         raise RuntimeError(f"Saved Jab or course options differ: {rules}")
 
 
