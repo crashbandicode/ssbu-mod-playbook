@@ -2,6 +2,17 @@
 
 Use the shared runner to execute the same native rows on a physical Switch and in Eden. A console grade requires the pinned card release, actual pad input, fresh bridge facts, and a visual review of any claimed picture. Keep the console, dock capture, pad and card access with one rig owner from handover through checkout.
 
+## TrainingRooms practice packets
+
+Each family guide names the prerequisites, pad actions, native observations and files the session restores. Its catalog links the individual procedure to the original console receipt.
+
+| Family | What the rows exercise | Guide |
+| --- | --- | --- |
+| Eggs-ercise | Selected and wrong hits, Random labels, the CPU target, projectiles, timed bests and a settings read after a real restart | [Eggs-ercise](../tools/eden-runner/library/packets/hw-eggs/README.md) |
+| Break the Targets hitboxes | Record and edit a jab, browse and clear its selected parts, then compare specific Thunder contacts at two target heights | [Hitbox choice](../tools/eden-runner/library/packets/hw-hitbox-choice/README.md) |
+| Recordings, macros and drills | Record on either fighter, replay, interrupt, chain owned recordings, make a live combo and read its drill grade | [Recording and combo procedures](../tools/eden-runner/library/packets/hw-recordings/README.md) |
+| Character cycles and forms | Check fighter and costume changes, Solo Popo, the original CSS fighter, and matched preload-on/off transitions | [Character cycles and forms](../tools/eden-runner/library/packets/hw-roster/README.md) |
+
 ## Prepare the session
 
 1. Select the rows and variants for this release. Use the checked-in packet and its qualified starting fixtures, build pins, recorded inputs and shared route gates. Name screen or fixture dependencies so another owner can tell which rows can continue after a stop. The [native smoke packet](../tools/eden-runner/library/packets/tr-smoke/README.md) shows the shared row structure. Run backend dry-runs and retain the actual Eden row receipts for new shared procedures.
