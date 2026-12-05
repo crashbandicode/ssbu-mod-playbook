@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -183,6 +184,39 @@ class CoverageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "executed manifest"):
                     console_rows.certify_packet({"manifest": manifest}, d)
                 certify.assert_not_called()
+
+    def test_legacy_log_attests_original_invocation_and_args(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            manifest, _, row, _ = self.native_fixture(root)
+            plan = coverage.load(manifest)
+            packet_gate = coverage.load(root / "packet-gate.json")
+            log = root / "flight.log"
+            line = {"row": "ran", "status": "RAN-UNVERIFIED", "seconds": 2.0, "receipt": r"C:\owned\ran.json"}
+            def write(printed):
+                log.write_text("$ runner command\n" + json.dumps({"manifest_sha256": row["manifest_sha256"],
+                               "errors": [], "packet_gate": packet_gate}, indent=2) + "\n" + json.dumps(printed) + "\n")
+            write(line)
+            self.assertTrue(coverage.original_log_attests(log, row, plan, "RAN-UNVERIFIED"))
+            self.assertFalse(coverage.original_log_attests(log, row, plan, "PASS"))
+            write(line | {"seconds": 4.1})
+            self.assertFalse(coverage.original_log_attests(log, row, plan, "RAN-UNVERIFIED"))
+            write(line)
+            packet_gate["inputs_identity"] = "b" * 64
+            write(line)
+            self.assertFalse(coverage.original_log_attests(log, row, plan, "RAN-UNVERIFIED"))
+
+    def test_separate_legacy_take_is_tied_to_a_unique_attempt_window(self):
+        with tempfile.TemporaryDirectory() as raw:
+            take = Path(raw) / "ran-take.json"
+            take.touch()
+            row = {"id": "ran", "started": 20.1, "ended": 22.15}
+            prior = {"id": "ran", "started": 10.1, "ended": 15.2}
+            os.utime(take, (21, 21))
+            self.assertTrue(coverage.take_matches_attempt(take, [prior, row], row))
+            self.assertFalse(coverage.take_matches_attempt(take, [prior | {"ended": 21.1}, row], row))
+            os.utime(take, (14, 14))
+            self.assertFalse(coverage.take_matches_attempt(take, [prior, row], row))
 
     def test_plain_match_cannot_grade_an_optional_guest_observation(self):
         history = {"rows": [{"row": "old-match", "grade": "PASS", "build": "0.5.1", "receipt": "r"}]}

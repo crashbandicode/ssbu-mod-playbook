@@ -125,7 +125,7 @@ def mp4_stream(path):
     return None
 
 
-def native_film(row, name, row_dir, selected=None):
+def native_film(row, name, row_dir, selected=None, movie_sha=None):
     for result in row.get("results", []):
         if result.get("on") != name:
             continue
@@ -154,7 +154,7 @@ def native_film(row, name, row_dir, selected=None):
             stream = mp4_stream(path)
             if not stream or any(stream.get(axis) != probe.get(axis) for axis in ("width", "height")):
                 continue
-            return {"file": str(path), "sha256": digest(path), "frames": frames, "duration": duration,
+            return {"file": str(path), "sha256": movie_sha or digest(path), "frames": frames, "duration": duration,
                     "stream": stream}
     return None
 
@@ -201,14 +201,14 @@ def native_effects(row, spec, gates, name):
     return finished.intersection(row.get("effects_passed", []))
 
 
-def native_grade(row, spec, gates, name, attempt, row_dir, *, movie=None, still=None):
+def native_grade(row, spec, gates, name, attempt, row_dir, *, movie=None, still=None, movie_sha=None):
     if not attempt:
         return None
     initial = attempt.get("status")
     final = row.get("status")
     if initial != final and (initial, final) != ("RAN-UNVERIFIED", "PASS"):
         return None
-    evidence = native_film(row, name, row_dir, movie)
+    evidence = native_film(row, name, row_dir, movie, movie_sha)
     if final != "PASS":
         return {"grade": final, **({"film": evidence} if evidence else {})}
     wanted = {clause["effect"] for clause in spec.get("clauses", []) if clause.get("effect")}
@@ -227,7 +227,7 @@ def native_grade(row, spec, gates, name, attempt, row_dir, *, movie=None, still=
     return {"grade": "PASS", "film": evidence, **({"visual_read": visual} if visual else {})}
 
 
-def native_result(plan, spec, receipt, instances_path, attempts, inputs, *, movie=None, still=None):
+def native_result(plan, spec, receipt, instances_path, attempts, inputs, *, movie=None, still=None, take=None, movie_sha=None):
     row = load(receipt)
     if not instances_path.is_file() or not row_executed(
             row, spec, plan, row["manifest_sha256"], inputs, digest(instances_path)):
@@ -235,8 +235,10 @@ def native_result(plan, spec, receipt, instances_path, attempts, inputs, *, movi
     seat = eden_seat(plan, spec, load(instances_path))
     if seat is None:
         return None
+    if take is not None:
+        row = dict(row, results=[*row.get("results", []), {"on": seat, "value": take}])
     observed = native_grade(row, spec, plan.get("gates", {}), seat, matching_attempt(row, attempts),
-                            receipt.parent / row["id"], movie=movie, still=still)
+                            receipt.parent / row["id"], movie=movie, still=still, movie_sha=movie_sha)
     if observed is None:
         return None
     return {**observed, "row_calls": spec.get("steps", []), "receipt": str(receipt),
@@ -272,6 +274,45 @@ def native_results(manifest, out):
             if effect is not None:
                 results[key] = effect
     return results
+
+
+def original_log_attests(log_path, row, plan, original_status):
+    """Bind the archived runner invocation, including the legacy packet-gate fields."""
+    text = log_path.read_text(encoding="utf-8-sig")
+    prefix = re.search(r"(?m)^\{[ \t]*$", text)
+    if not prefix:
+        return False
+    opening, offset = json.JSONDecoder().raw_decode(text[prefix.start():])
+    gate = opening.get("packet_gate", {})
+    if (opening.get("errors") != [] or opening.get("manifest_sha256") != row["manifest_sha256"]
+            or gate.get("result") != "OK" or gate.get("errors") != [] or gate.get("target") != plan["target"]
+            or any(gate.get(key) != row[key] for key in ("inputs_identity", "plan_identity"))):
+        return False
+    wanted = {"row": row["id"], "status": original_status, "seconds": round(row["ended"] - row["started"], 1)}
+    hits = []
+    for line in text[prefix.start() + offset:].splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if (all(item.get(key) == value for key, value in wanted.items())
+                and PurePosixPath(str(item.get("receipt")).replace(chr(92), "/")).name == row["id"] + ".json"):
+            hits.append(item)
+    return len(hits) == 1
+
+
+def take_matches_attempt(take_path, attempts, row):
+    candidates = [item for item in attempts if item.get("id") == row["id"] and not item.get("not_executed")]
+    if len(candidates) == 1:
+        return matching_attempt(row, candidates) != {}
+    # Copies from some hosts retain only integral seconds. An overlap at a boundary
+    # cannot disambiguate which attempt finished the take.
+    saved = take_path.stat().st_mtime
+    same_window = [item for item in candidates
+                   if math.floor(item["started"]) <= saved <= item["ended"]]
+    return len(same_window) == 1 and bool(matching_attempt(row, same_window))
 
 
 def audited_results(index, root):
@@ -313,9 +354,25 @@ def audited_results(index, root):
             if (gate.get("result") != "OK" or gate.get("errors") != [] or gate.get("target") != plan["target"]
                     or any(gate.get(key) != row[key] for key in ("manifest_sha256", "inputs_identity", "plan_identity"))):
                 raise ValueError("original packet gate does not attest the archived execution")
+        elif "original_log" in item:
+            log = verified(item["original_log"], item["log_sha256"])
+            if not original_log_attests(log, row, plan, matching_attempt(row, attempts).get("status")):
+                raise ValueError("original runner log does not attest this attempt")
         else:
             continue
-        effect = native_result(plan, spec, receipt, instances, attempts, row["inputs_identity"], movie=movie, still=still)
+        take = None
+        if "original_take" in item:
+            # Older hooks saved the take beside the receipt instead of embedding it.
+            take_path = verified(item["original_take"], item["take_sha256"])
+            original_row_dir = receipt.parent / row["id"]
+            if (take_path.parent != original_row_dir or movie.parent != original_row_dir
+                    or not take_matches_attempt(take_path, attempts, row)):
+                continue
+            if take_path.name.removesuffix("-take.json") + "-1080p-capture.mp4" != movie.name:
+                continue
+            take = load(take_path)
+        effect = native_result(plan, spec, receipt, instances, attempts, row["inputs_identity"],
+                               movie=movie, still=still, take=take, movie_sha=item["movie_sha256"])
         if effect is not None:
             yield item["family"], item["row"], {**effect, "historical_execution": True}
 
@@ -388,10 +445,20 @@ def report(history, register, packets, proofs, audited=()):
             november[match[1]] = (match[3], aliases)
     priority = [dict(coverage(k), historical_receipt=v["receipt"]) for k,v in sorted(prior.items())]
     rest = [dict(coverage(k, aliases), historical_grade=grade) for k,(grade, aliases) in sorted(november.items())]
-    return {"priority": priority, "november":rest, "features":features, "counts":{
-        label: {"procedures":len(items), "mapped":sum(i["mapped"] for i in items),
-                "all_linked_rows_passed":sum(i["all_linked_rows_passed"] for i in items)}
-        for label,items in (("priority", priority), ("november", rest), ("features", features))}}
+    categories = (("priority", priority), ("november", rest), ("features", features))
+    scopes = {}
+    for label, items in categories:
+        linked = {(mapping["family"], row) for item in items
+                  for mapping in item["mappings"] for row in mapping["rows"]}
+        witnessed = {(receipt["family"], receipt["row"]) for item in items
+                     for receipt in item["eden_receipts"] if receipt["grade"] == "PASS"}
+        scopes[label] = {"unique_linked_rows": len(linked), "unique_eden_pass_rows": len(witnessed),
+                         "procedures_with_eden_pass": sum(item["eden_pass_rows"] > 0 for item in items)}
+    return {"priority": priority, "november": rest, "features": features, "qualification": scopes, "counts": {
+        label: {"procedures": len(items), "mapped": sum(i["mapped"] for i in items),
+                "all_linked_rows_passed": sum(i["all_linked_rows_passed"] for i in items)}
+        for label, items in categories}}
+
 
 
 def markdown(result):
@@ -404,7 +471,10 @@ def markdown(result):
                          ("november","November runbook"), ("features","Hardware feature register")):
         counts = result["counts"][label]
         lines += ["## " + title, "", f"{counts['mapped']} of {counts['procedures']} entries link to runnable rows. "
-                  f"All linked rows have a recorded Eden PASS for {counts['all_linked_rows_passed']} entries.", "",
+                  f"All linked rows have a recorded Eden PASS for {counts['all_linked_rows_passed']} entries. "
+                  f"At least one row passed for {result['qualification'][label]['procedures_with_eden_pass']} entries. "
+                  f"{result['qualification'][label]['unique_eden_pass_rows']} of "
+                  f"{result['qualification'][label]['unique_linked_rows']} distinct linked rows have a qualified Eden PASS.", "",
                   "| Procedure | Historical grade | Shared rows | Eden PASS | Coverage limits |",
                   "| --- | --- | --- | ---: | --- |"]
         for item in result[label]:
