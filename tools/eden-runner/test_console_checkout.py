@@ -40,6 +40,20 @@ class SwitchPhaseTests(unittest.TestCase):
         self.assertEqual((self.run / "rows/geometry.py").read_text(), "fixture")
         self.assertTrue((self.run / "out").is_dir())
 
+    def test_alternate_manifest_does_not_overwrite_original_via_copied_link(self):
+        original = self.root / "original.json"
+        original.write_bytes(b"original")
+        materialized = self.run / "materialized/one"
+        materialized.mkdir(parents=True)
+        row_path = materialized / "rows.json"
+        row_path.hardlink_to(original)
+        alternative = row_path.with_name("alternate.json")
+        alternative.write_bytes(b"alternate")
+        self.spec["manifest"] = str(alternative)
+        console_session.stage_rows(self.config, self.run)
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertEqual((self.run / "rows/rows.json").read_bytes(), b"alternate")
+
     def test_packets_with_matching_row_ids_keep_separate_receipts(self):
         other = {**self.spec, "name": "two"}
         self.config["packets"].append(other)
@@ -674,6 +688,14 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(foreign.read_bytes(), b"leave this alone")
         self.rig.close_to_dbi.assert_called_once()
         self.rig.release.assert_not_called()
+
+    def test_started_terminal_down_forbids_any_further_rows(self):
+        self.session.mark("ready-for-rows", "verified")
+        self.session.mark("down", "started")
+        self.rig.state = {}
+        with patch.object(self.session, "packets") as packets, self.assertRaisesRegex(RuntimeError, "checkout"):
+            self.session.run_rows()
+        packets.assert_not_called()
 
     def test_terminal_restore_requires_recorded_close_before_any_sd_read(self):
         self.session.mark("baseline", "verified")

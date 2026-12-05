@@ -149,7 +149,11 @@ def stage_rows(config, out):
         else:
             shutil.copytree(source.parent, dest, symlinks=True)
         if source.name != "rows.json":
-            shutil.copy2(source, dest / "rows.json")
+            canonical = dest / "rows.json"
+            manifest_bytes = (dest / source.name).read_bytes()
+            canonical.unlink(missing_ok=True)
+            with canonical.open("xb") as staged:
+                staged.write(manifest_bytes)
         packet["manifest"] = str(dest / "rows.json")
         (directory / "out").mkdir()
 
@@ -596,6 +600,8 @@ class Console:
         self.mark("ready-for-rows", "verified")
 
     def run_rows(self):
+        if any(event["stage"] == "down" for event in self.history):
+            raise RuntimeError("terminal checkout has begun; resume down instead of running rows")
         if not self.done("ready-for-rows") or self.done("released") or self.rig.state.get("navigation_stop"):
             raise RuntimeError("row execution requires the admitted session and a verified startup footprint")
         if grant := self.config.get("manual_guest_authorization"):
