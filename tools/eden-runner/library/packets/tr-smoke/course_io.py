@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import time
 
+import physical_bridge
 import routes
 
 
@@ -26,9 +27,14 @@ def file_bytes(ctx, name, *, missing_ok=False):
                      r" bytes=(\d+) sha256=([a-f0-9]{64}) result=ok.*\bmirrored=true(?: |$)")
     refused = "[Bridge] req file result=error reason=read name=" + name + " error="
 
+    data_seen = False
+
     def match(line):
+        nonlocal data_seen
+        if line.startswith("[Bridge] file_data ") and physical_bridge.fields(line).get("name") == name:
+            data_seen = True
         if line.startswith(refused):
-            if missing_ok and ("os error 2)" in line or "entity not found" in line.lower()):
+            if missing_ok and not data_seen and physical_bridge.absent_file_reply(line, name):
                 return False
             raise RuntimeError(line)
         if line.startswith("[Bridge] req file result=error") and f"name={name} " in line:

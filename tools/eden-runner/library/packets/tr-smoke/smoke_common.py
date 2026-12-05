@@ -294,47 +294,11 @@ def take(ctx, name, data, *, cap=180):
 
 
 def start(ctx):
-    """Use admitted physical Title/Main or an owned muted Eden frontend."""
-    target = ctx.runner.plan["target"]["plugin"]
-    pins = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
-    if routes.on_switch(ctx):
-        admission = json.loads((Path(ctx.runner.out).parent/"journal.json").read_bytes())["lineup"]
-        if (admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21
-                or admission.get("plugins") != pins):
-            raise RuntimeError("Physical admission differs from the packet release or plugin lineup")
-        ready = routes.bridge_alive(ctx)
-        main = routes.switch_boot(ctx)
-    else:
-        profile = Path(ctx.instance["profile"])
-        root = profile/"user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
-        actual = {p.relative_to(root).as_posix():course_io.digest(p.read_bytes()) for p in root.rglob("*.nro")}
-        if (len(actual) != 21 or actual != pins
-                or actual.get("libtraining_rooms.nro") != target["nro_sha256"]):
-            raise RuntimeError("Eden's installed plugin inventory differs from the parity lineup")
-        gdb = None if ctx.instance.get("trace_jsonl") else ctx.instance.get("gdb_port")
-        routes.configure_boot(ctx,volume=0,gdb_port=gdb)
-        if not gdb:
-            routes._setting(ctx,"core.use_gdbstub",False)
+    room_setup = None
+    if any(row["id"] == "solo-room-motion" for row in ctx.runner.plan.get("rows", [])):
         from smoke_room import boot_network
-        if any(row["id"] == "solo-room-motion" for row in ctx.runner.plan.get("rows", [])):
-            boot_network(ctx)
-        else:
-            routes._setting(ctx,"core.lan_online",False)
-            routes._pin_bridge_file_transport(ctx)
-            ctx.call("settings.save",{})
-        if str(ctx.call("settings.get",{"key":"core.volume"})["value"]) != "0":
-            raise RuntimeError("Volume 0 did not persist before boot")
-        routes.load_game(ctx,gdb_port=gdb,cap=420,min_fps=1)
-        routes.bridge_on(ctx)
-        ready = routes.bridge_alive(ctx)
-        main = routes.to_main(ctx)
-    selection = routes.reach_training(ctx,p1="Pikachu",cpu="Link",stage="Battlefield",cap=245)
-    native = routes.native_state(ctx,fresh=("scene","fighters"),cap=8)
-    fighters = native["fighters"]
-    if (native.get("stage") != 0 or native["scene"].get("class") != "training"
-            or any(fighters[i].get("kind") != routes.fighter_entry(name)["kind"]
-                   for i,name in enumerate(("Pikachu","Link")))):
-        raise RuntimeError(f"Unexpected native Training stage or fighters: {native}")
+        room_setup = boot_network
+    entry = routes.parity_training(ctx, room_setup=room_setup, packet_dir=Path(__file__).parent)
     opts = {**editor.QUIET, "practice_cpu":[1,0], "btt_start_save":[1,0],
             "input_record":[int(i in (7,9)) for i in range(16)],
             "recording_popup":[int(i in (7,11)) for i in range(16)]}
@@ -365,8 +329,7 @@ def start(ctx):
         time.sleep(.24)
     if len({row["native"]["frame"] for row in warm}) < 2:
         raise RuntimeError("Native Training frames did not advance during warm admission")
-    return save(ctx,"parity-training",{"bridge":ready,"main":main,"route":selection,
-                "fighters":fighters,"stage":native["stage"],"settings":opts,"warp":warp,"placement_settings":labelled,"warm":warm})
+    return save(ctx,"parity-training",{**entry,"settings":opts,"warp":warp,"placement_settings":labelled,"warm":warm})
 
 
 def fixture_warp(ctx):
