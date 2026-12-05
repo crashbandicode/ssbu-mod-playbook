@@ -499,6 +499,7 @@ class RigAdapter:
         self.state.setdefault('checkout_handbacks', []).append({'stop': stop, 'observed': result})
         del self.state['navigation_stop']
         self._save()
+        return result
 
     def dismiss_dialog(self, route, *, context):
         if console_navigation.DIALOG_CONTEXT.get(route) != context or not context:
@@ -715,6 +716,27 @@ class RigAdapter:
         self._stop_service()
         return self.state['obs']
 
+    def release_before_install(self):
+        """Retire a setup whose only card operation was reading its baseline."""
+        claim, _ = self._owned()
+        root = self.root.parent
+        if (self.state.get('boot') or self._boot().get('launch') or self._boot().get('logger')
+                or any((root / name).exists() for name in ('bridge-add', 'installed.json'))
+                or (self.root / 'journal.json').exists()):
+            raise RuntimeError('bridge installation or title activity requires full checkout')
+        recording = self.state.get('obs', {})
+        service = self.state.get('obs_service', {})
+        if recording.get('path'):
+            self.stop_obs()
+        elif service and not service.get('stopped'):
+            # A lost Start reply leaves the output owner unknown. Keep the
+            # claim until that recording is reconciled, even though SD was read-only.
+            self._check_service(service)
+            if self._obs().client.request('GetRecordStatus').get('outputActive') is not False:
+                raise RuntimeError('cannot retire OBS with an unidentified recording')
+            self._stop_service()
+        return self._release_claim(claim, {'phase': 'before-install', 'card_writes': False})
+
     def release(self, checkout):
         claim, _ = self._owned()
         if checkout.get('verified') is not True:
@@ -743,6 +765,9 @@ class RigAdapter:
             if directory.resolve() == directory and journal.is_file() and switch_hw.session_bridge_pids(
                     directory, _read_json(journal)):
                 raise RuntimeError('owned bridge capture is still running')
+        return self._release_claim(claim, checkout)
+
+    def _release_claim(self, claim, checkout):
         self.state['checkout'] = {key: str(value) if isinstance(value, Path) else value for key, value in checkout.items()}
         self._save()
         claim.unlink()

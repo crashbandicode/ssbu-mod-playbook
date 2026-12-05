@@ -373,11 +373,13 @@ class Console:
             fixtures.restore(ftp, self.baseline, declared)
 
     def recover(self):
-        if not self.done("baseline") or not self.done("sd-only"):
-            raise RuntimeError("recovery needs the original verified data baseline and SD-only admission")
         if self.done("released"):
             return
         self.rig.claim(existing=True)
+        if not self.done("baseline"):
+            return self.finish_before_install()
+        if not self.done("sd-only"):
+            raise RuntimeError("a verified baseline needs its original SD-only admission")
         self.rig.resume_checkout()
         if self.done("admitted"):
             self.cleanup()
@@ -408,6 +410,23 @@ class Console:
         self.stage("data-restored", self.restore, retry=True)
         self.finish_checkout()
 
+    def finish_before_install(self):
+        allowed = {"claimed", "recording", "sd-only", "baseline", "home", "released", "handback"}
+        if any(event["stage"] not in allowed for event in self.history):
+            raise RuntimeError("card transaction started without a verified baseline")
+        if any(event["stage"] == "sd-only" for event in self.history):
+            if self.rig.state.get("navigation_stop"):
+                observed = self.rig.resume_checkout()
+                if observed and observed.get("state") in ("home-album", "home-smash"):
+                    self.mark("home", "verified", observation=observed)
+            if self.done("sd-only"):
+                self.stage("home", self.rig.finish_home)
+            else:
+                # The operator returns an interrupted DBI navigation to HOME.
+                # Observe passively even if pad-driven DBI was originally granted.
+                self.stage("home", lambda: self.rig._navigate("home", "operator-exit-dbi"), retry=True)
+        self.stage("released", self.rig.release_before_install, retry=True)
+
     def close_terminal(self):
         self.stage("game-closed-sd-only", self.rig.close_to_dbi,
                    retry=self.rig.witnessed_software_close())
@@ -428,10 +447,10 @@ class Console:
 
     def run(self):
         self.stage("claimed", self.rig.claim)
-        self.stage("recording", self.rig.start_obs)
-        self.stage("sd-only", self.rig.open_dbi)
-        self.stage("baseline", self.checkout)
         try:
+            self.stage("recording", self.rig.start_obs)
+            self.stage("sd-only", self.rig.open_dbi)
+            self.stage("baseline", self.checkout)
             self.stage("bridge-added", lambda: self.transaction("add"), retry=True)
             self.rig.config.update(card_receipt=self.out / "installed.json", parity_session=self.admission_config())
             self.stage("launched", self.rig.launch)

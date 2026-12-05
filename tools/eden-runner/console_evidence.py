@@ -286,6 +286,8 @@ def _visual_grade(out, receipt, sample):
     if not (receipt.get('gates_status') == 'PASS' and read.get('state') == 'read'
             and read.get('verdict') in ('PASS', 'FAIL') and all(_text(read.get(k)) for k in ('reader', 'text', 'still'))):
         return None, 'an actual visual effect read is pending'
+    if read['verdict'] == 'PASS' and any(b.get('kind') == 'visual' for b in receipt.get('blockers', [])):
+        return None, 'required visual captures still await review'
     if not sample or not sample['film']['certified'] or not sample['obs']['verified']:
         return None, 'reader needs certified native film and OBS boundaries'
     try:

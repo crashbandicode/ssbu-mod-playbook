@@ -283,6 +283,50 @@ class RigAdapterTests(unittest.TestCase):
         self.assertTrue((self.a.root / 'journal.json').is_file())
         self.assertTrue(self.claim_file.is_file())
 
+    def test_baseline_failure_returns_only_acquired_resources(self):
+        import console_session
+        self.config['pins'].write_text('{"plugins": {}}')
+        session = console_session.Console({'rig': self.config}, self.out, self.a)
+        with patch.object(session, 'checkout', side_effect=RuntimeError('baseline read failed')), \
+             patch.object(session, 'transaction') as write:
+            with self.assertRaisesRegex(RuntimeError, 'baseline read failed'):
+                session.run()
+        write.assert_not_called()
+        self.assertFalse(self.claim_file.exists())
+        self.assertFalse(self.service_up)
+        self.assertTrue(self.a.state['obs']['finalized'])
+        self.assertEqual(self.a.state['checkout']['phase'], 'before-install')
+        self.assertFalse((self.out / 'data/restore.json').exists())
+
+    def test_resume_before_baseline_releases_the_original_claim_only(self):
+        import console_session
+        self.config['pins'].write_text('{"plugins": {}}')
+        session = console_session.Console({'rig': self.config}, self.out, self.a)
+        session.stage('claimed', self.a.claim)
+        session.stage('recording', self.a.start_obs)
+        session.stage('sd-only', self.a.open_dbi)
+        session.mark('baseline', 'started')
+        self.a.close()
+        reopen = rig.RigAdapter(self.config, self.out)
+        self.addCleanup(reopen.close)
+        resume = console_session.Console({'rig': self.config}, self.out, reopen)
+        with patch.object(resume, 'sd') as ftp:
+            resume.recover()
+        ftp.assert_not_called()
+        self.assertTrue(resume.done('released'))
+        self.assertFalse(self.claim_file.exists())
+        self.assertEqual(reopen.state['checkout'], {'phase': 'before-install', 'card_writes': False})
+
+    def test_preflight_recording_space_failure_releases_claim_without_pad(self):
+        import console_session
+        self.config['pins'].write_text('{"plugins": {}}')
+        self.free_space = 10
+        session = console_session.Console({'rig': self.config}, self.out, self.a)
+        with self.assertRaisesRegex(RuntimeError, '60 GB'):
+            session.run()
+        self.assertFalse(self.claim_file.exists())
+        self.assertEqual(self.timeline, ['claim'])
+
     def assert_second_title_abort_restores(self, *, standalone):
         from contextlib import nullcontext
         import console_fixtures
