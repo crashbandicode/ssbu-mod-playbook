@@ -42,15 +42,10 @@ def interval(ctx, log, buttons, ms, data):
         data["requested_game_frames"] = 5
         data["receipts"].append(ctx.play("ready-plus-a-five-frames"))
     elif ms is None:
-        if buttons == ("plus",):
-            result = routes.play(ctx, "tap-plus1")
-        elif buttons == ("a",):
-            result = routes.play(ctx, "tap-a1")
-        elif buttons == ("b",):
-            result = routes.play(ctx, "tap-b1")
-        else:
-            raise ValueError("A one-frame control requires a single button")
-        data["receipts"].append(result)
+        if len(buttons) != 1 or buttons[0] not in BITS:
+            raise ValueError("A one-frame control requires a single known button")
+        data["requested_game_frames"] = 1
+        data["receipts"].append(ctx.play(f"d03-{buttons[0]}-one-frame"))
     else:
         if len(buttons) != 1:
             raise ValueError("Timed input requires one button")

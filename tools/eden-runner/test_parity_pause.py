@@ -1,6 +1,7 @@
 """Offline D03 controls; no input or native film is produced by these tests."""
 from pathlib import Path
 import sys
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -41,11 +42,21 @@ class ReadyPause(unittest.TestCase):
         self.assertEqual(witness["requested_game_frames"],5)
         self.assertNotIn("requested_ms",witness)
 
+    def test_short_controls_have_one_active_macro_frame(self):
+        root = HERE / "library/packets/tr-smoke"
+        segments = json.loads((root / "rows.json").read_text())["segments"]
+        for button, mask in d03.BITS.items():
+            with self.subTest(button=button):
+                segment = segments[f"d03-{button}-one-frame"]
+                events = json.loads((root / segment["file"]).read_text())["events"]
+                self.assertEqual([(event["frame"], event["buttons"]) for event in events],
+                                 [(0, mask), (1, 0)])
+
     def test_duration_is_timed_by_backend_and_confirmed_from_guest(self):
         self.assertEqual([(a,b) for _,a,b in d03.CASES], [(88,88),(133,88),(133,133),(None,None)])
         for ms,frames,ok in ((88,5,True),(133,8,True),(88,1,False),(None,1,True),(None,6,False)):
             with self.subTest(ms=ms,frames=frames), patch.object(d03.time,"sleep"), \
-                 patch.object(d03.routes,"play") as tap, patch.object(d03.battlefield,"input_lines",
+                 patch.object(d03.battlefield,"input_lines",
                  return_value=[line(1024,11),line(0,11+frames)]):
                 ctx=Mock()
                 if ok:
@@ -54,7 +65,7 @@ class ReadyPause(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         d03.interval(ctx,Mock(),("plus",),ms,{})
                 if ms is None:
-                    tap.assert_called_once_with(ctx,"tap-plus1")
+                    ctx.play.assert_called_once_with("d03-plus-one-frame")
                 else:
                     self.assertEqual(ctx.call.call_args.args[1]["duration_ms"], ms)
 

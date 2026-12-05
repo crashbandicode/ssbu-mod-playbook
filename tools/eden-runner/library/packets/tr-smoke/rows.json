@@ -107,6 +107,18 @@
     "ready-plus-a-five-frames": {
       "file": "segments/ready-plus-a-five-frames.edenmacro.json",
       "sha256": "1a765a65dcbb4a1c084c0d4b0f4a9f4b6ce356c4af329d69cbcffc441b2c775f"
+    },
+    "d03-plus-one-frame": {
+      "file": "segments/d03-plus-one-frame.edenmacro.json",
+      "sha256": "b3dc53846bfd64ad965f0e7298d00d387f74a265caf9976b5400029c4aad3ff1"
+    },
+    "d03-a-one-frame": {
+      "file": "segments/d03-a-one-frame.edenmacro.json",
+      "sha256": "ddb11c5819e90ab81792cffeb54065c6005289bab21859c810ee2e0f688ce0ea"
+    },
+    "d03-b-one-frame": {
+      "file": "segments/d03-b-one-frame.edenmacro.json",
+      "sha256": "9faa2a206d61d2fc7af15a1e2560a8355cf6ae22f635b2af4a09061932e4c815"
     }
   },
   "setup": [
