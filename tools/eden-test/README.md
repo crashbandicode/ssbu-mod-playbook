@@ -51,6 +51,10 @@ If you already have a reusable config with a verified lineup, `all` does the who
 python3 -I -B tools/eden-test/eden_test.py all --from CONFIG.json --label second --rows PACKET
 ```
 
+**To run a shared family on Eden**, use the `all` command above with `PACKET` set to the directory containing that family’s materialized `rows.json`. Choose a fresh label each time. For rows that measure file changes, add `--fixture-session FIXTURE_DIR` with the prepared checkout for that session.
+
+Each row’s entry states the claim and what to look for. If a receipt says `RAN-UNVERIFIED` and requests a picture grade, the person or assistant running the packet checks the named film or still and records the observation with `record-read`. Leave inconclusive evidence pending. [All eight families and how to record a grade](../../docs/CONSOLE-ROWS.md) · [Practice and roster grading cues](../../docs/PRACTICE-ROW-STATUS.md)
+
 For the same config, `new` prepares only. Use the printed run path for `check` and the three phases above.
 
 ```text
