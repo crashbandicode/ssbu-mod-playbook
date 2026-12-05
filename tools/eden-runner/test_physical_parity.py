@@ -1,6 +1,7 @@
 """The archive fixtures contain actual receipt fields; synthesized wire data tests rejected boundaries."""
 import base64
 import hashlib
+import io
 import json
 import tempfile
 import unittest
@@ -83,6 +84,50 @@ class PhysicalTests(unittest.TestCase):
                         'original_hashes': {'settings.json': HASH}, 'fixture_state': 'owned',
                         'bridge_host': 'hw:6980'}
 
+    def test_down_retires_capture_launched_before_pid_was_journaled(self):
+        import os
+        import sys
+        claim = self.run / "claim.json"
+        parent = self.run / "session"
+        run = parent / "boot-2"
+        run.mkdir(parents=True)
+        journal = self.journal | {
+            "owner": "test owner", "device": "test pad", "claim": str(claim),
+            "claim_since": "current", "session_root": str(parent), "session_managed": True,
+            "fixture_state": "read_only", "log": str(run / "skyline.log"),
+            "bridge_capture_script": str(parent / "pinned-controller" / "switch_hw.py"),
+        }
+        claim.write_text(json.dumps({"owner": journal["owner"], "device": journal["device"],
+                                     "run": str(parent), "since": "current"}))
+        (run / "journal.json").write_text(json.dumps(journal))
+        script = journal["bridge_capture_script"]
+        argv = [sys.executable, "-I", script, "capture-bridge", str(run),
+                "--bridge-host", journal["bridge_host"], "--physical-boot", BOOT, "--console", journal["log"]]
+        processes = {
+            70: argv,
+            81: [str(parent / "boot-3") if item == str(run) else item for item in argv],
+            82: ["0x1" if item == BOOT else item for item in argv],
+        }
+        closed = []
+
+        def terminate(fd, sig):
+            self.assertEqual((fd, sig), (test_fd, switch_hw.signal.SIGTERM))
+            closed.append(processes.pop(70))
+
+        test_fd = os.open(os.devnull, os.O_RDONLY)
+        self.addCleanup(lambda: os.path.exists(f"/proc/self/fd/{test_fd}") and os.close(test_fd))
+        with (patch.object(switch_hw, "CLAIM", claim),
+              patch.object(switch_hw, "_client") as control,
+              patch.object(switch_hw.host_os, "process_commands", side_effect=lambda: list(processes.items())),
+              patch.object(switch_hw.os, "pidfd_open", return_value=test_fd) as pidfd,
+              patch.object(switch_hw.signal, "pidfd_send_signal", side_effect=terminate)):
+            control.return_value.request.return_value = {"ok": True}
+            switch_hw.down(run)
+        pidfd.assert_called_once_with(70)
+        self.assertEqual(closed, [argv])
+        self.assertEqual(set(processes), {81, 82})
+        self.assertTrue(claim.exists(), "hardware boundary keeps the outer session claim")
+
     def test_identity_and_chunked_reads(self):
         wire = Wire()
         session = physical_bridge.Session(wire)
@@ -103,6 +148,51 @@ class PhysicalTests(unittest.TestCase):
         switch_hw.bridge_v2(self.run, 'await tr.menu since=12 timeout=20000 open=1', 'restore', 'await off')
         self.assertEqual(switch_hw.spool_requests(self.run / 'bridge'),
                          [b'await tr.menu since=12 timeout=20000 open=1', b'await off'])
+
+    def test_read_only_capture_reconnects_after_partial_settings_reply(self):
+        class ReconnectWire(Wire):
+            closed = False
+
+            def sendall(self, data):
+                if data.startswith(b'events on\n'):
+                    return
+                super().sendall(data)
+                if self is interrupted and data == b'file settings.json\n':
+                    self.raw = self.raw[:self.raw.index(b'[Bridge] file_end')]
+
+            def close(self):
+                self.closed = True
+
+        interrupted, replacement = ReconnectWire(), ReconnectWire()
+        wires = iter((interrupted, replacement))
+        self.journal['fixture_state'] = 'read_only'
+        (self.run / 'journal.json').write_text(json.dumps(self.journal))
+        switch_hw.capture_bridge(self.run, 'hw', 6980, self.run / 'console.log',
+                                 stop=lambda: replacement.closed, connect=lambda *a, **kw: next(wires),
+                                 retry_s=0, max_backoff_s=0, physical_boot=BOOT)
+
+        self.assertEqual((self.run / 'bridge/settings.json').read_bytes(), DATA)
+        log = (self.run / 'bridge.log').read_text()
+        self.assertIn('reconnect same_boot=1', log)
+        self.assertIn('result=ok mirrored=true', log)
+
+    def test_file_mirror_discards_chunks_at_a_new_stream_or_transfer(self):
+        partial = b'[Bridge] file_data name=probe.json seq=0 b64=b2xk'
+        for boundary, body in (('hello', b''), ('restart', b'new')):
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as directory:
+                run = Path(directory)
+                log = io.BytesIO()
+                mirror = switch_hw.BridgeMirror(run, [log])
+                mirror.line(RUN1[1].encode())
+                mirror.line(partial)
+                if boundary == 'hello':
+                    mirror.line(RUN1[1].encode())
+                else:
+                    mirror.line(b'[Bridge] file_data name=probe.json seq=0 b64=' + base64.b64encode(body))
+                digest = hashlib.sha256(body).hexdigest().encode()
+                mirror.line(b'[Bridge] file_end name=probe.json bytes=%d sha256=%s result=ok' % (len(body), digest))
+                self.assertIn(b'result=ok mirrored=true', log.getvalue())
+                self.assertEqual((run / 'bridge/files/probe.json').read_bytes(), body)
 
     def test_cold_chord_needs_fresh_install_and_fresh_matching_still(self):
         from PIL import Image

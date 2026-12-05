@@ -209,6 +209,14 @@ def run(io, *, cap, ready_guest=None):
         io.save("challenger", sample)
         _require(_owned(io, hb) == owner, "host ownership changed before approval")
         io.check()
+        guest_wait = io.read("guest")
+        waiting = _block(guest_wait, gb)
+        _require(guest_wait["frame"] > current["frame"] and
+                 int(waiting["observation"]) > int(current["values"]["observation"]) and
+                 (waiting.get("screen"), waiting.get("dialog"), waiting.get("input.owner"), waiting.get("input.ready"))
+                 == ("ldn.room_list", "ldn.wait", "ldn.wait", "no"),
+                 "requesting guest is no longer in its verified native wait popup")
+        io.save("guest_before_approval", guest_wait)
         last = io.read("host")
         final = _same_host(last, hb, token, name)
         _require(last["frame"] >= sample["frame"] and int(final["observation"]) >= int(cv["observation"])
@@ -234,22 +242,26 @@ def run(io, *, cap, ready_guest=None):
         a, b = io.read("host"), io.read("guest")
         hv, gv = _same_host(a, hb, token, name), _block(b, gb, require_active=ready_guest is None)
         pending = hv.get("ldn.request_pending")
+        host_dialog = hv.get("dialog")
         if pending == "yes":
             _require(_pending(a, hv, host, select[2], after_approval=True)[0] == slot, "unexpected challenger after approval")
         else:
             _host_ready(hv, "2/8")
-            _require(hv.get("dialog") == "none", "unexpected host dialog after approval")
+            _require(host_dialog in ("none", "unknown"), "unexpected host dialog after approval")
+        host_closed = pending == "no" and host_dialog == "none"
         if (gv.get("screen"), gv.get("observation.active")) == ("ldn.waiting", "yes"):
-            _require(gv.get("ldn.role") == "guest" and gv.get("dialog") in ("none", "unknown")
+            guest_dialog = gv.get("dialog")
+            _require(gv.get("ldn.role") == "guest" and guest_dialog in ("none", "unknown")
                      and gv.get("ldn.net.nodes") == "2/8" and _identity(gv) == token,
                      "guest membership differs from the owned host room")
-            if pending == "no":
-                _require(a["frame"] > last["frame"] and b["frame"] > current["frame"]
+            if host_closed and guest_dialog == "none":
+                _require(a["frame"] > last["frame"] and b["frame"] > guest_wait["frame"]
                          and int(hv["observation"]) > int(last["values"]["observation"])
-                         and int(gv["observation"]) > int(current["values"]["observation"]),
+                         and int(gv["observation"]) > int(waiting["observation"]),
                          "both native membership observations must be newer than their input fences")
                 data = {"room": {"network": token, "boots": {"host": hb, "guest": gb}}, "host": a, "guest": b}
                 observed = io.now()
+                _require(observed < deadline, "timed out confirming native membership")
                 data["timing_seconds"] = {
                     "admission_to_membership": observed - started,
                     "request_to_approval": approved - requested,
@@ -258,7 +270,7 @@ def run(io, *, cap, ready_guest=None):
                 io.save("joined", data)
                 return data
         elif ready_guest is not None and _guest_css(gv):
-            if not registering and pending == "no":
+            if not registering and host_closed:
                 _require(b["frame"] > current["frame"] and int(gv["observation"]) > int(current["values"]["observation"]),
                          "guest character select predates the native request")
                 registering = True

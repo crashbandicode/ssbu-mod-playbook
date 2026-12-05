@@ -106,7 +106,7 @@
       }
     },
     {
-      "id": "LDN-GUEST-SPEED",
+      "id": "EF-SAV-07",
       "rows": [
         "ldn-already-joined"
       ],
@@ -141,6 +141,22 @@
         }
       },
       "effect": "Keep the guest at Ready with score and clock zero through a menu visit, then start the same one-target attempt with one fresh 88 ms A."
+    },
+    {
+      "id": "v051-LDN-EGGS",
+      "mode": "paired-session",
+      "option": "--guest-eggs",
+      "rows": [
+        "ldn-guest-eggs"
+      ],
+      "historical_receipts": [
+        "rows/v051-LDN-EGGS/verdict.json"
+      ],
+      "requires_call": {
+        "run": "room_eggs.py:guest"
+      },
+      "effect": "Preserve the admitted Big Battlefield joined guest Pikachu Jab rule, compare neutral Special at zero with selected Jab at one, then record a fresh room-local Jab and verify removal, restoration and reopen before stock Match.",
+      "uncovered": "Verify the marked native Wrong/Valid counts and selector images from the same visit. The shared port has no new live PASS."
     }
   ]
 }

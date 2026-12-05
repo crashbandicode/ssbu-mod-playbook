@@ -126,6 +126,13 @@ class ConsoleEvidenceTests(unittest.TestCase):
         report, _ = self.certify()
         self.assertFalse(report['rows'][0]['attempts'][0]['film']['certified'])
 
+    def test_unfinalized_film_cannot_certify_a_witnessed_native_effect(self):
+        self.recording(final=False)
+        self.receipt()
+        rows = [{"id": "test", "clauses": [{"id": "hit", "effect": "effect-gate"}]}]
+        report, _ = self.certify(rows)
+        self.assertEqual(report["rows"][0]["grade"], "PENDING-SETUP")
+
     def test_unavailable_or_reset_counters_stay_explicit(self):
         self.recording(counters=False)
         self.receipt()

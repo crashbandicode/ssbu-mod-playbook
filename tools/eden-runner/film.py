@@ -369,6 +369,8 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
                 raise RuntimeError(f"1080p capture failed: {status.get('error') or status.get('state')}")
             if enlarged := _enlarged(status):
                 raise RuntimeError(enlarged)
+            if error is not None:
+                raise RuntimeError(f'1080p capture could not be verified: {error}')
 
 
 def fullscreen(ctx):

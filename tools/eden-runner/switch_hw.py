@@ -237,15 +237,20 @@ class BridgeMirror:
         raw = raw.rstrip(b'\r')
         hello = HELLO_BOOT.search(raw)
         if hello:
+            self.parts.clear()
             self.boot = hello[1]
         elif raw.startswith(b'[Bridge] req backup result=ok'):
             self.backup_boot = self.boot
         data = self.FILE_DATA.match(raw)
         if data:
+            name, sequence, encoded = data.groups()
+            if sequence == b'0':
+                self.parts.pop(name, None)
+            parts = self.parts.setdefault(name, [])
             try:
-                self.parts.setdefault(data.group(1), []).append(base64.b64decode(data.group(3), validate=True))
+                parts.append(base64.b64decode(encoded, validate=True))
             except ValueError:  # a cut or damaged chunk: the transfer's file_end then reports mirrored=false
-                self.parts.setdefault(data.group(1), []).append(b'\0damaged')
+                parts.append(b'\0damaged')
             return
         end = self.FILE_END.match(raw)
         if end:
@@ -1054,11 +1059,14 @@ def up(run, device, log_host, owner, allow_no_split=False, bridge_host=None, log
                     journal['fixture_state'] = 'owned'
                     physical_bridge.atomic_json(run / 'journal.json', journal)
             (run / 'bridge' / 'files').mkdir(parents=True, exist_ok=True)
+            if session_claim is not None:
+                # Persist the expected command before spawning. Recovery can
+                # identify it even if the process dies before publishing a PID.
+                journal['bridge_capture_script'] = str(Path(__file__).resolve())
+                physical_bridge.atomic_json(run / 'journal.json', journal)
             with (run / 'capture-bridge.err').open('ab') as errors:
-                bridge = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), 'capture-bridge',
-                                           str(run), '--bridge-host', bridge_host, '--physical-boot', identity['boot'],
-                                           '--console', str(log)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=errors, start_new_session=True)
+                bridge = subprocess.Popen(bridge_capture_command(run, journal), stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
             journal.update(bridge_pid=bridge.pid, bridge_host=bridge_host)
             deadline = time.monotonic() + 20
             mirrored = run / 'bridge' / 'settings.json'
@@ -1140,12 +1148,58 @@ def release_layout(run, receipt):
     claim.unlink()
 
 
+def bridge_capture_command(run, journal):
+    script = journal.get('bridge_capture_script', str(Path(__file__).resolve()))
+    return [sys.executable, '-I', script, 'capture-bridge', str(run),
+            '--bridge-host', journal['bridge_host'], '--physical-boot', journal['physical_identity']['boot'],
+            '--console', journal['log']]
+
+
+def session_bridge_pids(run, journal):
+    if (not journal.get('session_managed') or journal.get('fixture_state') != 'read_only'
+            or not journal.get('physical_identity', {}).get('boot')):
+        return []
+    expected = bridge_capture_command(run, journal)[2:]
+    return [pid for pid, argv in host_os.process_commands()
+            if isinstance(argv, list) and argv[1:2] == ['-I'] and argv[2:] == expected]
+
+
+def retire_session_bridge(run, journal):
+    pids = session_bridge_pids(run, journal)
+    if not pids:
+        return []
+    require_claim(run, journal)
+    for pid in pids:
+        try:
+            fd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            continue
+        try:
+            if pid in session_bridge_pids(run, journal):
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        finally:
+            os.close(fd)
+    until = time.monotonic() + 5
+    while session_bridge_pids(run, journal):
+        if time.monotonic() >= until:
+            raise RuntimeError('owned physical bridge capture did not stop')
+        time.sleep(.05)
+    return pids
+
+
 def down(run):
     run = Path(run)
     journal = json.loads((run / 'journal.json').read_text())
     require_claim(run if 'session_root' in journal else run.resolve(), journal)
     run = run.resolve()
     out = {'down': True}
+    if journal.get('session_managed') and journal.get('fixture_state') == 'read_only':
+        stopped = retire_session_bridge(run, journal)
+        if stopped:
+            out['bridge_stopped'] = stopped
+        journal.pop('bridge_pid', None)
     try:
         client = _client(journal['device'])
         out['reset'] = client.request('input.reset').get('ok')

@@ -7,11 +7,12 @@ import routes
 LABELS = ("x1", "two-thirds", "half", "quarter", "one-frame")
 
 
-def change(ctx, direction, steps, label):
-    receipt = {}
-    def picture(key):
-        receipt[key] = str(ctx.shot(f"joined-speed-{label}-{key}"))
-    routes.waiting_speed_popup(ctx, direction, steps, lambda: picture("opening"), lambda: picture("selected"))
+def change(ctx, direction, steps, label, *, capture=False):
+    receipt = {"direction": direction, "steps": steps}
+    def selected():
+        if capture:
+            receipt["selected"] = str(ctx.shot(f"joined-speed-{label}"))
+    routes.waiting_speed_popup(ctx, direction, steps, lambda: None, selected)
     return receipt
 
 
@@ -71,4 +72,4 @@ def after(seats, visit, half, write):
         raise RuntimeError("returned guest practice did not advance faster than the pre-match half-speed control")
     write("speed-returned-room", back)
     # Show the current selection without moving it.
-    write("speed-returned-popup", change(seats["guest"], "right", 0, "after-stock-match"))
+    write("speed-returned-popup", change(seats["guest"], "right", 0, "after-stock-match", capture=True))

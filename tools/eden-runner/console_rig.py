@@ -91,6 +91,7 @@ class _Client:
 class RigAdapter:
     def __init__(self, config, out):
         self.config = dict(config)
+        self.dbi_mode = console_navigation.dbi_mode(config, out)
         self.root = Path(out).resolve() / 'rig'
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / 'session-state.json'
@@ -447,6 +448,8 @@ class RigAdapter:
             pad.close()
 
     def _navigate(self, operation, route, *, context=None):
+        if route in console_navigation.DBI_PAD_ROUTES and self.dbi_mode != 'session-authorized-pad':
+            raise ValueError('pad-driven DBI needs recorded authorization for this session')
         self._healthy()
         self._owned()
         self._active_recorder()
@@ -456,7 +459,9 @@ class RigAdapter:
             return console_navigation.Navigator(client, self.config['navigation_profile'],
                                                 self.run).route(route, context=context)
         try:
-            if self._pad is None:
+            if route in console_navigation.OPERATOR_PROMPTS:
+                result = navigate(_Client(self, None))
+            elif self._pad is None:
                 with self._verified_pad() as pad:
                     result = navigate(_Client(self, pad))
                     if pad.request('input.reset', {}).get('ok') is not True:
@@ -489,7 +494,7 @@ class RigAdapter:
         finally:
             pad.close()
         if (result['state'] == 'ftp-active' and self._boot().get('launch')
-                and not self._boot().get('close_to_dbi')):
+                and not self.witnessed_software_close()):
             raise RuntimeError('live FTP has no witnessed software Close for this boot')
         self.state.setdefault('checkout_handbacks', []).append({'stop': stop, 'observed': result})
         del self.state['navigation_stop']
@@ -506,7 +511,8 @@ class RigAdapter:
         return self.dismiss_dialog('join-failure', context='join-request')
 
     def open_dbi(self):
-        return self._navigate('open_dbi', 'home-dbi-sd-ftp')
+        route = 'operator-expose-sd' if self.dbi_mode == 'operator-exposed' else 'home-dbi-sd-ftp'
+        return self._navigate('open_dbi', route)
 
     def _start_skyline(self):
         boot = self._boot()
@@ -561,6 +567,9 @@ class RigAdapter:
     def launch(self):
         self._active_recorder()
         self._start_skyline()
+        if self.dbi_mode == 'operator-exposed':
+            self._navigate('operator_home', 'operator-exit-dbi')
+            return self._navigate('launch', 'launch-game-from-home')
         return self._navigate('launch', 'dbi-exit-launch-game')
 
     def admit(self, *, card_receipt=None, parity_session=None):
@@ -602,14 +611,30 @@ class RigAdapter:
             self._pad.close()
             self._pad = None
         journal = self.run / 'journal.json'
-        if not journal.is_file():
+        record = _read_json(journal) if journal.is_file() else {}
+        boot = self._boot()
+        if (boot.get('launch') and not boot.get('admission') and not record.get('physical_identity')
+                and not record.get('bridge_pid') and not record.get('capture_pid')
+                and not self.state.get('rows_recording')):
+            # A preceding setter can have admitted the bridge, while this
+            # title stopped before it did. Software Close still verifies pad
+            # neutrality and the SD-only state before checkout.
+            if record:
+                if record.get('session_managed') is not True:
+                    raise RuntimeError('incomplete bridge journal does not belong to the session')
+                switch_hw.require_claim(self.run, record)
+            outcome = {'bridge_admitted': False, 'boot': self.run.name}
+            boot['down_without_admission'] = outcome
+            self._save()
+            return outcome
+        if not record:
             raise RuntimeError('no owned bridge lifecycle journal')
         if self.state.get('rows_recording'):
             # Finalize the owned movie but preserve the packet's interruption and missing row marks.
             final = self._row_recording('recording.session_stop', {})
             self._boot()['interrupted_recording'] = final
             self._save()
-        result = _read_json(journal).get('down_result', {})
+        result = record.get('down_result', {})
         if result.get('reset') is not True or result.get('released') is not False:
             switch_hw.down(self.run)
             result = _read_json(journal)['down_result']
@@ -620,8 +645,30 @@ class RigAdapter:
         self._save()
         return result
 
+    def witnessed_software_close(self):
+        boot = self._boot()
+        software = boot.get('close_game', {})
+        combined = boot.get('close_to_dbi', {})
+        return ((software.get('route'), software.get('state')) == ('close-game-to-home', 'home-smash')
+                or (combined.get('route'), combined.get('state')) ==
+                ('game-home-close-dbi-sd-ftp', 'ftp-active'))
+
     def close_to_dbi(self):
-        result = self._navigate('close_to_dbi', 'game-home-close-dbi-sd-ftp')
+        self._owned()
+        journal = self.run / 'journal.json'
+        if journal.is_file():
+            switch_hw.retire_session_bridge(self.run, _read_json(journal))
+        boot = self._boot()
+        prior = boot.get('close_to_dbi', {})
+        if self.witnessed_software_close() and prior.get('state') == 'ftp-active':
+            self._navigate('close_sd_rechecked', 'observe-active-ftp')
+            result = prior
+        elif self.dbi_mode == 'operator-exposed':
+            if not self.witnessed_software_close():
+                self._navigate('close_game', 'close-game-to-home')
+            result = self._navigate('close_to_dbi', 'operator-expose-sd')
+        else:
+            result = self._navigate('close_to_dbi', 'game-home-close-dbi-sd-ftp')
         result['skyline'] = self._stop_skyline()
         self._save()
         return result
@@ -647,7 +694,8 @@ class RigAdapter:
         return self.admit(parity_session=parity_session, card_receipt=card_receipt)
 
     def finish_home(self):
-        return self._navigate('home', 'dbi-exit-home')
+        route = 'operator-exit-dbi' if self.dbi_mode == 'operator-exposed' else 'dbi-exit-home'
+        return self._navigate('home', route)
 
     def stop_obs(self):
         self._owned()
@@ -688,6 +736,13 @@ class RigAdapter:
             raise RuntimeError('HOME, Skyline and OBS checkout are incomplete')
         if boot.get('admission') and not boot.get('down'):
             raise RuntimeError('bridge Down is incomplete')
+        for directory in (self.root, *sorted(self.root.glob('boot-*'))):
+            if directory != self.root and not re.fullmatch(r'boot-[1-9][0-9]*', directory.name):
+                continue
+            journal = directory / 'journal.json'
+            if directory.resolve() == directory and journal.is_file() and switch_hw.session_bridge_pids(
+                    directory, _read_json(journal)):
+                raise RuntimeError('owned bridge capture is still running')
         self.state['checkout'] = {key: str(value) if isinstance(value, Path) else value for key, value in checkout.items()}
         self._save()
         claim.unlink()

@@ -24,6 +24,9 @@ class RigAdapterTests(unittest.TestCase):
                        'parity_session': {'layout_inventory': {}, 'save_inventory': {}},
                        'navigation_profile': self.out / 'navigation.json',
                        'obs': {'scene': 'switch', 'source': 'native-input', 'directory': self.out / 'movies'}}
+        self.config['dbi_pad_authorization'] = {'session': str(self.out), 'operator': 'test operator',
+                                                 'authorized_at': '2026-12-05T12:00:00Z',
+                                                 'verbatim': 'Use the DBI pad route in this fixture.'}
         self.claim_file = self.out / 'claim.json'
         self.service_up = False
         self.service_invocation = 'fake-invocation'
@@ -279,6 +282,141 @@ class RigAdapterTests(unittest.TestCase):
         self.assertEqual(self.timeline.count('game-home-close-dbi-sd-ftp'), 1)
         self.assertTrue((self.a.root / 'journal.json').is_file())
         self.assertTrue(self.claim_file.is_file())
+
+    def assert_second_title_abort_restores(self, *, standalone):
+        from contextlib import nullcontext
+        import console_fixtures
+        import console_session
+        from eden_checkout import ProfileFiles
+
+        root = self.out / 'campaign'
+        self.config['dbi_pad_authorization']['session'] = str(root)
+        self.a.root = self.a.run = root / 'rig'
+        self.a.root.mkdir(parents=True)
+        self.a.path = self.a.root / 'session-state.json'
+        self.config['pins'].write_text('{"plugins": {}}')
+        session = console_session.Console({'rig': self.config}, root, self.a)
+        disk_root = self.out / 'sd'
+        disk_root.mkdir()
+        (disk_root / 'settings.json').write_bytes(b'original settings')
+        (disk_root / 'saves').mkdir()
+        disk = ProfileFiles(disk_root)
+
+        self.a.claim()
+        self.a.start_obs()
+        self.a.open_dbi()
+        original = console_fixtures.checkout(disk, session.baseline)
+        for name in ('sd-only', 'baseline', 'bridge-added', 'launched'):
+            session.mark(name, 'verified')
+        with patch.object(self.a, '_start_skyline'), patch.object(self.a, '_stop_skyline',
+                                                                  return_value={'clean': True}):
+            self.a.launch()
+            self.a.admit(card_receipt=self.out / 'card.json')
+            session.mark('admitted', 'verified')
+            bound_save = 'saves/setter.json'
+            (self.a.run / 'parity-file-intents.json').write_text(json.dumps(
+                {bound_save: {'row': 'first-title-setter', 'was_absent': True}}))
+            (disk_root / bound_save).write_bytes(b'first-title owned save')
+            with patch.object(self.a, 'admit', side_effect=TimeoutError('abort before opening chord')):
+                with self.assertRaisesRegex(TimeoutError, 'before opening chord'):
+                    session.stage('cold-reader', self.a.cold_restart)
+            self.assertEqual(self.a.run, self.a.root / 'boot-2')
+            self.assertFalse((self.a.run / 'journal.json').exists())
+            self.assertEqual(self.timeline.count('down'), 1)
+            (disk_root / 'events.log').write_bytes(b'second-title startup without admission')
+            (disk_root / 'settings.json').write_bytes(b'setter changes')
+            if standalone:
+                # Failed cold_chord can leave a session-owned partial Up journal
+                # before a physical identity or a capture process is established.
+                (self.a.run / 'journal.json').write_text(json.dumps(
+                    {**self.a.state['claim'], 'session_managed': True}))
+                self.a.close()
+                rig_for_checkout = rig.RigAdapter(self.config, root)
+                self.addCleanup(rig_for_checkout.close)
+                session = console_session.Console({'rig': self.config}, root, rig_for_checkout)
+                operation = session.recover
+            else:
+                rig_for_checkout = self.a
+                operation = session.cleanup
+
+            def remove(mode):
+                self.assertEqual(mode, 'remove')
+                path = root / 'bridge-remove'
+                path.mkdir()
+                (path / 'journal.json').write_text('[{"mode":"remove"},{"phase":"verified"}]')
+
+            with patch.object(session, 'sd', return_value=nullcontext(disk)), \
+                    patch.object(session, 'transaction', side_effect=remove), \
+                    patch.object(rig_for_checkout, '_stop_skyline', return_value={'clean': True}):
+                operation()
+
+        self.assertEqual(self.timeline.count('down'), 1, 'only the admitted setter uses bridge Down')
+        self.assertEqual(self.timeline.count('game-home-close-dbi-sd-ftp'), 2)
+        self.assertEqual(console_fixtures.inventory(disk), original)
+        self.assertEqual((session.baseline / 'terminal-removed/events.log').read_bytes(),
+                         b'second-title startup without admission')
+        self.assertEqual((session.baseline / 'terminal-removed' / bound_save).read_bytes(),
+                         b'first-title owned save')
+        self.assertFalse(self.claim_file.exists())
+        self.assertTrue(session.done('released'))
+
+    def test_live_cleanup_after_first_admission_and_second_title_abort(self):
+        self.assert_second_title_abort_restores(standalone=False)
+
+    def test_standalone_resume_after_first_admission_and_second_title_abort(self):
+        self.assert_second_title_abort_restores(standalone=True)
+
+    def assert_outer_close_interruption(self, *, already_in_ftp, witnessed=True):
+        from console_session import Console
+
+        config = dict(self.config)
+        config.pop('dbi_pad_authorization')
+        adapter = rig.RigAdapter(config, self.out)
+        self.addCleanup(adapter.close)
+        self.config['pins'].write_text('{"plugins": {}}')
+        session = Console({'rig': config}, self.out, adapter)
+        session.mark('game-closed-sd-only', 'started')
+        adapter.claim()
+        boot = adapter._boot()
+        boot['launch'] = {'state': 'smash-title'}
+        if witnessed:
+            boot['close_game'] = {'route': 'close-game-to-home', 'state': 'home-smash', 'receipt': 'existing'}
+        if already_in_ftp:
+            boot['close_to_dbi'] = {'route': 'operator-expose-sd', 'state': 'ftp-active', 'receipt': 'existing'}
+        adapter._save()
+
+        def observe(operation, route):
+            self.assertIn(route, ('observe-active-ftp', 'operator-expose-sd'))
+            self.timeline.append(route)
+            result = {'route': route, 'state': 'ftp-active'}
+            boot[operation] = result
+            return result
+
+        with (patch.object(adapter, '_navigate', side_effect=observe) as navigate,
+              patch.object(adapter, '_stop_skyline', return_value={'clean': True}),
+              patch.object(session, 'restore') as restore,
+              patch.object(session, 'finish_checkout')):
+            if not witnessed:
+                with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                    session.cleanup()
+                navigate.assert_not_called()
+                restore.assert_not_called()
+                return
+            session.cleanup()
+            restore.assert_called_once()
+        self.assertTrue(session.done('game-closed-sd-only'))
+        expected = 'observe-active-ftp' if already_in_ftp else 'operator-expose-sd'
+        self.assertEqual([name for name in self.timeline if name == expected], [expected])
+        self.assertNotIn('close-game-to-home', self.timeline)
+
+    def test_restore_resumes_after_durable_close_and_ftp_before_outer_mark(self):
+        self.assert_outer_close_interruption(already_in_ftp=True)
+
+    def test_restore_resumes_after_durable_close_before_operator_ftp(self):
+        self.assert_outer_close_interruption(already_in_ftp=False)
+
+    def test_restore_never_replays_unwitnessed_interrupted_close(self):
+        self.assert_outer_close_interruption(already_in_ftp=False, witnessed=False)
 
     def test_restore_reopens_claim_exact_recorder_and_interrupted_packet(self):
         with self.assertRaisesRegex(RuntimeError, 'no persisted console claim'):

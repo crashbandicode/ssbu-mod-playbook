@@ -14,6 +14,7 @@ HOOKS = ("btt_effects.py", "step_control.py", "room_controls.py", "room_panel.py
 OMIT = {"a-menu", "e1-requirements", "e2-review", "shared-arrows"}
 TRAINING_ROOMS = "6ec21e7ecfe22ffcedef3c0bb9a78050063c7469964ec916cc6e9816096abad6"
 BRIDGE = "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b"
+BRIDGE_SOURCE = "45d142daaabc51596fdac8402fca1baed774867b"
 SOURCE = "ceea2a5432b5149a0671c0ad7818e8c949f73f55"
 
 
@@ -39,6 +40,9 @@ def project(plan, instance, *, hardware=False):
         if tag == "c1-solid":
             rows.append(supplemental("footer-menu", "footer_menu", "menu-verified", 4))
         if tag == "b-controls":
+            older = supplemental("placing-controls-and-finish", "place_and_finish", "single-target-course-restored", 7)
+            older["footprint"] = [{"path":"settings.json", "restore":"baseline"}]
+            rows.append(older)
             rows.append(supplemental("b-hover", "hover_remove", "hover-undo-proved", 5))
             rows.append(supplemental("b-grouped-handback", "grouped_handback", "grouped-handback-proved", 5))
         if tag == "f-load-retry":
@@ -92,13 +96,15 @@ def cold_project(plan, instance, mode, layout_path, save_id, control_id):
             "rows": [*initial, row]}
 
 
-def solo_project(plan, instance, mode, combo_path=None, follow_big=False):
+def solo_project(plan, instance, mode, combo_path=None, follow_big=False, solo_eggs=False):
     if mode not in ("first", "big"):
         raise ValueError("Unknown solo BTT route")
     if combo_path is not None and (mode != "first" or not re.fullmatch(r"combos/[a-z0-9_-]+\.json", combo_path)):
         raise ValueError("Solo Rename requires a declared compatible Combo JSON path")
     if follow_big and mode != "first":
         raise ValueError("Same-boot Big Battlefield follows the first solo room")
+    if solo_eggs and mode == "first" and not follow_big:
+        raise ValueError("Historical solo Eggs needs the Big Battlefield visit")
     stage = 0 if mode == "first" else 2
     rows = [
         ("solo-" + mode + "-entry", "enter", {"stage": stage}, 12),
@@ -108,12 +114,15 @@ def solo_project(plan, instance, mode, combo_path=None, follow_big=False):
         if combo_path is not None:
             rows.append(("solo-combo-rename", "rename", {"path": combo_path}, 8))
     else:
+        if solo_eggs:
+            rows.append(("solo-room-eggs", "solo", {}, 12))
         rows.append(("solo-big-course", "course", {}, 8))
     rows.append(("solo-" + mode + "-leave", "leave", {"stage": stage}, 6))
     if follow_big:
         rows[0][2]["follow_big"] = True
         rows.extend([
             ("solo-big-entry", "change_to_big", {}, 10),
+            *([("solo-room-eggs", "solo", {}, 12)] if solo_eggs else []),
             ("solo-big-course", "course", {}, 8),
             ("solo-big-leave", "leave_and_restore", {}, 10),
         ])
@@ -122,7 +131,11 @@ def solo_project(plan, instance, mode, combo_path=None, follow_big=False):
         row = supplemental(row_id, name, row_id + "-observed", budget)
         row.update(start=state, on=instance)
         row["steps"][0].update(run=f"solo_room_effects.py:{name}", args=args)
-        if name in ("hitboxes", "change_to_big", "leave_and_restore"):
+        if row_id == "solo-room-eggs":
+            row["steps"][0].update(run="room_eggs.py:solo", effect=True)
+            row["clauses"] = [{"id": "solo-mario-rule-and-contact", "effect": "run:room_eggs.py:solo"},
+                              {"id": "solo-room-native-selector-and-counters", "visual": True}]
+        if name in ("hitboxes", "change_to_big", "leave_and_restore", "solo"):
             row["footprint"] = [{"path": "settings.json", "restore": "baseline"}]
         selected.append(row)
         state = row["end"]
@@ -136,9 +149,22 @@ def materialize(out, instance, tree, *, commit=SOURCE, nro_sha256=TRAINING_ROOMS
                 release_nro=None, release_elf=None,
                 room_port=None, hardware=False, include_gamecube=False, cold=None,
                 cold_layout="layouts/layout-1-battlefield.json", cold_save="save-1", cold_control_save="save-2",
-                solo=None, solo_combo=None, solo_follow_big=False):
-    if (solo and (cold or include_gamecube)) or (solo_combo is not None or solo_follow_big) and solo != "first":
+                solo=None, solo_combo=None, solo_follow_big=False, solo_eggs=False,
+                bridge_tree=None, bridge_pin=None):
+    if (solo and (cold or include_gamecube)) or (solo_combo is not None or solo_follow_big) and solo != "first" or solo_eggs and solo is None:
         raise ValueError("Solo room, cold BTT and GameCube selections are separate")
+    if solo_eggs:
+        if bridge_tree is None or not bridge_tree.is_dir():
+            raise ValueError("Solo Eggs needs the pinned bridge source to verify native room reads")
+        bridge = (json.loads(bridge_pin.read_bytes()) if bridge_pin is not None else
+                  {"commit": BRIDGE_SOURCE, "nro_sha256": BRIDGE})
+        if (set(bridge) != {"commit", "nro_sha256"}
+                or not re.fullmatch(r"[0-9a-f]{40}", bridge["commit"])
+                or not re.fullmatch(r"[0-9a-f]{64}", bridge["nro_sha256"])):
+            raise ValueError("Solo Eggs needs an exact bridge release receipt")
+        lineup = json.loads((pins or HERE / "card-pins.json").read_bytes())["plugins"]
+        if lineup["libssbu_hw_bridge.nro"] != bridge["nro_sha256"]:
+            raise ValueError("Solo Eggs bridge release does not match the admitted lineup")
     spec = importlib.util.spec_from_file_location("tr_smoke_materialize", COMMON / "materialize.py")
     shared = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(shared)
@@ -150,7 +176,7 @@ def materialize(out, instance, tree, *, commit=SOURCE, nro_sha256=TRAINING_ROOMS
     )
     plan = project(plan, instance, hardware=hardware)
     if solo is not None:
-        plan = solo_project(plan, instance, solo, solo_combo, solo_follow_big)
+        plan = solo_project(plan, instance, solo, solo_combo, solo_follow_big, solo_eggs)
         donors = {HERE: ("solo_room_effects.py",),
                   HERE.with_name("hw-cpu-vis"): ("room_display.py", "native.py", "predicates.py",
                                                  "rows_display.py", "rows_cpu.py"),
@@ -165,6 +191,15 @@ def materialize(out, instance, tree, *, commit=SOURCE, nro_sha256=TRAINING_ROOMS
         path = source["file"]
         (out / path).write_bytes((donor / path).read_bytes())
         plan["segments"][segment] = source
+    if solo_eggs:
+        egg_spec = importlib.util.spec_from_file_location("room_eggs_manifest",
+            HERE.with_name("hw-eggs") / "room_eggs_manifest.py")
+        egg_manifest = importlib.util.module_from_spec(egg_spec)
+        egg_spec.loader.exec_module(egg_manifest)
+        plan["target"]["bridge"] = {"tree": str(bridge_tree.resolve()), "commit": bridge["commit"]}
+        plan["target"]["bridge_sha256"] = bridge["nro_sha256"]
+        egg_manifest.stage(out, plan)
+        next(row for row in plan["rows"] if row["id"] == "solo-room-eggs")["reads"] = egg_manifest.READS
     if cold is not None:
         plan = cold_project(plan, instance, cold, cold_layout, cold_save, cold_control_save)
         donors = {HERE: ("cold_btt.py",),
@@ -200,4 +235,7 @@ if __name__ == "__main__":
     cli.add_argument("--solo", choices=("first", "big"))
     cli.add_argument("--solo-combo", help="Declared compatible Mario Combo, e.g. combos/combo-1.json")
     cli.add_argument("--solo-follow-big", action="store_true")
+    cli.add_argument("--solo-eggs", action="store_true")
+    cli.add_argument("--bridge-tree", type=Path, help="pinned bridge source for solo Eggs")
+    cli.add_argument("--bridge-pin", type=Path, help="optional exact bridge release override for solo Eggs")
     materialize(**vars(cli.parse_args()))

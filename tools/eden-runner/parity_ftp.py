@@ -212,12 +212,17 @@ def reconcile_session(ftp, folder, original, bridge_sha, mode):
     before, after = (original, installed) if mode == "add" else (installed, original)
     require(any(e.get("phase") == "before" and e.get("files") == before for e in journal),
             "no complete original readback")
-    require(("placing" if mode == "add" else "removing") in phases,
-            "mutation has no recorded intent")
+    stage = f"/ultimate/TrainingRooms/install/libssbu_hw_bridge-{bridge_sha[:16]}.stage"
+    staged_only = mode == "add" and "placing" not in phases and any(
+        entry.get("phase") == "stage-verified" and entry.get("path") == stage
+        and entry.get("sha256") == bridge_sha for entry in journal)
+    require(staged_only or ("placing" if mode == "add" else "removing") in phases,
+            "mutation has neither recorded intent nor a verified stage")
     with tempfile.TemporaryDirectory(dir=folder, prefix="recover-") as scratch:
         directory = Path(scratch)
         names = listing(ftp, PLUGINS)
-        stage = "/ultimate/TrainingRooms/install/libssbu_hw_bridge-"+bridge_sha[:16]+".stage"
+        if staged_only:
+            require(names == sorted(before), "lineup changed before recorded placement")
         path = PurePosixPath(stage)
         if mode == "add":
             present = path.name in listing(ftp, str(path.parent))
@@ -225,8 +230,12 @@ def reconcile_session(ftp, folder, original, bridge_sha, mode):
         if names == sorted(before):
             verify_inventory(ftp, before, directory, "before-")
             if mode == "add":
-                require(retrieve(ftp, stage, directory/"stage", SIZE) == bridge_sha, "stage changed")
-                ftp.rename(stage, PLUGINS+"/"+NAME)
+                require(retrieve(ftp, stage, directory / "stage", SIZE) == bridge_sha, "stage changed")
+                destination = PLUGINS + "/" + NAME
+                if staged_only:
+                    journal.append({"phase": "placing", "destination": destination, "recovered": True})
+                    atomic_json(journal_path, journal)
+                ftp.rename(stage, destination)
             else:
                 ftp.delete(PLUGINS+"/"+NAME)
         verify_inventory(ftp, after, directory, "after-")

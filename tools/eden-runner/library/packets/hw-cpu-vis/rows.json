@@ -787,7 +787,9 @@
       "steps": [
         {
           "run": "rows_display.py:taunts",
-          "args": {},
+          "args": {
+            "gameplay": true
+          },
           "check": true
         }
       ],

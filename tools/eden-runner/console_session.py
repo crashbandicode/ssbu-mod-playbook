@@ -80,6 +80,10 @@ def prepare(config_path, out):
             args.extend(("--solo", packet["solo"]))
             if packet.get("solo_combo"):
                 args.extend(("--solo-combo", packet["solo_combo"]))
+            if packet.get("solo_eggs"):
+                args.extend(("--solo-eggs", "--bridge-tree", path(config["bridge_tree"])))
+                if packet.get("bridge_pin"):
+                    args.extend(("--bridge-pin", path(packet["bridge_pin"])))
             if packet.get("solo_follow_big"):
                 args.append("--solo-follow-big")
         if family in ("hw-cpu-vis", "hw-saves"):
@@ -97,7 +101,7 @@ def prepare(config_path, out):
             args.append("--hardware")
             if packet.get("pair"):
                 args.extend(("--pair", path(packet["pair"])))
-            for option in ("guest_course", "guest_panel", "guest_speed", "guest_ready"):
+            for option in ("guest_course", "guest_panel", "guest_speed", "guest_ready", "guest_eggs"):
                 if packet.get(option):
                     args.append("--" + option.replace("_", "-"))
             if packet.get("tile_tree"):
@@ -119,11 +123,12 @@ def prepare(config_path, out):
 EDEN_JOIN_BRIDGE = ("5b2d254ad491c1bcc2a1f906c0d69661b77671e816c3d82b650bf08380f4836b", 393216)
 
 
-def validate(config, *, dry_run=False):
+def validate(config, *, dry_run=False, session_out=None):
     if config.get("schema") != 1 or not config.get("packets"):
         raise ValueError("session needs schema 1 and a packet order")
     rig = config["rig"]
-    from console_navigation import validate_profile
+    from console_navigation import dbi_mode, validate_profile
+    custody = dbi_mode(rig, session_out)
     validate_profile(rig["navigation_profile"])
     spec = rig["parity_session"] if isinstance(rig["parity_session"], dict) else load(rig["parity_session"])
     gates = {name: [spec[name]] for name in ("cold_title", "post_chord_main")}
@@ -202,7 +207,7 @@ def validate(config, *, dry_run=False):
                       "inputs": runner.packet_gate.inputs_identity(manifest.parent, plan)})
     if not all(boot_probes):
         raise ValueError("each owned title boot needs a native gameplay control measurement")
-    return {"packets": gates, "boot_control_probes": boot_probes, "plugins": pins,
+    return {"packets": gates, "dbi_mode": custody, "boot_control_probes": boot_probes, "plugins": pins,
             "baseline_sha256": hash_file(ftp["baseline"])}
 
 
@@ -358,9 +363,12 @@ class Console:
                 any(e["stage"] == "launched" for e in self.history) and not self.done("game-closed-sd-only")):
             raise RuntimeError("terminal fixture restore requires a pre-title baseline and witnessed software Close")
         self.rig._owned()
-        boots = [path for path in (self.out / "rig").glob("boot-*")
+        first = self.out / "rig"
+        if first.resolve() != first:
+            raise RuntimeError("fixture footprint has no owned first boot directory")
+        boots = [path for path in first.glob("boot-*")
                  if re.fullmatch(r"boot-[1-9][0-9]*", path.name) and path.is_dir() and path.resolve() == path]
-        declared = console_rows.terminal_footprint(self.baseline, *boots)
+        declared = console_rows.terminal_footprint(self.baseline, first, *boots)
         with self.sd() as ftp:
             fixtures.restore(ftp, self.baseline, declared)
 
@@ -394,15 +402,19 @@ class Console:
                     {"phase":"verified","files":actual}])
                 self.mark("bridge-removed", "verified", operation="no install dispatched")
         elif self.done("bridge-added"):
-            self.stage("game-closed-sd-only", self.rig.close_to_dbi)
+            self.close_terminal()
         else:
             raise RuntimeError("launch has no verified bridge-install receipt")
         self.stage("data-restored", self.restore, retry=True)
         self.finish_checkout()
 
+    def close_terminal(self):
+        self.stage("game-closed-sd-only", self.rig.close_to_dbi,
+                   retry=self.rig.witnessed_software_close())
+
     def cleanup(self):
         self.stage("down", self.rig.down, retry=True)
-        self.stage("game-closed-sd-only", self.rig.close_to_dbi)
+        self.close_terminal()
         self.stage("data-restored", self.restore, retry=True)
         self.finish_checkout()
 
@@ -473,7 +485,7 @@ def main(argv=None):
         out = args.out.resolve()
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
         config = prepare(args.session, out)
-        plan = validate(config, dry_run=args.mode == "dry-run")
+        plan = validate(config, dry_run=args.mode == "dry-run", session_out=out)
         atomic_json(out / "session.json", config)
         atomic_json(out / "dry-run.json", plan)
         if args.mode == "dry-run":

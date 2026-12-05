@@ -42,12 +42,17 @@ class BttPacket(unittest.TestCase):
                 file, _ = step["run"].split(":")
                 self.assertTrue((SHARED / file).is_file() or (SOURCE / file).is_file(), step)
         self.assertEqual(current, "training-after-solo-room")
+        source = json.loads((SHARED / "rows.json").read_bytes())
+        variants = [project,
+                    packet.solo_project(source, "sw", "first", "combos/combo-1.json", True, True),
+                    packet.solo_project(source, "sw", "big")]
+        materialized_rows = {row["id"] for variant in variants for row in variant["rows"]}
         catalog = json.loads((SOURCE / "catalog.json").read_bytes())
         procedure_ids = set()
         for item in catalog["procedures"]:
             self.assertNotIn(item["id"], procedure_ids)
             procedure_ids.add(item["id"])
-            self.assertTrue(set(item["rows"]) <= rows.keys())
+            self.assertTrue(set(item["rows"]) <= materialized_rows, item["id"])
             self.assertTrue(item["effect"] or item["uncovered"])
         self.assertFalse({"e1-requirements", "e2-review"} & rows.keys())
 

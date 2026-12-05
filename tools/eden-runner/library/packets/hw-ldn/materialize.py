@@ -1,6 +1,7 @@
 """Bind one Local Wireless packet to exact admitted sources."""
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -95,9 +96,32 @@ def add_guest_course(plan, join, match):
     match["reads"].extend(("tr.menu:open", "tr.practice:game", "tr.practice:phase"))
 
 
+def add_guest_eggs(plan, match):
+    row = {
+        "id": "ldn-guest-eggs", "on": "sw", "role": "test",
+        "start": match["start"], "end": "joined-guest-eggs-observed", "on_failure": "stop",
+        "budget_min": 12, "outcome": "visual", "reads": [],
+        "footprint": [{"path": "settings.json", "restore": "baseline"}],
+        "steps": [{"run": "room_eggs.py:guest", "check": True, "effect": True}],
+        "clauses": [{"id": "guest-fresh-room-trace-and-contact", "effect": "run:room_eggs.py:guest"},
+                    {"id": "guest-room-native-selector-and-counters", "visual": True}],
+    }
+    index = plan["rows"].index(match)
+    if plan["rows"][index-1]["id"] == "ldn-joined-course":
+        plan.setdefault("gates", {})["guest-eggs-native-ready"] = {
+            "kind": "hook", "module": "paired.py", "function": "guest_ready_picture", "cap": 8,
+        }
+        row["start_gate"] = "guest-eggs-native-ready"
+        row["recover"] = [{"run": "paired.py:recover_guest_eggs", "check": True}]
+    plan["rows"].insert(index, row)
+    match["start"] = row["end"]
+    return row
+
+
 def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_create=None,
                 hardware=False, bridge_pin=None, tile_tree=None, seat=None, interface=None, training_pin=None,
-                commit=None, nro_sha256=None, guest_course=False, guest_panel=False, guest_speed=False, guest_ready=False):
+                commit=None, nro_sha256=None, guest_course=False, guest_panel=False, guest_speed=False, guest_ready=False,
+                guest_eggs=False):
     if mode not in MODES:
         raise ValueError(f"Unknown Local Wireless packet mode: {mode}")
     if not tree.is_dir() or not bridge_tree.is_dir():
@@ -112,6 +136,8 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
         raise ValueError("--guest-speed requires paired-session")
     if guest_panel and not paired_session:
         raise ValueError("--guest-panel requires paired-session")
+    if guest_eggs and not paired_session:
+        raise ValueError("--guest-eggs requires paired-session")
     if guest_course and not paired_session:
         raise ValueError("--guest-course requires paired-session")
     boot = mode == "boot"
@@ -218,6 +244,10 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
                 course["steps"][0]["args"] = {"check_ready":True}
                 course["reads"].extend(("tr.practice:score","tr.practice:attempt.frames","tr.menu:scene"))
                 course["clauses"].append({"id":"fresh-a-after-ready", "effect":"run:joined_course.py:run"})
+        if guest_eggs:
+            if pair_settings["guest"]["fighter"] != 8:
+                raise ValueError("--guest-eggs requires the admitted guest's native Pikachu slot")
+            eggs_row = add_guest_eggs(plan, match)
         if guest_speed:
             match["steps"][0].setdefault("args", {})["guest_speed"] = True
             match["reads"] = list(dict.fromkeys([*match["reads"],"tr.menu:open","tr.menu:keyboard",
@@ -257,6 +287,13 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
     if guest_course:
         (out / "joined_course.py").write_bytes((src / "joined_course.py").read_bytes())
         (out / "course_io.py").write_bytes((src.with_name("tr-smoke") / "course_io.py").read_bytes())
+    if guest_eggs:
+        spec = importlib.util.spec_from_file_location("room_eggs_manifest",
+            src.with_name("hw-eggs") / "room_eggs_manifest.py")
+        eggs_manifest = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(eggs_manifest)
+        eggs_manifest.stage(out, plan)
+        eggs_row["reads"] = eggs_manifest.READS
     for name, data in sources.items():
         (out / name).write_bytes(data)
     (out / "card-pins.json").write_text(json.dumps(lineup, indent=2) + "\n")
@@ -276,6 +313,7 @@ if __name__ == "__main__":
     cli.add_argument("--guest-ready", action="store_true", help="prove the fresh A handback after reloading the one-target guest course")
     cli.add_argument("--guest-speed", action="store_true", help="compare the joined guest speed control across the stock match")
     cli.add_argument("--guest-panel", action="store_true", help="verify and restore joined guest partner controls across the match")
+    cli.add_argument("--guest-eggs", action="store_true", help="prove the retained Pikachu rule and guest room trace before Match")
     cli.add_argument("--guest-course", action="store_true", help="include the optional joined guest BTT Save and Load row")
     cli.add_argument("--bridge-pin", type=Path)
     cli.add_argument("--training-pin", type=Path, help="an explicit published TrainingRooms release receipt")
