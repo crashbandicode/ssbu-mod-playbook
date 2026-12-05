@@ -32,11 +32,11 @@ def packet(name, manifest):
 
 def native_results(manifest, out):
     plan = load(manifest)
-    ids = {r["id"] for r in runner.expand_library(plan)["rows"]}
+    rows = {r["id"]: r for r in runner.expand_library(plan)["rows"]}
     sha = hashlib.sha256(manifest.read_bytes()).hexdigest()
     inputs = runner.packet_gate.inputs_identity(manifest.parent, plan)
     effects = {}
-    for key in sorted(ids):
+    for key in sorted(rows):
         path = out / (key + ".json")
         if not path.is_file():
             continue
@@ -45,7 +45,7 @@ def native_results(manifest, out):
                 or receipt.get("inputs_identity") != inputs or not receipt.get("instances_sha256")
                 or not receipt.get("started") or not receipt.get("ended") or receipt.get("not_executed")):
             continue
-        effects[key] = {"grade": receipt.get("status"), "receipt": str(path), "manifest_sha256": sha,
+        effects[key] = {"row_calls": rows[key].get("steps", []), "grade": receipt.get("status"), "receipt": str(path), "manifest_sha256": sha,
                         "plugin_sha256": plan["target"]["plugin"]["nro_sha256"],
                         "inputs_identity": receipt["inputs_identity"]}
     return effects
@@ -107,7 +107,13 @@ def report(history, register, packets, proofs, audited=()):
                 ids = [*ids, *claim["cold_rows"]]
             if isinstance(ids, str):
                 raise ValueError("expected a list of procedure rows")
-            mapped = {"family":family, "rows":[i for i in ids if i in rows],
+            required = claim.get("requires_call", {})
+            def offered(row):
+                return not required or any(step.get("run") == required["run"]
+                    and all(step.get("args", {}).get(k) == v for k,v in required["args"].items())
+                    for step in row.get("steps", []))
+            mapped = {"family":family, "rows":[i for i in ids if i in rows and offered(rows[i])],
+                                "requires_call":required,
                                 "missing_rows":[i for i in ids if i not in rows],
                                 "covered":claim.get("coverage", claim.get("effect")),
                                 "remaining":claim.get("uncovered") or claim.get("remaining")}
@@ -128,12 +134,18 @@ def report(history, register, packets, proofs, audited=()):
         mappings = [dict(mapping, catalog_procedure=name) for name in dict.fromkeys((key, *aliases))
                     for mapping in groups[name]]
         linked = {(m["family"], row) for m in mappings for row in m["rows"]}
+        def qualifying(family, row, receipt):
+            requirements = [m["requires_call"] for m in mappings
+                            if m["family"] == family and row in m["rows"] and m["requires_call"]]
+            return all(any(step.get("run") == req["run"] and all(
+                    step.get("args", {}).get(k) == v for k,v in req["args"].items())
+                for step in receipt.get("row_calls", [])) for req in requirements)
         passed = sorted((family, row) for family, row in linked if any(
-            r["grade"] == "PASS" for r in qualified[family, row]))
+            r["grade"] == "PASS" and qualifying(family, row, r) for r in qualified[family, row]))
         return {"id":key, "mapped":bool(linked), "linked_rows":len(linked),
                 "eden_pass_rows":len(passed), "all_linked_rows_passed":bool(linked) and len(passed) == len(linked),
                 "mappings":mappings, "eden_receipts":[dict(family=f, row=r, **v)
-                    for f, r in sorted(linked) for v in qualified[f, r]]}
+                    for f, r in sorted(linked) for v in qualified[f, r] if qualifying(f, r, v)]}
     november = {}
     features = []
     def receipt_ids(line):

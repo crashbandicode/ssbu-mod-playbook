@@ -20,23 +20,10 @@ SPEED_CHORD = [int(i in (5, 8)) for i in range(16)]
 
 
 def speed(ctx, direction, label, data, *, steps=4):
-    held = []
-    try:
-        for button in ("r", "up"):
-            ctx.call("input.button", {"button": button, "state": "press",
-                                    "duration_ms": 9000, "lease_ms": 9000})
-            held.append(button)
-        time.sleep(.240)
-        data["popup_before"] = common.still(ctx, label + "-opening-value")
-        for _ in range(steps):
-            ctx.press(direction, 108)
-        data["popup_after"] = common.still(ctx, label + "-selected-value")
-        time.sleep(.35)
-    finally:
-        for button in reversed(held):
-            ctx.call("input.button", {"button": button, "state": "release",
-                                    "duration_ms": 1, "lease_ms": 150})
-    time.sleep(.30)
+    def still(field, suffix):
+        data[field] = common.still(ctx, label + suffix)
+    routes.waiting_speed_popup(ctx, direction, steps, lambda: still("popup_before", "-opening-value"),
+                               lambda: still("popup_after", "-selected-value"))
 
 
 def restore_speed(ctx, anchors, label, data):

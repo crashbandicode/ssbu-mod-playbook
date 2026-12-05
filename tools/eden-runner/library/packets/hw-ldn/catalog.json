@@ -84,6 +84,63 @@
       "seats": 2,
       "effect": "On the same two admitted Eden boots and root bridge pin, host a native room, discover it, perform one accepted native Join, ready the bound fighters, start one native match and verify independent movement and same-room return.",
       "uncovered": "Ordered two-Eden Leave/Main and new-pin runtime execution still need separate evidence."
+    },
+    {
+      "id": "LDN-GUEST-PARTNERS",
+      "mode": "paired-session",
+      "option": "--guest-panel",
+      "rows": [
+        "ldn-already-joined"
+      ],
+      "historical_receipts": [
+        "rows/v051-LDN-76/verdict.json",
+        "rows/v051-LDN-92/verdict.json"
+      ],
+      "effect": "Set the admitted guest to two attacking partners, see a native damage exchange, reopen the stock panel, observe both options after the match returns, and restore one stopped partner with the original settings bytes.",
+      "uncovered": "The TRUE label and the strip disappearing under Plus and returning on close need independent review of the three designated images. Only the optional guest-panel invocation exercises these clauses.",
+      "requires_call": {
+        "run": "paired.py:already_joined",
+        "args": {
+          "guest_panel": true
+        }
+      }
+    },
+    {
+      "id": "LDN-GUEST-SPEED",
+      "rows": [
+        "ldn-already-joined"
+      ],
+      "option": "--guest-speed",
+      "mode": "paired-session",
+      "requires_call": {
+        "run": "paired.py:already_joined",
+        "args": {
+          "guest_speed": true
+        }
+      },
+      "historical_receipts": [
+        "rows/v051-LDN-82/verdict.json"
+      ],
+      "effect": "Measure five guest practice rates through a stationary One Frame, set half before stock Start, preserve two timed stock-match clock images and observe normal practice after returning to the same room.",
+      "uncovered": "Read the native stock clock and returned x1 badge in the original; there is no published native stock match timescale."
+    },
+    {
+      "id": "LDN-GUEST-READY",
+      "mode": "paired-session",
+      "option": "--guest-course --guest-ready",
+      "rows": [
+        "ldn-joined-course"
+      ],
+      "historical_receipts": [
+        "rows/v051-LDN-READY/verdict.json"
+      ],
+      "requires_call": {
+        "run": "joined_course.py:run",
+        "args": {
+          "check_ready": true
+        }
+      },
+      "effect": "Keep the guest at Ready with score and clock zero through a menu visit, then start the same one-target attempt with one fresh 88 ms A."
     }
   ]
 }

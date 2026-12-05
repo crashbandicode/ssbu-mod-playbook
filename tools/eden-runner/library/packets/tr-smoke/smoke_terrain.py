@@ -159,9 +159,9 @@ def paths(ctx):
     return data
 
 
-def ordered_course_index(target, docs):
+def ordered_course_index(target, docs, *, stage=0):
     candidates = [{"used": doc["used"], "name": doc["name"], "path": path}
-                  for path,doc in docs.items() if doc["stage"] == 0]
+                  for path,doc in docs.items() if doc["stage"] == stage]
     by_use = sorted(candidates, key=lambda row: (-row["used"], row["path"]))
     ordered = by_use[:5] + sorted(by_use[5:], key=lambda row: (row["name"], row["path"]))
     return next(i for i,row in enumerate(ordered) if row["path"] == target), ordered

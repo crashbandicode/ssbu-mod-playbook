@@ -54,10 +54,7 @@ def measured_rate(ctx, owner):
 
 
 def verify_speed_series(series, restored):
-    rates = [sample["callbacks_per_second"] for sample in series]
-    if (series[-1]["delta"] != 0 or rates[-2] <= 0 or restored["delta"] <= 0
-            or any(a <= b for a, b in zip(rates, rates[1:]))):
-        raise RuntimeError(f"Expected ordered live CPU rates, zero at One Frame and movement after restore: {rates}")
+    routes.verify_room_speed_series(series, restored)
 
 
 def restore_x1(ctx, choices_left, data):

@@ -20,15 +20,19 @@ def check_layout(doc, point, stage):
         raise RuntimeError("owned layout does not contain the one observed red target on this stage")
 
 
-def sample(ctx, provider, **expected):
+def sample(ctx, provider, *, advancing_attempt=False, **expected):
     io = routes.BridgePickerIO(ctx)
     until = time.monotonic() + 5
-    while (left := until - time.monotonic()) > 0:
-        ctx.check_stop()
-        block = io.read(provider, left).block
-        if block["schema"] == provider + "/1" and block.get("filtered") is False and all(
-                block["values"].get(key) == str(wanted) for key, wanted in expected.items()):
-            return block
+    try:
+        while (left := until - time.monotonic()) > 0:
+            ctx.check_stop()
+            block = io.read(provider, left).block
+            if block["schema"] == provider + "/1" and block.get("filtered") is False and (not advancing_attempt or
+                    int(block["values"].get("attempt.frames", -1)) > 0) and all(
+                    block["values"].get(key) == str(wanted) for key, wanted in expected.items()):
+                return block
+    finally:
+        io.cursor.close()
     raise RuntimeError(f"{provider} did not show {expected}")
 
 
@@ -44,7 +48,26 @@ def action(ctx, key):
     return routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", key], then="press")
 
 
-def run(ctx):
+def ready_handback(ctx, visit):
+    qualified_visit(ctx, visit)
+    ctx.press("plus", 88)
+    expected = {"game":"btt", "phase":"ready", "score":0, "attempt.frames":0, "target.count":1}
+    evidence = {"before":sample(ctx, "tr.practice", **expected)}
+    routes.tr_menu_in_room(ctx, page="fighters_stages")
+    sample(ctx, "tr.menu", open=1, scene="lobby")
+    evidence["while_open"] = sample(ctx, "tr.practice", **expected)
+    routes.tr_menu_in_room(ctx, then="close")
+    evidence["after_close"] = sample(ctx, "tr.practice", **expected)
+    qualified_visit(ctx, visit)
+    ctx.press("a", 88)
+    live = sample(ctx, "tr.practice", advancing_attempt=True, game="btt", phase="live", **{"target.count":1})
+    if live["boot"] != visit["boots"]["guest"]:
+        raise RuntimeError("fresh gameplay A did not start the native attempt on the same guest")
+    evidence["live"] = live
+    return evidence
+
+
+def run(ctx, check_ready=False):
     visit = qualified_visit(ctx)
     state = routes.native_state(ctx, fresh=("scene", "pos"), cap=6)
     stage = state.get("stage")
@@ -94,6 +117,9 @@ def run(ctx):
         out["restored"] = sample(ctx, "tr.practice", **ready, **{"target.count":1})
         out["picture"] = str(ctx.shot("guest-restored-target"))
         cue("Guest reloaded the named target")
+        if check_ready:
+            cue("Opening and closing the room menu leaves Ready at zero until a fresh gameplay A")
+            out["ready_handback"] = ready_handback(ctx, visit)
         action(ctx,"start.2")
         sample(ctx,"tr.practice", game="none", phase="idle")
         routes.tr_menu_in_room(ctx, then="close")

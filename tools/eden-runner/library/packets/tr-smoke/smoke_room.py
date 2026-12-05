@@ -56,7 +56,7 @@ def identity(block):
     return {"boot": block["boot"], **result}
 
 
-def waiting(ctx, owner=None, *, stock=False):
+def waiting(ctx, owner=None, *, stock=False, stage=0):
     expected = {"screen": "ldn.waiting", "ldn.role": "host", "ldn.net.nodes": "1/8",
                 "ldn.request_pending": "no", "observation.active": "yes"}
     if stock:
@@ -66,7 +66,7 @@ def waiting(ctx, owner=None, *, stock=False):
     if owner is not None and current != owner:
         raise RuntimeError("Solo host departed or changed room/boot during motion")
     native = routes.wait_native(ctx, lambda state: (
-        state.get("stage") == 0 and (scene := state.get("scene", {})).get("class") == "local_wireless"
+        state.get("stage") == stage and (scene := state.get("scene", {})).get("class") == "local_wireless"
         and scene.get("ldn") == "access_point_created" and scene.get("netplay") is False and scene.get("battle") is True
         and (p1 := state.get("fighters", {}).get(0, {})).get("situation") == 0 and p1.get("dead") == 0
         and all(math.isfinite(float(p1.get(k, "nan"))) for k in ("x", "y"))),
@@ -136,14 +136,15 @@ def proof(ctx, after_controls=False):
     return common.save(ctx, "solo-room", data)
 
 
-def leave(ctx, owner):
+def leave(ctx, owner, *, stage=0):
     data = {}
     with common.take(ctx, "stock-room-exit", data, cap=90) as cue:
         cue("Stop placement and leave the native room")
-        routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "start.2"], then="press")
+        if common.observe(ctx).get("game") == "btt":
+            routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "start.2"], then="press")
         editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
         routes.tr_menu_in_room(ctx, then="close")
-        data["before_leave"] = waiting(ctx, owner)
+        data["before_leave"] = waiting(ctx, owner, stage=stage)
         if routes.on_switch(ctx):
             ordered_leave = getattr(ctx.runner, "ldn_ordered_leave", None)
             if ordered_leave is None:

@@ -97,13 +97,21 @@ def add_guest_course(plan, join, match):
 
 def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_create=None,
                 hardware=False, bridge_pin=None, tile_tree=None, seat=None, interface=None, training_pin=None,
-                commit=None, nro_sha256=None, guest_course=False):
+                commit=None, nro_sha256=None, guest_course=False, guest_panel=False, guest_speed=False, guest_ready=False):
     if mode not in MODES:
         raise ValueError(f"Unknown Local Wireless packet mode: {mode}")
     if not tree.is_dir() or not bridge_tree.is_dir():
         raise ValueError("Expected both pinned source trees")
     src = Path(__file__).resolve().parent
     paired_session = mode == "paired-session"
+    if guest_panel and guest_speed:
+        raise ValueError("Run the panel and speed comparisons separately, each with its three picture checks")
+    if guest_ready and not guest_course:
+        raise ValueError("--guest-ready needs the guest course")
+    if guest_speed and not paired_session:
+        raise ValueError("--guest-speed requires paired-session")
+    if guest_panel and not paired_session:
+        raise ValueError("--guest-panel requires paired-session")
     if guest_course and not paired_session:
         raise ValueError("--guest-course requires paired-session")
     boot = mode == "boot"
@@ -205,6 +213,25 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
             plan["rows"] = owned_boot["rows"] + plan["rows"]
         if guest_course:
             add_guest_course(plan, join_row, match)
+            if guest_ready:
+                course = next(r for r in plan["rows"] if r["id"] == "ldn-joined-course")
+                course["steps"][0]["args"] = {"check_ready":True}
+                course["reads"].extend(("tr.practice:score","tr.practice:attempt.frames","tr.menu:scene"))
+                course["clauses"].append({"id":"fresh-a-after-ready", "effect":"run:joined_course.py:run"})
+        if guest_speed:
+            match["steps"][0].setdefault("args", {})["guest_speed"] = True
+            match["reads"] = list(dict.fromkeys([*match["reads"],"tr.menu:open","tr.menu:keyboard",
+                                                 "tr.practice:game","tr.practice:phase"]))
+            match["budget_min"] += 3
+            match["clauses"].extend([{"id":"ordered-waiting-rates", "effect":"run:paired.py:already_joined"},
+                                     {"id":"stock-timer-and-return-speed", "visual":True}])
+        if guest_panel:
+            match["steps"][0].setdefault("args", {})["guest_panel"] = True
+            match["reads"] = list(dict.fromkeys([*match["reads"], "tr.menu:open", "tr.menu:keyboard",
+                                                 "tr.practice:game", "tr.practice:phase"]))
+            match.setdefault("clauses", []).extend([
+                {"id":"native-partners-persist", "effect":"run:paired.py:already_joined"},
+                {"id":"joined-strip-plus-cover-and-return", "visual":True}])
     if bridge_pin is not None:
         sources["bridge-release-pin.json"] = (json.dumps(proof, indent=2) + "\n").encode()
     if training is not None:
@@ -221,6 +248,12 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
         (out / name).write_bytes((src / name).read_bytes())
     if pair:
         (out / "private").mkdir()
+    if guest_speed:
+        (out / "joined_speed.py").write_bytes((src / "joined_speed.py").read_bytes())
+    if guest_speed or guest_panel:
+        (out / "joined_panel.py").write_bytes((src / "joined_panel.py").read_bytes())
+        for name in ("room_panel.py", "room-panel-glyphs.json"):
+            (out / name).write_bytes((src.with_name("hw-btt") / name).read_bytes())
     if guest_course:
         (out / "joined_course.py").write_bytes((src / "joined_course.py").read_bytes())
         (out / "course_io.py").write_bytes((src.with_name("tr-smoke") / "course_io.py").read_bytes())
@@ -240,6 +273,9 @@ if __name__ == "__main__":
     cli.add_argument("--pins", type=Path, required=True)
     cli.add_argument("--pair", type=Path)
     cli.add_argument("--hardware", action="store_true")
+    cli.add_argument("--guest-ready", action="store_true", help="prove the fresh A handback after reloading the one-target guest course")
+    cli.add_argument("--guest-speed", action="store_true", help="compare the joined guest speed control across the stock match")
+    cli.add_argument("--guest-panel", action="store_true", help="verify and restore joined guest partner controls across the match")
     cli.add_argument("--guest-course", action="store_true", help="include the optional joined guest BTT Save and Load row")
     cli.add_argument("--bridge-pin", type=Path)
     cli.add_argument("--training-pin", type=Path, help="an explicit published TrainingRooms release receipt")
