@@ -189,6 +189,15 @@ class FilmReadTests(unittest.TestCase):
                 'readable': True, 'sha256': self.sha, 'duration_s': 3}):
             self.assertEqual(self.run_grade(1.71)[0], 1)
             self.assertEqual(self.path.read_bytes(), original)
+            with patch.object(console_evidence, 'inspect_film', return_value={
+                    'readable': True, 'sha256': self.sha, 'duration_s': .9}):
+                self.assertEqual(self.run_grade(.1)[0], 1)
+                self.assertEqual(self.path.read_bytes(), original)
+            records.extend([dict(records[-1]), dict(records[-1])])
+            write_records()
+            self.assertEqual(self.run_grade(1)[0], 1)
+            self.assertEqual(self.path.read_bytes(), original)
+            del records[-2:]
             records[2]['attempt_started'] = 9.0
             write_records()
             self.assertEqual(self.run_grade(1)[0], 1)

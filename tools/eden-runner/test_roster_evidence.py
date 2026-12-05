@@ -108,7 +108,7 @@ class RosterEvidence(unittest.TestCase):
                 roster.parked_cpu(ctx, "different")
 
     def test_cycle_solo_uses_the_native_default_for_each_untouched_role(self):
-        for seat, key in enumerate(roster.SOLO):
+        for seat, key in enumerate(("solo_popo_player_cycle", "solo_popo_cpu")):
             with self.subTest(seat=seat), ExitStack() as stack:
                 ctx = Mock()
                 other = roster.SOLO[1 - seat]
@@ -146,7 +146,7 @@ class RosterEvidence(unittest.TestCase):
         def native(menu):
             return json.dumps({"menu": menu}, indent=2).encode()
 
-        for seat, key in enumerate(roster.SOLO):
+        for seat, key in enumerate(("solo_popo_player_cycle", "solo_popo_cpu")):
             baseline = native({"solo_popo_original": [0, 1]})
             menu = {"solo_popo_original": [0, 1], key: [0, 1]}
             with self.subTest(seat=seat), patch.object(roster, "settled"):
@@ -157,7 +157,11 @@ class RosterEvidence(unittest.TestCase):
                     self.assertEqual(receipt["serialized_default_off"], key)
                     with self.assertRaisesRegex(RuntimeError, "original settings bytes"):
                         roster.evidence_end(None, baseline, {})
-                for unexpected in (native({**menu, key: [1, 0]}),
+                with patch.object(roster, "settings", return_value=baseline):
+                    roster.evidence_end(None, native(menu), {}, solo_seat=seat)
+                for unexpected in (native({"solo_popo_original": [0, 1], roster.SOLO[1-seat]: [0, 1]}),
+                                   native({**menu, "unrelated_flag": [0, 1]}),
+                                   native({**menu, key: [1, 0]}),
                                    native({**menu, key: [False, True]}),
                                    native({**menu, roster.SOLO[1-seat]: [0, 1]}),
                                    native({**menu, "solo_popo_original": [1, 0]}),

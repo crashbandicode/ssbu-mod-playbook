@@ -167,6 +167,10 @@ def _local_path(out, name):
     return out / str(name)
 
 
+def marks_exceed_duration(end_s, duration_s):
+    return end_s > duration_s + 1 / 60
+
+
 def _media_for(out, row, span, films, cache, receipt):
     result = {'certified': False}
     if span is None or not span.get('uninterrupted') or not span['path']:
@@ -204,7 +208,7 @@ def _media_for(out, row, span, films, cache, receipt):
     result.update(media=str(media), start_s=(times[0] - base) / 1000, end_s=(times[1] - base) / 1000)
     if not integrity.get('readable'):
         return {**result, 'issue': 'original failed media inspection'}
-    if result['end_s'] > integrity['duration_s'] + 1 / 60:
+    if marks_exceed_duration(result['end_s'], integrity['duration_s']):
         return {**result, 'issue': 'row marks exceed original duration'}
     return {**result, 'certified': True, 'sha256': integrity['sha256']}
 

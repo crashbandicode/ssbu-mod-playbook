@@ -11,6 +11,30 @@ import smoke_snap as snap
 
 
 class SnapGeometry(unittest.TestCase):
+    def test_room_and_training_share_the_same_floor_distance_before_transition(self):
+        ctx = Mock()
+        floor = {"xy": [-42, snap.FACES["floor"][1] + .0005]}
+        with ExitStack() as mocks:
+            for owner, name, value in (
+                    (snap.battlefield, "snap_button", "l"), (snap.common, "take", nullcontext(Mock())),
+                    (snap.battlefield, "place_air_sentinel", {}), (snap.battlefield, "aim", {}),
+                    (snap.editor, "hold_button", nullcontext(Mock())), (snap.battlefield, "engage_snap", None),
+                    (snap, "sample", floor)):
+                mocks.enter_context(patch.object(owner, name, return_value=value))
+            class ReachedTransition(Exception):
+                pass
+            mocks.enter_context(patch.object(snap, "transition", side_effect=ReachedTransition))
+            for room in (False, True):
+                for offset in (-.0009, .0009, -.0011, .0011):
+                    with self.subTest(room=room, offset=offset):
+                        floor["xy"][1] = snap.FACES["floor"][1] + offset
+                        if abs(offset) < .001:
+                            with self.assertRaises(ReachedTransition):
+                                snap.prove_chain(ctx, room=room)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "finite floor face"):
+                                snap.prove_chain(ctx, room=room)
+
     def test_gamecube_requires_confirmed_mode_before_inputs(self):
         ctx = Mock()
         with patch.object(snap.battlefield, "snap_button", return_value="l"), patch.object(snap.common, "stop") as stop:

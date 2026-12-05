@@ -4357,14 +4357,14 @@ def _film_source_matches(source, row, basename):
 
 def _obs_film_read(out, row, receipt, media, plan, sha):
     # Reuse the physical evidence index, including generation and split ownership.
-    from console_evidence import _json_lines, _recording_index, inspect_film
+    from console_evidence import _json_lines, _recording_index, inspect_film, marks_exceed_duration
     cfg = plan.get('session_recording') or {}
     if (not cfg.get('per_row_files') or receipt.get('clip_finalized') is not True
             or receipt.get('clip_spans_rows') or receipt.get('clip_sha256') != sha):
         raise ValueError('the OBS film is not a finalized, digest-bound recording of only this row')
     issues = []
     records = _json_lines(out / cfg.get('log', 'recording.jsonl'), issues)
-    spans, films = _recording_index(records, [])
+    spans, films = _recording_index(records, issues)
     span = [s for s in spans.get(row, []) if s['start'].get('attempt_started') == receipt['started']]
     if issues or len(span) != 1:
         raise ValueError('the OBS film lacks an unambiguous recording span for this attempt')
@@ -4390,7 +4390,10 @@ def _obs_film_read(out, row, receipt, media, plan, sha):
     probe = inspect_film(media)
     if not probe.get('readable') or probe.get('sha256') != sha:
         raise ValueError('the original OBS film failed media inspection')
-    return min(probe['duration_s'], (marks[1] - base) / 1000)
+    end_s = (marks[1] - base) / 1000
+    if marks_exceed_duration(end_s, probe['duration_s']):
+        raise ValueError('the OBS row marks exceed the original film duration')
+    return min(probe['duration_s'], end_s)
 
 
 def _record_film(manifest, plan, out, row, receipt, media, times):

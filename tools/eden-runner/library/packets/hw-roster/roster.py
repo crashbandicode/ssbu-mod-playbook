@@ -118,17 +118,18 @@ def evidence_end(ctx, baseline, result, *, solo_seat=None):
         return
     if solo_seat is not None:
         key = SOLO[solo_seat]
-        saved = json.loads(raw)
-        if key not in json.loads(baseline)["menu"] and key in saved["menu"]:
-            # The native writer emits a pretty JSON object. Removing only this new member
+        before, after = json.loads(baseline), json.loads(raw)
+        if (key in before["menu"]) != (key in after["menu"]):
+            saved, explicit, absent = (after, raw, baseline) if key in after["menu"] else (before, baseline, raw)
+            # The native writer emits a pretty JSON object. Removing only this Off member
             # must recover the original bytes, with the observed file also in that exact format.
             def native_bytes(value):
                 return json.dumps(value, indent=2, ensure_ascii=False).encode()
 
             saved["menu"][key] = [0, 1]
-            if native_bytes(saved) == raw:
+            if native_bytes(saved) == explicit:
                 del saved["menu"][key]
-                if native_bytes(saved) == baseline:
+                if native_bytes(saved) == absent:
                     result["serialized_default_off"] = key
                     return
     raise RuntimeError("Roster procedure did not restore the original settings bytes")
