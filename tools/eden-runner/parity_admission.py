@@ -1,10 +1,44 @@
 """Offline checks of a parity packet's declared card lineup and the claimed USB pad."""
+import json
+from pathlib import Path
 import re
 
 PLUGIN_DIR = 'atmosphere/contents/01006A800016E000/romfs/skyline/plugins'
 TR = 'libtraining_rooms.nro'
 BRIDGE = 'libssbu_hw_bridge.nro'
 DELUXE = 'libssbu_online_deluxe_rewrite.nro'
+
+
+def is_external_release(plan):
+    target = plan.get("target") if isinstance(plan, dict) else None
+    return isinstance(target, dict) and target.get("kind") == "external-release"
+
+
+def require_switch_target(plan):
+    if is_external_release(plan):
+        raise ValueError("external-release targets cannot run on the Switch backend")
+
+
+def require_switch_session_targets(config, base):
+    """Check explicit targets in local packet inputs before opening the physical rig."""
+    require_switch_target(config)
+    manifests = []
+    packets = config.get("packets")
+    if isinstance(packets, list):
+        for packet in packets:
+            if isinstance(packet, dict):
+                require_switch_target(packet)
+                manifests.append(packet.get("manifest"))
+    fallback = config.get("bridge_fallback")
+    if isinstance(fallback, dict):
+        if isinstance(fallback.get("session"), dict):
+            require_switch_session_targets(fallback["session"], base)
+        overrides = fallback.get("manifests")
+        if isinstance(overrides, dict):
+            manifests.extend(overrides.values())
+    for manifest in manifests:
+        if isinstance(manifest, str) and (path := base / manifest).is_file():
+            require_switch_target(json.loads(path.read_bytes()))
 
 
 def verify_lineup(pins, receipt):

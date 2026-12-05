@@ -11,6 +11,8 @@ import sys
 
 RUNNER = Path(__file__).resolve().parent / 'eden-runner'
 SESSION = RUNNER / 'console_session.py'
+sys.path.insert(0, str(RUNNER))
+from parity_admission import require_switch_session_targets
 
 
 def prerequisites(config, base, *, replay=False):
@@ -28,6 +30,10 @@ def prerequisites(config, base, *, replay=False):
 
     if not isinstance(config, dict):
         return ['session: expected a JSON object']
+    try:
+        require_switch_session_targets(config, base)
+    except (ValueError, OSError) as error:
+        return [str(error)]
     rig, ftp = config.get('rig'), config.get('ftp')
     if not isinstance(rig, dict) or not isinstance(ftp, dict):
         return ['session: supply the rig and ftp objects from the example']
