@@ -35,6 +35,9 @@ Both commands run the setup, rows and teardown. For Eden, exit 3 means a row or 
 
 | Ledger feature | Family and row | Eden | Switch | Wall time | What the row checks |
 | --- | --- | --- | --- | ---: | --- |
+| 5 | hw-cpu-vis · `strip-held-direction` | Graded PASS | Not yet run | 8.86 s | The 14-frame action and Down marks hold their columns at 2.35 and 3.35 s. Right shifts the action left and appears in the newest columns at 3.64 s. |
+| 74 | hw-cpu-vis · `cpu-level-entry` | Not repaired after two rounds | Not yet run | 66.82 s | The fixture reached level 9 with stock level 3, but stock CPU Behavior returned to Stop on Training re-entry. The row did not establish the entry notice or its once-per-session behavior. |
+| 86 | hw-cpu-vis · `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
 | 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help gives Trainer three free fighters and Aegis two. The row reaches PT / Aegis groups and restores the original setting. |
 
 ## Optional rows

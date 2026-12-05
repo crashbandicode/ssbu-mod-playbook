@@ -664,6 +664,11 @@ def held_direction_freeze(ctx):
 def deluxe_strip_speed(ctx):
     """L+R with each D-pad direction leaves the two TrainingRooms shortcuts alone."""
     with taking(ctx, "deluxe-strip-speed", 90) as (proof, mark):
+        screen = state(ctx, "ssbu.ui", {"input.owner": "native", "dialog": "none"})
+        if screen["screen"] == "pause":
+            state(ctx, "ssbu.ui", {"screen.context": "training", "pause.panel": "base"})
+            tap(ctx, "b")
+        state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no", "input.owner": "native"})
         baseline = settings(ctx)
         for chord, direction in (("game_speed", 8), ("input_display_toggle", 9)):
             p.require(baseline[chord] == [int(i in (5, direction)) for i in range(16)],
