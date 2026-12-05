@@ -122,10 +122,10 @@
         {
           "run": "hw_hitbox_choice.py:cold",
           "args": {},
-          "check": true
+          "check": true,
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",
@@ -376,10 +376,10 @@
           "args": {
             "mode": "any"
           },
-          "check": true
+          "check": true,
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",
@@ -434,10 +434,10 @@
         {
           "run": "hw_hitbox_choice.py:restore",
           "args": {},
-          "check": true
+          "check": true,
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",

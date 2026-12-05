@@ -16,10 +16,12 @@ Run the family before another game records on this boot. The setup uses native T
 | moving-feedback-floor | On the same grounded origin and authored course, repeat B for 90 ms with Wrong hit flash and Accuracy tracking Off, then On. Both source cues are at +660 ms from the button press. | Both Jolts reach intact T1, score 0. Off hides both clues. On shows Wrong hit, Valid 0 / Wrong 1 / 0%. |
 | moving-restore | Restore the cleared course, original options and grounded Training spawn before Thunder. Recheck all admitted layout hashes. | The fixture checkout owns scratch layout removal. |
 | choice-thunder-record | Record down + B from grounded Pikachu, find the first active frame, select #8 and #9, then remove #9. Compare every saved fingerprint field, including the distinct line hashes. | Two selected projectiles, then #8 alone. The editor timeline is picture-only. |
-| choice-thunder-top | Author one target 94 world units above P1. #8 only scores 1/1 under Random per target. | High target breaks. |
-| choice-thunder-any | Place the red 74 units above the same grounded P1. Any hit scores 1/1 with #8 retained. | Middle target breaks. |
+| choice-thunder-top | Author one target 94 world units above P1. #8 only scores 1/1 under Random per target. | High target breaks with HUD 1/1 and Valid 1. |
+| choice-thunder-any | Place the red 74 units above the same grounded P1. Any hit scores 1/1 with #8 retained. | Native done at 1/1 with the same floor pose supplies the verdict. |
 | choice-thunder-wrong | Keep the identical saved middle geometry and floor position. #8 only keeps score 0/1 through at least 66 advancing attempt frames. | Inspect the native cast, red flash and returning rings with a positive Wrong count. |
 | choice-restore | Restore the active draft, options and original pose. The native cursor hovers each known scratch anchor before the physical B 88 ms hold and release; the provider must report the new count. The session checkout identifies scratch files by their recorded path and hash. | Compare the course restore and final native state. |
+
+Find the row’s exact take basename, cue and expected picture in [the catalogue](catalog.json). For movie and still locations, pending reads and the command that records the grade, use [Grading a saved run](../hw-eggs/README.md#grading-a-saved-run). The runner grades choice-cold, choice-thunder-any and choice-restore from their checked effects.
 
 Use at most three time-selected crops per row for claims carried only by the picture. Preserve cue timestamps, original frames, distinct-frame probe, actual game FPS samples and any under-55 cause with its evidence. Use the timestamps from the current movie to locate the contact and recovery.
 

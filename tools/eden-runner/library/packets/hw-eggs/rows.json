@@ -278,10 +278,10 @@
       "steps": [
         {
           "run": "hw_eggs.py:timed",
-          "check": true
+          "check": true,
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",
