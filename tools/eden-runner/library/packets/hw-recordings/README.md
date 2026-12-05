@@ -55,3 +55,5 @@ For a row with passing gates and a pending picture verdict, look up the named ca
 ```text
 python3 tools/eden-runner/runner.py record-read <rows.json> --out <out> --rows <row-id> --reader "<name>" --verdict PASS --text "<what was visible at the named cues>" --still <out>/<row-id>/<capture-file.png>
 ```
+
+To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)

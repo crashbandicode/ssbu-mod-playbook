@@ -47,3 +47,5 @@ The two Juggler rows use the same Battlefield Training admission and physical pa
 | juggler-hit | Choose CPU 1. Place Link at (0, 28), 60%, and Pikachu at (−1, 0). In an early live attempt hold the measured Jump button for 155 ms. Start the 60 ms mapped Attack 77 ms after Jump begins. Require the same attempt to show increased native hits and Link damage above 60%. Return the wizard to the original card geometry and restore the CPU level. | v051-juggler-hit |
 
 Both rows read wizard coordinates, Ready, attempts and hits from tr.practice. Fenced position reads identify the two fighters, floor/air state, damage and restored poses. The scorer does not export the attacking hitbox. Review the native Preview and landed or strike captures from the marked movie. The 0.5.1 physical control used X then A on its active tag. The runner measures the active buttons again on the rehearsal boot.
+
+To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)

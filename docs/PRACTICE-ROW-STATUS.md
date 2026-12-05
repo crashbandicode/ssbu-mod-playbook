@@ -1,6 +1,16 @@
 # Practice and roster row status
 
-These 67 rows target TrainingRooms `22126d5dd`. The Eden column shows what the shared script can establish using the available packet runs. A row marked **needs a person** has an outstanding visual sign-off in the script, even when its original recording has been reviewed. Eight setup or restore rows passed their automated checks in the individual Eden packets. Of the 59 previously confirmed gameplay or setup results, 51 required a film reading. Two further films left a visual claim unresolved. The Switch column is reserved for the shared hardware run.
+These 67 rows target TrainingRooms `22126d5dd`, including setup and restore. Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 38 graded passes. Four rows require a console, four hit known product defects and three remain unrepaired. All 67 await the shared Switch session.
+
+### Record a visual verdict
+
+Open the packet receipt `out/ROW-ID.json` and find the named capture under `captures`. Its `file` is in `out/ROW-ID/`. For motion or a comparison across time, open the native MP4 in the same directory and use the matching cue in its take JSON. The observation beside each row says what to check. The packet guides give the full criteria. [Eggs and Juggler](../tools/eden-runner/library/packets/hw-eggs/README.md) · [Hitbox choice](../tools/eden-runner/library/packets/hw-hitbox-choice/README.md) · [Recordings](../tools/eden-runner/library/packets/hw-recordings/README.md) · [Roster](../tools/eden-runner/library/packets/hw-roster/README.md)
+
+When the native gates pass and the row says `RAN-UNVERIFIED`, use `record-read` to record what you saw. Replace the paths, row ID and times with values from the run. For up to three cues in the same movie, repeat `--at`. Use `--verdict FAIL` if the film contradicts the claim. For a registered screenshot, replace `--film ... --at ...` with `--still PACKET/out/ROW-ID/REGISTERED.png`. The receipt keeps the reader, evidence and observation alongside the original result. [Record a picture verdict](CONSOLE-ROWS.md#record-a-picture-verdict)
+
+```text
+python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACKET/out --rows ROW-ID --reader "Your name" --verdict PASS --text "What appeared at the cue" --film PACKET/out/ROW-ID/FILM.mp4 --at SECONDS
+```
 
 ## Eggs-ercise and Juggler
 
@@ -8,21 +18,21 @@ Packet `hw-eggs` · 15 rows
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
-| `eggs-training` | PASS | not yet run | Enter Training for the practice game. |
-| `eggs-admission` | PASS | not yet run | Enter the Eggs-ercise session. |
-| `eggs-trace` | needs a person | not yet run | Read the number and slot in the selected jab list. |
-| `eggs-selected` | needs a person | not yet run | Read the wrong-hit flash and Wrong/Valid counters on the same disc before and after the selected hit. |
-| `eggs-any` | needs a person | not yet run | Check that the Jolt reaches and breaks the disc. |
-| `eggs-random` | needs a person | not yet run | Read the numbered discs before and after the point against both stored jab keys. |
-| `eggs-reset` | needs a person | not yet run | The score returned from 1 to 0. The film does not show the number on the next disc clearly enough to identify it. |
-| `eggs-cpu` | needs a person | not yet run | Read the Wrong and Valid counters on the CPU target. |
-| `eggs-projectile` | needs a person | not yet run | Read the projectile contact and the stock damage, combo and accuracy displays in both halves. |
-| `eggs-timed` | needs a person | not yet run | The timer and filtered results have native receipts. The packet also requires a visual verdict. |
-| `juggler-landed` | needs a person | not yet run | Read the preview arrangement and the zero-hit landing result. |
-| `juggler-hit` | needs a person | not yet run | Check the mapped airborne hit and damage rise in the same attempt. |
-| `eggs-cold-set` | needs a person | not yet run | Read the restored selected jab list. |
-| `eggs-cold-admission` | PASS | not yet run | Re-enter Training after the cold restart. |
-| `eggs-cold-read` | needs a person | not yet run | Read the numbered disc and Valid 1 after cold restart. |
+| `eggs-training` | PASS (machine) | not yet run | Enter Training for the practice game. |
+| `eggs-admission` | PASS (machine) | not yet run | Enter the Eggs-ercise session. |
+| `eggs-trace` | PASS (graded) | not yet run | Review shows both saved jab hitboxes, then only the retained slot after the removal. `eggs-jab-trace-1080p-capture.mp4` |
+| `eggs-selected` | PASS (graded) | not yet run | The unselected jab flashes Wrong and leaves the same disc at 0. The selected jab breaks it and raises Valid to 1. `eggs-same-disc-1080p-capture.mp4` |
+| `eggs-any` | PASS (graded) | not yet run | Neutral special reaches the disc and raises the score under Any hit. `eggs-any-special-1080p-capture.mp4` |
+| `eggs-random` | PASS (graded) | not yet run | Read the initial disc and the successor after scoring. Each number belongs to the two saved jabs and the number may repeat. `eggs-two-random-1080p-capture.mp4` |
+| `eggs-reset` | not repaired | not yet run | The score fell from 1 to 0, but the post-reset disc number could not be read. A passing take must show the number on the new live disc. `live-disc-reset-1080p-capture.mp4` |
+| `eggs-cpu` | PASS (graded) | not yet run | The unselected jab increases Wrong at score 0. The selected jab raises Valid and scores on the CPU. `eggs-cpu-jab-1080p-capture.mp4` |
+| `eggs-projectile` | PASS (graded) | not yet run | Jolt hits Link in both halves. With Projectiles Off the score stays 0 and On, it reaches 1. `eggs-jolt-pair-1080p-capture.mp4` |
+| `eggs-timed` | PASS (machine) | not yet run | The native Time! notice and zero remaining frames ended all three rounds. The selected filter retained its first best and the alternate filter kept its own zero. |
+| `juggler-landed` | PASS (graded) | not yet run | Compare Preview with the landed result: CPU starts airborne at 60%, lands with zero hits, and Retry returns Ready. `juggler-neutral-retry-1080p-capture.mp4` |
+| `juggler-hit` | PASS (graded) | not yet run | P1 strikes airborne Link and the hit count and damage both rise in the same attempt. `juggler-airborne-hit-1080p-capture.mp4` |
+| `eggs-cold-set` | PASS (graded) | not yet run | After reloading, Review Trace shows the restored jab selection. `eggs-save-defaults-1080p-capture.mp4` |
+| `eggs-cold-admission` | PASS (machine) | not yet run | Re-enter Training after the cold restart. |
+| `eggs-cold-read` | PASS (graded) | not yet run | After restarting, the numbered egg breaks and the HUD reads Valid 1. `eggs-cold-no-review-1080p-capture.mp4` |
 
 ## Hitbox choice and moving targets
 
@@ -30,19 +40,19 @@ Packet `hw-hitbox-choice` · 13 rows
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
-| `training` | PASS | not yet run | Enter Training for Break the Targets. |
-| `choice-cold` | needs a person | not yet run | Native focus returns to Record Trace. The row also requires a visual verdict on the cold menu. |
-| `choice-jab` | needs a person | not yet run | Read both review entries, the remove result and the second-Y clear confirmation. |
-| `moving-prepare` | PASS | not yet run | Prepare the moving target and its stationary spare. |
-| `moving-selected` | needs a person | not yet run | Check which moving target breaks and read the corresponding Wrong/Valid and precision displays. |
-| `moving-any` | needs a person | not yet run | Check that Jolt reaches both the moving target and the spare. |
-| `moving-feedback-floor` | needs a person | not yet run | With feedback Off the target stayed intact and the banner stayed hidden. The film does not show that the projectile touched that target. |
-| `moving-restore` | PASS | not yet run | Restore the moving-target setup. |
-| `choice-thunder-record` | needs a person | not yet run | Read both numbered Thunder entries before removing the late one. |
-| `choice-thunder-top` | needs a person | not yet run | Read the completion score and Valid count for the upper target. |
-| `choice-thunder-any` | needs a person | not yet run | Read the completion score for late Thunder from the same starting pose. |
-| `choice-thunder-wrong` | needs a person | not yet run | Read the flash and Wrong count while the middle target remains intact. |
-| `choice-restore` | needs a person | not yet run | Native receipts cover the restored choices, draft and pose. The packet also requests a visual verdict. |
+| `training` | PASS (machine) | not yet run | Enter Training for Break the Targets. |
+| `choice-cold` | PASS (machine) | not yet run | Native focus traversed both cold menu actions and wrapped to Record Trace. |
+| `choice-jab` | PASS (graded) | not yet run | Review shows the two jab entries, one after removal, then the second-Y clear confirmation and empty state. `jab-record-review-clear-1080p-capture.mp4` |
+| `moving-prepare` | PASS (machine) | not yet run | Prepare the moving target and its stationary spare. |
+| `moving-selected` | PASS (graded) | not yet run | Jolt leaves moving T1 intact at Wrong 1. Jab removes only T1. Valid 1, Wrong 1 and 50% appear. `moving-selected-contact-1080p-capture.mp4` |
+| `moving-any` | PASS (graded) | not yet run | Jolt reaches moving T1 and its spare and the course finishes 2/2 under Any hit. `moving-any-contact-1080p-capture.mp4` |
+| `moving-feedback-floor` | not repaired | not yet run | The Off take showed an intact T1 and no banner, but overlap with Jolt was not visible. A passing take must show contact with T1 in both Off and On. `moving-feedback-floor-1080p-capture.mp4` |
+| `moving-restore` | PASS (machine) | not yet run | Restore the moving-target setup. |
+| `choice-thunder-record` | PASS (graded) | not yet run | Review shows both numbered Thunder entries and removing the late bolt leaves the early one. `thunder-record-review-1080p-capture.mp4` |
+| `choice-thunder-top` | PASS (graded) | not yet run | The upper target disappears on the early Thunder hit and the HUD reads 1/1 and Valid 1. `thunder-top-1080p-capture.mp4` |
+| `choice-thunder-any` | PASS (machine) | not yet run | Late Thunder from the matched floor pose finished the middle target at 1/1 under Any hit. |
+| `choice-thunder-wrong` | PASS (graded) | not yet run | Late Thunder flashes on the intact middle target and raises Wrong. `thunder-wrong-1080p-capture.mp4` |
+| `choice-restore` | PASS (machine) | not yet run | The original options, course and pose returned. The saved layout and scratch-file ledger were checked. |
 
 ## Recordings, playback and drills
 
@@ -50,17 +60,17 @@ Packet `hw-recordings` · 11 rows
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
-| `recordings-training` | PASS | not yet run | Enter Training for the recording tests. |
-| `recording-popup-roles` | needs a person | not yet run | Read the highlighted role on both tabs and the restored Training HUD. |
-| `recording-player-take` | needs a person | not yet run | Read the player recording indicator, active recording and linked start. |
-| `recording-player-replay` | needs a person | not yet run | Check the replayed walk, early stop and damage display across loops. |
-| `recording-cpu-take` | needs a person | not yet run | Read the CPU recording tint and restored popup role. |
-| `recording-mash-interrupt` | needs a person | not yet run | Check the visible CPU taunt through impact and return to the platform. |
-| `recording-joint` | needs a person | not yet run | Read the joint-playback indicator while the two fighters perform their recorded actions. |
+| `recordings-training` | PASS (machine) | not yet run | Enter Training for the recording tests. |
+| `recording-popup-roles` | PASS (machine) | not yet run | The popup opened, switched from player to CPU and back, closed and restored the starting role. |
+| `recording-player-take` | PASS (graded) | not yet run | The player recording indicator appears. The reopened player tab lists the Pikachu recording and its matching start. `record-player-1080p-capture.mp4` |
+| `recording-player-replay` | PASS (machine) | not yet run | The early stop interrupted loop one and the second completed pass increased damage beyond the first. |
+| `recording-cpu-take` | PASS (graded) | not yet run | The CPU recording tint appears. The CPU tab lists the new Link recording and matching start and the player entry remains. `record-cpu-1080p-capture.mp4` |
+| `recording-mash-interrupt` | PASS (machine) | not yet run | A real hit interrupted CPU playback, followed by a jump and return to grounded idle. |
+| `recording-joint` | PASS (machine) | not yet run | CPU-only playback moved Link while P1 stayed idle. Joint playback drove both attacks and registered damage. |
 | `recording-chain` | console-only | not yet run | Submitting the chain name closed the Eden keyboard without writing the named macro. |
 | `recording-live-combo` | console-only | not yet run | Submitting the combo name closed the Eden keyboard without writing the named combo. |
 | `recording-combo-grade` | console-only | not yet run | The drill needs the named combo file from recording-live-combo. |
-| `recording-mismatch` | needs a person | not yet run | Read the mismatch prompt, highlighted choice and the timing strip across the three choices. |
+| `recording-mismatch` | PASS (graded) | not yet run | Read the mismatch header and highlighted choice. The strip hides during the prompt and returns afterward. `mismatch-cancel-1080p-capture.mp4`, `mismatch-keep-1080p-capture.mp4`, `mismatch-switch-1080p-capture.mp4` |
 
 ## Roster, forms and cycles
 
@@ -68,31 +78,31 @@ Packet `hw-roster` · 28 rows
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
-| `roster-training` | PASS | not yet run | Enter Training for the roster tests. |
-| `form-byleth-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Byleth picker wrap and applied costumes c00, c01. |
-| `form-corrin-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Corrin picker wrap and applied costumes c00, c01. |
-| `form-hero-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Hero picker wrap and applied costumes c00, c01, c02, c03. |
-| `form-ic-cpu` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. The CPU picker wrapped to Popo. The purple c00 pair changed to red c04 and returned to purple with the matching HUD. |
-| `form-ic-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Ice Climbers picker wrap and applied costumes c00, c04. |
-| `form-inkling-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Inkling picker wrap and applied costumes c00, c01. |
-| `form-koopalings-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Bowser Jr. picker wrap and applied costumes c00, c01, c02, c03, c04, c05, c06, c07. |
-| `form-olimar-cpu` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. CPU Olimar picker wrap and applied costumes c00, c04. |
-| `form-olimar-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Olimar picker wrap and applied costumes c00, c04. |
-| `form-pikachu` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Pikachu picker wrap and applied costumes c00, c06. |
-| `form-pikachu-cpu` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. CPU Pikachu picker wrap and applied costumes c00, c06. |
-| `form-pokemon-p1` | needs a person | not yet run | Read the shared picker portraits alongside the native form changes and unchanged CPU. |
-| `form-pyra-p1` | needs a person | not yet run | Read the shared picker portraits alongside the native form changes and unchanged CPU. |
-| `form-robin-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Robin picker wrap and applied costumes c00, c01. |
-| `form-steve-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Steve picker wrap and applied costumes c00, c01, c06, c07. |
-| `form-villager-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Villager picker wrap and applied costumes c00, c01. |
-| `form-wii-fit-p1` | needs a person | not yet run | Check the wrapped picker portrait, on-stage costume and HUD. P1 Wii Fit Trainer picker wrap and applied costumes c00, c01. |
+| `roster-training` | PASS (machine) | not yet run | Enter Training for the roster tests. |
+| `form-byleth-p1` | PASS (graded) | not yet run | Female Byleth and her P1 portrait replace the original, with CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-corrin-p1` | PASS (graded) | not yet run | Female Corrin and her P1 portrait appear on the left, with CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-hero-p1` | PASS (graded) | not yet run | The alternate Hero has the circlet, tunic, sword and shield. The portrait and MP meter are on P1. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-ic-cpu` | PASS (graded) | not yet run | CPU shows the purple c00 pair, red c04 pair and returning c00 pair with a matching portrait. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-ic-p1` | PASS (graded) | not yet run | The Popo-leads tile returns after wrap. The red climber leads the pair and the P1 portrait shows the pair. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-inkling-p1` | PASS (graded) | not yet run | The orange tile returns after wrap. The applied blue Inkling matches the P1 HUD. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-koopalings-p1` | PASS (graded) | not yet run | The Bowser Jr. tile returns after wrap. Larry appears in the clown car and in the matching P1 portrait. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-olimar-cpu` | PASS (graded) | not yet run | CPU changes from Olimar to blue-accented Alph and its HUD reads ALPH. P1 stays Pikachu. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-olimar-p1` | PASS (graded) | not yet run | The applied fighter and P1 HUD change to Alph, with Pikmin on the left and CPU Link on the right. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-pikachu` | PASS (graded) | not yet run | The P1 Pikachu body and HUD wear the red flower. CPU Link stays unchanged. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-pikachu-cpu` | PASS (graded) | not yet run | The CPU Pikachu body and HUD wear the red hat. P1 Pikachu stays bareheaded. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-pokemon-p1` | PASS (graded) | not yet run | The left fighter and its HUD show Squirtle, Ivysaur and Charizard in order. CPU Link stays on the right. `native-shared-members-1080p-capture.mp4` |
+| `form-pyra-p1` | PASS (graded) | not yet run | The left fighter changes from red-haired Pyra to blonde Mythra and the P1 HUD matches each. `native-shared-members-1080p-capture.mp4` |
+| `form-robin-p1` | PASS (graded) | not yet run | Female Robin in the black coat and the matching P1 portrait appear beside CPU Link. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-steve-p1` | PASS (graded) | not yet run | Orange-haired Alex and the P1 portrait match, with the crafting table on the player side. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-villager-p1` | PASS (graded) | not yet run | The pink-haired Villager and flowered dress match the P1 portrait. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
+| `form-wii-fit-p1` | PASS (graded) | not yet run | The short-haired male trainer and P1 portrait replace the female trainer. CPU remains Link. Compare the initial and wrapped picker portraits. `native-palette-1080p-capture.mp4` |
 | `cycle-player-enabled` | known product defect | not yet run | On TrainingRooms `22126d5dd`, the first All-list cycle selects the current fighter again. [First-press fix, 58f3fa002](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/58f3fa002bd931fa30ebce6b7010c8ec29e18f38) |
-| `cycle-player-numbered` | needs a person | not yet run | Native reads confirm Donkey Kong, Link, Ness and stock Pikachu. The packet also asks for fighter identity on film. |
-| `cycle-cpu-singleton` | needs a person | not yet run | Native reads confirm two returns to Donkey Kong. The packet also asks for the CPU body on film. |
+| `cycle-player-numbered` | PASS (machine) | not yet run | Native fighter identities followed Donkey Kong, Link and Ness back to the original Pikachu. CPU Link stayed unchanged. |
+| `cycle-cpu-singleton` | PASS (machine) | not yet run | The singleton Pikachu and parked Donkey Kong both returned twice on the CPU seat. |
 | `grey-mii` | console-only | not yet run | The tested console has Brawler and Gunner with Swordfighter disabled. The available Eden saves do not provide that grid. |
-| `cycle-cpu-solo` | needs a person | not yet run | Review the lead and partner on film. The marked CPU step showed one climber and the unmarked step showed the pair. Log continuity was not certifiable because the log rotated past the row window. |
-| `cycle-player-solo` | needs a person | not yet run | Review the lead and partner on film. Direct selection kept the pair. The marked player step showed one climber and the unmarked step restored the pair. Log continuity was not certifiable because the log rotated past the row window. |
-| `cycle-six-preloaded` | needs a person | not yet run | Read the first visible successor and count empty frames for each of the six switches. |
+| `cycle-cpu-solo` | known product defect | not yet run | The marked CPU step was solo and the unmarked step paired. The native settings check passed. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) |
+| `cycle-player-solo` | known product defect | not yet run | Direct selection kept the pair. Numbered steps alternated solo and pair and settings restored. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) |
+| `cycle-six-preloaded` | PASS (graded) | not yet run | From each recorded pad press, count empty CPU-body frames until Dark Samus, Yoshi, Kirby, Fox, Pikachu and Luigi respectively appear. P1 stays Pikachu. `cpu-preload-1080p-capture.mp4` |
 | `cycle-preload-comparison` | not repaired | not yet run | Two repair rounds. After returning to Samus, the final run showed `Loaded 8/9 (1 waiting for memory)`. Neither run reached a fresh, zero-cold `Ready 8/8` before the first timed press. |
-| `original-climbers-visible` | needs a person | not yet run | Review the lead and partner on film. The original c04 lead and HUD persisted through pair, solo and pair. Log continuity was not certifiable because the log rotated past the row window. |
-| `original-climbers-owned` | needs a person | not yet run | Review the lead and partner on film. The red c04 lead and HUD persist through pair, solo and pair. |
+| `original-climbers-visible` | known product defect | not yet run | The red c04 lead and HUD persisted through pair, solo and pair in `original-climbers-1080p-capture.mp4`. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) |
+| `original-climbers-owned` | PASS (graded) | not yet run | In the c04 applied, solo and pair captures the red lead and HUD remain, while the second hood disappears and returns. `original-climbers-1080p-capture.mp4` |
