@@ -168,6 +168,29 @@ def observed_palette(ctx, before, role, kind, costume, previous):
         raise
 
 
+def cpu_palette_fixture(ctx, boot, before, cue):
+    """Start a donor at c00 even when stock Training assigned CPU Link another colour."""
+    build = ctx.runner.plan["target"]["plugin"]["commit"][:8]
+    pattern = re.compile(rf"\d+ hw=1 path=form\.palette build={build} role=cpu kind=3a costume=00 from=0[0-7]")
+    marker = Path(ctx.runner.out) / "cpu-palette-first.json"
+    previous = json.loads(marker.read_bytes()) if marker.is_file() else {}
+    cue("stock CPU Link before palette setup")
+    body = pick(ctx, 1, "Bowser Jr.")
+    if previous.get("boot") == boot and previous.get("build") == build:
+        event = previous["event"]
+        if event not in before or not pattern.fullmatch(event):
+            raise RuntimeError("The CPU singleton receipt is missing from this boot's guest event log")
+        source = "same-boot-first-seen"
+    else:
+        event = course_io.new_event(ctx, before, pattern)
+        source = "fresh-first-seen"
+        tmp = marker.with_suffix(".next")
+        tmp.write_text(json.dumps({"boot": boot, "build": build, "event": event}) + "\n")
+        tmp.replace(marker)
+    cue("CPU Bowser Jr. singleton c00 before the target character")
+    return {"boot": boot, "event": event, "source": source, "body": body}
+
+
 def palette(ctx, fighter, seat, costumes):
     baseline, result = evidence_start(ctx)
     ref = routes.fighter_entry(fighter)
@@ -179,6 +202,8 @@ def palette(ctx, fighter, seat, costumes):
     result.update(fighter=fighter, seat=seat, applications=[])
 
     with film.take(ctx, "native-palette", cap=360, stop_after_body=True, sample_game=True) as cue:
+        if seat == 1:
+            result["cpu_palette_fixture"] = cpu_palette_fixture(ctx, result["ui"]["boot"], initial_lines, cue)
         if original != fighter:
             pick(ctx, seat, fighter)
         pick_grid(ctx, seat, tile)
@@ -214,6 +239,8 @@ def palette(ctx, fighter, seat, costumes):
                 result["applied_body"] = str(ctx.shot("applied-body"))
         if fighter != original:
             pick(ctx, seat, original)
+        if seat == 1:
+            cue("stock CPU Link restored after the target palette")
         evidence_end(ctx, baseline, result)
     return routes._save(ctx, "palette-evidence", result)
 

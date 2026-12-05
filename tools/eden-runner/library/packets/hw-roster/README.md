@@ -2,6 +2,8 @@
 
 Start on Battlefield in offline Training. The setup chooses Pikachu and Link through the stock menus and reads back both fighter kinds. The singleton CPU row checks both returns against the CPU observed at native Training entry before the direct Link pick, using the setup receipt from the same bridge boot. The two original-Ice-Climbers rows leave Training, pick Ice Climbers on character select, then restore the original Pikachu character-select token and Link.
 
+Stock Training may assign CPU Link a different costume than the physical procedure. Each CPU form row films Link, picks ordinary CPU Bowser Jr. in his single-costume first group, then applies the target directly. The first Bowser Jr. apply must emit a native CPU c00 event in this boot. Later rows retain that boot-bound event, verify the live Bowser Jr. body again, and require a fresh c00 from c00 event from the target itself. The ordinary Link tile then restores the stock CPU palette.
+
 Use the session coordinator on either backend. Materialize this directory with `tr-smoke/materialize.py --packet`, the approved release source, full commit, NRO digest and card pins. First run the canonical `runner.py dry-run`. For a live test book one guest, use its built-in recorder, and keep the row receipts and movie marks. Each movie cue in `*-take.json` includes UTC and game FPS. System FPS, sample age, emulation speed and frame time are recorded when the running Eden release supplies them. Use these marks and the booked host workload to attribute sub-55 samples. Each entry in `catalog.json` names the corresponding overnight physical procedure and the picture-only claim for review.
 
 | Rows | Input and native evidence | What to read on film |
