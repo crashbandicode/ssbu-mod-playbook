@@ -4406,8 +4406,13 @@ def _bridge_on_arm_opening(ctx):
 
 
 def _bridge_on_events(ctx):
+    """Return this boot's event suffix from the append-only SD journal."""
     path = instance_path(ctx, "bridge_events")
-    return path.read_text().splitlines() if path.is_file() else []
+    lines = path.read_text().splitlines() if path.is_file() else []
+    for index in range(len(lines) - 1, -1, -1):
+        if "toggle=off reason=boot_default" in lines[index]:
+            return lines[index:]
+    return lines
 
 
 def _bridge_on_listener_owner(port):
@@ -7629,8 +7634,6 @@ def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
         if (admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21
                 or admission.get("plugins") != pins):
             raise RuntimeError("Physical admission differs from the packet release or plugin lineup")
-        ready = bridge_alive(ctx)
-        main = switch_boot(ctx)
     else:
         profile = Path(ctx.instance["profile"])
         root = profile/"user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
@@ -7651,6 +7654,15 @@ def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
         if str(ctx.call("settings.get",{"key":"core.volume"})["value"]) != "0":
             raise RuntimeError("Volume 0 did not persist before boot")
         load_game(ctx,gdb_port=gdb,cap=420,min_fps=1)
+    return parity_training_loaded(ctx, after_main=after_main)
+
+
+def parity_training_loaded(ctx, *, after_main=None):
+    """Continue an admitted loaded title from its native opening through stock Training."""
+    if on_switch(ctx):
+        ready = bridge_alive(ctx)
+        main = switch_boot(ctx)
+    else:
         bridge_on(ctx)
         ready = bridge_alive(ctx)
         main = to_main(ctx)
