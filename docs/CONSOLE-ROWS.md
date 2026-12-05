@@ -1,0 +1,106 @@
+# Shared row results on Eden
+
+These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS includes the gameplay assertion and, where the row calls for it, a verdict on the recorded picture. Use the row ID to select a procedure. The full card lineup was loaded on Eden. Hardware-specific rows are identified below.
+
+[Console testing guide](CONSOLE-TESTING.md)
+
+## Break the Targets and waiting-room practice
+
+| Row | Eden result | Evidence or remaining prerequisite |
+| --- | --- | --- |
+| `training` | PASS | Both expected fighters reached the requested Training stage. |
+| `footer-menu` | PASS | Exact native CPU footer reads 0.5.1 · release ceea2a54. Same take shows Start, Place targets, Paths, Hitboxes, Saved layouts and Run settings. |
+| `c1-solid` | PASS | The crosshair stopped at floor, wall and underside. The saved underside point persisted into Ready. |
+| `c-signed-retreat` | PASS | Crosshair leaves the lower-left slope on diagonal, down and left inputs while the original red target stays. Native signed outward distances are 17.91783, 12.24730 and 13.19104 world units. |
+| `c-face-slide` | PASS | Across top, side and underside the cursor moved tangentially. The underside sample remained on the open side with a 0.00000172-unit residual. |
+| `c-nearest-surfaces` | PASS | Held L selected floor, side platform and top platform. Moving along the top gave zero inward residual. Release kept the point and A retained the target. |
+| `c-exterior-surface` | PASS | Crosshair projects to the finite outer left face at (−79.9856033, −4.0807157), slides tangentially, then moves away after release. The native face and tangent witnesses identify precise contact. |
+| `c2-platform` | PASS | Ready kept the target on the platform line. The saved positions matched all five placement cases. |
+| `c3-edges` | PASS | The arrow pointed beyond each of the four screen edges. Each off-screen target survived Save and Ready. |
+| `c-one-frame-snap` | PASS | The paused platform point held its exact coordinates. A and Save remained pending until ZL committed the second anchor. |
+| `b-hover` | needs a person | Hover removed the middle target and Undo removed the newest. Saved-layout and Save text covered the two button labels in the film. |
+| `b-grouped-handback` | PASS | B and Plus+B returned from menu and Preview. A fresh B then removed one target. |
+| `b-controls` | PASS | Plus, Plus+A and Plus+tilt opened Pause at time zero. Fresh Jab and right-stick inputs started the timer independently. |
+| `b-ready-pause-d03` | PASS | An 88 ms Plus opened and closed stock Pause both in Ready and with the game stopped. A fresh A subsequently started the race. |
+| `d-paths` | PASS | Preview showed both numbered routes. Breaking the moving target scored 1 of 2 and left the slope target intact. |
+| `d-opaque-long-dots` | PASS | Preview showed small white dots and larger gold dots on the selected path. Both targets moved and Back returned to placement at time zero. |
+| `d-target-options` | PASS | Target 1 showed half speed and Back and forth Off. Undo and Remove preserved the saved anchors. |
+| `f-load-retry` | PASS | Load restored both moving paths. After one hit in 22 frames, Retry showed both numbered targets and a zero clock. |
+| `f-one-frame-save` | PASS | The first stepped Preview showed two targets. One Back returned to the placing crosshair and 2/30. The separate first-layout HUD claim remains unverified. |
+| `f-step-control` | PASS | Exact native +10/10 idle and +10/10 fresh Preview adoptions. The existing later judgment matches the same runner attempt. |
+| `solo-room-entry` | needs a person | The bridge could not identify the named local fighter at room character select. |
+| `solo-room-speed` | needs a person | Needs a positively identified solo host and its practice proxy before comparing speed counters. |
+| `solo-room-items` | needs a person | Needs the admitted host and matching practice proxy before giving items. |
+| `solo-room-panel` | needs a person | Needs the named solo host in Waiting before opening and checking the stock panel. |
+| `solo-room-motion` | PASS | A solo host reached Ready with the platform target, observed floor and wall stops, and returned to Main. |
+| `solo-room-return` | needs a person | Requires the named waiting-room host before verifying the return to ordinary Training. |
+| `cold-btt-set` | PASS | The saved course carried Pikachu Jab #0 and two independently numbered paths, speeds and return settings. |
+| `cold-btt-read` | PASS | After a cold start the picker showed Battlefield and two targets. Both starts displayed the saved targets, with the bound positions restored when enabled. |
+| `solo-big-entry` | needs a person | Requires ordinary host entry and Leave before changing to Big Battlefield in the same boot. |
+| `solo-room-eggs` | needs a person | Needs the named Mario host and proxy on Big Battlefield before starting Eggs-ercise. |
+| `solo-big-course` | needs a person | Needs the named host on Big Battlefield before authoring and checking the course. |
+| `solo-big-leave` | needs a person | Requires a confirmed Big Battlefield waiting room before testing Leave. |
+| `solo-first-entry` | needs a person | Character select did not identify the local input owner for the requested host fighter. |
+| `solo-first-hitboxes` | needs a person | The Mario waiting-room fixture could not be established before the hitbox check. |
+| `solo-combo-rename` | needs a person | Requires an existing eligible Mario combo for the rename operation. |
+| `solo-first-leave` | needs a person | The named Mario room must be entered before this first-visit Leave check. |
+| `c-gamecube` | console-only | The controller-style assertion requires an authenticated GameCube pad. |
+
+## Saves and game speed
+
+| Row | Eden result | Evidence or remaining prerequisite |
+| --- | --- | --- |
+| `boot` | PASS | The native title and pinned plugin lineup passed admission. |
+| `training` | PASS | Both expected fighters reached the requested Training stage. |
+| `v051-EF-SAV-04` | PASS | Pad entry created the named setup, Restore here returned both fighters, and Save States Off showed its refusal without changing the setup or binding. |
+| `EF-SAV-01` | PASS | Consecutive mirrored loads moved Link to the opposite platform and back. Both poses and the original binding matched. |
+| `EF-SAV-06` | PASS | The quarter-speed badge appeared at 15.0 logic ticks/s and disappeared after restoring 59.98 ticks/s. |
+
+## CPU behaviour and displays
+
+| Row | Eden result | Evidence or remaining prerequisite |
+| --- | --- | --- |
+| `boot` | PASS | The native title and pinned plugin lineup passed admission. |
+| `training` | PASS | Both expected fighters reached the requested Training stage. |
+| `cpu-always-dodge` | PASS | Link repeatedly spot-dodged and recovered in place for 430 native frames with both fighters at 0%. |
+| `cpu-sdi` | PASS | High Out increased separation by 15.39 units versus 11.59 in the control. The two hits dealt different damage. |
+| `cpu-clatter` | PASS | The grab lasted 92 observed frames with None and 21 with High. Both fighters separated without damage. |
+| `cpu-falling-aerial` | PASS | The first neutral aerial moved from 19 frames before the apex to five frames after it. |
+| `cpu-crouch` | PASS | Link stood, crouched, then stood again. The native statuses were 0, 18 and 0. |
+| `display-menu-cycle` | PASS | All five menu tabs appeared before the return to Training. |
+| `display-strip-exchange` | PASS | The first exchange showed startup, active, recovery and hitstun. Idle preserved it, then the second hit added new history. |
+| `display-save-notice` | PASS | The Save State notice appeared after the native Save chord and the original binding returned. |
+| `display-strip-toggle` | PASS | The top strip appeared, disappeared for the Off interval, then returned in the same Training session. |
+| `display-jab-notice` | PASS | The jab displayed the independent −10 Frame Advantage notice while the strip was hidden. |
+| `display-hud` | PASS | Both portraits, percent panels and fighter pointers disappeared and returned. Training statistics and the strip stayed visible. |
+| `display-reset` | PASS | L+R+A cleared 1.7% damage and both history lanes. Both fighters were idle at zero damage on the same frame. |
+| `display-fireball` | PASS | A pink overlay followed the fireball with Hitboxes On. With it Off, the projectile showed stock orange fire. |
+| `cpu-tech-getup` | PASS | Link launched, landed and performed the sweeping getup attack. Seven samples confirmed grounded status 89. |
+| `display-taunts` | PASS | Taunt input left P1 idle with taunts disabled. With taunts enabled P1 entered Up Taunt. |
+| `display-mario-wind` | needs a person | F.L.U.D.D. showed separate blue discs, but the Cape recording did not establish the olive volume and direction line. |
+| `display-mario-dodge` | PASS | Mario changed from grey to yellow during spot dodge and roll, then returned to grey. |
+| `display-direction-art` | PASS | DI showed blue art and Up ×1. SDI showed separate white art and Up ×1. |
+| `display-samus-shape` | needs a person | The tether pulled its target. The added capsule could not be distinguished from the native tether effect in this recording. |
+| `fighters-give-items` | PASS | Pikachu held Daisy’s Bob-omb and Wario’s Bike. The thrown bike remained on the floor. |
+| `display-action-chips` | PASS | Attack, special, jump and shield showed four distinct chips. Up-right appeared beside the attack chip. |
+
+## Local Wireless
+
+| Row | Eden result | Evidence or remaining prerequisite |
+| --- | --- | --- |
+| `ldn-peer-host` | needs a person | At the native character select, the bridge could not identify the input owner for the requested host fighter. |
+| `ldn-rooms-list` | needs a person | The paired packet requires a confirmed named host before the guest opens its room list. |
+| `ldn-native-join` | needs a person | The paired run needs a clean link and two confirmed local fighters before sending the guest request. |
+| `ldn-joined-course` | needs a person | Both players must have confirmed native membership before the guest can save and restore a course. |
+| `ldn-guest-eggs` | needs a person | The guest must join the host room before it can record a trace and break an egg. |
+| `ldn-already-joined` | needs a person | Requires two confirmed members ready in the same room before starting and returning from a match. |
+| `pretitle` | PASS | The muted local-wireless boot passed its pre-title checks. |
+| `stock-main` | PASS | Start reached the native Main menu. |
+
+## Still under repair
+
+These rows have no final Eden verdict yet.
+
+- hw-btt — `placing-controls-and-finish`
+- hw-cpu-vis — `cpu-hitstun-followup`, `cpu-close-jump`, `cpu-throw`, `cpu-pummel`, `cpu-in-drift`, `cpu-hop-fastfall`, `cpu-hidden`, `display-hit-hurt-grab`, `display-ganondorf`, `cpu-attack-angle`, `cpu-air-dodge`, `cpu-di`, `cpu-tech-roll`, `cpu-tech-hide`, `display-scrollback`, `display-pilot-information`, `display-olimar`, `cpu-autonomous-rolls`, `display-ridley-shape`, `fighters-respawn`, `display-stick-directions`
+- hw-saves — `v051-EF-SAV-03`, `EF-SAV-02`, `EF-SAV-05`

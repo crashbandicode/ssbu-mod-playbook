@@ -2,6 +2,8 @@
 
 The console runs the same packet steps as Eden. A controller sends pad inputs, reads game state from the test bridge, and records the HDMI output. Use the same test command as Eden and select the Switch backend. Start with a short packet on your first rig.
 
+See the results for each procedure before planning a pass. [Break the Targets, saves, CPU, displays and Local Wireless](CONSOLE-ROWS.md)
+
 ## What you need
 
 - A docked Switch with Smash Ultimate 13.0.5, the supported Skyline setup and the TrainingRooms release listed in your packet. Keep a local copy of the original SD data before handing over the console.
