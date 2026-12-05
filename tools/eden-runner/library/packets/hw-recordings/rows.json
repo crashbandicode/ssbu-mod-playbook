@@ -163,10 +163,6 @@
         {
           "path": "settings.json",
           "restore": "baseline"
-        },
-        {
-          "path": "recording-index.json",
-          "restore": "baseline"
         }
       ]
     },

@@ -30,6 +30,25 @@ class RecordingRows(unittest.TestCase):
         self.ctx = SimpleNamespace(row_dir=self.row, runner=SimpleNamespace(out=self.row.parent))
         (self.root/"parity-session.json").write_text(json.dumps({"file_inventory":{}}))
 
+    def test_popup_role_restore_succeeds_before_any_recording_index_exists(self):
+        from console_rows import RowChecks
+
+        row = next(r for r in json.loads((HERE / "rows.json").read_bytes())["rows"]
+                   if r["id"] == "recording-popup-roles")
+        digest = hashlib.sha256(b"settings").hexdigest()
+        (self.root / "baseline.json").write_text(json.dumps({"files": {"settings.json": {"sha256": digest}}}))
+        def read_file(name, allow_absent=False):
+            if name == "settings.json":
+                return digest
+            if allow_absent:
+                return None
+            raise FileNotFoundError(name)
+        checks = RowChecks(self.root, self.root, SimpleNamespace(boot="boot-1", file_digest=read_file))
+        receipt = {}
+        checks.before(row, receipt)
+        checks.after(row, receipt)
+        self.assertEqual(set(receipt["preclose"]), {"settings.json"})
+
     def test_full_planned_batch_counts_four_assets_and_nine_paths(self):
         files = {f"macros/macro-{n}.{ext}":{"bytes":100} for n in (1,2) for ext in ("json","pos")}
         files.update({f"saves/macro-{n}-start.json":{"bytes":40} for n in (1,2)})
