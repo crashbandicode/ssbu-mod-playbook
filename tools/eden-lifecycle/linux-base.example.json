@@ -1,0 +1,46 @@
+{
+  "host": "REPLACE_WITH_LINUX_PROFILE_ID",
+  "hostname": "my-test-pc",
+  "ledger": "/srv/eden-test/claims.md",
+  "expected_game_version": "13.0.5",
+  "game_updates": [
+    {
+      "path": "/srv/eden-test/owned/update.nsp",
+      "version": "13.0.5",
+      "sha256": "REPLACE_WITH_LOWERCASE_SHA256"
+    }
+  ],
+  "instances": [
+    {
+      "key": "solo",
+      "display": ":0",
+      "source": "/srv/eden-test/profile",
+      "game": "/srv/eden-test/owned/game.xci",
+      "app": {
+        "path": "/srv/eden-test/bin/Eden.AppImage",
+        "sha256": "REPLACE_WITH_LOWERCASE_SHA256"
+      },
+      "plugins": [
+        {
+          "path": "/srv/eden-test/plugins/libssbu_hw_bridge.nro",
+          "sha256": "REPLACE_WITH_LOWERCASE_SHA256"
+        }
+      ],
+      "files": [
+        {
+          "path": "/srv/eden-test/fixtures/port.txt",
+          "to": "user/sdmc/ultimate/ssbu-hw-bridge/port.txt",
+          "sha256": "REPLACE_WITH_LOWERCASE_SHA256"
+        }
+      ],
+      "sources": {
+        "bridge_events": {
+          "sdmc": "ultimate/ssbu-hw-bridge/events.log"
+        },
+        "events_log": {
+          "sdmc": "ultimate/TrainingRooms/events.log"
+        }
+      }
+    }
+  ]
+}

@@ -283,11 +283,11 @@ The rules:
      names the run, the rows that changed state, and the next action; paths
      point to the rest.
 10. **One command per run: `tools/eden-test/eden_test.py`.** Don't hand-build
-    configs, state paths or caller scripts. Run it on the host that runs Eden
-    (on the Yoga: `git -C ~/ssbu-mod-playbook pull --ff-only`, copy the rows
-    folder over, then call it through `ssh`).
+    configs, state paths or caller scripts. For a local host base, verified lineup and first packet, follow
+    [Run a test packet on Eden](../tools/eden-test/README.md). The operator’s
+    remote staging instructions are in the [site notes](../tools/eden-test/SITE-NOTES.md).
     - `new --from <last config.json> --label <new> --rows <folder>` makes a
-      fresh run folder (`/home/intpa/eden-runs/<label>/`) with new state and
+      fresh run folder under the host’s runs root with new state and
       work paths. It keeps the previous run's pins and checks each one's
       sha256; `--app` switches the Eden build.
     - `up <run>` does the dry run, then the lifecycle `up`. `run <run>` runs
