@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "hw-roster"), str(HERE.parent / "tr-smoke"), str(HERE.parents[2])]
 import record_notices as rows
+import record_take
 
 
 class RecordingNotices(unittest.TestCase):
@@ -38,7 +39,19 @@ class RecordingNotices(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "hash"):
                     rows.owned_bytes(None, name)
 
+    def test_set_popup_role_returns_role_first_observed_open(self):
+        ctx = Mock()
+        with patch.object(record_take, "menu", side_effect=[
+            {"recording.popup.role": "cpu"}, {"recording.popup.role": "player"}]), \
+                patch.object(record_take, "set_role"):
+            self.assertEqual(record_take.set_popup_role(ctx, "player"), "cpu")
+
     def test_first_record_creates_donor_then_play_checks_repeat(self):
+        for original_role in ("cpu", "player"):
+            with self.subTest(original_role=original_role):
+                self.check_first_record(original_role)
+
+    def check_first_record(self, original_role):
         ctx = Mock()
         raw = {"active": {"player": None, "cpu": None}}
         index = {"active": {"player": "owned", "cpu": None}, "chord_notice_seen": True}
@@ -51,10 +64,11 @@ class RecordingNotices(unittest.TestCase):
                       {"recording.capture.role": "player"}, {}, {"notice.body": "", "playback.indicator": "player"},
                       {"notice.body": "", "playback.indicator": ""}])
         with ExitStack() as stack:
-            for name, value in {"training": {"recording.popup.role": "player"}, "file_bytes": json.dumps(raw).encode(),
+            for name, value in {"training": {"recording.popup.role": ""}, "file_bytes": json.dumps(raw).encode(),
                                 "output_ids": ("owned", "owned-start"), "option": "Off", "contact_setup": pos,
-                                "set_popup_role": None, "take": nullcontext(Mock()), "pair": pos, "loop": 1}.items():
+                                "take": nullcontext(Mock()), "pair": pos, "loop": 1}.items():
                 stack.enter_context(patch.object(rows, name, return_value=value))
+            select = stack.enter_context(patch.object(rows, "set_popup_role", return_value=original_role))
             menu = stack.enter_context(patch.object(rows, "menu", side_effect=reads))
             stack.enter_context(patch.object(rows, "save", side_effect=lambda ctx, name, body: body))
             for name, value in {"originals": {}, "reserve": None, "readback": outputs, "index_receipt": index}.items():
@@ -65,6 +79,8 @@ class RecordingNotices(unittest.TestCase):
         self.assertEqual(menu.call_args_list[0].kwargs["notice.body"], rows.REMINDER)
         self.assertEqual(result["repeat_samples"], 2)
         remember.assert_called_once_with(ctx, "player", "owned")
+        expected_roles = ["player"] if original_role == "player" else ["player", "cpu"]
+        self.assertEqual([c.args[1] for c in select.call_args_list], expected_roles)
 
     def test_unowned_or_unselected_donor_stops_before_delete(self):
         ctx = Mock()

@@ -48,8 +48,8 @@ def owned_bytes(ctx, name):
 
 
 def first_reminder(ctx):
-    initial = training(ctx)
-    original_role = initial["recording.popup.role"]
+    training(ctx)
+    original_role = None
     require_unseen(file_bytes(ctx, "recording-index.json", missing=True))
     originals = batch.originals(ctx)
     key, start = output_ids(ctx, originals)
@@ -58,7 +58,7 @@ def first_reminder(ctx):
     crop = option(ctx, "recording_crop", "Off")
     try:
         grounded = contact_setup(ctx, ("Pikachu", "Link"))
-        set_popup_role(ctx, "player")
+        original_role = set_popup_role(ctx, "player")
         previous = file_bytes(ctx, "recording-index.json", missing=True)
         require_unseen(previous)
         paths = [macro, track, start_path]
@@ -114,11 +114,12 @@ def first_reminder(ctx):
                 loop(ctx, "player", previous_loop)
         return save(ctx, "first-reminder-proof", {"role": "player", "id": key, "start_save": start,
                     "start_name": saved["name"], "frames": len(frames), "first_notice": shown,
+                    "original_popup_role": original_role,
                     "index_before_sha": hashlib.sha256(previous).hexdigest() if previous is not None else None,
                     "chord_notice_seen": True, "repeat_samples": samples, "repeat_end": state,
                     "output_sha": {p: hashlib.sha256(created[p]).hexdigest() for p in (macro, track, start_path)}})
     finally:
-        if original_role != "player":
+        if original_role is not None and original_role != "player":
             set_popup_role(ctx, original_role)
         if crop != "Off":
             option(ctx, "recording_crop", crop)
