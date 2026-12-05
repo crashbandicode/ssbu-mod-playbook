@@ -1,0 +1,9 @@
+{
+  "hw-roster": [
+    "roster.py"
+  ],
+  "tr-smoke": [
+    "course_io.py",
+    "editor_hooks.py"
+  ]
+}

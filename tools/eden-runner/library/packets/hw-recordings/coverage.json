@@ -1,0 +1,128 @@
+[
+  {
+    "feature": "EF-REC-01",
+    "physical_status": "PASS",
+    "claim": "Record on Player 1: a new macro is made by real moves and listed in the pop-up",
+    "runner_row": "recording-player-take",
+    "physical_observation": "Player Record captured the measured walk and four pad jabs, 66 frames, four jab spans and Link damage 3.172%. Fresh files Macro 2 JSON 4924 bytes, .pos 5848 bytes, start save 1216 bytes. Player became macro-2, CPU remained macro-1, Save 1 stayed bound. Open/close popup showed the newly active macro and its start save. Original index including dangling prior player selection is backed up for cleanup."
+  },
+  {
+    "feature": "EF-REC-02",
+    "physical_status": "PASS",
+    "claim": "Play on Player 1: the macro replays from its start save; a second press stops it",
+    "runner_row": "recording-player-replay",
+    "physical_observation": "Native Loop 1 played active Macro 2 on P1. After both original-platform positions were displaced from the named start, the pad Play chord returned Pikachu/Link to their recorded platform, played walk/jabs, reached the same 3.171924% and cleared the player playback indicator. On the second take the stop chord was sent only after native motion, 0.35 s after start; Link stayed 0 and playback cleared."
+  },
+  {
+    "feature": "EF-REC-03",
+    "physical_status": "PASS",
+    "claim": "Loop 2: the macro plays twice and the second pass does not warp back",
+    "runner_row": "recording-player-replay",
+    "physical_observation": "Changed the active P1 macro from Loop 1 to 2. The first pass reached the prior single-pass 3.171924%. The second continued to 4.356749% then 5.372090%, with no damage or position reset at the boundary. Native playback cleared on completion. Popup loop restored to its pre-batch value of 3."
+  },
+  {
+    "feature": "EF-REC-04",
+    "physical_status": "PASS",
+    "claim": "Play on CPU: the CPU acts out the macro; both Play chords at once",
+    "runner_row": "recording-joint",
+    "physical_observation": "CPU-only Play of Macro 2 warped idle P1 from −40 to saved x=31.770508. Link walked and jabbed while P1 remained idle. One 150 ms ZR+Left+Up report yielded native both. With baseline Mash interruption the hit interrupted CPU. With interruption and Mash disabled, both Pikachu and Link reached jab 39 under the same joint playback; Link took 5.935%. Both roles, loops, native prompts, CPU settings and positions restored. Exact per-frame input equality remains unmeasured."
+  },
+  {
+    "feature": "EF-REC-05",
+    "physical_status": "PENDING-SETUP",
+    "claim": "Make combo plays the macro once on P1 and saves Combo N",
+    "runner_row": null,
+    "physical_observation": "Native Make combo for owned Macro 2 replayed the walk and jabs under its menu. Link took 3.171924%, but no true linked follow-up was captured. Game explicitly reported No combo yet. Both possible output filenames remained absent and the index was unchanged. Released the two unused reservations after native 514 reads."
+  },
+  {
+    "feature": "EF-REC-06",
+    "physical_status": "PASS",
+    "claim": "Save last combo keeps the jab > jab you just landed",
+    "runner_row": "recording-live-combo",
+    "physical_observation": "Two distinct Mario jab inputs at frames 0/14 contacted Ryu for 4.914%. The native strip showed TRUE −6 Jab→Jab. Save last combo opened the keyboard. Named combo-1 became the active Mario drill, its read-back file has the two moves and one link, and the helper showed ready: 1 links. Pikachu’s DROP +1 was a separate negative setup. This is the eighth and last recording output. The active drill is retained for the linked rows and final-room check."
+  },
+  {
+    "feature": "EF-REC-07",
+    "physical_status": "PASS",
+    "claim": "Drill a combo from the Recording page; the bar grades a live attempt",
+    "runner_row": "recording-combo-grade",
+    "physical_observation": "Mario’s combo-1 was selected through its Recording file action with helper On and After an attempt set to Keep playing. Against Ryu the two-tap drill scored clean 1 of 1, streak 1, best 1/1. On the same platform a deliberately later second input produced 0 of 1 true, L1 Attack missing, streak 0, best 1/1. Both contacts totaled 4.914%."
+  },
+  {
+    "feature": "EF-REC-08",
+    "physical_status": "PENDING-SETUP",
+    "claim": "Fighter Mismatch: Play asks (strip hidden), B cancels, Keep plays; a combo drill Switch changes P1",
+    "runner_row": "recording-mismatch",
+    "physical_observation": "Macro mismatch Cancel, Keep, Switch and hidden strip verified. Save last combo had already activated Mario combo-1; repeating its Drill action left Link in place. The source ignores the same ID and has no nondestructive Clear. No second eligible drill within the recording budget, so the switch-through-Drill clause remains open."
+  },
+  {
+    "feature": "EF-REC-09",
+    "physical_status": "PENDING-SETUP",
+    "claim": "Input drill: direct Record makes a 4-step drill and the bar grades the taps",
+    "runner_row": null,
+    "physical_observation": "Current console setup and effect unverified. No film cut."
+  },
+  {
+    "feature": "EF-REC-10",
+    "physical_status": "PENDING-SETUP",
+    "claim": "Input drill: Make combo on a no-hit macro makes a 4-step drill, graded",
+    "runner_row": null,
+    "physical_observation": "Current console setup and effect unverified. No film cut."
+  },
+  {
+    "feature": "EF-REC-11",
+    "physical_status": "PENDING-SETUP",
+    "claim": "Macro Crop saves a new macro; the original stays",
+    "runner_row": null,
+    "physical_observation": "Current console setup and effect unverified. No film cut."
+  },
+  {
+    "feature": "EF-REC-12",
+    "physical_status": "PASS",
+    "claim": "Chain: warps to the first macro's start save and plays its macros in order",
+    "runner_row": "recording-chain",
+    "physical_observation": "Named chain.1 stores macro-2 then macro-3. On Loop 1 the first start warped to the right platform and P1 jabbed Link to 3.171924%. Taunts Off suppressed the second signature. With Taunts On, P1 twice reached taunt status 471 at x=32.974 while Link retained 3.171924%, proving no second warp. New-chain picker listed the six recordings and excluded the chain itself. Original active IDs, both loops, Taunts Off, full settings and stock positions were restored."
+  },
+  {
+    "feature": "EF-REC-13",
+    "physical_status": "PASS",
+    "claim": "Mash interrupts playback: a hit CPU stops its taunt macro and jumps",
+    "runner_row": "recording-mash-interrupt",
+    "physical_observation": "Run-owned Link taunt and a real CPU-playback indication preceded a mapped P1 jab. Fenced Link at taunt 471 on frame 110171, then damage 0→1.764 and status 71 by 110191; Jump 11 airborne at 110201, landed and settled idle at 110274. CPU playback cleared early. Restored the original Mash actions, triggers, positions and settings bytes."
+  },
+  {
+    "feature": "EF-REC-14",
+    "physical_status": "PASS",
+    "claim": "Record on the CPU role: a macro recorded on the CPU's fighter",
+    "runner_row": "recording-cpu-take",
+    "physical_observation": "The CPU popup and native capture role both said CPU. Three physical Up taunts were recorded on Link with Trim Off. Macro 3, its position track and named start were new, small and hashed; CPU now points to macro-3 and P1 stayed macro-2. Reopening confirmed the CPU role. Restored player popup role and Trim Both. Six recording outputs of eight are now reserved or present."
+  },
+  {
+    "feature": "EF-REC-15",
+    "physical_status": "EXCLUDED",
+    "claim": "CPU pilot refusals: Record, Play on Player 1 and Quick Reset are refused while the CPU pilot plays P1",
+    "runner_row": null,
+    "physical_observation": "requires actual P1 takeover by the CPU pilot; the read-only Deluxe page grant forbids changing pilot settings"
+  },
+  {
+    "feature": "EF-REC-16",
+    "physical_status": "PENDING-SETUP",
+    "claim": "Combos in lobby practice",
+    "runner_row": null,
+    "physical_observation": "PARTIAL · compatible Mario combo-1 connection and real Rename keyboard in solo Local Wireless, B cancelled; original name, SHA, index and settings unchanged. Historical Internet clause excluded.. Procedure:  · use November EF-REC-16. Physical film outstanding."
+  },
+  {
+    "feature": "EF-REC-17",
+    "physical_status": "EXCLUDED",
+    "claim": "A timer match's replay capture continues through sudden death",
+    "runner_row": null,
+    "physical_observation": "needs a native replay saved to the operator’s Smash data; not authorized without the operator’s word"
+  },
+  {
+    "feature": "EF-REC-18",
+    "physical_status": "EXCLUDED",
+    "claim": "Code reduction and TR threads off core 0",
+    "runner_row": null,
+    "physical_observation": "code reduction and thread affinity are source/diagnostic comparisons, no release pad witness"
+  }
+]

@@ -1,0 +1,221 @@
+{
+  "schema": 1,
+  "procedures": [
+    {
+      "procedure": "v051-form-byleth-p1",
+      "row": "form-byleth-p1",
+      "coverage": "Byleth picker wrap and applied palette [0, 1] on seat 0",
+      "physical": "hw-console/rows/v051-form-byleth-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-corrin-p1",
+      "row": "form-corrin-p1",
+      "coverage": "Corrin picker wrap and applied palette [0, 1] on seat 0",
+      "physical": "hw-console/rows/v051-form-corrin-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-hero-p1",
+      "row": "form-hero-p1",
+      "coverage": "Hero picker wrap and applied palette [0, 1, 2, 3] on seat 0",
+      "physical": "hw-console/rows/v051-form-hero-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-ic-cpu",
+      "row": "form-ic-cpu",
+      "coverage": "Ice Climbers picker wrap and applied palette [0, 4] on seat 1",
+      "physical": "hw-console/rows/v051-form-ic-cpu/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-ic-p1",
+      "row": "form-ic-p1",
+      "coverage": "Ice Climbers picker wrap and applied palette [0, 4] on seat 0",
+      "physical": "hw-console/rows/v051-form-ic-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-inkling-p1",
+      "row": "form-inkling-p1",
+      "coverage": "Inkling picker wrap and applied palette [0, 1] on seat 0",
+      "physical": "hw-console/rows/v051-form-inkling-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-koopalings-p1",
+      "row": "form-koopalings-p1",
+      "coverage": "Bowser Jr. picker wrap and applied palette [0, 1, 2, 3, 4, 5, 6, 7] on seat 0",
+      "physical": "hw-console/rows/v051-form-koopalings-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-olimar-cpu",
+      "row": "form-olimar-cpu",
+      "coverage": "Olimar picker wrap and applied palette [0, 4] on seat 1",
+      "physical": "hw-console/rows/v051-form-olimar-cpu/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-olimar-p1",
+      "row": "form-olimar-p1",
+      "coverage": "Olimar picker wrap and applied palette [0, 4] on seat 0",
+      "physical": "hw-console/rows/v051-form-olimar-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-pikachu",
+      "row": "form-pikachu",
+      "coverage": "Pikachu picker wrap and applied palette [0, 6] on seat 0",
+      "physical": "hw-console/rows/v051-form-pikachu/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-pikachu-cpu",
+      "row": "form-pikachu-cpu",
+      "coverage": "Pikachu picker wrap and applied palette [0, 6] on seat 1",
+      "physical": "hw-console/rows/v051-form-pikachu-cpu/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-pokemon-p1",
+      "row": "form-pokemon-p1",
+      "coverage": "Shared picker wrap, live kind per member and unchanged CPU",
+      "physical": "hw-console/rows/v051-form-pokemon-p1/verdict.json",
+      "review": "Observe the active member at the recorded marks.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-pyra-p1",
+      "row": "form-pyra-p1",
+      "coverage": "Shared picker wrap, live kind per member and unchanged CPU",
+      "physical": "hw-console/rows/v051-form-pyra-p1/verdict.json",
+      "review": "Observe the active member at the recorded marks.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-robin-p1",
+      "row": "form-robin-p1",
+      "coverage": "Robin picker wrap and applied palette [0, 1] on seat 0",
+      "physical": "hw-console/rows/v051-form-robin-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-steve-p1",
+      "row": "form-steve-p1",
+      "coverage": "Steve picker wrap and applied palette [0, 1, 6, 7] on seat 0",
+      "physical": "hw-console/rows/v051-form-steve-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-villager-p1",
+      "row": "form-villager-p1",
+      "coverage": "Villager picker wrap and applied palette [0, 1] on seat 0",
+      "physical": "hw-console/rows/v051-form-villager-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-form-wii-fit-p1",
+      "row": "form-wii-fit-p1",
+      "coverage": "Wii Fit Trainer picker wrap and applied palette [0, 1] on seat 0",
+      "physical": "hw-console/rows/v051-form-wii-fit-p1/verdict.json",
+      "review": "Initial and wrapped picker, applied fighter/HUD; native first-seen events identify each committed costume.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-EF-FS-01",
+      "row": "cycle-player-enabled",
+      "coverage": "All with Player Swapping Off and On from Mario",
+      "physical": "hw-console/rows/v051-EF-FS-01/verdict.json",
+      "review": "Verify fighter identity and cycle behavior on the native recording.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-numbered-p1",
+      "row": "cycle-player-numbered",
+      "coverage": "Three red badges followed by the original stock Pikachu",
+      "physical": "hw-console/rows/v051-numbered-p1/verdict.json",
+      "review": "Verify fighter identity and cycle behavior on the native recording.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-EF-FS-05",
+      "row": "cycle-cpu-singleton",
+      "coverage": "Single blue badge followed by the same parked original twice",
+      "physical": "hw-console/rows/v051-EF-FS-05/verdict.json",
+      "review": "Verify fighter identity and cycle behavior on the native recording.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-EF-FS-06",
+      "row": "cycle-cpu-solo",
+      "coverage": "CPU S mark changes numbered climber pickup between solo and pair",
+      "physical": "hw-console/rows/v051-EF-FS-06/verdict.json",
+      "review": "Verify fighter identity and cycle behavior on the native recording.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-ic-warm-p1",
+      "row": "cycle-player-solo",
+      "coverage": "Direct P1 climber pair and numbered S-mark solo/pair control",
+      "physical": "hw-console/rows/v051-ic-warm-p1/verdict.json",
+      "review": "Verify fighter identity and cycle behavior on the native recording.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-EF-FS-02",
+      "row": "cycle-six-preloaded",
+      "coverage": "Six All CPU successors from Samus, with unchanged P1",
+      "physical": "hw-console/rows/v051-EF-FS-02/verdict.json",
+      "review": "Measure visible empty frames and input-to-first-visible body per change. Compare each full-ready change with its matched Off change. Show refill cases separately.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-EF-FS-04",
+      "row": "cycle-preload-comparison",
+      "coverage": "Four named transitions with Preload 5 and Off from the same CPU",
+      "physical": "hw-console/rows/v051-EF-FS-04/verdict.json",
+      "review": "Measure visible empty frames and input-to-first-visible body per change. Compare each full-ready change with its matched Off change. Show refill cases separately.",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-preload-five",
+      "row": "cycle-preload-comparison",
+      "coverage": "Qualified Ready 8/8 resident CPU changes and matched Off control",
+      "physical": "hw-console/rows/v051-preload-five/matched-film.json",
+      "review": "First visible body, empty frame counts, ready/reload labels",
+      "remaining": "Independent read of the new bounded take"
+    },
+    {
+      "procedure": "v051-original-ic-visible",
+      "row": "original-climbers-visible",
+      "coverage": "Stock original Ice Climbers: c04 pair, solo, pair with held costume",
+      "physical": "hw-console/rows/v051-original-ic-visible/verdict.json",
+      "review": "Read the c04 lead and HUD on paired, solo and returned bodies.",
+      "remaining": "Eden take and review"
+    },
+    {
+      "procedure": "v051-HW-IC-owned",
+      "row": "original-climbers-owned",
+      "coverage": "Stock original Ice Climbers: c04 pair, solo, pair with held costume and two fresh native refresh events",
+      "physical": "hw-console/rows/v051-HW-IC-owned/verdict.json",
+      "review": "Read the c04 lead and HUD on paired, solo and returned bodies.",
+      "remaining": "Eden take and review"
+    }
+  ]
+}

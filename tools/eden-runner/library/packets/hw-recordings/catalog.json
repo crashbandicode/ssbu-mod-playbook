@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "procedures": [
+    {
+      "procedure": "v051-EF-REC-01",
+      "row": "recording-player-take",
+      "coverage": "Measured walk, four mapped jabs, fresh macro/track/start, P1-only selection and native pop-up.",
+      "physical": "hw-console/rows/v051-EF-REC-01/verdict.json",
+      "review": "P1 recording indication, new active macro and start association.",
+      "remaining": "New Eden execution and independent visual read."
+    },
+    {
+      "procedure": "v051-EF-REC-02",
+      "row": "recording-player-replay",
+      "coverage": "Loop 1 restores the named start; after observed movement a second Play stops before complete damage.",
+      "physical": "hw-console/rows/v051-EF-REC-02/verdict.json",
+      "review": "Warp, P1 walk, Link damage and early stop.",
+      "remaining": "New Eden execution and independent visual read."
+    },
+    {
+      "procedure": "v051-EF-REC-03",
+      "row": "recording-player-replay",
+      "coverage": "Compare independent one-pass damage with the second Loop 2 pass.",
+      "physical": "hw-console/rows/v051-EF-REC-03/verdict.json",
+      "review": "First-pass damage retained at the boundary and increased after the second pass.",
+      "remaining": "New Eden execution and independent visual read."
+    },
+    {
+      "procedure": "v051-EF-REC-04",
+      "row": "recording-joint",
+      "coverage": "Single ZR+Left+Up report, both indicators, distinct authored P1/CPU actions.",
+      "physical": "hw-console/rows/v051-EF-REC-04/verdict.json",
+      "review": "Compare joint Pikachu jab and Link taunt with the CPU-only row. Per-frame equality is outstanding.",
+      "remaining": "New Eden execution and independent visual read."
+    },
+    {
+      "procedure": "v051-EF-REC-06",
+      "row": "recording-live-combo",
+      "coverage": "Mario Jab 1\u2192Jab 2, positive Ryu damage, physical name entry, stored TRUE link and drill selection.",
+      "physical": "hw-console/rows/v051-EF-REC-06/verdict.json",
+      "review": "TRUE link in the strip, keyboard and target-ready helper.",
+      "remaining": "New Eden execution and independent visual read."
+    },
+    {
+      "procedure": "v051-EF-REC-07",
+      "row": "recording-combo-grade",
+      "coverage": "Active Mario/Ryu drill produces a fresh live attempt and grade.",
+      "physical": "hw-console/rows/v051-EF-REC-07/verdict.json",
+      "review": "Read ready and actual grade with streak/best. The archived later-second-press fault is a separate witness.",
+      "remaining": "New Eden execution and independent visual read."
+    },
+    {
+      "procedure": "v051-EF-REC-13",
+      "row": "recording-mash-interrupt",
+      "coverage": "Selected CPU taunt, mapped jab, positive damage, Jump/airborne then grounded idle, native playback clear.",
+      "physical": "hw-console/rows/v051-EF-REC-13/verdict.json",
+      "review": "Check native Link taunt through impact and return.",
+      "remaining": "New Eden execution and independent visual read."
+    },
+    {
+      "procedure": "v051-EF-REC-14",
+      "row": "recording-cpu-take",
+      "coverage": "Three mapped Up taunts recorded on Link using CPU role, start and position track; P1 selection retained.",
+      "physical": "hw-console/rows/v051-EF-REC-14/verdict.json",
+      "review": "CPU recording tint and restored popup role.",
+      "remaining": "New Eden execution and independent visual read."
+    },
+    {
+      "procedure": "v051-record-p1",
+      "row": "recording-popup-roles",
+      "coverage": "Physical #26 popup opens, switches both directions with ZR, closes with B and restores the initial role.",
+      "physical": "hw-console/rows/v051-record-p1/p1-after-popup.json",
+      "review": "First role, second role and restored Training HUD.",
+      "remaining": "Native backend visual read. Historical R wording differs from this build's ZR."
+    },
+    {
+      "procedure": "v051-helper-toggle",
+      "row": "recording-combo-grade",
+      "coverage": "Toggle Combo helper Off and On on the same completed grade, preserving the frame strip and the stored drill.",
+      "physical": "hw-console/rows/v051-helper-toggle/verdict.json",
+      "review": "At the three marked times read grade before, strip with helper Off, identical grade after.",
+      "remaining": "New Eden take and visual read. Shipping default remains outside the hardware proof."
+    },
+    {
+      "procedure": "v051-EF-REC-12",
+      "row": "recording-chain",
+      "coverage": "Create a named chain from the two measured role fixtures, verify native stored order, first start, positive retained damage then P1 taunt. Reopen New chain and compare eligible count with native recording inventory.",
+      "physical": "hw-console/rows/v051-EF-REC-12/verdict.json",
+      "review": "Ordered picker, no second warp and candidate count without the just-created chain.",
+      "remaining": "Current Eden flight and independent visual read."
+    },
+    {
+      "procedure": "v051-mismatch-macro",
+      "row": "recording-mismatch",
+      "coverage": "Macro mismatch Cancel retains idle Link, Keep replays as Link, Switch replays as Pikachu with Player Swapping Off. Compare strip before, during and after the prompt.",
+      "physical": "hw-console/rows/v051-mismatch-macro/verdict.json",
+      "review": "Read the same-screen header, strip visibility and independent fenced P1 fighters after the choices.",
+      "remaining": "Pending fresh Eden run/read. The different-fighter combo Drill clause of EF-REC-08 is still unproved."
+    }
+  ]
+}

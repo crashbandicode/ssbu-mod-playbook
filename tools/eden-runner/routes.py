@@ -4219,6 +4219,61 @@ def _wait_writer(ctx, cursor, until):
     return line
 
 
+def gameplay_button(ctx, action):
+    """Resolve a fighter action on the current controller; menu buttons remain physical."""
+    # Default Pro Controller on the nominated Eden Training profile.
+    stock = {"attack": "a", "jump": "x", "shield": "zr", "grab": "r"}
+    if action not in stock:
+        raise ValueError(f"Unknown fighter action: {action}")
+    if not on_switch(ctx):
+        return stock[action]
+    path = instance_path(ctx, "bridge_log").parent / "control-mapping.json"
+    mapping = json.loads(path.read_bytes())
+    ui = BridgePickerIO(ctx).read("ssbu.ui", 5).block
+    if not ui.get("boot") or ui["boot"] != mapping["boot"]:
+        raise RuntimeError("Gameplay bindings belong to a different console boot")
+    if mapping.get("fighter") is None:
+        raise RuntimeError("Fighter control measurement lacks its native fighter identity")
+    button = mapping["bindings"][action]
+    if mapping["buttons"][button]["action"] != action:
+        raise RuntimeError(f"No corresponding physical {action} trial")
+    return button
+
+
+def fenced_positions(ctx, entries=(0, 1), cap=8):
+    """Read a new pos reply and one callback per requested fighter at or after its frame."""
+    wanted = set(entries)
+    if not wanted or any(type(i) is not int or not 0 <= i < 8 for i in wanted):
+        raise ValueError('pos requires at least one native fighter entry')
+    cursor = LogCursor(instance_path(ctx, 'bridge_log'), hold=False)
+    fence = None
+    bodies = {}
+
+    def receive(line):
+        nonlocal fence
+        if line.startswith('[Bridge] req pos '):
+            fields = dict(re.findall(r'(\w+)=(\S+)', line))
+            if fence is not None or fields.get('result') != 'ok':
+                raise RuntimeError(f'Ambiguous or refused position request: {line}')
+            mask = int(fields['entries'], 0)
+            if any(not mask & (1 << i) for i in wanted):
+                raise RuntimeError(f'Position request lacks a required fighter: {line}')
+            fence = int(fields['frame'])
+        elif fence is not None and line.startswith('[TrainingRooms] state pos '):
+            body = dict(re.findall(r'(\w+)=(\S+)', line))
+            entry = int(body['entry'])
+            if entry in wanted and int(body['frame']) >= fence:
+                bodies.setdefault(entry, body)
+                if bodies.keys() == wanted:
+                    return {'frame': fence, 'positions': bodies}
+
+    try:
+        _spool_file(ctx, 'diag-pos.req', b'')
+        return _wait_bridge_lines(ctx, cursor, time.monotonic() + cap, receive, 'position callbacks')
+    finally:
+        cursor.close()
+
+
 def _fetch_settings(ctx, cap=20):
     log = instance_path(ctx, 'bridge_log')
     cursor = LogCursor(log, hold=False)
@@ -7509,6 +7564,54 @@ def reach_training(ctx, p1, cpu=None, stage='Final Destination', form='normal', 
         'starts': starts, 'recovered': recovered, 'retries': phase_retries(),
         'stalls': combined_stalls, 'result': _stall_result(True, combined_stalls),
     })
+
+
+def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
+    """Reach the stock Battlefield Training fixture using native menus on either backend."""
+    target = ctx.runner.plan["target"]["plugin"]
+    packet_dir = Path(ctx.runner.base) if packet_dir is None else packet_dir
+    pins = json.loads((packet_dir / "card-pins.json").read_bytes())["plugins"]
+    if on_switch(ctx):
+        admission = json.loads((Path(ctx.runner.out).parent/"journal.json").read_bytes())["lineup"]
+        if (admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21
+                or admission.get("plugins") != pins):
+            raise RuntimeError("Physical admission differs from the packet release or plugin lineup")
+        ready = bridge_alive(ctx)
+        main = switch_boot(ctx)
+    else:
+        profile = Path(ctx.instance["profile"])
+        root = profile/"user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
+        actual = {p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*.nro")}
+        if (len(actual) != 21 or actual != pins
+                or actual.get("libtraining_rooms.nro") != target["nro_sha256"]):
+            raise RuntimeError("Eden's installed plugin inventory differs from the parity lineup")
+        gdb = None if ctx.instance.get("trace_jsonl") else ctx.instance.get("gdb_port")
+        configure_boot(ctx,volume=0,gdb_port=gdb)
+        if not gdb:
+            _setting(ctx,"core.use_gdbstub",False)
+        if room_setup is not None:
+            room_setup(ctx)
+        else:
+            _setting(ctx,"core.lan_online",False)
+            _pin_bridge_file_transport(ctx)
+            ctx.call("settings.save",{})
+        if str(ctx.call("settings.get",{"key":"core.volume"})["value"]) != "0":
+            raise RuntimeError("Volume 0 did not persist before boot")
+        load_game(ctx,gdb_port=gdb,cap=420,min_fps=1)
+        bridge_on(ctx)
+        ready = bridge_alive(ctx)
+        main = to_main(ctx)
+    if after_main is not None:
+        after_main(ctx)
+    selection = reach_training(ctx,p1="Pikachu",cpu="Link",stage="Battlefield",cap=245)
+    native = native_state(ctx,fresh=("scene","fighters"),cap=8)
+    fighters = native["fighters"]
+    if (native.get("stage") != 0 or native["scene"].get("class") != "training"
+            or any(fighters[i].get("kind") != fighter_entry(name)["kind"]
+                   for i,name in enumerate(("Pikachu","Link")))):
+        raise RuntimeError(f"Unexpected native Training stage or fighters: {native}")
+    return {"bridge": ready, "main": main, "route": selection,
+            "fighters": fighters, "stage": native["stage"]}
 
 
 def switch_close(ctx):

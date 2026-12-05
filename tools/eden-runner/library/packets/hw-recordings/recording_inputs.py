@@ -1,0 +1,75 @@
+
+"""Inputs shared by recording and combo-grade procedures; physical donor is v051-record-p1."""
+import time
+
+import routes
+from hw_recordings import menu, pair, save
+
+
+def controls(ctx):
+    # Admission binds these to the controls for this boot/scene. Confirm the move from its saved actions.
+    return {action: routes.gameplay_button(ctx, action) for action in ("attack", "jump")}
+
+
+def contact_setup(ctx, characters, *, left_facing=False):
+    ctx.play("quick-reset")
+    until = time.monotonic() + 8
+    while True:
+        initial = pair(ctx)["positions"]
+        if (float(initial[0]["x"]) < 0 < float(initial[1]["x"])
+                and all(int(initial[i]["situation"]) == 0 and float(initial[i]["dmg"]) == 0 for i in (0, 1))):
+            break
+        if time.monotonic() >= until:
+            raise RuntimeError(f"Quick Reset did not return both fighters grounded at zero: {initial}")
+    kinds = [routes.fighter_entry(name)["kind"] for name in characters]
+    if [int(initial[i]["kind"]) for i in (0, 1)] != kinds:
+        raise RuntimeError(f"Expected {characters}, saw {initial}")
+    ctx.stick(1, 0, ms=610)
+    ctx.stick(.55, 0, ms=240)
+    ctx.press(controls(ctx)["jump"], 155)
+    time.sleep(1.1)
+    if left_facing:
+        ctx.stick(-.48, 0, ms=75)
+    until = time.monotonic() + 5
+    while True:
+        result = pair(ctx)
+        p1, cpu = (result["positions"][i] for i in (0, 1))
+        dx = float(cpu["x"]) - float(p1["x"])
+        if (p1["frame"] == cpu["frame"] and all(int(p["status"]) == int(p["situation"]) == 0
+                and float(p["dmg"]) == 0 for p in (p1, cpu)) and float(p1["y"]) == float(cpu["y"])
+                and dx * float(p1["lr"]) > 0 and dx * float(cpu["lr"]) < 0):
+            return save(ctx, "same-platform-start", result)
+        if time.monotonic() >= until:
+            raise RuntimeError(f"Same-frame grounded facing contact geometry was not established: {result}")
+
+
+def focus_option(ctx, action):
+    routes.tr_open(ctx, page="recording")
+    seen = set()
+    while True:
+        state = menu(ctx, open="1", page="recording")
+        if state["row_id"] == action:
+            return state
+        marker = (state["focus"], state["list"], state["list.index"])
+        if marker in seen:
+            raise RuntimeError(f"Recording menu repeated before {action}: {state}")
+        seen.add(marker)
+        if state["list"].startswith("recording/page/"):
+            ctx.play("record-next-group")
+        else:
+            ctx.press("down", 88)
+
+
+def option(ctx, action, value):
+    state = focus_option(ctx, action)
+    original = state["list.value"].strip(" <>[]")
+    seen = set()
+    while state["list.value"].strip(" <>[]") != value:
+        current = state["list.value"]
+        if current in seen:
+            raise RuntimeError(f"Recording option {action} does not offer {value}: {seen}")
+        seen.add(current)
+        ctx.press("a" if current.startswith("[") else "right", 88)
+        state = menu(ctx, open="1", page="recording", row_id=action)
+    routes.tr_close(ctx)
+    return original

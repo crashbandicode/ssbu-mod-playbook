@@ -110,18 +110,9 @@ class Session:
             if row.get('name') != name:
                 continue
             if line.startswith('[Bridge] req file '):
-                # Rust std::io::Error includes the raw errno in its Display text. Only
-                # ENOENT establishes absence; a read failure after data is a torn transfer.
-                missing = re.fullmatch(
-                    r'\[Bridge\] req file result=error reason=read name=' + re.escape(name)
-                    + r' error=([^\r\n]+ \(os error 2\))(?: ev=\d+)? frame=\d+ wall=\d+', line)
-                horizon_missing = re.fullmatch(
-                    r'\[Bridge\] req file result=error reason=read name=' + re.escape(name)
-                    + r' error=Result code: 514(?: ev=\d+)? frame=\d+ wall=\d+', line)
-                if allow_absent and seq == 0 and horizon_missing:
-                    return {'state': 'absent', 'horizon_result': 514}
-                if allow_absent and seq == 0 and missing:
-                    return {'state': 'absent', 'errno': 2, 'error': missing[1]}
+                missing = absent_file_reply(line, name)
+                if allow_absent and seq == 0 and missing is not None:
+                    return missing
                 raise RuntimeError(f'fixture read failed: {line}')
             if line.startswith('[Bridge] file_data '):
                 if row.get('seq') != str(seq):

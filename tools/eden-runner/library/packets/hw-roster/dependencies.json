@@ -1,0 +1,7 @@
+{
+  "tr-smoke": [
+    "record-binding.json",
+    "editor_hooks.py",
+    "course_io.py"
+  ]
+}
