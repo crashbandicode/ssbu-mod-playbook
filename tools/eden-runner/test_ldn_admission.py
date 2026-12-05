@@ -352,6 +352,31 @@ class JoinTests(TestCase):
                 adapter.manual_guest_pick(before, lambda **_: None)
             self.assertEqual(expired, [(before, late)])
 
+    def test_transient_host_challenger_during_pilot_pick_ends_handoff(self):
+        css = block(GUEST, 10, **{"screen": "css.smash", "screen.context": "local_wireless",
+                                  "focus.source": "tile.cursor", "dialog": "unknown", "input.owner": "unknown"})
+        with TemporaryDirectory() as root:
+            shot = Path(root) / "guest.png"
+            shot.write_bytes(b"pilot picture")
+            probe = join.BridgeJoin.__new__(join.BridgeJoin)
+            probe.seats = {"guest": SimpleNamespace(shot=lambda _: shot)}
+            probe.check = probe.delay = lambda: None
+            probe.save = lambda *_: None
+            probe.now = lambda: 0
+            states = iter((css, membership(12)))
+            current = {"guest": css}
+            def observe(role):
+                current["guest"] = next(states)
+                return current["guest"]
+            probe.read = observe
+            checks = []
+            def host_check(**kwargs):
+                if checks and current["guest"] is css:
+                    raise RuntimeError("unexpected challenger")
+                checks.append(True)
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "unexpected challenger"):
+                probe.manual_guest_pick(css, host_check)
+
     def test_other_mode_or_modal_css_never_authorizes_fighter_input(self):
         for fields in ({"screen.context": "training"}, {"dialog": "unknown"}, {"input.owner": "tr.menu"}):
             values = {"screen": "css.smash", "screen.context": "local_wireless", "input.owner": "native",
