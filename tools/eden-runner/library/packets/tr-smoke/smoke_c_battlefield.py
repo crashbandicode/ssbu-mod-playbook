@@ -1,4 +1,5 @@
 """Native Battlefield c-first placement matrix. No fixture writes or diagnostics."""
+from contextlib import contextmanager
 from pathlib import Path
 import configparser
 import json
@@ -284,29 +285,39 @@ def signed_motion(face, before, after):
     return {"outward": ux * dy - uy * dx, "along": ux * dx + uy * dy}
 
 
+def input_lines(log, mark):
+    with log.open("rb") as stream:
+        stream.seek(mark)
+        return stream.read().decode(errors="replace").splitlines()
+
+
+@contextmanager
+def input_watch(ctx, log):
+    mark = log.stat().st_size
+    routes.bridge_v2(ctx, "input_watch on")
+    try:
+        deadline = time.monotonic() + 4
+        while not any("req input_watch result=ok on=true" in line for line in input_lines(log, mark)):
+            ctx.check_stop()
+            if time.monotonic() >= deadline:
+                raise RuntimeError("No native guest input-watch admission")
+            time.sleep(.05)
+        yield
+    finally:
+        routes.bridge_v2(ctx, "input_watch off")
+
+
 def signed_outward(ctx):
     common.stop(ctx)
     stock_floor(ctx)
     data = {"strokes": []}
     log = routes.instance_path(ctx, "bridge_log")
 
-    def since(mark):
-        with log.open("rb") as stream:
-            stream.seek(mark)
-            return stream.read().decode(errors="replace").splitlines()
-
     with common.take(ctx, "v051-signed-outward", data, cap=110) as cue:
         data["sentinel"] = place_air_sentinel(ctx)
         aim(ctx, (-93, 8))
         aim(ctx, (-93, -17))
-        mark = log.stat().st_size
-        routes.bridge_v2(ctx, "input_watch on")
-        try:
-            deadline = time.monotonic() + 4
-            while not any("req input_watch result=ok on=true" in line for line in since(mark)):
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("No native guest input-watch admission")
-                time.sleep(.05)
+        with input_watch(ctx, log):
             for label, x, y, expected in STROKES:
                 stroke = {"label": label, "requested_words": expected}
                 data["strokes"].append(stroke)
@@ -328,7 +339,7 @@ def signed_outward(ctx):
                 time.sleep(.24)
                 stroke["after"] = editor.placement(ctx, 1)
                 after = checks.identity(position(stroke["after"]))
-                lines = [line for line in since(offset) if "input slot=0 " in line]
+                lines = [line for line in input_lines(log, offset) if "input slot=0 " in line]
                 stroke["native_guest_slot_0_words"] = lines
                 stroke["physical_pulse"] = physical_pulse(lines, expected)
                 stroke["motion"] = signed_motion(stroke["contact"]["face"], before, after)
@@ -336,8 +347,6 @@ def signed_outward(ctx):
             if not all(stroke["physical_pulse"] and stroke["motion"]["outward"] > 0
                        for stroke in data["strokes"]):
                 raise RuntimeError("An authenticated outward stroke did not move openward; see raw witness")
-        finally:
-            routes.bridge_v2(ctx, "input_watch off")
     common.stop(ctx)
     return data
 

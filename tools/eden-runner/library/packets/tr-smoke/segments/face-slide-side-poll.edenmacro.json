@@ -1,0 +1,61 @@
+{
+  "format": "eden-input-macro",
+  "version": 1,
+  "name": "face-slide-side-poll",
+  "game_id": "01006A800016E000",
+  "player": 0,
+  "duration_frames": 9,
+  "events": [
+    {
+      "frame": 0,
+      "buttons": 0,
+      "sticks": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "triggers": [
+        0,
+        0
+      ]
+    },
+    {
+      "frame": 2,
+      "buttons": 0,
+      "sticks": [
+        0.62,
+        0.73,
+        0,
+        0
+      ],
+      "triggers": [
+        0,
+        0
+      ]
+    },
+    {
+      "frame": 3,
+      "buttons": 0,
+      "sticks": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "triggers": [
+        0,
+        0
+      ]
+    }
+  ],
+  "markers": [],
+  "bindings": {
+    "gamepad": "",
+    "keyboard": ""
+  },
+  "parent": {
+    "marker": "",
+    "name": ""
+  }
+}

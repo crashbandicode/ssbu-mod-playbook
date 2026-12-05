@@ -91,6 +91,18 @@
     "ldn-rooms-back": {
       "file": "segments/ldn-rooms-back.edenmacro.json",
       "sha256": "b141b5a68c800f783908066449aabdff682fd723571fb0e9fe8afafcb90d6612"
+    },
+    "face-slide-top-poll": {
+      "file": "segments/face-slide-top-poll.edenmacro.json",
+      "sha256": "a874d63e4fd231fca95a9c3ff32407869bcb75e6471c36539f5aa23cada3f13b"
+    },
+    "face-slide-side-poll": {
+      "file": "segments/face-slide-side-poll.edenmacro.json",
+      "sha256": "5f4edef4b45f26937b6ed7ce1c043ccd78ee9c927e620166fc3fdfc76f7503bf"
+    },
+    "face-slide-underside-l1-poll": {
+      "file": "segments/face-slide-underside-l1-poll.edenmacro.json",
+      "sha256": "9b7794f6336a37535581ca15a72ea0fc65c1fa597ec36423e900f53ebe2a12b0"
     }
   },
   "setup": [
@@ -154,10 +166,27 @@
       "outcome": "visual"
     },
     {
-      "id": "c-nearest-surfaces",
+      "id": "c-face-slide",
       "on": "offline",
       "role": "test",
       "start": "three-outward-strokes-proved",
+      "end": "three-finite-slides-proved",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "steps": [
+        {
+          "run": "smoke_face_slide.py:run",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "c-nearest-surfaces",
+      "on": "offline",
+      "role": "test",
+      "start": "three-finite-slides-proved",
       "end": "nearest-surfaces-proved",
       "on_failure": "stop",
       "budget_min": 7,
