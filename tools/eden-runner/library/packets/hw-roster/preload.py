@@ -1,5 +1,5 @@
 """Measure the same CPU changes with and without preload on the admitted roster."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import json
 import re
 import sys
@@ -106,6 +106,32 @@ def press_cpu(ctx):
     ctx.play("cycle-cpu-100")
 
 
+def prime_cpu(ctx, kind):
+    """The physical donor tracked the native notice and fighters for five seconds per chord."""
+    dispatched = Future()
+
+    def play():
+        dispatched.set_result(time.monotonic())
+        press_cpu(ctx)
+
+    samples = []
+    with ThreadPoolExecutor(max_workers=1) as controller:
+        press = controller.submit(play)
+        stamp = dispatched.result()
+        while not samples or time.monotonic() < stamp + 5:
+            positions = routes.fenced_positions(ctx)
+            menu = roster.menu(ctx, open=0)
+            samples.append({"elapsed_s": time.monotonic() - stamp, "positions": positions,
+                            "notice": {k: menu[k] for k in ("notice.header", "notice.body")}})
+            if press.done():
+                press.result()
+        press.result()
+    if roster.kinds(samples[-1]["positions"]) != [8, kind]:
+        raise RuntimeError(f"Preparatory CPU cycle expected Pikachu and kind {kind}, got {samples[-1]}")
+    return {"expected": kind, "chord_ms": 100, "press_monotonic": stamp, "samples": samples,
+            "notice_after": samples[-1]["notice"]}
+
+
 def measured(ctx, previous, target, cue):
     # The pad call waits through its neutral gap. Observe in parallel so its return
     # time cannot be mistaken for the first native change on a warm swap.
@@ -171,18 +197,15 @@ def run(ctx, matched=False):
             parked = roster.parked_cpu(ctx, ctx.runner.parity_boots[ctx.on])
             result["five_name_preparatory"] = []
             for kind in (4, 5, 6, 7, 8, parked):
-                trial = roster.cycle(ctx, 1, kind, duration=100)
-                trial["notice_after"] = roster.menu(ctx, open=0)
-                result["five_name_preparatory"].append(trial)
+                result["five_name_preparatory"].append(prime_cpu(ctx, kind))
             routes._save(ctx, "preload-five-name-prime", result["five_name_preparatory"])
             roster.set_list(ctx, 1, names)
             roster.pick(ctx, 1, "Samus")
             result["preparatory"] = []
             for kind in (4, 5, 6, 7):
-                trial = roster.cycle(ctx, 1, kind, duration=100)
-                trial["notice_after"] = roster.menu(ctx, open=0)
+                trial = prime_cpu(ctx, kind)
                 result["preparatory"].append(trial)
-                if prepress_class(trial["notice_after"]) == "resident":
+                if any(prepress_class(sample["notice"]) == "resident" for sample in trial["samples"]):
                     break
             routes._save(ctx, "preload-four-name-prime", result["preparatory"])
             roster.pick(ctx, 1, "Samus")
