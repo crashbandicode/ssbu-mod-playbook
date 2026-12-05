@@ -424,7 +424,12 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "visual_captures": [
+        "before-prompt",
+        "mismatch-cancel-prompt-strip-hidden",
+        "after-cancel"
+      ]
     }
   ],
   "setup": [

@@ -573,11 +573,17 @@ def apply_verdict(receipt, check, verdict, frames, known=None, shots=None, all_s
             receipt['review_kind'] = 'unverified'
     if status == 'PASS' and 'blockers' in receipt:
         blockers = receipt['blockers'] or []
-        visual = [blocker for blocker in blockers if blocker.get('kind') == 'visual']
+        citations = (verdict or {}).get('shots_cited')
+        cited = {name for name in citations if isinstance(name, str)} if isinstance(citations, list) else set()
+        reviewed = {shot.get('name') for shot in shots or [] if isinstance(shot, dict)
+                    and shot.get('phase') in ('before', 'step', 'after')
+                    and (shot.get('label') in cited or shot.get('path') in cited)}
+        visual = [blocker for blocker in blockers if blocker.get('kind') == 'visual'
+                  and ('capture' not in blocker or blocker['capture'] in reviewed)]
         if visual:
             receipt['cleared'] = list(receipt.get('cleared') or []) + [
                 {**blocker, 'by': 'judge', 'landed': landed} for blocker in visual]
-        remaining = [blocker for blocker in blockers if blocker.get('kind') != 'visual']
+        remaining = [blocker for blocker in blockers if blocker not in visual]
         receipt['blockers'] = remaining
         if remaining:
             status, reason, review = 'RAN-UNVERIFIED', remaining[0]['text'], True

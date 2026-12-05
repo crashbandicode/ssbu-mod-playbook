@@ -2056,6 +2056,12 @@ def _effects(plan, errors):
     judge = plan.get('judge')
     has_judge = isinstance(judge, dict) and bool(judge.get('cmd'))
     for row in plan.get('rows', []):
+        if 'visual_captures' in row:
+            names = row['visual_captures']
+            if (row.get('outcome') != 'visual' or not isinstance(names, list) or not names
+                    or not all(isinstance(name, str) and name.strip() for name in names)
+                    or len(set(names)) != len(names)):
+                errors.append(f"G5 row {row.get('id', '?')}: visual_captures needs a visual outcome and distinct capture names")
         if 'role' not in row and ('start' not in row or 'end' not in row):
             continue
         if row_role(row) != 'test':
