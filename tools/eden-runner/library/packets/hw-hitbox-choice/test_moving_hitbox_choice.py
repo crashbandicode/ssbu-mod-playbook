@@ -28,7 +28,9 @@ class MovingCourse(unittest.TestCase):
         baseline = layout()
         for any_hit, feedback in ((False, True), (True, True), (False, False)):
             course = copy.deepcopy(baseline)
-            course["precision"]["options"].update(any=any_hit, flash=feedback, counters=feedback)
+            # CourseOptions writes exactly one requirement field on the native card.
+            course["precision"]["options"] = {"flash": feedback, "counters": feedback,
+                                            **({"any": True} if any_hit else {"random": False})}
             moving.verify_course(course, any_hit=any_hit, feedback=feedback, original=baseline)
 
     def test_static_wrong_slot_reversed_or_different_path_are_rejected(self):
