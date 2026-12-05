@@ -4242,8 +4242,8 @@ def gameplay_button(ctx, action):
     return button
 
 
-def fenced_positions(ctx, entries=(0, 1), cap=8):
-    """Read a new pos reply and one callback per requested fighter at or after its frame."""
+def fenced_positions(ctx, entries=(0, 1), cap=8, *, after_arm=None):
+    """Read fresh callbacks, optionally performing one real input after the position ACK."""
     wanted = set(entries)
     if not wanted or any(type(i) is not int or not 0 <= i < 8 for i in wanted):
         raise ValueError('pos requires at least one native fighter entry')
@@ -4261,12 +4261,16 @@ def fenced_positions(ctx, entries=(0, 1), cap=8):
             if any(not mask & (1 << i) for i in wanted):
                 raise RuntimeError(f'Position request lacks a required fighter: {line}')
             fence = int(fields['frame'])
+            if after_arm is not None:
+                after_arm()
         elif fence is not None and line.startswith('[TrainingRooms] state pos '):
             body = dict(re.findall(r'(\w+)=(\S+)', line))
             entry = int(body['entry'])
             if entry in wanted and int(body['frame']) >= fence:
                 bodies.setdefault(entry, body)
                 if bodies.keys() == wanted:
+                    if after_arm is not None and len({value['frame'] for value in bodies.values()}) != 1:
+                        raise RuntimeError('Armed step did not give both fighter callbacks on one native frame')
                     return {'frame': fence, 'positions': bodies}
 
     try:

@@ -252,5 +252,78 @@ class BttPacket(unittest.TestCase):
                 smoke_one_frame.restore_speed(ctx, [[0, 0]], "restore", {})
             speed.assert_not_called()
 
+    def test_load_again_accepts_only_the_ledgered_recency_revision(self):
+        import smoke_terrain
+
+        path = "layouts/layout-18-battlefield.json"
+        original = {"schema_version": 4, "stage": 0, "name": "Layout 18 · Battlefield",
+                    "used": 18, "targets": [[-88., -16.98]], "paths": []}
+        original_bytes = json.dumps(original).encode()
+        saved = {"path": path, "layout": original, "sha256": course_io.digest(original_bytes)}
+        advanced = original | {"used": 26}
+        for current, good_hash, allowed in (
+            (original, True, True),
+            (advanced, True, True),
+            (advanced, False, False),
+            (advanced | {"targets": [[-80., -16.98]]}, True, False),
+            (original | {"used": 17}, True, False),
+        ):
+            with self.subTest(current=current, good_hash=good_hash), patch.object(
+                    course_io, "file_bytes", return_value=(raw := json.dumps(current).encode())), patch.object(
+                    course_io, "ledger", return_value={path: course_io.digest(raw) if good_hash else "unknown"}), patch.object(
+                    course_io, "inventory", return_value={path: current}), patch.object(
+                    course_io, "accept_used", return_value=current | {"used": current["used"] + 1}) as accept, patch.object(
+                    smoke_terrain.common, "choose") as choose, patch.object(
+                    smoke_terrain.common, "menu_state", return_value={}), patch.object(
+                    smoke_terrain.common, "still"), patch.object(smoke_terrain.routes, "play"), patch.object(
+                    smoke_terrain.routes, "tr_close"):
+                ctx = Mock()
+                data = {}
+                if allowed:
+                    smoke_terrain.load_saved_course(ctx, saved, data, Mock())
+                    accept.assert_called_once_with(ctx, path, current)
+                    self.assertEqual(data["course_before_load"]["layout"], current)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "checksum|recency"):
+                        smoke_terrain.load_saved_course(ctx, saved, data, Mock())
+                    choose.assert_not_called()
+                    accept.assert_not_called()
+
+    def test_physical_step_runs_after_ack_and_requires_same_frame_for_both_roles(self):
+        import routes
+
+        ctx = Mock()
+        ack = "[Bridge] req pos result=ok entries=0x3 frame=51"
+        p1 = "[TrainingRooms] state pos entry=0 frame=53 kind=8"
+        cpu = "[TrainingRooms] state pos entry=1 frame=53 kind=2"
+        for read, expected_calls in (
+            ([ack, p1, cpu], 1),
+            ([ack, p1, cpu.replace("frame=53", "frame=54")], 1),
+            ([ack.replace("entries=0x3", "entries=0x1"), p1, cpu], 0),
+        ):
+            with (self.subTest(read=read),
+                  patch.object(routes, "instance_path", return_value=Path("bridge.log")),
+                  patch.object(routes, "LogCursor") as cursor, patch.object(routes, "_spool_file") as spool):
+                pending = iter(read)
+                order = []
+                after_arm = Mock(side_effect=lambda: order.append("pilot-ZL"))
+                def wire():
+                    line = next(pending)
+                    order.append(line)
+                    return [line]
+                cursor.return_value.rotations = 0
+                cursor.return_value.read.side_effect = wire
+                if read == [ack, p1, cpu]:
+                    result = routes.fenced_positions(ctx, after_arm=after_arm)
+                    self.assertEqual(result["frame"], 51)
+                    self.assertEqual([result["positions"][i]["frame"] for i in (0, 1)], ["53", "53"])
+                    self.assertEqual(order, [ack, "pilot-ZL", p1, cpu])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "required fighter|one native frame"):
+                        routes.fenced_positions(ctx, after_arm=after_arm)
+                self.assertEqual(after_arm.call_count, expected_calls)
+                spool.assert_called_once_with(ctx, "diag-pos.req", b"")
+                cursor.return_value.close.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()

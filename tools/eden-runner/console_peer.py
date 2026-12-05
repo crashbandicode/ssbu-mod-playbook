@@ -82,6 +82,7 @@ class Peer:
         return result
 
     def attach(self, tool):
+        tool.ldn_join_journal = self.out.parent / "rig/ldn-join-dispatched"
         tool.verify_ldn_peer = self.verify
         tool.peer_ui = lambda seat, cap: self.call("ui", cap=cap) if seat == "peer" else self.wrong_seat()
         tool.host_ldn_peer = lambda seat, unpublished_create: self.call(

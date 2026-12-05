@@ -89,6 +89,11 @@
       "name": "recordings",
       "family": "hw-recordings",
       "return_to_main": true
+    },
+    {
+      "name": "hitbox",
+      "family": "hw-hitbox-choice",
+      "return_to_main": true
     }
   ],
   "release": {

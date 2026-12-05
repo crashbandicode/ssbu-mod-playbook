@@ -1202,14 +1202,14 @@ class JoinTests(unittest.TestCase):
         self.assert_no_join(current, 'release trace')
 
 
-    def test_local_wireless_route_and_raw_library_entry_are_closed(self):
+    def test_local_wireless_requires_owned_peer_and_raw_library_entries_stay_closed(self):
         from types import SimpleNamespace
 
         import routes
         import routes_online
 
         calls = []
-        with self.assertRaisesRegex(RuntimeError, 'release trace'):
+        with self.assertRaisesRegex(RuntimeError, 'separate verified owned peer'):
             routes_online.ldn_join(SimpleNamespace(call=calls.append))
         self.assertEqual(calls, [])
         for name in ('guest-request', 'host-approval', 'host-fighter', 'peer-fighter'):

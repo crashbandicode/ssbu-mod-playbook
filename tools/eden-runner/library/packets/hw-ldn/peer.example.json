@@ -1,0 +1,16 @@
+{
+  "instance": "peer",
+  "booking_receipt": "/private/owned-eden-booking.json",
+  "instances": "/private/owned-eden-instances.json",
+  "network_interface": "<the admitted physical NIC>",
+  "required_backend": "ldn_mitm",
+  "volume": 0,
+  "bridge_transport": "file",
+  "packet_modes": [
+    "peer-host",
+    "rooms-list",
+    "native-join",
+    "already-joined"
+  ],
+  "join": "separate-bridge-qualified-native-join-mode"
+}

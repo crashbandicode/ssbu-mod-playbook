@@ -1,0 +1,12 @@
+{
+  "host": {
+    "instance": "peer",
+    "fighter": 67,
+    "screens": "/private/host-native-screens.json"
+  },
+  "guest": {
+    "instance": "sw",
+    "fighter": 8,
+    "screens": "/private/guest-native-screens.json"
+  }
+}

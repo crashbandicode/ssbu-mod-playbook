@@ -107,14 +107,12 @@ def cloud_value(ctx, wanted):
     require(int(menu.values["editor.sel"]) == routes.fighter_entry("Cloud")["tile"],
             "the native Buffs grid did not open on Cloud")
     menu = native.tap_menu(ctx,menu,"tap-a1")
-    if wanted == 0:
-        press(ctx,menu,"y")
-    else:
-        menu = native.tap_menu(ctx,menu,"tap-a1")
-        start = max(old,1)
-        for _ in range(abs(wanted-start)):
-            menu = press(ctx,menu,"up" if wanted>start else "down")
-        native.tap_menu(ctx,menu,"tap-a1")
+    # The native editor counts Natural, 0%, …, 100% as 0 through 101.
+    # Y can restore an operator's saved default; walk to the original value instead.
+    menu = native.tap_menu(ctx, menu, "tap-a1")
+    for _ in range(abs(wanted - old)):
+        menu = press(ctx, menu, "up" if wanted > old else "down")
+    native.tap_menu(ctx, menu, "tap-b1")
     routes.tr_close(ctx)
     expected = copy.deepcopy(before["menu"])
     expected["player_buffs"][6] = wanted
