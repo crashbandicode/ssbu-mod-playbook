@@ -109,7 +109,7 @@ working from the brief alone.
   - Use `tools/eden-test/eden_test.py new|up|run|down|all`. Add
     `--backend switch` before the subcommand for a prepared physical rig.
     Eden is the default. Both backends use shared row manifests and verdict files.
-    [Console setup and commands](docs/CONSOLE-TESTING.md)
+    [Eden setup and commands](tools/eden-test/README.md) · [Console setup and commands](docs/CONSOLE-TESTING.md)
     Rows read the game's state instead of assuming fixture indexes, and
     evidence is shot after the HUD settles (MACROS "Test runs", rules 10–12).
   - For a game-side fact, trace the run that's already going instead of

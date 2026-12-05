@@ -3,6 +3,8 @@
 2026-10-31. Tools: `tools/eden-solo/` (gsp-visualizer's copies). Each run has
 a label `eNN`, and every file a run writes is named after it.
 
+For a first packet on your own machine, follow [Run a test packet on Eden](../tools/eden-test/README.md). The installed machines and run history below are operator site notes.
+
 ## What is installed
 
 - **Eden:** the Eden-GIF build at
