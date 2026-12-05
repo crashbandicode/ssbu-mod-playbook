@@ -17,6 +17,48 @@ import save_support
 
 class StockSaves(unittest.TestCase):
 
+    def test_both_backends_grade_only_complete_save_effects_by_hook(self):
+        import importlib.util
+        from unittest.mock import MagicMock
+        import runner
+
+        packet = PACKETS / "hw-saves"
+        spec = importlib.util.spec_from_file_location("saves_materializer", packet / "materialize.py")
+        maker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(maker)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pins = root / "pins.json"
+            cpu_spec = importlib.util.spec_from_file_location("cpu_pins", PACKETS / "hw-cpu-vis/materialize.py")
+            cpu = importlib.util.module_from_spec(cpu_spec)
+            cpu_spec.loader.exec_module(cpu)
+            plugins = {f"fixture{i}.nro": "0" * 64 for i in range(19)}
+            plugins.update({"libtraining_rooms.nro": cpu.TRAINING, "libssbu_hw_bridge.nro": cpu.BRIDGE})
+            pins.write_text(json.dumps({"plugins": plugins}))
+            for instance, physical in (("offline", False), ("sw", True)):
+                dest = root / instance
+                plan = maker.materialize(dest, instance, root, root, pins, physical)
+                for row in plan["rows"]:
+                    if row["role"] != "test":
+                        continue
+                    with self.subTest(backend=instance, row=row["id"]):
+                        if row["id"] in ("v051-EF-SAV-03", "EF-SAV-06"):
+                            self.assertEqual(row["outcome"], "visual")
+                            continue
+                        engine = runner.Runner(dest / "rows.json", {instance: {"socket": "fake"}},
+                                               root / f"out-{instance}-{row['id']}", 10,
+                                               client_factory=lambda _: MagicMock())
+                        engine.current_row = row
+                        step, = row["steps"]
+                        with patch("runner.load_step", return_value=MagicMock(side_effect=ValueError("pose differs"))):
+                            with self.assertRaisesRegex(ValueError, "pose differs"):
+                                engine._step_run(instance, step)
+                        self.assertEqual(engine.effects_passed, [])
+                        with patch("runner.load_step", return_value=lambda ctx: {"samples": {"P1": 4, "CPU": 8}}):
+                            engine._step_run(instance, step)
+                        self.assertEqual(engine.passed_status({}), "PASS")
+                        self.assertEqual(engine.effects_passed, ["run:" + step["run"]])
+
     def test_numeric_taps_leave_a_neutral_interval_after_acknowledgement(self):
         times = []
         clock = [0.0]

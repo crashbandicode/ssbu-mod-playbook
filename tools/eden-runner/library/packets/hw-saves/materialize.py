@@ -25,10 +25,15 @@ def materialize(out, instance, tree, bridge_tree, pins, hardware=False, *, commi
                   ("EF-SAV-05","save_controls","auto_load"), ("EF-SAV-06","save_controls","game_speed"))
     for tag, hook, function in procedures:
         row = {"id":tag,"on":instance,"role":"test","start":state,"end":state,"on_failure":"stop",
-               "outcome":"visual","budget_min":12,
+               "budget_min":12,
                "reads":["ssbu.ui:screen","tr.menu:keyboard","tr.menu:open","tr.menu:row_id"],
                "footprint":[{"path":path,"restore":"baseline"} for path in ("settings.json","recording-index.json","save_states.json")],
                "steps":[{"run":hook+".py:"+function,"check":True}]}
+        if function == "game_speed" or hook == "cloud":
+            row["outcome"] = "visual"
+        else:
+            # These four hooks check the saved files, both fighters and their restore controls.
+            row["steps"][0]["effect"] = True
         if hook == "named_setup":
             row["reads"].extend((
                 "ssbu.ui:pause.open", "ssbu.ui:input.owner",
