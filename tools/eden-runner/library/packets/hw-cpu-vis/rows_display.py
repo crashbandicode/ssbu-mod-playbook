@@ -634,9 +634,12 @@ def held_direction_freeze(ctx):
         routes.tr_close(ctx)
         state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no"})
         tap_action(ctx, "attack", 88)
+        # Wait for the jab to end before counting quiet frames. A partial downward tilt
+        # registers in the stick lane without sending the fighter through a platform.
+        idle(ctx, partial(roles, ctx))
         hold_ms = 10_000
         until = time.monotonic() + hold_ms / 1000
-        with aimed(ctx, 0, -1, lease=hold_ms):
+        with aimed(ctx, 0, -.45, lease=hold_ms):
             mark("Down begins after the attack")
             # strip.aims describes move directions. The held stick lane itself is visible on film.
             base = routes.fenced_positions(ctx)

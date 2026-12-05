@@ -275,20 +275,29 @@ def stock_level_behavior(ctx, expected, desired):
     panel = {"screen": "pause", "pause.open": "yes", "pause.panel": "base"}
     try:
         here = state(ctx, "ssbu.ui", {**panel, "pause.cpu_behavior": expected})
-        visited = set()
-        while here["focus.id"] != "cpu_behavior":
-            focus = here["focus.id"]
-            p.require(focus not in visited, "CPU Behavior missing from native pause")
-            visited.add(focus)
-            ctx.press("down", ms=88)
-            def advanced(block):
-                values = block["values"]
-                return (not block["filtered"] and all(values.get(k) == v for k, v in panel.items())
-                        and values.get("focus.id") != focus), str(values)
-            block, _ = ctx.runner._state_block(ctx.on, "ssbu.ui", 4, advanced, ask_every=.1)
-            here = block["values"]
-        tap(ctx, "right" if desired == "lv_n" else "left")
-        return state(ctx, "ssbu.ui", {**panel, "focus.id": "cpu_behavior", "pause.cpu_behavior": desired})
+        def focus_row(here, target, direction):
+            visited = set()
+            while here["focus.id"] != target:
+                focus = here["focus.id"]
+                p.require(focus not in visited, f"{target} missing from native pause")
+                visited.add(focus)
+                ctx.press(direction, ms=88)
+
+                def advanced(block):
+                    values = block["values"]
+                    return (not block["filtered"] and all(values.get(k) == v for k, v in panel.items())
+                            and values.get("focus.id") != focus), str(values)
+
+                block, _ = ctx.runner._state_block(ctx.on, "ssbu.ui", 4, advanced, ask_every=.1)
+                here = block["values"]
+            return here
+
+        focus_row(here, "cpu_behavior", "down")
+        ctx.press("right" if desired == "lv_n" else "left", ms=88)
+        result = state(ctx, "ssbu.ui", {**panel, "focus.id": "cpu_behavior", "pause.cpu_behavior": desired})
+        # Stock Pause remembers the focused row when closed. The shared Quit route begins at CPU count.
+        focus_row(result, "cpu_count", "up")
+        return result
     finally:
         tap(ctx, "b")
         state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no"})
