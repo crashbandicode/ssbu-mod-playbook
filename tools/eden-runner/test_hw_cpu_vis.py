@@ -617,7 +617,7 @@ class NativeGateTests(unittest.TestCase):
                 if item["row"] is not None:
                     self.assertTrue(item["review"])
                     linked = rows[item["row"]]
-                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn"}:
+                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn", "cpu-level-entry"}:
                         self.assertNotIn("outcome", linked)
                         self.assertTrue(linked["steps"][0]["effect"])
                     else:

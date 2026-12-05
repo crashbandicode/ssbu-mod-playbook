@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import predicates as p
 from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, await_setting, held, menu, observe, play, reset, restoring,
-                    roles, save, select_train, set_option, settings, speed, state, taking, tap, tap_action, tap_menu)
+                    roles, save, select_train, set_option, settings, speed, speed_popup, state, taking, tap, tap_action, tap_menu)
 from rows_cpu import jab_from, jab_trial, quiet_options
 import routes
 
@@ -625,4 +625,63 @@ def strip_action_chips(ctx):
             mark("Green attack chip with an up-right direction")
         finally:
             proof["reset"] = reset(ctx, read)
+    return proof
+
+def held_direction_freeze(ctx):
+    """A single Down mark survives more callbacks than fit on a scrolling strip."""
+    with taking(ctx, "strip-held-direction", 100) as (proof, mark), restoring(ctx, proof) as adjust:
+        adjust("input_display_strip", (1,), "list", DISPLAY, INPUT_DISPLAY)
+        routes.tr_close(ctx)
+        state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no"})
+        tap_action(ctx, "attack", 88)
+        with aimed(ctx, 0, -1, lease=15000):
+            mark("Down begins after the attack")
+            # strip.aims describes move directions. The held stick lane itself is visible on film.
+            base = routes.fenced_positions(ctx)
+            start = base["frame"]
+            until = time.monotonic() + 12
+            for offset, label in ((35, "Down after the idle freeze"), (100, "Same columns while Down stays held")):
+                frame = start
+                while frame - start < offset and time.monotonic() < until:
+                    ctx.check_stop()
+                    sample = routes.fenced_positions(ctx)
+                    frame = sample["frame"]
+                p.require(frame - start >= offset, "insufficient fighter frames during the held direction")
+                mark(label)
+                proof["samples"][str(offset)] = sample
+            with aimed(ctx, 1, 0, lease=2500):
+                mark("Right replaces Down; the newest stick column changes")
+                time.sleep(.35)
+                proof["samples"]["right"] = routes.fenced_positions(ctx)
+    return proof
+
+
+def deluxe_strip_speed(ctx):
+    """L+R with each D-pad direction leaves the two TrainingRooms shortcuts alone."""
+    with taking(ctx, "deluxe-strip-speed", 90) as (proof, mark):
+        baseline = settings(ctx)
+        for chord, direction in (("game_speed", 8), ("input_display_toggle", 9)):
+            p.require(baseline[chord] == [int(i in (5, direction)) for i in range(16)],
+                      f"unexpected {chord} binding")
+        routes.tr_close(ctx)
+        with held(ctx, "r", "up"):
+            speed_popup(ctx, "x1")
+        closed = speed_popup(ctx, None)
+        for direction in ("up", "down"):
+            with held(ctx, "l", "r", direction, until=5000):
+                mark(f"Deluxe L + R + {direction}")
+                observed = speed_popup(ctx, None, closed)
+                time.sleep(1.55)
+                proof["samples"][direction] = speed_popup(ctx, None, observed)["values"]
+            p.require(settings(ctx)["input_display_strip"] == baseline["input_display_strip"],
+                      f"L + R + {direction} changed Input display")
+            # The same chord closes the Deluxe view it opened.
+            with held(ctx, "l", "r", direction):
+                time.sleep(.15)
+        with held(ctx, "r", "up"):
+            proof["unchanged_speed"] = speed_popup(ctx, "x1")["values"]
+        speed_popup(ctx, None)
+        p.require(settings(ctx)["input_display_strip"] == baseline["input_display_strip"],
+                  "restoring the Deluxe views changed Input display")
+        mark("TrainingRooms still reports the original speed and strip setting")
     return proof

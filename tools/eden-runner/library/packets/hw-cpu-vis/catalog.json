@@ -974,6 +974,39 @@
       "remaining": [],
       "description": "Identical Battlefield KOs revive Pikachu on the platform with On, and on the stage after a fall with Off.",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-fs-12"
+    },
+    {
+      "procedure": "TR-005",
+      "row": "strip-held-direction",
+      "description": "Hold Down until the frame strip freezes, then move Right.",
+      "review": [
+        "Compare the last attack and Down mark across the hold. Right adds a new mark and the strip advances."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
+    },
+    {
+      "procedure": "TR-074",
+      "row": "cpu-level-entry",
+      "description": "Enter Training with stock CPU level 3 and TrainingRooms level 9, then repeat the mismatch in the same session.",
+      "review": [
+        "The native CPU level notice reports both levels once. Check the second setting change and the following fighter frames in the receipt."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
+    },
+    {
+      "procedure": "TR-086",
+      "row": "deluxe-strip-speed",
+      "description": "Press the Deluxe Up and Down chords with the TrainingRooms strip and speed shortcuts enabled.",
+      "review": [
+        "Watch the Deluxe controls respond while the frame strip keeps its setting and the TrainingRooms speed picker stays closed."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
     }
   ],
   "recipe_rows": {

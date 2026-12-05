@@ -20,11 +20,7 @@ CHOICES = {
 }
 
 
-def loading_choice(ctx, key, selected):
-    target = CHOICES[key][selected]
-    menu = json.loads(roster.settings(ctx))["menu"]
-    if menu[key].index(1) == selected:
-        return
+def focus_loading(ctx, key, field="row_id"):
     roster.root_row(ctx, "respawn_invincibility")
     roster.touch(ctx, "down")
     header = roster.menu(ctx, focus="fighters_stages/-/20/row")
@@ -39,11 +35,32 @@ def loading_choice(ctx, key, selected):
         roster.touch(ctx, "a")
         roster.touch(ctx, "down")
     visited = set()
-    while (following := roster.menu(ctx, open=1, depth=0)).get("row_id") != key:
+    while (following := roster.menu(ctx, open=1, depth=0)).get(field) != key:
         if following["focus"] in visited:
             raise RuntimeError(f"Loading group has no {key} setting")
         visited.add(following["focus"])
         roster.touch(ctx, "down")
+    return header, collapsed
+
+
+def close_loading(ctx, header, collapsed):
+    if collapsed:
+        visited = set()
+        while (current := roster.menu(ctx, open=1, depth=0))["focus"] != header["focus"]:
+            if current["focus"] in visited:
+                raise RuntimeError("Could not return to the Loading group header")
+            visited.add(current["focus"])
+            roster.touch(ctx, "up")
+        roster.touch(ctx, "a")
+    routes.tr_close(ctx)
+
+
+def loading_choice(ctx, key, selected):
+    target = CHOICES[key][selected]
+    menu = json.loads(roster.settings(ctx))["menu"]
+    if menu[key].index(1) == selected:
+        return
+    header, collapsed = focus_loading(ctx, key)
     choices = [label.casefold() for label in CHOICES[key]]
     current = roster.menu(ctx, row_id=key)
     index = choices.index(current["list.value"].strip(" <>[]").casefold())
@@ -55,15 +72,7 @@ def loading_choice(ctx, key, selected):
         index += step
         if current["list.value"].strip(" <>[]").casefold() != choices[index]:
             raise RuntimeError(f"{key} expected {CHOICES[key][index]} on the way to {target}, got {current['list.value']}")
-    if collapsed:
-        visited = set()
-        while (current := roster.menu(ctx, open=1, depth=0))["focus"] != header["focus"]:
-            if current["focus"] in visited:
-                raise RuntimeError("Could not return to the Loading group header")
-            visited.add(current["focus"])
-            roster.touch(ctx, "up")
-        roster.touch(ctx, "a")
-    routes.tr_close(ctx)
+    close_loading(ctx, header, collapsed)
     setting = json.loads(roster.settings(ctx))["menu"][key]
     if setting.count(1) != 1 or setting.index(1) != selected:
         raise RuntimeError(f"{key} readback differs: {setting}")
@@ -245,3 +254,34 @@ def run(ctx, matched=False):
              "warm_upper_seconds": warm["observed_upper_seconds"], "off_upper_seconds": cold["observed_upper_seconds"]}
             for warm, cold in zip(*result["series"], strict=True)]
     return routes._save(ctx, "preload-comparison", result)
+
+def capacity_help(ctx):
+    baseline, result = roster.evidence_start(ctx)
+    original = json.loads(baseline)["menu"]["cycle_preload_ready_fighters"].index(1)
+    with film.take(ctx, "swap-capacity-help", cap=180, stop_after_body=True, sample_game=True) as cue:
+        try:
+            loading_choice(ctx, "cycle_preload_ready_fighters", 0)  # two total, both on screen
+            header, collapsed = focus_loading(ctx, "Swap groups", "row")
+            try:
+                result["cap"] = json.loads(roster.settings(ctx))["menu"]["cycle_preload_ready_fighters"]
+                if result["cap"].index(1) != 0:
+                    raise RuntimeError("Ready Fighters must be two")
+                cue("Read the free-body counts beside Swap groups: PT 3, Aegis 2")
+                time.sleep(1)
+                roster.touch(ctx, "a")
+                for index in range(5):
+                    if index:
+                        roster.touch(ctx, "down")
+                    focused = roster.menu(ctx, **{"list": "swap_groups", "list.index": index})
+                result["focus"] = focused
+                cue("PT / Aegis groups selected under the limited capacity")
+                time.sleep(1)
+                roster.touch(ctx, "b")
+                roster.menu(ctx, row="Swap groups")
+            finally:
+                close_loading(ctx, header, collapsed)
+        finally:
+            routes.tr_close(ctx)
+            loading_choice(ctx, "cycle_preload_ready_fighters", original)
+    roster.evidence_end(ctx, baseline, result)
+    return routes._save(ctx, "capacity-help-evidence", result)
