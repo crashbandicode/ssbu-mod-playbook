@@ -322,7 +322,7 @@ def scrollback(ctx):
         tap_action(ctx, "attack", 88)
         time.sleep(.25)
         proof["scroll"] = [cursor(0, 0)]
-        with held(ctx, "r3", until=3800):
+        with held(ctx, "rstick", until=3800):
             begin = time.monotonic()
             for offset, direction, cells, milliseconds in ((.4, "left", 15, 250),
                                                               (1.2, "left", 30, 500),
