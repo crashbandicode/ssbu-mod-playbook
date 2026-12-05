@@ -41,7 +41,9 @@ def run(ctx, owned):
             for seat in (0, 1):
                 roster.set_list(ctx, seat, ["All"])
         else:
-            roster.set_list(ctx, 0, ["Donkey Kong", "Link", "Ness"])
+            roster.set_list(ctx, 0, ["Mr. Game & Watch", "Palutena", "Pikachu", "Kirby"])
+            roster.set_list(ctx, 1, ["Pikachu", "Kirby", "Bowser"])
+            roster.swapping(ctx, True)
         result["original"] = enter(ctx, "Ice Climbers")
         result["original_partner"] = roster.partner(ctx, 0, True)
         roster.pick_grid(ctx, 0, tile)
@@ -56,7 +58,7 @@ def run(ctx, owned):
             preference(ctx, solo)
             roster.settled(ctx, [routes.fighter_entry("Ice Climbers")["kind"], 2])
             expected = "solo" if solo else "pair"
-            partner = roster.partner(ctx, 0, not solo)
+            partner = roster.partner(ctx, 0, not solo, settle=not owned)
             observation = {"target": expected, "partner": partner}
             if owned:
                 pattern = re.compile(rf"\d+ hw=1 path=ic\.refresh build={build} role=p1 costume=04 target={expected}")
@@ -67,5 +69,7 @@ def run(ctx, owned):
         preference(ctx, initial["solo_popo_original"][0] == 1)
         result["restored_css"] = enter(ctx, "Pikachu")
         roster.restore_lists(ctx, baseline)
+        if not owned:
+            roster.swapping(ctx, initial["trio_practice"][0] == 1)
         roster.evidence_end(ctx, baseline, result)
     return routes._save(ctx, "original-climbers", result)

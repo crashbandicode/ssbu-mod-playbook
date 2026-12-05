@@ -123,12 +123,20 @@ def advance_preview(ctx, tile):
     menu(ctx, open=1, depth=1, **{"editor.sel": tile})
 
 
-def partner(ctx, seat, expected):
-    sample = routes.native_state(ctx, fresh=("roster",), roster_entries=(seat,))
-    body = sample["roster"][seat]
-    if body["kind"] != routes.fighter_entry("Ice Climbers")["kind"] or body["nana"] != expected:
-        raise RuntimeError(f"Native climber or partner on seat {seat} differed: {body}")
-    return {**body, "frame": sample["roster_frames"][seat]}
+def partner(ctx, seat, expected, *, settle=False):
+    kind = routes.fighter_entry("Ice Climbers")["kind"]
+
+    def matches(sample):
+        body = sample["roster"][seat]
+        return body["kind"] == kind and body["nana"] == expected
+
+    if settle:
+        sample = routes.wait_native(ctx, matches, fresh=("roster",), roster_entries=(seat,))
+    else:
+        sample = routes.native_state(ctx, fresh=("roster",), roster_entries=(seat,))
+        if not matches(sample):
+            raise RuntimeError(f"Native climber or partner on seat {seat} differed: {sample['roster'][seat]}")
+    return {**sample["roster"][seat], "frame": sample["roster_frames"][seat]}
 
 
 def partner_pair(ctx, seat, expected):
