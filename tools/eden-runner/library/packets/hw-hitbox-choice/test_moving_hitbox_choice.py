@@ -1,7 +1,9 @@
 """Regressions for the saved moving-course controls and physical contact evidence."""
 import copy
 import sys
+from contextlib import nullcontext
 import unittest
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,6 +47,23 @@ class MovingCourse(unittest.TestCase):
                 course["paths"][0]["via"][0][0] += 1
             with self.subTest(field=field), self.assertRaises(RuntimeError):
                 moving.verify_course(course, any_hit=False, feedback=True, original=baseline)
+
+    def test_bounded_restore_keeps_empty_original_distinct_from_thunder_scratch(self):
+        original = {"layout": {"targets": [[-40, 74]]}, "path": "layouts/original.json"}
+        cleared = {"layout": {"targets": [[-40, 74]]}, "path": "layouts/cleared.json"}
+        prior = {"original_course": original, "cleared": cleared, "original_targets": 0}
+        for terminal, expected, count in ((False, cleared, 1), (True, original, 0)):
+            ctx = Mock()
+            with (self.subTest(terminal=terminal), patch.object(moving.common, "read_prior", return_value=prior),
+                  patch.object(moving, "prepared", return_value={"original_options": {}}),
+                  patch.object(moving.choice, "take", return_value=nullcontext(Mock())),
+                  patch.object(moving.terrain, "load_saved_course") as load,
+                  patch.object(moving.choice, "finish_restore") as finish):
+                moving.restore(ctx, finish_session=terminal)
+                self.assertEqual(load.call_args.args[1], expected)
+                restored = finish.call_args.args[1]
+                self.assertEqual(restored["original_course"], expected)
+                self.assertEqual(restored["original_targets"], count)
 
     def test_wrong_body_key_and_feedback_mismatch_are_rejected(self):
         for key in moving.JAB["key"]:
