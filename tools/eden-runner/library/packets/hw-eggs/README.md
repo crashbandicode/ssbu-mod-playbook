@@ -18,3 +18,17 @@ Run this family on an admitted offline Battlefield with Pikachu and Link. The sa
 Use canonical `record-read` on at most three cue crops per physical procedure. A zero score alone cannot grade a wrong hit, and an input acknowledgement cannot grade a contact. Positioning uses fresh fenced positions and native artwork to aim for the current disc. Every attempt stays in the uninterrupted row recording.
 
 After `eggs-cold-set`, retain its `departure.json` and stop at the row boundary. The session coordinator owns the shared relaunch with settings preserved and read-only Training admission. Run `eggs-cold-admission` to compare SHA at native Main before any Training menu edit and again after entry. Continue `eggs-cold-read` in the same evidence directory and its new boot. A mismatch in the first settings read or the boot identity requires setup correction before additional input. At terminal cleanup, close the game, restore the session-owned baseline files and verify their hashes and listings.
+
+### Live disc reset
+
+For EF-FS-14, start with L+R+A Reset enabled. The Random procedure can leave its scored two-jab disc game running for this row. From idle, the reset row uses the same recorded jab parts and physical contact procedure to earn its own point. Verify live disc score 1, then play the shared `reset-lra` segment once. Its original SHA-256 is `54e917aa28b0af97505e73a53fa991d3f79ed597b79ae8bc07f364c5fc6dbdd7`. L precedes L+R+A by one frame and neutral follows four frames later. Verify the new disc, score 0, advancing native observations and the unchanged settings hash. Stop through the menu, confirm idle, and verify the admission inventory on closed-profile checkout. When comparing the film, use the pre-reset scored HUD and the new zero-score disc. The physical donors are `hw-console/rows/v051-EF-FS-14/{before-reset.json,new-disc.json,actions.jsonl,verdict.json}`.
+### Juggler
+
+The two Juggler rows use the same Battlefield Training admission and physical pad on either backend. Each keeps the current CPU as Link, uses 10 attempts, and compares the complete settings bytes and both starting positions at the end.
+
+| Row | Input and required result | Historical physical procedure |
+| --- | --- | --- |
+| juggler-landed | With CPU 9, place Link at (0, 65), 60%, and Pikachu at (0, 0). Advance Preview with A for 88 ms, then release the pad. The first landing must finish attempt 1 with zero hits and positive airtime. Replay the registered L+R+A chord and read Ready with attempts and hits both zero. | v051-juggler |
+| juggler-hit | Choose CPU 1. Place Link at (0, 28), 60%, and Pikachu at (−1, 0). In an early live attempt hold the measured Jump button for 155 ms. Start the 60 ms mapped Attack 77 ms after Jump begins. Require the same attempt to show increased native hits and Link damage above 60%. Return the wizard to the original card geometry and restore the CPU level. | v051-juggler-hit |
+
+Both rows read wizard coordinates, Ready, attempts and hits from tr.practice. Fenced position reads identify the two fighters, floor/air state, damage and restored poses. The scorer does not export the attacking hitbox. Review the native Preview and landed or strike captures from the marked movie. The 0.5.1 physical control used X then A on its active tag. The runner measures the active buttons again on the rehearsal boot.

@@ -774,10 +774,37 @@
       ]
     },
     {
-      "id": "cycle-cpu-solo",
+      "id": "grey-mii",
       "on": "offline",
       "role": "test",
       "start": "cycle-cpu-singleton-complete",
+      "end": "grey-mii-complete",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "steps": [
+        {
+          "run": "roster.py:grey_mii",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "cycle-cpu-solo",
+      "on": "offline",
+      "role": "test",
+      "start": "grey-mii-complete",
       "end": "cycle-cpu-solo-complete",
       "on_failure": "stop",
       "budget_min": 8,
