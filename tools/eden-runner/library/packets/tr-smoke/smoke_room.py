@@ -85,7 +85,7 @@ def frontend(ctx):
     return result
 
 
-def proof(ctx):
+def enter(ctx):
     data = {}
     with common.take(ctx, "solo-room-entry", data, cap=240) as cue:
         common.stop(ctx)
@@ -113,7 +113,12 @@ def proof(ctx):
         data["settings"] = terrain.witness_settings(ctx, scene="lobby")
         data["waiting_still"] = common.still(ctx, "one-native-host-in-waiting-room")
     data["entry_capture"] = data.pop("capture")
-    owner = entered["identity"]
+    return common.save(ctx, "solo-room-entry", data)
+
+
+def proof(ctx, after_controls=False):
+    data = common.read_prior(ctx, "solo-room-entry", "solo-room-entry") if after_controls else enter(ctx)
+    owner = data["entered"]["identity"]
     waiting(ctx, owner)
     data["action"] = routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "btt_place"], then="press")
     editor.placement(ctx)
