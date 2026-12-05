@@ -572,6 +572,25 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(life.inventory(self.source), self.before_source)
         self.assertNotIn('core.resolution_setup', [params.get('key') for _, _, params, _ in self.host.calls])
 
+    def test_preload_mute_line_uses_persisted_ini_and_exists_before_load(self):
+        controller = self.controller()
+        original = self.host.call
+        line = ('Instance a set core.volume=0 and saved it. '
+                'CLI readback verified zero. Saved [Audio] volume=0.0 verified.')
+
+        def call(item, method, params, timeout):
+            result = original(item, method, params, timeout)
+            if method == 'settings.save':
+                ini = Path(item['profile']) / life.CONFIG
+                ini.write_text(ini.read_text().replace('\nvolume=0\n', '\nvolume=0.0\n'))
+            if method == 'game.load':
+                self.assertIn(line, controller.state['preflight']['lines'])
+            return result
+
+        with patch.object(self.host, 'call', side_effect=call):
+            result = controller.up()
+        self.assertIn(line, result['preflight']['lines'])
+
     def test_concurrent_host_claims_reserve_distinct_gdb_bridge_and_display_ports(self):
         runs = self.base / 'runs'
         runs.mkdir()
@@ -1368,6 +1387,24 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(life.Refused, 'mute readback'):
             self.controller().up()
         self.assertNotIn('game.load', [m for _, m, _, _ in self.host.calls])
+        self.assertTrue(self.ledger.released)
+
+    def test_nonzero_persisted_mute_never_reports_verified_mute_or_loads(self):
+        controller = self.controller()
+        original = self.host.call
+
+        def call(item, method, params, timeout):
+            result = original(item, method, params, timeout)
+            if method == 'settings.save':
+                ini = Path(item['profile']) / life.CONFIG
+                ini.write_text(ini.read_text().replace('\nvolume=0\n', '\nvolume=65\n'))
+            return result
+
+        with patch.object(self.host, 'call', side_effect=call):
+            with self.assertRaisesRegex(life.Refused, r'Persisted \[Audio\] volume not zero'):
+                controller.up()
+        self.assertFalse(any('set core.volume=' in line for line in controller.state['preflight']['lines']))
+        self.assertNotIn('game.load', [method for _, method, _, _ in self.host.calls])
         self.assertTrue(self.ledger.released)
 
     def test_terminal_load_failure_is_not_accepted_as_load_success(self):
@@ -5017,6 +5054,14 @@ class WindowsTests(unittest.TestCase):
         item['app'] = {'path': str(app), 'sha256': life.digest(app)}
         item.pop('display')
         self.host = FakeWindowsHost(self.order)
+
+    def test_ally_deferred_up_returns_verified_mute_line(self):
+        self.config['defer_load'] = True
+        result = self.controller().up()
+        self.assertIn('Instance a set core.volume=0 and saved it. '
+                      'CLI readback verified zero. Saved [Audio] volume=0 verified.',
+                      result['preflight']['lines'])
+        self.assertNotIn('game.load', [method for _, method, _, _ in self.host.calls])
 
     def test_ally_windows_host_admits_two_eden_instances(self):
         self.assertEqual(life.WindowsHost.max_eden, 2)

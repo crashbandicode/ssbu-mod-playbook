@@ -3,7 +3,7 @@
 2026-10-31. Tools: `tools/eden-solo/` (gsp-visualizer's copies). Each run has
 a label `eNN`, and every file a run writes is named after it.
 
-For a first packet on your own machine, follow [Run a test packet on Eden](../tools/eden-test/README.md). The installed machines and run history below are operator site notes.
+On the Linux machine with Eden and your game files, start at the playbook repository root. Follow [Run a test packet on Eden](../tools/eden-test/README.md) for the example config, conditional target staging and first run. The installed machines and run history below are operator site notes.
 
 ## What is installed
 
@@ -165,7 +165,8 @@ in Elite Smash. The details are in Eden's `ELITE_RATING_TESTS.md`.
 `tools/eden-lifecycle/lifecycle.py preflight` checks the config's pins, game
 base, optional update version, optional playbook commit, memory, disk,
 compilers, ledger claims and a declared display. It writes nothing. `up` runs
-the same pin and game checks before it creates state.
+the same pin and game checks before it creates state. Before game load, Up reads back each instance’s live volume and saved profile.
+The preflight lines in `lifecycle-up.log` show both mute checks.
 
 ### Per-run ports and bridge qualification
 

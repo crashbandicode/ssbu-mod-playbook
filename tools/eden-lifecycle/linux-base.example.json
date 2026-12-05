@@ -1,5 +1,6 @@
 {
   "host": "REPLACE_WITH_LINUX_PROFILE_ID",
+  "owner": "OpenCode local/hitbox",
   "hostname": "my-test-pc",
   "ledger": "/srv/eden-test/claims.md",
   "expected_game_version": "13.0.5",

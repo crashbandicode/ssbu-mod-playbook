@@ -410,8 +410,20 @@ def unstage_targets(label, runs=RUNS):
         _remove_target_tree(targets)
 
 
+def _missing_eden_base(path):
+    return (f"--from file {str(path)!r} does not exist. "
+            "Start from tools/eden-lifecycle/linux-base.example.json.")
+
+
+def _read_eden_base(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        raise SystemExit(_missing_eden_base(path)) from None
+
+
 def cmd_new(args):
-    previous = json.loads(Path(args.from_config).read_text())
+    previous = _read_eden_base(Path(args.from_config))
     run = RUNS / args.label
     if run.exists():
         raise SystemExit(f'{run} exists; pick a new label')
@@ -966,7 +978,8 @@ def go_new(args):
     except ValueError as error:
         raise SystemExit(str(error)) from error
     base = Path(args.from_config) if args.from_config else RUNS / '_eden-test' / 'base.json'
-    config = copy.deepcopy(json.loads(base.read_text()))
+    previous = _read_eden_base(base) if args.from_config else json.loads(base.read_text())
+    config = copy.deepcopy(previous)
     settings = getattr(args, 'eden_setting', None) or []
     if settings:
         config.setdefault('eden_settings', {}).update(dict(settings))
@@ -2658,6 +2671,8 @@ def _go_received_base(args):
 
     def load(path, what):
         if path.is_symlink() or not path.is_file():
+            if what == '--from' and not path.is_symlink() and not path.exists():
+                raise SystemExit(_missing_eden_base(path))
             raise SystemExit(f'{what} {path} is missing on this host or is not a plain file; nothing was started')
         try:
             config = json.loads(path.read_text())

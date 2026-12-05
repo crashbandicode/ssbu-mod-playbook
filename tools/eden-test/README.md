@@ -12,7 +12,7 @@ A packet is a directory containing `rows.json` and its hooks, fixtures and refer
 | Linux machine | Use Linux with `/usr/bin/python3`, Pillow importable in isolated mode, Git, a user systemd session, an X display available to the user service, 10 GiB available memory for the first instance and 60 GB free disk. Film packets also need FFmpeg and ffprobe. |
 | Windows executor | The demonstrated setup uses an interactive Windows machine **and a Linux controller** for the ledger and SSH relay. A Windows-only Eden lifecycle is unverified. The executor needs a logged-in desktop and SHA-256 pins for its Python, Job and control helpers. See the [host comparison](../../docs/EDEN.md#hosts-are-interchangeable-2026-11-27). |
 
-Run commands from the playbook root. Replace uppercase arguments with your own paths or values.
+Run the Linux commands **on the machine with Eden, the game files and the packet**, from the root of your playbook checkout. If you connect by SSH, open a shell on that machine first. Replace uppercase arguments with your paths or values.
 
 ```text
 python3 -I -B tools/eden-test/card_lineup_snapshot.py --card-root SD_BACKUP --output-root SNAPSHOTS
@@ -20,10 +20,10 @@ python3 -I -B tools/eden-test/card_lineup_snapshot.py --card-root SD_BACKUP --ou
 
 ## Prepare your first Linux run
 
-1. On a machine you administer, copy the [example base](../eden-lifecycle/linux-base.example.json) to `RUNS_ROOT/_eden-test/base.json`. The runner discovers the local host from that file. The [built-in paths and IDs](#current-runner-limits) below apply even on a private machine.
-2. Set `host` to a Linux profile ID and `hostname` to your machine’s actual kernel hostname. Create your own writable ledger file at `ledger` (an empty file is sufficient for a new private host). Select an existing X display you control.
+1. Copy [`tools/eden-lifecycle/linux-base.example.json`](../eden-lifecycle/linux-base.example.json) to `RUNS_ROOT/_eden-test/base.json`. The runner discovers the local host from that file. The [built-in paths and IDs](#current-runner-limits) below apply even on a private machine.
+2. Set `host` to a Linux profile ID and `hostname` to your machine’s actual kernel hostname. Choose an X display you control. Set `owner` to `<Engine> <session>/<stream>`, for example `OpenCode local/hitbox`. Use OpenCode, Codex, Claude or Cursor, with no spaces in the session/stream. The `--owner` option overrides the config for one run.
 3. Replace every example path and hash. Use absolute paths and the lowercase SHA-256 of the actual file. The source profile contains `user/config/qt-config.ini` and the game’s working Skyline setup. Point the update pin at your own verified 13.0.5 update file. For bridge rows, pin the matching bridge and a small UTF-8 file containing `0` and a newline for per-run port allocation. Match the instance key to the packet and include the settings, Skyline loader and log sources its rows need.
-4. Stage the full lineup with a fresh label. Use the same profile ID for `PROFILE_ID` and `host`. The example uses a private ownership label accepted by the runner. Preparation writes host files, checks the packet and runs preflight before any game launch.
+4. Stage the full lineup with a fresh label. Use the same profile ID for `PROFILE_ID` and `host`. Preparation writes host files, checks the packet and runs preflight before any game launch.
 
 ```text
 python3 -I -B tools/eden-test/eden_test.py go --prepare --no-lobby --host PROFILE_ID --owner "Codex local/first" --label first --nro PLUGIN.nro --card-lineup STAMP --rows PACKET
@@ -45,13 +45,18 @@ Once the base is set up, use a fresh label for each batch. This command stages t
 python3 -I -B tools/eden-test/eden_test.py go --down --no-lobby --host PROFILE_ID --owner "Codex local/batch" --label batch --nro PLUGIN.nro --card-lineup STAMP --rows PACKET
 ```
 
-If you already have a reusable config with a verified lineup, `all` does the whole lifecycle. Keep the config, lineup manifest and all its pinned inputs in durable storage. To reuse a prepared config, copy its inputs to a permanent directory (under the runs root use an underscore-prefixed directory), update the paths including `card_lineup.asset_manifest`, and keep their hashes. A bare host base has no staged lineup.
+For `all`, use a prepared config with a verified lineup. Keep its pinned inputs and lineup manifest in durable storage (an underscore-prefixed directory under the runs root is allowed). Update paths such as `card_lineup.asset_manifest` when you move them. The base template alone has no staged lineup.
+
+Check `staged_targets` in `CONFIG.json`. If it is nonempty, **stage every packet target before `all`**. Repeat the first command with the plugin, bridge and any extra source commits in the packet. Each must appear in the list as a full 40-character commit. Use the same label for staging and this batch. If this machine has no cached copy, supply the packet author’s Git pack with `--pack TARGET.pack`. With no required staged targets, the gate can use the packet’s local source checkouts.
 
 ```text
-python3 -I -B tools/eden-test/eden_test.py all --from CONFIG.json --label second --rows PACKET
+python3 -I -B tools/eden-test/eden_test.py stage-target --commit PLUGIN_COMMIT --label second
+python3 -I -B tools/eden-test/eden_test.py all --from CONFIG.json --label second --owner "OpenCode local/hitbox" --rows PACKET
 ```
 
-**To run a shared family on Eden**, use the `all` command above with `PACKET` set to the directory containing that family’s materialized `rows.json`. Choose a fresh label each time. For rows that measure file changes, add `--fixture-session FIXTURE_DIR` with the prepared checkout for that session.
+Once the run directory exists, its label is used, even if the dry run fails before Eden opens. Fix the reported issue, choose a fresh label and stage again for that label if required. A missing `--from` file is detected before directory creation.
+
+**To run a shared family on Eden**, use the `all` command above with `PACKET` set to the directory containing that family’s materialized `rows.json`. For rows that measure file changes, add `--fixture-session FIXTURE_DIR` with the prepared checkout for that session.
 
 Each row’s entry states the claim and what to look for. If a receipt says `RAN-UNVERIFIED` and requests a picture grade, the person or assistant running the packet checks the named film or still and records the observation with `record-read`. Leave inconclusive evidence pending. [All eight families and how to record a grade](../../docs/CONSOLE-ROWS.md) · [Practice and roster grading cues](../../docs/PRACTICE-ROW-STATUS.md)
 
@@ -64,18 +69,32 @@ python3 -I -B tools/eden-test/eden_test.py check RUN
 
 ## Read the result
 
-| Where to look | What it tells you |
+| Preflight message | How to read it |
+| --- | --- |
+| `OK ledger: no blocking claim` | The ledger had no conflicting claim. Up records your claim and Down releases it. The config’s `ledger` is the ledger path. If `ledger_ssh` is set, that path is on the SSH host. Create an empty writable file for a new private ledger. An unreadable ledger fails the check. |
+| `OK playbook commit: not declared` | The optional `playbook` pin is absent. Set its `root` and `commit` to verify a specific checkout. Packet target pins are checked separately. |
+| `Instance … set core.volume=0 and saved it` | Up verifies both the live value and the saved profile before game load. Find the read-backs for each instance in `lifecycle-up.log`. |
+
+| File | What it tells you |
 | --- | --- |
 | `dry-run.log`, `lifecycle-up.log` | Packet or launch refusal. Correct the reported input, pin, display or claim before continuing. |
-| `REPORT.md`, `out/` | Per-row verdicts, observations and film. A failed or unrun row is visible here even if teardown succeeds. Check the film yourself for picture-only claims. |
+| `out/<row-id>.json`, `out/summary.json` | The row’s evidence and verdict, and which rows are still unrun. Check the film for picture-only claims. |
 | `RESULTS.md`, `out/down-cleanup.json` | Run summary after Down and which files were pruned or retained. Review any pending ledger release. |
 
-You supply the private inputs, choose a packet whose starting state you can reproduce, and inspect failed rows and visual claims. Finish with Down after a split run. Keep the evidence when a run stops unexpectedly.
+A tool error such as a missing fixture fails the row. Eden can continue if the packet allows recovery to the next row’s start. When it writes `out/STOP-INPUT`, later rows stay unrun. Read the failed row’s receipt before grading its gameplay. After the row phase, `all` calls Down even on failure. For a split run, run Down yourself.
+
+| Eden exit | Meaning |
+| --- | --- |
+| 0 | The row phase completed successfully. |
+| 1 | Setup or a lifecycle step failed. Read the named log. |
+| 2 | Run stopped, or the command arguments were invalid. |
+| 3 | A row or tool failed. Check its receipt before diagnosing gameplay. |
+| 4 | A verdict needs review. |
+| 5 | The runner stopped early after repeated failures with a probable shared cause. |
 
 ## Current runner limits
 
 - The runner uses fixed Linux and Windows runs roots and built-in profile IDs. See the [required paths and IDs](SITE-NOTES.md#fixed-runs-roots-and-profile-ids) before setting up your host. The profile ID selects lifecycle defaults independently of your hostname.
-- Use a ledger owner in the form `<Engine> <session>/<stream>`. The accepted engines are OpenCode, Codex, Claude and Cursor. Keep the session and stream together without spaces.
 - A complete run on an independently provisioned machine remains unverified.
 
 [Operator site notes](SITE-NOTES.md) cover the original machines, private paths, remote staging and incident history.
