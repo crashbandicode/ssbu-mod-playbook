@@ -5021,6 +5021,157 @@ class WindowsTests(unittest.TestCase):
     def test_ally_windows_host_admits_two_eden_instances(self):
         self.assertEqual(life.WindowsHost.max_eden, 2)
 
+    def ldn_policy_fixture(self):
+        self.config.update(local_wireless_host='a', network_interface='Wi-Fi')
+        host = life.WindowsHost(self.config, job_api=object())
+        item = {'key': 'a', 'unit': 'eden-life-' + '7' * 32 + '-a.service',
+                'profile': str(self.base / 'profiles/profile-a'), 'run': str(self.base)}
+        path = self.base / 'mock-policy.json'
+        life.save(path, {'profile': 'Private', 'rules': {}})
+        fixture = (Path(__file__).parent / 'test-data/ldn-firewall-fixture.ps1').read_text()
+        executable = (r'C:\Program Files\PowerShell\7\pwsh.exe' if os.name == 'nt' else '/usr/bin/pwsh')
+
+        def invoke(script):
+            source = "$testStatePath=" + host.quote(path) + '\n' + fixture + '\n' + script
+            # Input is a private script file: mirrors and removals are all local fixture functions.
+            cmd = self.base / 'firewall-test.ps1'
+            cmd.write_text(source)
+            result = subprocess.run([executable, '-NoLogo', '-NoProfile', '-NonInteractive', '-File', str(cmd)],
+                                    capture_output=True, text=True, timeout=15)
+            if result.returncode:
+                raise life.Refused(result.stderr)
+            return result.stdout
+
+        host.ps = invoke
+        return host, item, path
+
+    def test_ldn_host_exact_scoped_rules_and_repeat_down(self):
+        host, item, policy = self.ldn_policy_fixture()
+        original = {'Name': 'unrelated', 'Program': 'other.exe', 'Enabled': 'True',
+                    'Action': 'Block', 'Direction': 'Inbound', 'Profile': 'Any'}
+        life.save(policy, {'profile': 'Private', 'rules': {'unrelated': original}})
+        host.install_ldn_firewall(item)
+        rules = json.loads(policy.read_text())['rules']
+        active = [v for k, v in rules.items() if k != 'unrelated']
+        self.assertEqual({(r['Protocol'], r['LocalPort']) for r in active},
+                         {('TCP', 11452), ('UDP', 11452), ('UDP', 12345)})
+        self.assertEqual(len(active), 3)
+        for r in active:
+            self.assertEqual((r['Direction'], r['Action'], r['Profile'], r['InterfaceAlias'], r['RemoteAddress']),
+                             ('Inbound', 'Allow', 'Private', 'Wi-Fi', '192.168.0.0/24'))
+            self.assertEqual(r['Program'], str(Path(item['profile']) / 'eden.exe'))
+            self.assertEqual(r['EdgeTraversalPolicy'], 'Block')
+            self.assertIn('7' * 32 + '-a', r['Name'])
+        host.remove_ldn_firewall(item)
+        host.remove_ldn_firewall(item)
+        self.assertEqual(json.loads(policy.read_text())['rules'], {'unrelated': original})
+
+    def test_ldn_host_other_instance_keeps_its_offline_block(self):
+        host, item, path = self.ldn_policy_fixture()
+        peer = {**item, 'key': 'b', 'unit': item['unit'].replace('-a.service', '-b.service'),
+                'profile': str(self.base / 'profiles/profile-b')}
+        config = {**self.config, 'allow_inbound_block': True}
+        original_ps = host.ps
+        class EndOfAdmission(Exception):
+            pass
+        def stop_before_task(script):
+            if 'WindowsIdentity' in script:
+                raise EndOfAdmission()
+            return original_ps(script)
+        host.ps = stop_before_task
+        with self.assertRaises(EndOfAdmission):
+            host.launch(peer, config)
+        initial = json.loads(path.read_text())['rules']
+        self.assertEqual(set(initial), {host.task_name(peer)})
+        self.assertEqual(initial[host.task_name(peer)]['Action'], 'Block')
+        with self.assertRaises(EndOfAdmission):
+            host.launch(item, config)
+        self.assertEqual(len(json.loads(path.read_text())['rules']), 4)
+        host.remove_ldn_firewall(item)
+        self.assertEqual(json.loads(path.read_text())['rules'], initial)
+
+    def test_ldn_host_wildcard_block_endpoint_overlap(self):
+        host, item, path = self.ldn_policy_fixture()
+        block = {'Name': 'foreign-discovery', 'Program': 'Any', 'Action': 'Block', 'Direction': 'Inbound',
+                 'Enabled': 'True', 'Profile': 'Private', 'InterfaceAlias': 'Wi-Fi',
+                 'Protocol': 'UDP', 'LocalPort': '11452', 'RemoteAddress': '192.168.0.0/24'}
+        cases = [
+            ({}, True),
+            ({'LocalPort': '11453'}, False),
+            ({'Protocol': 'TCP', 'LocalPort': '12345'}, False),
+            ({'Protocol': 'TCP', 'LocalPort': ['80', '11451-11453'], 'RemoteAddress': '192.168.0.210/32'}, True),
+            ({'LocalPort': '12345', 'RemoteAddress': '192.168.1.0/24'}, False),
+            ({'LocalPort': '12345', 'RemoteAddress': ['192.168.1.12', '192.167.255.254-192.168.0.3']}, True),
+        ]
+        for edits, overlaps in cases:
+            with self.subTest(edits=edits):
+                foreign = {**block, **edits}
+                policy = {'profile': 'Private', 'rules': {block['Name']: foreign}}
+                life.save(path, policy)
+                if overlaps:
+                    with self.assertRaisesRegex(life.Refused, block['Name']):
+                        host.install_ldn_firewall(item)
+                    self.assertEqual(json.loads(path.read_text()), policy)
+                else:
+                    host.install_ldn_firewall(item)
+                    self.assertEqual(len(json.loads(path.read_text())['rules']), 4)
+                    host.remove_ldn_firewall(item)
+                self.assertEqual(json.loads(path.read_text()), policy)
+
+
+    def test_ldn_host_preserves_policy_on_conflict_and_recovers_partial_create(self):
+        host, item, path = self.ldn_policy_fixture()
+        block = {'Name': 'old-offline', 'Program': str(Path(item['profile']) / 'eden.exe'),
+                 'Enabled': 'True', 'Action': 'Block', 'Direction': 'Inbound', 'Profile': 'Any'}
+        blanket = {**block, 'Name': 'all-inbound', 'Program': 'Any', 'Protocol': 'Any',
+                   'LocalPort': 'Any', 'RemoteAddress': 'Any', 'InterfaceAlias': 'Any'}
+        for policy, error in [({'profile': 'Public', 'rules': {}}, 'Private Wi-Fi'),
+                              ({'profile': 'Private', 'rules': {'all-inbound': blanket}}, 'all-inbound Block'),
+                              ({'profile': 'Private', 'rules': {'old-offline': block}}, 'Existing active inbound')]:
+            life.save(path, policy)
+            with self.assertRaisesRegex(life.Refused, error):
+                host.install_ldn_firewall(item)
+            host.remove_ldn_firewall(item)
+            self.assertEqual(json.loads(path.read_text()), policy)
+        life.save(path, {'profile': 'Private', 'rules': {}, 'failPort': 11452})
+        with self.assertRaisesRegex(life.Refused, 'Injected partial create'):
+            host.install_ldn_firewall(item)
+        self.assertEqual(len(json.loads(path.read_text())['rules']), 1)
+        host.remove_ldn_firewall(item)
+        self.assertEqual(json.loads(path.read_text())['rules'], {})
+
+
+    def test_ldn_host_admission_binds_to_the_named_windows_instance(self):
+        self.config.update(local_wireless_host='a', network_interface='Wi-Fi')
+        life.validate(self.config)
+        for change in ({'host': 'yoga'}, {'network_interface': ''}, {'lan_online_pair': True},
+                       {'local_wireless_host': 'other'}):
+            with self.subTest(change=change), self.assertRaisesRegex(life.Refused, 'local-wireless host'):
+                life.validate({**self.config, **change})
+
+    def test_ldn_host_partial_launch_removes_rules_before_release(self):
+        self.config.update(local_wireless_host='a', network_interface='Wi-Fi')
+        attempts = []
+        self.host.remove_ldn_firewall = lambda item: attempts.append(item['unit'])
+        self.host.launch = mock_launch = unittest.mock.Mock(side_effect=life.Refused('partial launch'))
+        with self.assertRaisesRegex(life.Refused, 'partial launch'):
+            self.controller().up()
+        self.assertEqual(attempts, [mock_launch.call_args.args[0]['unit']])
+        self.assertTrue(self.ledger.released)
+
+    def test_ldn_host_cleanup_failure_retains_claim_for_retry(self):
+        self.config.update(local_wireless_host='a', network_interface='Wi-Fi')
+        controller = self.controller()
+        controller.up()
+        self.host.remove_ldn_firewall = unittest.mock.Mock(side_effect=life.Refused('rule remains'))
+        with self.assertRaisesRegex(life.Refused, 'Cleanup incomplete'):
+            controller.down()
+        self.assertFalse(self.ledger.released)
+        self.host.remove_ldn_firewall.side_effect = None
+        self.controller().down()
+        self.assertTrue(self.ledger.released)
+        self.assertEqual(self.host.remove_ldn_firewall.call_count, 2)
+
     def test_windows_https_rule_is_opt_in_and_removed_at_down(self):
         self.config['block_https'] = True
         c = self.controller()

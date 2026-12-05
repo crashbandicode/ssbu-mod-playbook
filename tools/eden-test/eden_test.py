@@ -444,7 +444,12 @@ def cmd_new(args):
     return _finish_new(run, config, Path(args.rows))
 
 
-def _finish_new(run, config, rows_src, *, block_https=False):
+def _finish_new(run, config, rows_src, *, block_https=False, local_wireless_host=None):
+    # Never inherit firewall authorization from a previous guest's configuration.
+    if local_wireless_host:
+        config['local_wireless_host'] = local_wireless_host
+    else:
+        config.pop('local_wireless_host', None)
     if block_https:
         config['block_https'] = True
     else:
@@ -964,6 +969,11 @@ def go_new(args):
     settings = getattr(args, 'eden_setting', None) or []
     if settings:
         config.setdefault('eden_settings', {}).update(dict(settings))
+    ldn_host = getattr(args, 'local_wireless_host', None)
+    if ldn_host:
+        if (args.host != 'ally' or args.no_lobby or ldn_host not in {item['key'] for item in config['instances']}
+                or config.get('lan_online_pair')):
+            raise SystemExit('--local-wireless-host requires an Ally lobby run and a declared host instance')
     config.pop('staged_targets', None)
     if staged_targets:
         config['staged_targets'] = sorted(set(staged_targets))
@@ -1143,7 +1153,8 @@ def go_new(args):
         for pin in port_pins:
             pin.update(path=str(port_path), sha256=digest)
         config['bridge_port'] = 'allocated atomically at lifecycle claim'
-    return _finish_new(run, config, Path(args.rows), block_https=getattr(args, 'block_https', False))
+    return _finish_new(run, config, Path(args.rows), block_https=getattr(args, 'block_https', False),
+                       local_wireless_host=ldn_host)
 
 
 def _python():
@@ -2814,6 +2825,8 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
         remote.extend(('--trace-point', point))
     if args.network_interface:
         remote.extend(('--network-interface', args.network_interface))
+    if getattr(args, 'local_wireless_host', None):
+        remote.extend(('--local-wireless-host', args.local_wireless_host))
     if args.no_lobby:
         remote.append('--no-lobby')
     if getattr(args, 'prepare', False):
@@ -4026,6 +4039,8 @@ def main(argv=None):
     p.add_argument('--elf')
     p.add_argument('--trace-point', action='append', default=[])
     p.add_argument('--network-interface', help='override the base host network interface for lobby rows')
+    p.add_argument('--local-wireless-host', metavar='INSTANCE',
+                   help='admit local wireless on the selected Ally instance and its private Wi-Fi interface')
     p.add_argument('--no-lobby', action='store_true', help='this run has no lobby rows')
     p.add_argument('--owner', required=True,
                    help='ledger owner, "<Engine> <session>/<stream>" with Engine one of OpenCode, Codex, '

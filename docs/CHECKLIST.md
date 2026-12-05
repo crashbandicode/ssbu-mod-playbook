@@ -31,6 +31,11 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
 - **M** Release profile `opt-level = "s"`, `lto = true`,
   `codegen-units = 1`, `panic = "abort"`; `skyline = "=0.6.0"`; toolchain
   `1.98.1`.
+  - The checker reads operator approvals from the playbook's
+    [acceptance registry](../tools/check/accepted.toml), keyed by the Cargo
+    package and restricted to its recorded repository. For the exact
+    approved profile it reports the date and verbatim quote. The only other
+    row with a registry approval is the site-guard size below.
   - `opt-level = "z"` instead of `"s"` only when measured, all four recorded (an agent row in the report): the
     resident before and after; the stack analysis on the `"z"` ELF, which reads prologues LLVM's machine outliner
     split into `OUTLINED_FUNCTION_*`; the svc-clobber check on it, following those bodies (an outlined body may read
@@ -64,16 +69,32 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   operator's request, quoted verbatim, the design element that implements it, and the test(s) that prove it, as
   backticked function names (`| Operator clause | Design | Test |`). A requirement "the same as X" is proven by a
   parity test that runs X and the new path through one table of cases. Every row names a test and every named test
-  exists. The design report is a working file beside the handoff; the README and shipped docs still carry no operator
-  quotes. Evidence: `compliance.py --trace <design report>`.
+  exists. The design report is a working file beside the handoff. Commit
+  any external verification needed for a reproducible check as verification
+  evidence, separate from the player docs. For an external test, add
+  `Repository`, `Commit` and `Receipt` columns with the owner/repository, full
+  commit SHA, and a relative link to a regular file tracked in the repository
+  being checked. Use the real file path. Absolute paths and symbolic links
+  fail this check. The receipt must identify that repository and commit in
+  `Repository:` and `Commit:` lines and list each named test with its result
+  in a `Test | Result` table outside examples. Only an exact `PASS` counts.
+  The checker reads the committed receipt without making a network request.
+  Evidence: `compliance.py --trace <design report>`.
 
 ## Hook safety
 
 - **M** Version guard: the game reads `13.0.5` or nothing is installed and
-  the log says `result=unsupported_version`.
+  the log says `result=unsupported_version`. The machine row uses a source
+  heuristic for the Skyline startup path. Review the code to confirm that
+  the gate compares the version returned by the game and that rejection
+  precedes every installer. Import aliases and function pointers can hide
+  calls, and a getter can return a constant after querying the game.
 - **M** 64-byte guard on every hooked site, every called function and every
   relied-on instruction; a mismatch leaves that site alone and the log names
-  it.
+  it. A site-specific operator approval in the playbook's acceptance registry
+  gives the source path, declaration name and exact width. The checker still
+  checks the usual inline guards. A recorded site that disappears or changes
+  width fails.
 - **M** Card scan before the site is chosen: `tools/build/scan-offsets.py`
   over the card copy, for the site and, for a virtual function, its vtable
   slot. Evidence: the scan's output and the copy's date.
@@ -249,7 +270,9 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   old one lives ([WORKFLOW](WORKFLOW.md), "Design changes and recorded
   decisions").
 - **M** The handoff file current at each checkpoint: branch, commit,
-  evidence, live state, next commands; no secrets.
+  evidence, live state, next commands; no secrets. Use `HANDOFF.md` in the plugin or declare the
+  external location in `AGENTS.md`, for example `External handoff: ../evidence/HANDOFF.md`.
+  The checker prints the declared location.
 
 ## Release and card (C: the operator ordered it)
 

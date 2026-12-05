@@ -11,6 +11,11 @@ Follow-ups go through `eden_test.py remote --host ally --label <label>
 run|report|down|fly` from the controller. See
 [Hosts are interchangeable](../../docs/EDEN.md#hosts-are-interchangeable-2026-11-27).
 
+For an authorized local-wireless host, replace `--no-lobby` with
+`--local-wireless-host offline --network-interface Wi-Fi` and supply the actual
+instance key and Wi-Fi alias for that run. See the [Windows lifecycle](../eden-lifecycle/README.md)
+for its private-profile firewall admission and cleanup receipts.
+
 ## Prepared and detached runs
 
 2026-11-27:

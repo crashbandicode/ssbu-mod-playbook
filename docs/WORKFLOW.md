@@ -437,6 +437,19 @@ both ways:
   - Check each asset by downloading it anonymously.
 - **Provenance:** to find out what is on the card, rebuild the suspected
   commit. The build is reproducible, so a byte-identical NRO identifies it.
+- **Release wording (2026-12-05).** Put **Hardware tested:** on the release
+  page when the release code ran on the operator's Nintendo Switch.
+  Hardware evidence carries forward for unchanged code. State what was
+  tested and give the measured numbers where available. Keep scope details
+  in the folded results table. Leave the visible summary to the observed
+  results, without caveats that cast doubt on work already tested. A run
+  with a plugin installed supports a claim about that session. Claim that a
+  particular feature ran only when the evidence shows it.
+
+  > that's being too strict. It's the same code and comparable projects that do less and crash more don't even have a testing ledger. There's no reason to cast doubt when we've tested things more than other projects.
+
+  — Operator, 2026-12-05
+
 - **Switch:** the Switch is plugged into the Surface, with DBI's MTP
   responder running (or the card mounted through hekate UMS or a card
   reader).
