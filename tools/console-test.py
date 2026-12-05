@@ -1,5 +1,6 @@
 """Start a shared Switch test session or check its local prerequisites."""
 import argparse
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -56,6 +57,12 @@ def prerequisites(config, base, *, replay=False):
     if not obs.get('source') or not obs.get('scene'):
         issues.append('rig.obs: name your Switch capture source and scene')
     if os.name == 'nt':
+        try:
+            serial_version = importlib.metadata.version('pyserial')
+        except importlib.metadata.PackageNotFoundError:
+            serial_version = None
+        if serial_version != '3.5':
+            issues.append('Python: install pyserial==3.5 for the Windows COM controller')
         executable = obs.get('executable')
         if not isinstance(executable, dict):
             executable = {}
