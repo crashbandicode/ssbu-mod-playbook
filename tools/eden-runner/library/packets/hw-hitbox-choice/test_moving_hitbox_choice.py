@@ -1,0 +1,64 @@
+"""Regressions for the saved moving-course controls and physical contact evidence."""
+import copy
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "tr-smoke"), str(HERE.parents[2])]
+import moving_hitbox_choice as moving
+
+
+def layout():
+    # v051-moving-selected/corridor-layouts_layout-5-battlefield.json.
+    return {
+        "schema_version": 4, "stage": 0,
+        "targets": [[-31.35002, 6.9427533], [-2.626481, 18.004732]],
+        "paths": [{"slot": 0, "via": [[-300, 69]], "speed": 1024, "back_and_forth": True}],
+        "precision": {"selections": [{"number": 0, "key": {"kind": 8, "motion": 41277334910,
+                      "slot": 0, "part": 0, "line": 262685448891185, "ordinal": 1}}],
+                      "options": {"flash": True, "counters": True, "random": False}},
+    }
+
+
+class MovingCourse(unittest.TestCase):
+    def test_real_selected_any_and_matched_feedback(self):
+        baseline = layout()
+        for any_hit, feedback in ((False, True), (True, True), (False, False)):
+            course = copy.deepcopy(baseline)
+            course["precision"]["options"].update(any=any_hit, flash=feedback, counters=feedback)
+            moving.verify_course(course, any_hit=any_hit, feedback=feedback, original=baseline)
+
+    def test_static_wrong_slot_reversed_or_different_path_are_rejected(self):
+        baseline = layout()
+        for patch in ({"via": []}, {"via": [[-320, 69]]}, {"via": [[-300, 70]]},
+                      {"slot": 1}, {"speed": 512}, {"back_and_forth": False}):
+            course = layout()
+            course["paths"][0].update(patch)
+            with self.subTest(patch=patch), self.assertRaises(RuntimeError):
+                moving.verify_course(course, any_hit=False, feedback=True)
+        for field in ("targets", "paths"):
+            course = layout()
+            if field == "targets":
+                course["targets"][1][0] += 1
+            else:
+                course["paths"][0]["via"][0][0] += 1
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                moving.verify_course(course, any_hit=False, feedback=True, original=baseline)
+
+    def test_wrong_body_key_and_feedback_mismatch_are_rejected(self):
+        for key in moving.JAB["key"]:
+            course = layout()
+            course["precision"]["selections"][0]["key"][key] += 1
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                moving.verify_course(course, any_hit=False, feedback=True)
+        for flag in ("random", "any", "flash", "counters"):
+            course = layout()
+            opts = course["precision"]["options"]
+            opts[flag] = not opts.get(flag, False)
+            with self.subTest(flag=flag), self.assertRaises(RuntimeError):
+                moving.verify_course(course, any_hit=False, feedback=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

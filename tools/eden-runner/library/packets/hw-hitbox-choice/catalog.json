@@ -64,6 +64,30 @@
       "physical": "artifacts/phase23/hw-console/rows/v051-thunder-114/verdict.json",
       "review": "Final verification plus session-owned scratch ledger.",
       "remaining": "Current 22126d5d XPS packet passed. Fresh physical executor run is pending."
+    },
+    {
+      "procedure": "v051-moving-selected",
+      "row": "moving-selected",
+      "coverage": "Retained Pikachu Jab #0, moving rightward T1 and static T2. B leaves score 0 and grounded Attack scores 1/2; fresh selected moving event, Retry Ready 0/2 and Stop idle.",
+      "physical": "artifacts/phase23/hw-console/rows/v051-moving-selected/verdict.json",
+      "review": "Verify B reaches intact T1 and Wrong 1 / Valid 0; after Jab only T1 breaks, Valid 1 / Wrong 1 / Precision 50%.",
+      "remaining": "The original physical receipt passed. Shared-runner gameplay and visual grading on the newly bound file remain pending."
+    },
+    {
+      "procedure": "v051-moving-any",
+      "row": "moving-any",
+      "coverage": "Identical saved paths, Jab key and grounded origin. Any hit allows neutral B to complete 2/2 with a fresh ordinary moving-break event and an advancing clock.",
+      "physical": "artifacts/phase23/hw-console/rows/v051-moving-any/verdict.json",
+      "review": "Inspect Jolt reaching the moving T1 and the farther spare on the native original. The physical completion took 43 attempt frames.",
+      "remaining": "The original physical receipt passed. Shared-runner gameplay and visual grading on the newly bound file remain pending."
+    },
+    {
+      "procedure": "v051-moving-feedback-floor",
+      "row": "moving-feedback-floor",
+      "coverage": "Same T1 and spare, selected rule, matched floor/facing, B 90 ms. Compare Off and On at input +660 ms, with score zero in each.",
+      "physical": "artifacts/phase23/hw-console/rows/v051-moving-feedback-floor/verdict.json",
+      "review": "Both Jolts must visibly reach intact T1. Off has neither flash nor accuracy pane. On shows Wrong hit, Valid 0 / Wrong 1 / Precision 0%.",
+      "remaining": "The original physical receipt passed. Shared-runner gameplay and visual grading on the newly bound file remain pending."
     }
   ]
 }
