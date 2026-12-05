@@ -242,6 +242,10 @@ def record(ctx, name, seconds, play=None, backend=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ('smoke', '_record'):
+        parser.error(f"{argv[0]} desktop capture was removed. Use the film:record runner step "
+                     "with Eden's built-in MP4 recorder.")
     sub = parser.add_subparsers(dest='action', required=True)
     probe = sub.add_parser('probe')
     probe.add_argument('films', nargs='+')
