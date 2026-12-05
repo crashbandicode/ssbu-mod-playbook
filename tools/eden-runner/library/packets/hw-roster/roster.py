@@ -110,12 +110,28 @@ def evidence_start(ctx):
                       "settings_before_sha256": digest(baseline)}
 
 
-def evidence_end(ctx, baseline, result):
+def evidence_end(ctx, baseline, result, *, solo_seat=None):
     result["restored_fighters"] = settled(ctx, [8, 2])
     raw = settings(ctx)
     result["settings_after_sha256"] = digest(raw)
-    if raw != baseline:
-        raise RuntimeError("Roster procedure did not restore the original settings bytes")
+    if raw == baseline:
+        return
+    if solo_seat is not None:
+        key = SOLO[solo_seat]
+        saved = json.loads(raw)
+        if key not in json.loads(baseline)["menu"] and key in saved["menu"]:
+            # The native writer emits a pretty JSON object. Removing only this new member
+            # must recover the original bytes, with the observed file also in that exact format.
+            def native_bytes(value):
+                return json.dumps(value, indent=2, ensure_ascii=False).encode()
+
+            saved["menu"][key] = [0, 1]
+            if native_bytes(saved) == raw:
+                del saved["menu"][key]
+                if native_bytes(saved) == baseline:
+                    result["serialized_default_off"] = key
+                    return
+    raise RuntimeError("Roster procedure did not restore the original settings bytes")
 
 
 def advance_preview(ctx, tile):
@@ -450,7 +466,7 @@ def climber_cycle(ctx, seat):
         solo(ctx, seat, solo_enabled(original, seat))
         if seat == 0:
             swapping(ctx, original["trio_practice"][0] == 1)
-        evidence_end(ctx, baseline, result)
+        evidence_end(ctx, baseline, result, solo_seat=seat)
     return routes._save(ctx, "climber-cycle", result)
 
 
