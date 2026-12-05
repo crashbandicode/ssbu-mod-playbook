@@ -33,6 +33,117 @@ def repo_with(base_files, branch_files):
     return root, base
 
 
+class RepositoryEvidence(unittest.TestCase):
+    def result(self, files, row_prefix):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, contents in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(contents, encoding='utf-8')
+            matches = [row[2:] for row in rows_for(root, None) if row[0].startswith(row_prefix)]
+            self.assertEqual(len(matches), 1)
+            return matches[0]
+
+
+
+    def version(self, boot, support=None, items=''):
+        source = ('#[skyline::main(name = "fixture")]\n'
+                  'pub fn main() { let version = display_version(); ' + boot + ' }\n'
+                  'fn display_version() { skyline::nn::oe::GetDisplayVersion(); }\n' + items)
+        return self.result({'src/lib.rs': source, **(support or {})}, 'supported version')
+
+    def test_runtime_version_rejection_in_nested_source(self):
+        result, evidence = self.version('boot::run();', {
+            'src/boot.rs': 'pub fn run() { '
+            'if super::display_version() != "13.0.5" { return; } hooks::install(); }',
+        }, 'mod boot;')
+        self.assertEqual(result, 'pass')
+        self.assertIn('src/boot.rs', evidence)
+
+    def test_version_comparison_can_use_a_supported_version_constant(self):
+        result, evidence = self.version(
+            'let verdict = model::verdict(version); '
+            'if verdict != model::Verdict::Supported { return; } hooks::install();',
+            {'src/model.rs': 'const SUPPORTED_VERSION: &str = "13.0.5";'
+             'fn verdict(display: &[u8]) -> Verdict { '
+             'if display != SUPPORTED_VERSION.as_bytes() { return Verdict::UnsupportedVersion; } '
+             'Verdict::Supported }'},
+            'mod model;')
+        self.assertEqual(result, 'pass')
+        self.assertIn('src/model.rs', evidence)
+
+    def test_version_mentions_without_a_gate_do_not_pass(self):
+        for code in ('// if version != "13.0.5" { return; }\n',
+                     'const VERSION: &str = "13.0.5";',
+                     'if version != "13.0.5" { log("warning"); } install();',
+                     'if version == "13.0.5" { log("ok"); } install();',
+                     'if version == "13.0.5" { return; } install();',
+                     'if boot_ready() { if version != "13.0.5" { return; } } install();',
+                     'if version != "13.0.5" { if boot_ready() { return; } } install();',
+                     'if boot_ready() {} else if version != "13.0.5" { return; } install();',
+                     '#[cfg(test)] if version != "13.0.5" { return; } install();',
+                     'let version = "13.0.5"; if version != "13.0.5" { return; } install();'):
+            with self.subTest(code=code):
+                self.assertEqual(self.version(code)[0], 'fail')
+
+    def test_unused_helper_does_not_guard_the_entry(self):
+        self.assertEqual(self.version('hooks::install();', items=
+                                      'fn unused() { if version != "13.0.5" { return; } }')[0], 'fail')
+
+    def test_hook_installation_before_gate_fails(self):
+        self.assertEqual(self.version('skyline::install_hooks!(my_hook); '
+                                      'if version != "13.0.5" { return; }')[0], 'fail')
+
+    def test_indirect_hook_before_gate_fails(self):
+        self.assertEqual(self.version('init(); if version != "13.0.5" { return; }',
+                                      items='fn init() { A64HookFunction(ptr, ptr, ptr); }')[0], 'fail')
+
+    def test_delegating_to_gate_does_not_guard_another_installer(self):
+        self.assertEqual(self.version(
+            'boot::run(); hooks::install();',
+            {'src/boot.rs': 'pub fn run() { '
+             'if super::display_version() != "13.0.5" { return; } hooks::install(); }'},
+            'mod boot;'
+        )[0], 'fail')
+
+    def test_unlinked_skyline_entry_cannot_supply_the_gate(self):
+        self.assertEqual(self.version(
+            'hooks::install();',
+            {'src/unused.rs': '#[skyline::main(name = "unused")] fn main() { '
+             'if super::display_version() != "13.0.5" { return; } hooks::install(); }'}
+        )[0], 'fail')
+
+    def test_supported_branch_installs_hooks(self):
+        self.assertEqual(self.version('if version == "13.0.5" { hooks::install(); }')[0], 'pass')
+
+    def test_absolute_handoff_path_inside_repo_is_not_external(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'AGENTS.md').write_text(f'External handoff: {root}/docs/absent.md')
+            self.assertIsNone(compliance.handoff_location(root))
+
+    def test_external_handoff_declared_in_wrapped_prose(self):
+        declaration = ("Do not add a handoff file to this repository; the restart-safe handoff lives in the\n"
+                       "operator's evidence root outside it. Preserve exact fork provenance.")
+        result, evidence = self.result({'AGENTS.md': declaration}, 'handoff file present')
+        self.assertEqual(result, 'pass')
+        self.assertIn("operator's evidence root outside it", evidence)
+
+    def test_explicit_external_handoff_path_and_local_file(self):
+        result, evidence = self.result({'AGENTS.md': 'External handoff: ../receipts/HANDOFF.md'}, 'handoff file present')
+        self.assertEqual(result, 'pass')
+        self.assertIn('../receipts/HANDOFF.md', evidence)
+        self.assertEqual(self.result({'HANDOFF.md': 'Current state'}, 'handoff file present')[0], 'pass')
+
+    def test_missing_handoff_and_generic_mentions_do_not_pass(self):
+        for declaration in ('', 'Do not add a handoff file here.', 'External handoff: pending.',
+                            'Handoff lives outside the repository.', 'External handoff: docs/HANDOFF.md',
+                            '<!-- External handoff: ../obsolete/HANDOFF.md -->'):
+            with self.subTest(declaration=declaration):
+                self.assertEqual(self.result({'AGENTS.md': declaration}, 'handoff file present')[0], 'fail')
+
+
 class Refusals(unittest.TestCase):
     """The 2026-11-05 combo-switch case: a Switch refused with "Turn Player Swapping on" without approval."""
 
