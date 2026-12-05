@@ -82,6 +82,68 @@ class RosterEvidence(unittest.TestCase):
         self.assertEqual(len([c for c in cue.call_args_list if "HUD" in c.args[0]]), 5)
         self.assertLessEqual(ctx.shot.call_count, 3)
 
+    def test_cpu_palettes_start_from_c00_and_restore_css_c02(self):
+        with TemporaryDirectory() as tmp, ExitStack() as stack:
+            ctx = Mock()
+            ctx.runner.out = Path(tmp)
+            ctx.runner.plan = {"target": {"plugin": {"commit": "22126d5d"}}}
+            colours = {"Olimar": [0, 4], "Pikachu": [0, 6]}
+            ids = {"Bowser Jr.": 0x3a, "Olimar": 0x2b, "Pikachu": 8, "Link": 2}
+            live = {"name": "Link", "colour": 2, "group": 0}
+            events, spent = [], set()
+
+            def assign(name, group):
+                old = live["colour"]
+                if name == "Link":
+                    colour = 2  # Ordinary return to this role's stock CSS palette.
+                elif name == "Bowser Jr.":
+                    colour = group  # Its native groups are singletons.
+                elif name == "Pikachu":
+                    colour = colours[name][group]
+                else:
+                    colour = 4 * group + old % 4
+                key = name, group
+                if name != "Link" and key not in spent:
+                    events.append(f"{100 + len(events)} hw=1 path=form.palette build=22126d5d role=cpu "
+                                  f"kind={ids[name]:02x} costume={colour:02x} from={old:02x}")
+                    spent.add(key)
+                live.update(name=name, colour=colour, group=group)
+
+            def pick_cpu(_ctx, seat, name):
+                self.assertEqual(seat, 1)
+                assign(name, 0)
+                return {"positions": {1: {"kind": ids[name]}}}
+
+            def find_event(_ctx, before, pattern):
+                hits = [line for line in events[len(before):] if pattern.fullmatch(line)]
+                if len(hits) != 1:
+                    raise RuntimeError(f"No new release event matched {pattern.pattern}; saw {events}")
+                return hits[0]
+
+            def stub(obj, name, **kwargs):
+                return stack.enter_context(patch.object(obj, name, **kwargs))
+
+            stub(roster, "evidence_start", return_value=(b"{}", {"ui": {"boot": "fresh-boot"}}))
+            stub(roster, "pick", side_effect=pick_cpu)
+            stub(roster, "pick_grid")
+            stub(roster, "advance_preview", side_effect=lambda *_: live.update(group=(live["group"] + 1) % 2))
+            stub(roster, "apply", side_effect=lambda *_: assign(live["name"], live["group"]))
+            stub(roster, "settled")
+            stub(roster, "evidence_end", side_effect=lambda *_: self.assertEqual((live["name"], live["colour"]), ("Link", 2)))
+            stub(roster.routes, "fighter_entry", side_effect=lambda name: {"kind": ids[name], "tile": ids[name]})
+            stub(roster.routes, "_save", side_effect=lambda ctx, name, value: value)
+            stub(roster.course_io, "file_bytes", side_effect=lambda *_args, **_kw: "\n".join(events).encode())
+            stub(roster.course_io, "new_event", side_effect=find_event)
+            stub(roster.film, "take", return_value=nullcontext(Mock()))
+            stub(roster.time, "sleep")
+            for fighter in ("Olimar", "Pikachu"):
+                ctx.row_dir = Path(tmp) / fighter
+                ctx.row_dir.mkdir()
+                result = roster.palette(ctx, fighter, 1, colours[fighter])
+                self.assertTrue(result["applications"][0]["event"].endswith("costume=00 from=00"))
+                self.assertTrue(result["cpu_palette_fixture"]["event"].endswith("kind=3a costume=00 from=02"))
+            self.assertEqual(sum("kind=3a" in line for line in events), 1)
+
     def test_singleton_cycles_to_registered_original_twice(self):
         ctx = Mock()
         ctx.on = "offline"
