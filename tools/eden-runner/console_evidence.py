@@ -327,6 +327,8 @@ def _score_clauses(out, item, receipt, sample):
             grade, reason = 'PENDING-SETUP', receipt.get('error') or 'no native attempt executed'
         elif clause in visual:
             grade, reason = visual_grade or 'PENDING-SETUP', visual_reason
+        elif not sample or not sample['film']['certified']:
+            grade, reason = 'PENDING-SETUP', 'certified film for this attempt is missing'
         elif _effect_covered(clause, supported, bool(item.get('clauses')), receipt):
             grade, reason = 'PASS', 'native effect observation passed'
         else:
