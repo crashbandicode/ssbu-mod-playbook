@@ -286,7 +286,8 @@ def obs_take(ctx, name, cap, before, after, stop_after_body, on_started):
 
 
 @contextmanager
-def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, on_started=None, backend=None):
+def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, on_started=None, backend=None,
+         *, sample_game=False):
     import routes
     if physical_instance(ctx):
         if backend not in (None, 'obs', 'native'):
@@ -326,10 +327,20 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         if on_started is not None:
             on_started(display)
         def cue(label):
-            cues.append({'label': label, 'seconds': round(time.monotonic() - origin, 3)})
+            mark = {'label': label, 'seconds': round(time.monotonic() - origin, 3)}
+            cues.append(mark)
+            if sample_game:
+                mark['utc_ns'] = time.time_ns()
+                live = ctx.call('status', {})
+                mark.update(game_fps=live['game_fps'], emulation_speed=live['emulation_speed'],
+                            stats_age_ms=live.get('stats_age_ms'), frame_time_ms=live.get('frame_time_ms'))
+        if sample_game:
+            cue('take-start')
         time.sleep(before)
         yield cue
         time.sleep(after)
+        if sample_game:
+            cue('take-end')
         completed = True
     finally:
         ended_early = stop_after_body and not recorder.running()

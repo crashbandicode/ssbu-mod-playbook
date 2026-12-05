@@ -178,7 +178,7 @@ def palette(ctx, fighter, seat, costumes):
     role = ("p1", "cpu")[seat]
     result.update(fighter=fighter, seat=seat, applications=[])
 
-    with film.take(ctx, "native-palette", cap=360, stop_after_body=True) as cue:
+    with film.take(ctx, "native-palette", cap=360, stop_after_body=True, sample_game=True) as cue:
         if original != fighter:
             pick(ctx, seat, fighter)
         pick_grid(ctx, seat, tile)
@@ -222,7 +222,7 @@ def members(ctx, group, expected):
     baseline, result = evidence_start(ctx)
     tile = next(t["tile"] for t in routes.tables()["css_tiles"] if t.get("shared") == group)
     result["members"] = []
-    with film.take(ctx, "native-shared-members", cap=240, stop_after_body=True) as cue:
+    with film.take(ctx, "native-shared-members", cap=240, stop_after_body=True, sample_game=True) as cue:
         for index, kind in enumerate(expected):
             pick_grid(ctx, 0, tile)
             # Shared actor tiles start on the first member on every visit.
@@ -329,7 +329,7 @@ def cycle(ctx, seat, expected, duration=88):
 def player_switch(ctx, numbered=False):
     baseline, result = evidence_start(ctx)
     original = json.loads(baseline)["menu"]["trio_practice"][0] == 1
-    with film.take(ctx, "named-player-cycle", cap=260, stop_after_body=True) as cue:
+    with film.take(ctx, "named-player-cycle", cap=260, stop_after_body=True, sample_game=True) as cue:
         if numbered:
             set_list(ctx, 0, ["Donkey Kong", "Link", "Ness"])
             swapping(ctx, True)
@@ -370,7 +370,7 @@ def singleton(ctx):
     if original == 8:
         raise RuntimeError("Stock CSS resolved Pikachu, identical to the singleton; no distinct return is observable")
     result["css_original_cpu"] = original
-    with film.take(ctx, "singleton-cpu", cap=220, stop_after_body=True) as cue:
+    with film.take(ctx, "singleton-cpu", cap=220, stop_after_body=True, sample_game=True) as cue:
         set_list(ctx, 1, ["Pikachu"])
         result["first"] = cycle(ctx, 1, 8)
         result["parked"] = cycle(ctx, 1, original)["sample"]
@@ -400,7 +400,7 @@ def climber_cycle(ctx, seat):
     baseline, result = evidence_start(ctx)
     original = json.loads(baseline)["menu"]
     result["cases"] = []
-    with film.take(ctx, "ice-climber-pair-control", cap=320, stop_after_body=True) as cue:
+    with film.take(ctx, "ice-climber-pair-control", cap=320, stop_after_body=True, sample_game=True) as cue:
         set_list(ctx, seat, ["Ice Climbers"])
         if seat == 0:
             swapping(ctx, True)

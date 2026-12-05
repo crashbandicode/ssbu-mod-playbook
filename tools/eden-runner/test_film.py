@@ -279,6 +279,28 @@ class NativeFilmTests(unittest.TestCase):
         self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
         self.assertNotEqual(eden.state, 'recording')
 
+    def test_sampled_native_cues_keep_speed_fps_and_utc(self):
+        ctx, eden = self.eden_context()
+        original = ctx.call
+        rates = iter((59.5, 48.25, 58.0))
+        def call(method, params):
+            if method == 'status':
+                return {'game_fps': next(rates), 'emulation_speed': 0.82,
+                        'stats_age_ms': 43, 'frame_time_ms': 19.5}
+            return original(method, params)
+        ctx.call = call
+        with film.take(ctx, 'clip', 0.3, before=0, after=0, sample_game=True) as cue:
+            cue('applied costume')
+        cues = self.receipt(ctx)['cues_after_first_bytes']
+        self.assertEqual([c['label'] for c in cues], ['take-start', 'applied costume', 'take-end'])
+        self.assertEqual([c['game_fps'] for c in cues], [59.5, 48.25, 58.0])
+        self.assertEqual(cues[1]['emulation_speed'], .82)
+        self.assertEqual(cues[1]['stats_age_ms'], 43)
+        self.assertEqual(cues[1]['frame_time_ms'], 19.5)
+        self.assertLessEqual(cues[0]['utc_ns'], cues[1]['utc_ns'])
+        self.assertGreater(cues[0]['utc_ns'], 0)
+        self.assertEqual(len(self.methods(eden, 'recording.start')), 1)
+
     def test_native_default_flow_and_receipt(self):
         ctx, eden = self.eden_context(zero_polls=2)
         with film.take(ctx, 'clip', 0.3, before=0, after=0) as cue:

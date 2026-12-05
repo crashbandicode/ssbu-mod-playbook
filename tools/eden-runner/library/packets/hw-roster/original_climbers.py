@@ -35,7 +35,7 @@ def run(ctx, owned):
     initial = json.loads(baseline)["menu"]
     tile = routes.fighter_entry("Ice Climbers")["tile"]
     build = ctx.runner.plan["target"]["plugin"]["commit"][:8]
-    with film.take(ctx, "original-climbers", cap=650, stop_after_body=True) as cue:
+    with film.take(ctx, "original-climbers", cap=650, stop_after_body=True, sample_game=True) as cue:
         preference(ctx, False)
         if owned:
             for seat in (0, 1):

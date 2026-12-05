@@ -154,7 +154,7 @@ def run(ctx, matched=False):
     baseline, result = roster.evidence_start(ctx)
     initial = json.loads(baseline)["menu"]
     names = ["Dark Samus", "Yoshi", "Kirby", "Fox"]
-    with film.take(ctx, "cpu-preload", cap=720, stop_after_body=True) as cue:
+    with film.take(ctx, "cpu-preload", cap=720, stop_after_body=True, sample_game=True) as cue:
         slots(ctx, 0)
         loading_choice(ctx, "cycle_preload_sources", 2)  # Both
         loading_choice(ctx, "cycle_preload_ready_fighters", 6)  # Ready Fighters 8
