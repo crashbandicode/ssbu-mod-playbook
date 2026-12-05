@@ -185,10 +185,10 @@
         {
           "run": "rows_cpu.py:clatter",
           "args": {},
-          "check": true
+          "check": true,
+          "effect": true
         }
-      ],
-      "outcome": "visual"
+      ]
     },
     {
       "id": "cpu-throw",
@@ -209,10 +209,10 @@
           "args": {
             "response": "throw"
           },
-          "check": true
+          "check": true,
+          "effect": true
         }
-      ],
-      "outcome": "visual"
+      ]
     },
     {
       "id": "cpu-pummel",
@@ -233,10 +233,10 @@
           "args": {
             "response": "pummel"
           },
-          "check": true
+          "check": true,
+          "effect": true
         }
-      ],
-      "outcome": "visual"
+      ]
     },
     {
       "id": "cpu-falling-aerial",
@@ -673,10 +673,10 @@
           "args": {
             "comparator": "air-dodge"
           },
-          "check": true
+          "check": true,
+          "effect": true
         }
-      ],
-      "outcome": "visual"
+      ]
     },
     {
       "id": "cpu-di",
@@ -727,10 +727,10 @@
           "args": {
             "comparator": "roll"
           },
-          "check": true
+          "check": true,
+          "effect": true
         }
-      ],
-      "outcome": "visual"
+      ]
     },
     {
       "id": "cpu-tech-getup",
@@ -964,10 +964,10 @@
         {
           "run": "rows_cpu.py:autonomous_rolls",
           "args": {},
-          "check": true
+          "check": true,
+          "effect": true
         }
-      ],
-      "outcome": "visual"
+      ]
     },
     {
       "id": "display-direction-art",

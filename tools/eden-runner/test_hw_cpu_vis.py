@@ -13,6 +13,11 @@ for name in ("hw-saves", "tr-smoke", "hw-cpu-vis"):
     sys.path.insert(0, str(PACKET.with_name(name)))
 import predicates
 
+CPU_MACHINE_ROWS = {
+    "cpu-clatter", "cpu-throw", "cpu-pummel", "cpu-air-dodge", "cpu-tech-roll", "cpu-autonomous-rolls",
+}
+
+
 
 def actor(frame, status=0, x=0, y=.01, *, kind=0, facing=1, situation=0, damage=0):
     return dict(frame=frame, status=status, kind=kind, x=x, y=y,
@@ -612,7 +617,7 @@ class NativeGateTests(unittest.TestCase):
                 if item["row"] is not None:
                     self.assertTrue(item["review"])
                     linked = rows[item["row"]]
-                    if item["row"] == "display-taunts":
+                    if item["row"] in CPU_MACHINE_ROWS or item["row"] == "display-taunts":
                         self.assertNotIn("outcome", linked)
                         self.assertTrue(linked["steps"][0]["effect"])
                     else:
@@ -780,6 +785,101 @@ class PhysicalAdapterTests(unittest.TestCase):
             self.assertEqual(witness["cues"], [{"label": "CPU crouches"}])
             runner.session_file["path"] = "different-file.mp4"
             self.assertFalse(native.film.session_row_receipt(ctx, receipt))
+
+
+
+class CpuMachineOutcomeTests(unittest.TestCase):
+    def test_machine_rows_acknowledge_only_passing_native_gates_on_both_backends(self):
+        import runner
+
+        def grab(released):
+            return [sample(10), sample(20, 55), sample(30, 56, 65), sample(released, 62, 68)]
+
+        caught = [sample(10), sample(20, 39, 71, damage=1.764), sample(30, 65, 56, damage=1.764)]
+
+        def throw(delay):
+            result = sample(30 + delay, 70, 64, damage=1.764)
+            result[0].update(x=16, dmg=6.93)
+            return predicates.grab_response([*caught, result], "throw")
+
+        def pummel(repeated):
+            first, second = [sample(frame, 67, 61, damage=1.764) for frame in (52, 88)]
+            first[0]["dmg"] = 1.638
+            second[0]["dmg"] = 3.058 if repeated else 1.638
+            return predicates.grab_response([*caught, first, second], "pummel")
+
+        neutral = smash([(155, 34, 19, 11.8, True), (189, 0, 19, .01, False)],
+                        start=40, after_damage=57.64)
+        up_recovery = [(155, 34, 20, 61.8, True), (188, 34, 22, 66, True)]
+
+        def tech(crossed):
+            trace = smash([(151, 104, 15, .01, False), (173, 104, -12 if crossed else 12, .01, False)])
+            return predicates.floor_recovery(trace, "roll")
+
+        def rolls(recovered):
+            forward = [sample(1, x=20), sample(24, cpu=32, x=20), sample(62, x=10),
+                       sample(85, cpu=32, x=10), sample(113, x=0), sample(469, x=0)]
+            backward = [sample(1, x=0), sample(24, cpu=33, x=0), sample(62, x=10),
+                        sample(85, cpu=33, x=10), sample(113, x=20), sample(469, x=20)]
+            if not recovered:
+                forward = [sample(frame, cpu=32, x=20) for frame in (1, 24, 62, 85, 113, 469)]
+            return {"Forwards": predicates.roll_cycles(forward, True),
+                    "Backwards": predicates.roll_cycles(backward, False)}
+
+        native_results = {
+            "cpu-clatter": lambda passed: predicates.clatter(grab(121), grab(49 if passed else 122)),
+            "cpu-throw": lambda passed: throw(60 if passed else 52),
+            "cpu-pummel": pummel,
+            "cpu-air-dodge": lambda passed: predicates.air_dodge(
+                neutral, smash(up_recovery, start=40, after_damage=57.64 if passed else 57.7576)),
+            "cpu-tech-roll": tech,
+            "cpu-autonomous-rolls": rolls,
+        }
+        self.assertEqual(set(native_results), CPU_MACHINE_ROWS)
+
+        spec = importlib.util.spec_from_file_location("cpu_machine_materializer", PACKET / "materialize.py")
+        maker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(maker)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            pins = root / "pins.json"
+            plugins = {f"fixture{i}.nro": "0" * 64 for i in range(19)}
+            plugins.update({"libtraining_rooms.nro": maker.TRAINING, "libssbu_hw_bridge.nro": maker.BRIDGE})
+            pins.write_text(json.dumps({"plugins": plugins}))
+            for instance, hardware in (("offline", False), ("sw", True)):
+                packet = root / instance
+                plan = maker.materialize(packet, instance, root, root, pins, hardware=hardware)
+                for row in plan["rows"]:
+                    row_id = row["id"]
+                    if row_id not in CPU_MACHINE_ROWS:
+                        continue
+                    step = row["steps"][0]
+                    for passed in (False, True):
+                        with self.subTest(row=row_id, backend=instance, passed=passed):
+                            out = root / f"{instance}-{row_id}-{passed}"
+                            engine = runner.Runner(packet / "rows.json", {instance: {"socket": "fake"}},
+                                                   out, 15, client_factory=lambda _: MagicMock())
+
+                            def hook(_ctx, **_args):
+                                # Retain the row's native predicate. Supply the checked position traces instead of IO.
+                                return {"gate": native_results[row_id](passed)}
+
+                            with (patch.object(runner, "load_step", return_value=hook),
+                                  patch.object(engine, "session_start"), patch.object(engine, "session_mark"),
+                                  patch.object(engine, "session_stop"), patch.object(engine, "stop_input"),
+                                  patch.object(engine, "collect_failure_evidence", return_value=[])):
+                                if passed:
+                                    engine.run(only={row_id})
+                                else:
+                                    with self.assertRaises(ValueError):
+                                        engine.run(only={row_id})
+                            receipt = json.loads((out / f"{row_id}.json").read_bytes())
+                            self.assertEqual(receipt["status"], "PASS" if passed else "FAILED")
+                            self.assertNotIn("visual_read", receipt)
+                            self.assertEqual(receipt.get("effects_passed", []),
+                                             [f"run:{step['run']}"] if passed else [])
+                            if passed:
+                                self.assertEqual(receipt["blockers"], [])
 
 
 if __name__ == "__main__":
