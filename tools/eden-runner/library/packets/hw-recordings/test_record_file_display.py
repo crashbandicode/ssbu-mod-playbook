@@ -57,8 +57,8 @@ class FileDisplay(unittest.TestCase):
         plan = json.loads((HERE / "rows.json").read_text())
         row = next(row for row in plan["rows"] if row["id"] == "recording-file-indicators")
         self.assertEqual(row["outcome"], "visual")
-        _, cues = self.run_display()
-        self.assertEqual(row["visual_captures"], [row["id"] + "-" + call.args[0] for call in cues])
+        # An explicit still-only clause would reject record-read --film --at.
+        self.assertNotIn("visual_captures", row)
 
     def test_missing_save_or_missing_macro_action_row_fails(self):
         for counts in ({"save_count":"1"}, {"macro_count":"3"}):

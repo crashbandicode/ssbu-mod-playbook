@@ -232,12 +232,7 @@
           "check": true
         }
       ],
-      "outcome": "visual",
-      "visual_captures": [
-        "recording-file-indicators-saves-count",
-        "recording-file-indicators-macros-count-footer",
-        "recording-file-indicators-file-start-footer"
-      ]
+      "outcome": "visual"
     },
     {
       "id": "recording-missing-start",
