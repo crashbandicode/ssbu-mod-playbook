@@ -145,6 +145,16 @@ class RecordingRows(unittest.TestCase):
         focus.assert_called_once_with(ctx, "fighter_prompt")
         generic.assert_not_called()
 
+    def test_cpu_playback_motion_uses_displacement_during_grounded_turn_before_jab(self):
+        from record_cpu import cpu_moved_with_recorded_stick as moved
+        turn = {"x": "40.209473", "situation": "0", "status": "6", "dmg": "0"}
+        self.assertTrue(moved(40.0, turn, 73, 0))
+        self.assertFalse(moved(40.0, turn, -73, 0))
+        self.assertFalse(moved(float(turn["x"]), turn, 73, 0))
+        self.assertFalse(moved(40.0, {**turn, "status": "39"}, 73, 0))
+        self.assertFalse(moved(40.0, {**turn, "situation": "1"}, 73, 0))
+        self.assertFalse(moved(40.0, {**turn, "dmg": "1"}, 73, 0))
+
     def test_selected_film_cue_registers_a_row_still(self):
         shots = []
         marks = []
