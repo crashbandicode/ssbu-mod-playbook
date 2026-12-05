@@ -150,8 +150,10 @@ def run(ctx):
     reserve(ctx,name)
     with native.taking(ctx,"cloud-limit-on-load",420) as (proof,cue):
         proof["picker_before"] = native.settings(ctx)["player_character"]
-        selected = routes.set_player(ctx,"Cloud")
-        proof["picker_cloud"] = selected["verified"]["one_hot"]
+        # The live CSS fighter and the saved TrainingRooms picker are independent.
+        routes.reach_training(ctx, p1="Cloud", cpu=pair[1], stage="Battlefield")
+        proof["picker_cloud"] = native.settings(ctx)["player_character"]
+        require(proof["picker_cloud"] == proof["picker_before"], "stock CSS changed the saved Player pick")
         read = lambda: native.roles(ctx,pair=("Cloud",pair[1]))
         read()
         original = json.loads(observed_file(ctx,"settings.json"))["menu"]
@@ -203,7 +205,8 @@ def run(ctx):
                 else:
                     binding(ctx,docs,scratch,False)
             native.set_option(ctx,"saves","save_state_enable","toggle",original["save_state_enable"])
-            returned = routes.set_player(ctx,pair[0])
-            proof["picker_return"] = returned["verified"]["one_hot"]
+            routes.reach_training(ctx, p1=pair[0], cpu=pair[1], stage="Battlefield")
+            proof["picker_return"] = native.settings(ctx)["player_character"]
+            require(proof["picker_return"] == proof["picker_before"], "the saved Player pick changed")
             native.roles(ctx,pair=pair)
     return proof
