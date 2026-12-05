@@ -2,7 +2,7 @@
 
 These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS includes the gameplay assertion and, where the row calls for it, a verdict on the recorded picture. Use the row ID to select a procedure. The full card lineup was loaded on Eden. Hardware-specific rows are identified below.
 
-[Console testing guide](CONSOLE-TESTING.md)
+[Console testing guide](CONSOLE-TESTING.md) · [Roster, Eggs-ercise, hitbox choice and recordings](PRACTICE-ROW-STATUS.md)
 
 ## Break the Targets and waiting-room practice
 
@@ -12,12 +12,13 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | `footer-menu` | PASS | Exact native CPU footer reads 0.5.1 · release ceea2a54. Same take shows Start, Place targets, Paths, Hitboxes, Saved layouts and Run settings. |
 | `c1-solid` | PASS | The crosshair stopped at floor, wall and underside. The saved underside point persisted into Ready. |
 | `c-signed-retreat` | PASS | Crosshair leaves the lower-left slope on diagonal, down and left inputs while the original red target stays. Native signed outward distances are 17.91783, 12.24730 and 13.19104 world units. |
-| `c-face-slide` | PASS | Across top, side and underside the cursor moved tangentially. The underside sample remained on the open side with a 0.00000172-unit residual. |
+| `c-face-slide` | PASS | The cursor slid along the floor, side and underside. The largest underside residual was 0.00000491030 world units outward, within the 0.001-unit limit. |
 | `c-nearest-surfaces` | PASS | Held L selected floor, side platform and top platform. Moving along the top gave zero inward residual. Release kept the point and A retained the target. |
 | `c-exterior-surface` | PASS | Crosshair projects to the finite outer left face at (−79.9856033, −4.0807157), slides tangentially, then moves away after release. The native face and tangent witnesses identify precise contact. |
 | `c2-platform` | PASS | Ready kept the target on the platform line. The saved positions matched all five placement cases. |
 | `c3-edges` | PASS | The arrow pointed beyond each of the four screen edges. Each off-screen target survived Save and Ready. |
 | `c-one-frame-snap` | PASS | The paused platform point held its exact coordinates. A and Save remained pending until ZL committed the second anchor. |
+| `placing-controls-and-finish` | PASS | Placement went from three targets to two to zero. Mario’s jab finished the one-target race in three frames. Retry returned to Ready, then the original fighters and settings bytes returned. |
 | `b-hover` | needs a person | Hover removed the middle target and Undo removed the newest. Saved-layout and Save text covered the two button labels in the film. |
 | `b-grouped-handback` | PASS | B and Plus+B returned from menu and Preview. A fresh B then removed one target. |
 | `b-controls` | PASS | Plus, Plus+A and Plus+tilt opened Pause at time zero. Fresh Jab and right-stick inputs started the timer independently. |
@@ -62,10 +63,14 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 | --- | --- | --- |
 | `boot` | PASS | The native title and pinned plugin lineup passed admission. |
 | `training` | PASS | Both expected fighters reached the requested Training stage. |
+| `cpu-hitstun-followup` | PASS | At measured quarter speed, the native trace showed Hit, Jump and Air in order. The row restored normal speed. |
 | `cpu-always-dodge` | PASS | Link repeatedly spot-dodged and recovered in place for 430 native frames with both fighters at 0%. |
+| `cpu-close-jump` | PASS | Link remained idle when far away. Pikachu jumped up from below the platform, and Link rose 33.84 units with no attack. |
 | `cpu-sdi` | PASS | High Out increased separation by 15.39 units versus 11.59 in the control. The two hits dealt different damage. |
 | `cpu-clatter` | PASS | The grab lasted 92 observed frames with None and 21 with High. Both fighters separated without damage. |
 | `cpu-falling-aerial` | PASS | The first neutral aerial moved from 19 frames before the apex to five frames after it. |
+| `cpu-in-drift` | PASS | Forward Air moved zero units horizontally in the control and 14.20 units toward and past the opponent with In enabled. |
+| `cpu-hop-fastfall` | PASS | With matched starting damage, the CPU’s peak fell from 27.80 to 12.72 units and the observed airborne span fell from 41 to 14 frames. |
 | `cpu-crouch` | PASS | Link stood, crouched, then stood again. The native statuses were 0, 18 and 0. |
 | `display-menu-cycle` | PASS | All five menu tabs appeared before the return to Training. |
 | `display-strip-exchange` | PASS | The first exchange showed startup, active, recovery and hitstun. Idle preserved it, then the second hit added new history. |
@@ -101,6 +106,5 @@ These are the results for the TrainingRooms v0.5.1 shared procedures. A PASS inc
 
 These rows have no final Eden verdict yet.
 
-- hw-btt — `placing-controls-and-finish`
-- hw-cpu-vis — `cpu-hitstun-followup`, `cpu-close-jump`, `cpu-throw`, `cpu-pummel`, `cpu-in-drift`, `cpu-hop-fastfall`, `cpu-hidden`, `display-hit-hurt-grab`, `display-ganondorf`, `cpu-attack-angle`, `cpu-air-dodge`, `cpu-di`, `cpu-tech-roll`, `cpu-tech-hide`, `display-scrollback`, `display-pilot-information`, `display-olimar`, `cpu-autonomous-rolls`, `display-ridley-shape`, `fighters-respawn`, `display-stick-directions`
+- hw-cpu-vis — `cpu-throw`, `cpu-pummel`, `cpu-hidden`, `display-hit-hurt-grab`, `display-ganondorf`, `cpu-attack-angle`, `cpu-air-dodge`, `cpu-di`, `cpu-tech-roll`, `cpu-tech-hide`, `display-scrollback`, `display-pilot-information`, `display-olimar`, `cpu-autonomous-rolls`, `display-ridley-shape`, `fighters-respawn`, `display-stick-directions`
 - hw-saves — `v051-EF-SAV-03`, `EF-SAV-02`, `EF-SAV-05`
