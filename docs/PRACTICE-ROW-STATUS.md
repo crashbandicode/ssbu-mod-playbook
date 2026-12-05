@@ -72,7 +72,7 @@ Packet `hw-roster` · 28 rows
 | `form-byleth-p1` | PASS | P1 Byleth picker wrap and applied costumes c00, c01. |
 | `form-corrin-p1` | PASS | P1 Corrin picker wrap and applied costumes c00, c01. |
 | `form-hero-p1` | PASS | P1 Hero picker wrap and applied costumes c00, c01, c02, c03. |
-| `form-ic-cpu` | Rerun in progress | Awaiting the result of the repaired roster test. |
+| `form-ic-cpu` | PASS | The CPU picker wrapped to Popo. The purple c00 pair changed to red c04 and returned to purple with the matching HUD. |
 | `form-ic-p1` | PASS | P1 Ice Climbers picker wrap and applied costumes c00, c04. |
 | `form-inkling-p1` | PASS | P1 Inkling picker wrap and applied costumes c00, c01. |
 | `form-koopalings-p1` | PASS | P1 Bowser Jr. picker wrap and applied costumes c00, c01, c02, c03, c04, c05, c06, c07. |
@@ -90,9 +90,9 @@ Packet `hw-roster` · 28 rows
 | `cycle-player-numbered` | PASS | Donkey Kong, Link and Ness cycle back to the original Pikachu. |
 | `cycle-cpu-singleton` | PASS | CPU Pikachu returns to the parked Donkey Kong twice. |
 | `grey-mii` | console-only | The tested console has Brawler and Gunner with Swordfighter disabled. The available Eden saves do not provide that grid. |
-| `cycle-cpu-solo` | Rerun in progress | Awaiting the result of the repaired roster test. |
-| `cycle-player-solo` | Rerun in progress | Awaiting the result of the repaired roster test. |
+| `cycle-cpu-solo` | PASS | The marked CPU step showed one climber and the unmarked step showed the pair. Log continuity was not certifiable because the log rotated past the row window. |
+| `cycle-player-solo` | PASS | Direct selection kept the pair. The marked player step showed one climber and the unmarked step restored the pair. Log continuity was not certifiable because the log rotated past the row window. |
 | `cycle-six-preloaded` | PASS | All six CPU successors appeared. P1 stayed Pikachu. |
-| `cycle-preload-comparison` | Rerun in progress | Awaiting the result of the repaired roster test. |
-| `original-climbers-visible` | Rerun in progress | Awaiting the result of the repaired roster test. |
+| `cycle-preload-comparison` | Rerun in progress | The first run missed full residency before its first timed press. The second uses the five-second observations from the console procedure. |
+| `original-climbers-visible` | PASS | The original c04 lead and HUD persisted through pair, solo and pair. Log continuity was not certifiable because the log rotated past the row window. |
 | `original-climbers-owned` | PASS | The red c04 lead and HUD persist through pair, solo and pair. |
