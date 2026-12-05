@@ -17,6 +17,44 @@ import switch_hw
 
 
 class RosterEvidence(unittest.TestCase):
+    def test_identity_cycle_declarations_grade_the_native_hook_and_propagate_failure(self):
+        import runner
+
+        packet = HERE / "library/packets/hw-roster"
+        plan = json.loads((packet / "rows.json").read_bytes())
+        names = {"cycle-player-enabled", "cycle-player-numbered", "cycle-cpu-singleton",
+                 "cycle-cpu-solo", "cycle-player-solo"}
+        rows = {row["id"]: row for row in plan["rows"] if row["id"] in names}
+        self.assertEqual(set(rows), names)
+        for key, row in rows.items():
+            with self.subTest(row=key):
+                tool = object.__new__(runner.Runner)
+                tool.plan, tool.base, tool.current_row = plan, packet, row
+                tool.instances, tool.row_dir = {"offline": {}}, packet
+                tool.effects_passed, tool.empty_effect_hooks, tool.unverified_hooks = [], [], []
+                step, = row["steps"]
+                good = {"restored_fighters": {"frame": 777}, "settings_after_sha256": "original"}
+                with patch.object(runner, "load_step", return_value=Mock(return_value=good)):
+                    tool._step_run("offline", step)
+                self.assertEqual(tool.passed_status({}), "PASS")
+                tool.effects_passed.clear()
+                with patch.object(runner, "load_step", return_value=Mock(side_effect=RuntimeError("wrong fighter"))):
+                    with self.assertRaisesRegex(RuntimeError, "wrong fighter"):
+                        tool._step_run("offline", step)
+                self.assertFalse(tool.effects_passed)
+
+    def test_numbered_cycle_refuses_wrong_opposite_fighter_on_either_seat(self):
+        for seat in (0, 1):
+            expected = roster.seat_kinds(seat, 75)
+            wrong = list(expected)
+            wrong[1 - seat] = 1
+            sample = {"positions": {i: {"kind": kind} for i, kind in enumerate(wrong)}}
+            with self.subTest(seat=seat), patch.object(roster.routes, "fenced_positions", return_value=sample), \
+                    patch.object(roster.time, "monotonic", side_effect=[0, 0, 0, 0, 29]), \
+                    patch.object(roster.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "Expected the settled native roster"):
+                    roster.cycle(Mock(), seat, 75)
+
     def test_root_row_waits_for_handled_navigation_before_detecting_wrap(self):
         import fake_clock
         import test_setup_blocks

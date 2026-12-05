@@ -701,10 +701,10 @@
       "steps": [
         {
           "run": "roster.py:player_switch",
-          "check": true
+          "check": true,
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",
@@ -731,10 +731,10 @@
           "check": true,
           "args": {
             "numbered": true
-          }
+          },
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",
@@ -758,10 +758,10 @@
       "steps": [
         {
           "run": "roster.py:singleton",
-          "check": true
+          "check": true,
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",
@@ -815,10 +815,10 @@
           "check": true,
           "args": {
             "seat": 1
-          }
+          },
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",
@@ -845,10 +845,10 @@
           "check": true,
           "args": {
             "seat": 0
-          }
+          },
+          "effect": true
         }
       ],
-      "outcome": "visual",
       "footprint": [
         {
           "path": "settings.json",

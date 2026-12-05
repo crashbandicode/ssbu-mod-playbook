@@ -19,6 +19,18 @@ Run this family on an admitted offline Battlefield with Pikachu and Link. The sa
 
 Use canonical `record-read` on at most three cue crops per physical procedure. A zero score alone cannot grade a wrong hit, and an input acknowledgement cannot grade a contact. Positioning uses fresh fenced positions and native artwork to aim for the current disc. Every attempt stays in the uninterrupted row recording.
 
+### Grading a saved run
+
+Find the row ID in [the catalogue](catalog.json) and open its named `*-take.json` under `OUT/ROW/`. Open the original movie identified by `source`. For Eden, use the timestamps in `cues_after_first_bytes` with the corresponding `*-1080p-capture.mp4`. For Switch, use the finalized row recording and `marks[].seconds`. Follow the named cues in this run, including the frames just before and after contact. The catalogue gives the required on-screen observations for each physical procedure.
+
+Once every picture clause is visible, record the movie filename, cue times and observations. From `tools/eden-runner`, use a fresh registered PNG from `OUT/ROW.json` as the still. Replace the uppercase arguments with this run’s paths and values.
+
+```text
+python3 runner.py record-read MANIFEST --out OUT --rows ROW --reader NAME --verdict PASS --text "MOVIE, CUE TIMES, OBSERVATIONS" --still OUT/ROW/REGISTERED.png
+```
+
+Use `--verdict FAIL` when the original clearly shows contrary behavior. If a required target, number or contact cannot be identified, retain `RAN-UNVERIFIED` and say what the movie leaves unresolved. The runner records a machine verdict directly for declared effect checks.
+
 After `eggs-cold-set`, retain its `departure.json` and stop at the row boundary. The session coordinator owns the shared relaunch with settings preserved and read-only Training admission. Run `eggs-cold-admission` to compare SHA at native Main before any Training menu edit and again after entry. Continue `eggs-cold-read` in the same evidence directory and its new boot. A mismatch in the first settings read or the boot identity requires setup correction before additional input. At terminal cleanup, close the game, restore the session-owned baseline files and verify their hashes and listings.
 
 ### Live disc reset
@@ -35,3 +47,5 @@ The two Juggler rows use the same Battlefield Training admission and physical pa
 | juggler-hit | Choose CPU 1. Place Link at (0, 28), 60%, and Pikachu at (−1, 0). In an early live attempt hold the measured Jump button for 155 ms. Start the 60 ms mapped Attack 77 ms after Jump begins. Require the same attempt to show increased native hits and Link damage above 60%. Return the wizard to the original card geometry and restore the CPU level. | v051-juggler-hit |
 
 Both rows read wizard coordinates, Ready, attempts and hits from tr.practice. Fenced position reads identify the two fighters, floor/air state, damage and restored poses. The scorer does not export the attacking hitbox. Review the native Preview and landed or strike captures from the marked movie. The 0.5.1 physical control used X then A on its active tag. The runner measures the active buttons again on the rehearsal boot.
+
+To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)
