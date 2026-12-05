@@ -86,7 +86,7 @@
       "row": "eggs-reset",
       "coverage": "Physical reset on a live scored Random disc changes Eggs 1 to 0 and leaves disc_target live with identical settings bytes.",
       "physical": "hw-console/rows/v051-EF-FS-14/verdict.json",
-      "review": "live-disc-reset-take.json. At “live disc with one point” and “fresh live disc at zero”, find a numbered disc on both sides of L+R+A and read Eggs 1 then 0. The zero-score HUD alone leaves the after-reset number unverified.",
+      "review": "live-disc-reset-take.json. From idle, read the scored floor egg’s #N at Eggs 0, its settled successor’s #N at Eggs 1, and the settled numbered disc at Eggs 0 after L+R+A. Both Random assignments must be in the saved pair; repeats are valid. An inherited live point covers only reset. If a disc number cannot be identified, leave its clause pending.",
       "remaining": "New Eden execution and independent review."
     },
     {
