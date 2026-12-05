@@ -119,7 +119,9 @@ class ConsolePhasesTests(unittest.TestCase):
         self.assertEqual(self.children[0].wait(timeout=8), 0)
         actions = [v for v in self.events() if v['phase'] != 'watch']
         self.assertEqual([v['phase'] for v in actions], ['open', 'up', 'run', 'down', 'close'])
-        self.assertEqual({v['pid'] for v in actions}, {self.children[0].pid})
+        worker = json.loads((self.run / 'console-owner' / 'started.json').read_text(encoding='utf-8'))
+        self.assertEqual({v['pid'] for v in actions}, {worker['pid']})
+        self.assertNotEqual(worker['pid'], os.getpid())
         self.assertEqual(len(self.children), 1)
 
     def test_dead_worker_never_reopens_run_and_only_down_can_recover(self):
