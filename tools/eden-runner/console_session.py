@@ -148,6 +148,7 @@ def prepare_fallback(config, original, out, resolve):
         raise ValueError("bridge_fallback requires the exact fallback source and pins")
     fallback = deepcopy(config)
     fallback.pop("peer", None)
+    fallback.pop("manual_guest_authorization", None)
     fallback["rig"]["pins"] = resolve(spec["pins"])
     fallback["ftp"]["source"] = resolve(spec["source"])
     fallback["packets"] = []
@@ -208,6 +209,7 @@ def validate(config, *, dry_run=False, session_out=None):
     gates = []
     names = set()
     boot_probes = []
+    needs_manual_guest = False
     for packet in config["packets"]:
         fresh_boot = not boot_probes or bool(packet.get("new_boot"))
         if fresh_boot:
@@ -253,6 +255,7 @@ def validate(config, *, dry_run=False, session_out=None):
                        if step.get("run") == "routes_online:ldn_join"):
                 raise ValueError(f"{name}: paired Join needs a person at the guest fighter pick; "
                                  "materialize this row with manual_guest_pick enabled")
+            needs_manual_guest = True
             boot_probes[-1].append((name, "ldn-native-join"))
         ordered = packet.get("ordered_leave", False)
         if type(ordered) is not bool or (ordered and (
@@ -265,6 +268,12 @@ def validate(config, *, dry_run=False, session_out=None):
             raise ValueError(f"{name}: needs per-row OBS files on sw")
         gates.append({"packet": name, "selected": selected, "sha256": hash_file(manifest),
                       "inputs": runner.packet_gate.inputs_identity(manifest.parent, plan)})
+    grant = config.get("manual_guest_authorization")
+    if grant is not None and not needs_manual_guest:
+        raise ValueError("manual guest authorization needs the selected assisted Join row")
+    if needs_manual_guest and not dry_run:
+        from ldn_admission import manual_pick_authorization
+        manual_pick_authorization(grant, session_out)
     if not all(boot_probes):
         raise ValueError("each owned title boot needs a native gameplay control measurement")
     result = {"packets": gates, "dbi_mode": custody, "boot_control_probes": boot_probes, "plugins": pins,
@@ -299,6 +308,7 @@ class Console:
         self.pins = load(config["rig"]["pins"])
         self.history_path = self.out / "session-journal.json"
         self.history = load(self.history_path) if self.history_path.exists() else []
+        self.manual_guest_authorization = None
 
     def mark(self, stage, state, **detail):
         import datetime
@@ -386,7 +396,9 @@ class Console:
             paths[name] = str(directory)
             atomic_json(index, paths)
             def execute():
-                result = console_rows.play_packet(packet, self.rig, self.baseline, directory)
+                options = ({"manual_guest_authorization": self.manual_guest_authorization}
+                           if self.manual_guest_authorization else {})
+                result = console_rows.play_packet(packet, self.rig, self.baseline, directory, **options)
                 if result != "DONE":
                     raise RuntimeError(f"{name}: runner ended {result}")
             self.stage("packet-" + name, execute)
@@ -541,6 +553,9 @@ class Console:
             raise
 
     def run(self):
+        if grant := self.config.get("manual_guest_authorization"):
+            from ldn_admission import bind_manual_pick_authorization
+            self.manual_guest_authorization = bind_manual_pick_authorization(grant, self.out)
         self.stage("claimed", self.rig.claim)
         try:
             self.stage("recording", self.rig.start_obs)
@@ -566,8 +581,9 @@ class Console:
             finally:
                 self.rig.peer = None
                 if self.rig.state.get("navigation_stop"):
-                    self.mark("handback", "stopped", reason="unrecognized native dialog",
-                              observation=self.rig.state["navigation_stop"])
+                    stop = self.rig.state["navigation_stop"]
+                    self.mark("handback", "stopped", reason=stop.get("reason", "unrecognized native dialog"),
+                              observation=stop)
                 elif self.done("admitted"):
                     self.cleanup()
                 else:

@@ -119,6 +119,8 @@ def _ldn_join(ctx, host, guest, cap, guest_fighter, manual_guest_pick=False):
     if type(manual_guest_pick) is not bool or (manual_guest_pick and guest_fighter is not None):
         raise ValueError("Hand-driven guest pick requires explicit opt-in and no automatic fighter")
     io = ldn_admission.BridgeJoin(ctx, host, guest)
+    if manual_guest_pick:
+        io.enable_manual_pick()
     ready_guest = None
     if guest_fighter is not None:
         io.routes.fighter_entry(guest_fighter)
@@ -131,6 +133,8 @@ def _ldn_join(ctx, host, guest, cap, guest_fighter, manual_guest_pick=False):
     except RuntimeError as error:
         reason = str(error)
         io.save("stopped", {"reason": reason, "elapsed_s": round(io.now() - start, 3)})
+        if isinstance(error, ldn_admission.ManualPickExpired):
+            raise
         try:
             recovery = io.close_known_guest_dialog(reason)
         except RuntimeError as cleanup_error:
