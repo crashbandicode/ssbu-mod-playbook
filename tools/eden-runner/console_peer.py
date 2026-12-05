@@ -86,6 +86,8 @@ class Peer:
         tool.ldn_join_journal = self.out.parent / "rig/ldn-join-dispatched"
         tool.verify_ldn_peer = self.verify
         tool.peer_ui = lambda seat, cap: self.call("ui", cap=cap) if seat == "peer" else self.wrong_seat()
+        tool.peer_block = self.practice
+        tool.peer_settings = self.room_settings
         tool.host_ldn_peer = lambda seat, unpublished_create, fighter=None: self.call(
             "host", unpublished_create=unpublished_create, fighter=fighter) if seat == "peer" else self.wrong_seat()
         tool.peer_native = self.native
@@ -94,6 +96,16 @@ class Peer:
     @staticmethod
     def wrong_seat():
         raise ValueError("peer request addressed to another seat")
+
+    def practice(self, seat, provider, cap):
+        if seat != "peer" or provider != "tr.practice":
+            raise ValueError("unsupported remote room provider")
+        return self.call("practice", cap=cap)
+
+    def room_settings(self, seat, cap):
+        if seat != "peer":
+            self.wrong_seat()
+        return self.call("room-settings", cap=cap)
 
     def native(self, seat, fresh, cap, roster_entries):
         if seat != "peer":

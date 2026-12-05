@@ -4529,9 +4529,13 @@ def main(argv=None):
         tool.capture_fixtures = bool(args.capture_fixtures or args.mode == 'capture-fixture')
         if args.fixture_session:
             import eden_checkout
-            if len(instances) != 1 and not args.on:
-                parser.error("--fixture-session needs --on for a multi-instance packet")
-            eden_checkout.bind(tool, args.fixture_session, args.instances, args.on or next(iter(instances)))
+            local_seats = [key for key, value in instances.items() if not value.get("managed_peer")]
+            if not args.on and len(local_seats) != 1:
+                parser.error("--fixture-session needs --on for multiple local guests")
+            instance = args.on or local_seats[0]
+            if instance not in local_seats:
+                parser.error("a remote peer has its own fixture checkout")
+            eden_checkout.bind(tool, args.fixture_session, args.instances, instance)
         result = tool.run(only)
         if result == 'REVIEW':
             return 4

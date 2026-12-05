@@ -86,12 +86,13 @@ def inventory(ctx):
     return docs
 
 
-def next_name(docs):
-    names = {doc["name"] for doc in docs.values() if doc["stage"] == 0}
+def next_name(docs, stage=0):
+    stage_name = {0: "Battlefield", 2: "Big Battlefield"}[stage]
+    names = {doc["name"] for doc in docs.values() if doc["stage"] == stage}
     n = 1
-    while f"Layout {n} · Battlefield" in names:
+    while f"Layout {n} · {stage_name}" in names:
         n += 1
-    stem = f"layouts/layout-{n}-battlefield"
+    stem = f"layouts/layout-{n}-" + stage_name.lower().replace(" ", "-")
     path = stem+".json"
     suffix = 2
     while path in docs:
@@ -100,9 +101,9 @@ def next_name(docs):
     return path
 
 
-def prepare_save(ctx):
+def prepare_save(ctx, stage=0):
     docs = inventory(ctx)
-    name = next_name(docs)
+    name = next_name(docs, stage)
     if file_bytes(ctx, name, missing_ok=True) is not None:
         raise RuntimeError(f"Uninventoried layout already exists: {name}")
     # A failed run still tells checkout which newly allocated ID to inspect.

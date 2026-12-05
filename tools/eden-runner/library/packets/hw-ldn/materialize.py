@@ -2,12 +2,43 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 
 
-MODES = ("peer-host", "rooms-list", "native-join", "already-joined")
+STANDALONE_MODES = ("peer-host", "rooms-list", "native-join", "already-joined")
+MODES = (*STANDALONE_MODES, "paired-session", "boot")
+TILE_COMMIT = "fdea33844c83c55aec6ac2f63494257eb1df5db8"
+TILE_SHA256 = "20b78d524aaca3d66ecf8411271dec6a911fa68e9dc86ad803f07e8cff11677d"
 SHA = re.compile("[0-9a-f]{64}")
+
+
+def release_pin(proof, role):
+    if (not isinstance(proof, dict) or set(proof) != {"commit", "nro_sha256"}
+            or not isinstance(proof["commit"], str) or not re.fullmatch("[0-9a-f]{40}", proof["commit"])
+            or not isinstance(proof["nro_sha256"], str) or not SHA.fullmatch(proof["nro_sha256"])):
+        raise ValueError(f"Explicit {role} pin requires a source commit and release NRO SHA-256")
+    return proof
+
+
+def require_full_card(lineup):
+    assets = lineup.get("assets")
+    stamp = lineup.get("stamp")
+    groups = {
+        "ultimate/mods/": ("mods_files", 585),
+        "ultimate/arcropolis/config/": ("arcropolis_config_files", 6),
+        "ultimate/arcropolis/resources/": ("arcropolis_resource_files", 8),
+    }
+    if (not isinstance(assets, dict) or len(assets) != 599 or not isinstance(stamp, dict)
+            or stamp.get("files") != 20 or not re.fullmatch(r"[0-9]{8}-[0-9]{4}Z", str(stamp.get("stamp", "")))
+            or not all(isinstance(stamp.get(key), str) and SHA.fullmatch(stamp[key])
+                       for key in ("sums_sha256", "asset_sums_sha256"))
+            or not all(stamp.get(key) == count
+                       and sum(path.startswith(prefix) for path in assets) == count
+                       for prefix, (key, count) in groups.items())
+            or not all(PurePosixPath(path).as_posix() == path and ".." not in PurePosixPath(path).parts
+                       and isinstance(sha, str) and SHA.fullmatch(sha) for path, sha in assets.items())):
+        raise ValueError("Expected the full stamped card with 599 verified asset pins")
 
 
 def pair_inputs(pair):
@@ -37,28 +68,95 @@ def pair_inputs(pair):
     return sources
 
 
+def add_guest_course(plan, join, match):
+    step = "joined_course.py:run"
+    row = {
+        "id": "ldn-joined-course", "on": "sw", "role": "test",
+        "start": join["end"], "end": match["start"], "on_failure": "continue",
+        "budget_min": 6, "outcome": "visual",
+        "reads": [
+            "ssbu.ui:screen", "tr.menu:open", "tr.menu:editor", "tr.practice:game",
+            "tr.practice:phase", "tr.practice:wizard.step", "tr.practice:target.count",
+            "tr.practice:wizard.x", "tr.practice:wizard.y",
+        ],
+        "footprint": [{"path": "settings.json", "restore": "baseline"}],
+        "steps": [{"run": step, "check": True, "effect": True}],
+        "clauses": [
+            {"id": "native-guest-save-remove-restore", "effect": "run:" + step},
+            {"id": "joined-course-picture", "visual": True},
+        ],
+    }
+    plan["rows"].insert(plan["rows"].index(match), row)
+    plan.setdefault("gates", {})["both-native-ready"] = {
+        "kind": "hook", "module": "paired.py", "function": "ready_picture", "cap": 8,
+    }
+    match["start_gate"] = "both-native-ready"
+    match["recover"] = [{"run": "paired.py:recover_joined", "check": True}]
+    match["reads"].extend(("tr.menu:open", "tr.practice:game", "tr.practice:phase"))
+
+
 def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_create=None,
-                hardware=False, bridge_pin=None):
+                hardware=False, bridge_pin=None, tile_tree=None, seat=None, interface=None, training_pin=None,
+                commit=None, nro_sha256=None, guest_course=False):
     if mode not in MODES:
         raise ValueError(f"Unknown Local Wireless packet mode: {mode}")
     if not tree.is_dir() or not bridge_tree.is_dir():
         raise ValueError("Expected both pinned source trees")
     src = Path(__file__).resolve().parent
-    plan = json.loads((src / (mode + ".rows.json")).read_bytes())
+    paired_session = mode == "paired-session"
+    if guest_course and not paired_session:
+        raise ValueError("--guest-course requires paired-session")
+    boot = mode == "boot"
+    guest_boot = paired_session and interface is not None
+    if guest_boot:
+        if seat not in (None, "sw"):
+            raise ValueError("The owned paired Eden guest must use canonical seat sw")
+        seat = "sw"
+    if boot or guest_boot:
+        if hardware:
+            raise ValueError("This privately owned boot packet is only for native Eden")
+        if (not isinstance(seat, str) or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,31}", seat)
+                or not isinstance(interface, str) or interface == "lo"
+                or not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}", interface)):
+            raise ValueError("Native Eden boot needs one explicit seat and admitted network interface")
+    elif seat is not None or interface is not None:
+        raise ValueError("Seat and interface apply only to the owned boot packet")
+    join = mode in ("native-join", "paired-session", "boot")
+    need_pair = mode in ("already-joined", "paired-session")
+    if bool(pair) != need_pair:
+        raise ValueError("Provide a private pair profile for already-joined or paired-session")
+    initial = "peer-host" if paired_session else mode
+    plan = json.loads((src / (initial + ".rows.json")).read_bytes())
+    if paired_session:
+        plan["about"] = "Owned peer, native discovery, one Join and paired match in the same Eden visit"
+        for part in STANDALONE_MODES[1:]:
+            incoming = json.loads((src / (part + ".rows.json")).read_bytes())
+            if incoming["target"] != plan["target"] or incoming["segments"]:
+                raise ValueError(f"{part}: unexpected root target or private segments")
+            plan["rows"].extend(incoming["rows"])
+        for previous, current in zip(plan["rows"], plan["rows"][1:]):
+            current["start"] = previous["end"]
     lineup = json.loads(pins.read_bytes())
     target = plan["target"]
+    if (commit is None) != (nro_sha256 is None):
+        raise ValueError("Pass --commit and --nro-sha256 together")
+    if training_pin is not None and commit is not None:
+        raise ValueError("Use one explicit TrainingRooms release pin")
+    training = None
+    if training_pin is not None:
+        training = release_pin(json.loads(training_pin.read_bytes()), "TrainingRooms")
+    elif commit is not None:
+        training = release_pin({"commit": commit, "nro_sha256": nro_sha256}, "TrainingRooms")
+    if training is not None:
+        target["plugin"].update(training)
     if bridge_pin is not None:
-        proof = json.loads(bridge_pin.read_bytes())
-        if (not isinstance(proof, dict) or set(proof) != {"commit", "nro_sha256"}
-                or not isinstance(proof["commit"], str) or not re.fullmatch("[0-9a-f]{40}", proof["commit"])
-                or not isinstance(proof["nro_sha256"], str) or not SHA.fullmatch(proof["nro_sha256"])):
-            raise ValueError("Explicit bridge pin requires a source commit and release NRO SHA-256")
-        if mode == "native-join" and (
+        proof = release_pin(json.loads(bridge_pin.read_bytes()), "bridge")
+        if join and (
                 proof["commit"] == target["bridge"]["commit"] or proof["nro_sha256"] == target["bridge_sha256"]):
             raise ValueError("Narrow native Join requires an explicit non-legacy bridge pin")
         target["bridge"]["commit"] = proof["commit"]
         target["bridge_sha256"] = proof["nro_sha256"]
-    elif mode == "native-join":
+    elif join:
         raise ValueError("Narrow native Join requires an explicit bridge pin")
     plugins = lineup["plugins"]
     if (len(plugins) != 21 or plugins.get("libtraining_rooms.nro") != target["plugin"]["nro_sha256"]
@@ -67,24 +165,65 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
         raise ValueError("Full 21-entry card lineup does not match the exact TrainingRooms and bridge pins")
     target["plugin"]["tree"] = str(tree.resolve())
     target["bridge"]["tree"] = str(bridge_tree.resolve())
-    if bool(pair) != (mode == "already-joined"):
-        raise ValueError("Provide a private pair profile only for the already-joined packet")
+    if boot or guest_boot or training is not None:
+        require_full_card(lineup)
+    if boot or guest_boot:
+        if plugins.get("libssbu_tile_cursor.nro") != TILE_SHA256:
+            raise ValueError("Native Eden boot needs the pinned Tile Cursor")
+        owned_boot = json.loads((src / "boot.rows.json").read_bytes()) if guest_boot else plan
+        for row in owned_boot["rows"]:
+            row["on"] = seat
+        owned_boot["rows"][0]["steps"][0]["args"] = {"interface": interface}
     if unpublished_create is not None:
-        if mode != "peer-host" or unpublished_create not in ("allow", "refuse"):
+        if initial != "peer-host" or unpublished_create not in ("allow", "refuse"):
             raise ValueError("Unpublished Create policy applies only to peer hosting")
         plan["rows"][0]["steps"][0]["args"] = {"unpublished_create": unpublished_create}
     sources = pair_inputs(pair) if pair else {}
+    if paired_session:
+        if (tile_tree is None or not tile_tree.is_dir()
+                or plugins.get("libssbu_tile_cursor.nro") != TILE_SHA256):
+            raise ValueError("Paired registration requires the exact Tile Cursor source tree and pinned release")
+        target["repos"] = {"tile": {"tree": str(tile_tree.resolve()), "commit": TILE_COMMIT}}
+        target["providers"] = {"tile.cursor": {"repo": "tile", "files": ["src/provider.rs"]}}
+        pair_settings = json.loads(sources["pair.json"])
+        host, listing, join_row, match = plan["rows"]
+        host["steps"][0].setdefault("args", {})["fighter"] = pair_settings["host"]["fighter"]
+        join_row["steps"][0]["args"] = {"guest_fighter": pair_settings["guest"]["fighter"], "cap": 60}
+        if not hardware:
+            listing["steps"][0]["args"] = {"native_film": True}
+            join_row["steps"][0]["args"]["native_film"] = True
+            match["steps"][0]["args"] = {"guest_native_film": True}
+        for row in (host, join_row):
+            row["reads"].extend(f"tile.cursor:{key}" for key in (
+                "screen", "local.token", "placed.kind", "placed.name", "placed.form", "carried",
+            ))
+        join_row["reads"].append("ssbu.ui:screen.context")
+        if guest_boot:
+            for key in ("start", "gates", "setup"):
+                plan[key] = owned_boot[key]
+            host["start"] = owned_boot["rows"][-1]["end"]
+            plan["rows"] = owned_boot["rows"] + plan["rows"]
+        if guest_course:
+            add_guest_course(plan, join_row, match)
     if bridge_pin is not None:
         sources["bridge-release-pin.json"] = (json.dumps(proof, indent=2) + "\n").encode()
+    if training is not None:
+        sources["training-release-pin.json"] = (json.dumps(training, indent=2) + "\n").encode()
     if hardware:
         plan["session_recording"] = {
             "on": "sw", "marks": ["row-start", "shot", "row-end"], "per_row_files": True,
         }
     out.mkdir(parents=True, exist_ok=False)
-    for name in ("paired.py", "bindings.json", "catalog.json"):
+    hooks = ("boot.py",) if boot else ("paired.py",)
+    if guest_boot:
+        hooks += ("boot.py",)
+    for name in (*hooks, "bindings.json", "catalog.json"):
         (out / name).write_bytes((src / name).read_bytes())
     if pair:
         (out / "private").mkdir()
+    if guest_course:
+        (out / "joined_course.py").write_bytes((src / "joined_course.py").read_bytes())
+        (out / "course_io.py").write_bytes((src.with_name("tr-smoke") / "course_io.py").read_bytes())
     for name, data in sources.items():
         (out / name).write_bytes(data)
     (out / "card-pins.json").write_text(json.dumps(lineup, indent=2) + "\n")
@@ -101,6 +240,13 @@ if __name__ == "__main__":
     cli.add_argument("--pins", type=Path, required=True)
     cli.add_argument("--pair", type=Path)
     cli.add_argument("--hardware", action="store_true")
+    cli.add_argument("--guest-course", action="store_true", help="include the optional joined guest BTT Save and Load row")
     cli.add_argument("--bridge-pin", type=Path)
+    cli.add_argument("--training-pin", type=Path, help="an explicit published TrainingRooms release receipt")
+    cli.add_argument("--commit", help="nominal TrainingRooms release commit")
+    cli.add_argument("--nro-sha256", help="nominal TrainingRooms release NRO SHA-256")
+    cli.add_argument("--seat", help="the single canonical instance key for boot")
+    cli.add_argument("--interface", help="admitted real network interface for boot, or to prepend the owned Eden guest boot in paired-session")
+    cli.add_argument("--tile-tree", type=Path, help="Tile Cursor source for paired-session fighter registration")
     cli.add_argument("--unpublished-create", choices=("allow", "refuse"))
     materialize(**vars(cli.parse_args()))

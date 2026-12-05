@@ -27,7 +27,21 @@
       "end": "switch-native-list",
       "on_failure": "stop",
       "budget_min": 3,
-      "reads": [],
+      "reads": [
+        "ssbu.ui:screen",
+        "ssbu.ui:observation.active",
+        "ssbu.ui:input.owner",
+        "ssbu.ui:input.ready",
+        "ssbu.ui:dialog",
+        "ssbu.ui:focus.id",
+        "ssbu.ui:focus.index",
+        "ssbu.ui:focus.label",
+        "ssbu.ui:ldn.room.key",
+        "ssbu.ui:ldn.room.rows",
+        "ssbu.ui:ldn.room.key.count",
+        "ssbu.ui:ldn.room.ready",
+        "ssbu.ui:ldn.scan.generation"
+      ],
       "outcome": "visual",
       "steps": [
         {

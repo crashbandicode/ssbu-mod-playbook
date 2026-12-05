@@ -61,3 +61,36 @@ class PeerTests(unittest.TestCase):
         for name in ("game.load", "input.inject", "debug.write", "settings.set"):
             with self.subTest(method=name), self.assertRaisesRegex(ValueError, "unsupported"):
                 host.request("control", {"method":name, "params":{}})
+
+
+    def test_room_readbacks_are_limited_and_stay_on_the_managed_peer(self):
+        tool = Mock()
+        tool._frame_sources = {}
+        self.peer.attach(tool)
+        self.peer.call.return_value = {"name": "tr.practice", "values": {}}
+        self.assertEqual(tool.peer_block("peer", "tr.practice", 4)["name"], "tr.practice")
+        self.peer.call.assert_called_once_with("practice", cap=4)
+        self.peer.call.reset_mock()
+        with self.assertRaises(ValueError):
+            tool.peer_block("peer", "tr.menu", 4)
+        with self.assertRaises(ValueError):
+            tool.peer_settings("sw", 4)
+        self.peer.call.assert_not_called()
+        tool.peer_settings("peer", 4)
+        self.peer.call.assert_called_once_with("room-settings", cap=4)
+
+    def test_host_dispatches_only_fixed_room_read_providers(self):
+        from unittest.mock import patch
+
+        host = object.__new__(Host)
+        host.ctx, host.claim, host.reader = Mock(), Mock(), Mock()
+        host.reader.read.return_value.block = {"name": "tr.practice"}
+        self.assertEqual(host.request("practice", {"cap": 4}), {"name": "tr.practice"})
+        host.reader.read.assert_called_once_with("tr.practice", 4)
+        with patch("routes.room_options_observation", return_value={"source": "file"}) as read:
+            self.assertEqual(host.request("room-settings", {"cap": 4}), {"source": "file"})
+            read.assert_called_once_with(host.ctx, 4)
+        with self.assertRaises(ValueError):
+            host.request("practice", {"cap": 4, "provider": "tr.menu"})
+        with self.assertRaises(ValueError):
+            host.request("room-settings", {"cap": 99})

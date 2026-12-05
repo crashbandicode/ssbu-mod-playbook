@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -54,10 +53,9 @@ class Host:
         if (plugin["commit"], plugin["nro_sha256"], self.seat["app"]["sha256"]) != (
                 expected["source_commit"], expected["plugin_sha256"], expected["executable_sha256"]):
             raise ValueError("peer build or staged application differs")
-        source = subprocess.check_output(["git", "-C", plugin["tree"], "rev-parse", "--verify",
-                                          plugin["commit"] + "^{commit}"], text=True).strip()
-        if source != expected["source_commit"]:
-            raise ValueError("peer source pin does not resolve")
+        admission = runner.up_check(self.manifest)
+        if admission["errors"]:
+            raise ValueError("peer packet or staged source pin did not qualify: " + str(admission["errors"]))
         if digest(Path(self.seat["app"]["path"])) != expected["executable_sha256"]:
             raise ValueError("staged Eden executable differs")
         self.tool = self.ctx = None
@@ -169,6 +167,13 @@ class Host:
             return self.identity(args["boot"])
         if op == "ui":
             return self.reader.read("ssbu.ui", args["cap"]).block
+        if op in ("practice", "room-settings"):
+            if set(args) != {"cap"} or type(args["cap"]) not in (int, float) or not 1 <= args["cap"] <= 8:
+                raise ValueError("invalid bounded room observation")
+            self.claim()
+            if op == "practice":
+                return self.reader.read("tr.practice", args["cap"]).block
+            return routes.room_options_observation(self.ctx, args["cap"])
         if op == "native":
             return routes.native_state(self.ctx, fresh=tuple(args["fresh"]), cap=args["cap"],
                                        roster_entries=tuple(args["roster_entries"]))

@@ -5,7 +5,9 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -32,14 +34,26 @@ class Materialization(unittest.TestCase):
         self.tree.mkdir()
         self.pin = self.root / "card-pins.json"
         target = json.loads((PACKET / "peer-host.rows.json").read_bytes())["target"]
-        self.plugins = {f"fixture-{i}.nro": "e" * 64 for i in range(19)}
+        self.plugins = {f"fixture-{i}.nro": "e" * 64 for i in range(18)}
         self.plugins.update({"libtraining_rooms.nro": target["plugin"]["nro_sha256"],
-                             "libssbu_hw_bridge.nro": target["bridge_sha256"]})
+                             "libssbu_hw_bridge.nro": target["bridge_sha256"],
+                             "libssbu_tile_cursor.nro": materialize.TILE_SHA256})
         self.write_pins()
         self.pair = self.pair_profile()
 
     def write_pins(self):
         self.pin.write_text(json.dumps({"plugins": self.plugins}), encoding="utf-8")
+
+    def full_pins(self):
+        groups = {"ultimate/mods": (585, "mods_files"),
+                  "ultimate/arcropolis/config": (6, "arcropolis_config_files"),
+                  "ultimate/arcropolis/resources": (8, "arcropolis_resource_files")}
+        stamp = {"stamp": "20261201-1249Z", "files": 20, "sums_sha256": "a" * 64,
+                 "asset_sums_sha256": "b" * 64}
+        stamp.update({name: count for count, name in groups.values()})
+        return {"plugins": dict(self.plugins), "stamp": stamp,
+                "assets": {f"{group}/test-{i}": "f" * 64 for group, (count, _) in groups.items()
+                           for i in range(count)}}
 
     def pair_profile(self):
         data = {}
@@ -87,6 +101,128 @@ class Materialization(unittest.TestCase):
         self.assertEqual(plan["session_recording"]["on"], "sw")
         self.assertEqual(plan["rows"][0]["steps"][0]["run"], "routes_online:ldn_join")
 
+    def test_paired_session_chains_all_four_owned_rows_without_falling_back_to_old_pin(self):
+        with self.assertRaisesRegex(ValueError, "explicit"):
+            self.make("paired-session", pair=self.pair)
+        new = {"commit": "a" * 40, "nro_sha256": "1" * 64}
+        pin = self.root / "qualified.json"
+        pin.write_text(json.dumps(new), encoding="utf-8")
+        self.plugins["libssbu_hw_bridge.nro"] = new["nro_sha256"]
+        self.write_pins()
+        with self.assertRaisesRegex(ValueError, "Tile Cursor"):
+            self.make("paired-session", bridge_pin=pin, pair=self.pair)
+        plan = self.make("paired-session", bridge_pin=pin, pair=self.pair,
+                         unpublished_create="allow", tile_tree=self.tree)
+        self.assertNotIn("session_recording", plan)
+        self.assertEqual(plan["target"]["bridge"]["commit"], new["commit"])
+        self.assertEqual(plan["target"]["bridge_sha256"], new["nro_sha256"])
+        rows = plan["rows"]
+        self.assertEqual([r["id"] for r in rows], [
+            "ldn-peer-host", "ldn-rooms-list", "ldn-native-join", "ldn-already-joined",
+        ])
+        self.assertEqual([r["on"] for r in rows], ["peer", "sw", "sw", "peer"])
+        self.assertEqual([plan["start"], *(r["end"] for r in rows[:-1])],
+                         [r["start"] for r in rows])
+        self.assertEqual(rows[0]["steps"][0]["args"], {"fighter": 67, "unpublished_create": "allow"})
+        self.assertEqual(rows[2]["steps"][0]["args"]["guest_fighter"], 8)
+        self.assertEqual(json.loads((self.root / "paired-session" / "bridge-release-pin.json").read_bytes()), new)
+
+    def test_guest_course_is_opt_in_and_recovers_the_same_joined_visit_before_match(self):
+        with self.assertRaisesRegex(ValueError, "paired-session"):
+            self.make("peer-host", guest_course=True)
+        pin = self.root / "bridge-new.json"
+        new = {"commit": "f" * 40, "nro_sha256": "e" * 64}
+        pin.write_text(json.dumps(new))
+        self.plugins["libssbu_hw_bridge.nro"] = new["nro_sha256"]
+        self.write_pins()
+        plan = self.make("paired-session", bridge_pin=pin, pair=self.pair,
+                         tile_tree=self.tree, guest_course=True)
+        rows = plan["rows"]
+        self.assertEqual([row["id"] for row in rows], [
+            "ldn-peer-host", "ldn-rooms-list", "ldn-native-join", "ldn-joined-course", "ldn-already-joined",
+        ])
+        join, course, match = rows[-3:]
+        self.assertEqual(course["on"], "sw")
+        self.assertEqual(join["end"], course["start"])
+        self.assertEqual(course["end"], match["start"])
+        self.assertEqual(course["on_failure"], "continue")
+        self.assertEqual(course["footprint"], [{"path": "settings.json", "restore": "baseline"}])
+        self.assertEqual(course["steps"], [{"run": "joined_course.py:run", "check": True, "effect": True}])
+        self.assertEqual(match["start_gate"], "both-native-ready")
+        self.assertEqual(match["recover"], [{"run": "paired.py:recover_joined", "check": True}])
+        self.assertEqual(plan["gates"][match["start_gate"]]["function"], "ready_picture")
+        for name in ("joined_course.py", "course_io.py"):
+            self.assertTrue((self.root / "paired-session" / name).is_file())
+
+    def test_owned_boot_is_bound_to_one_seat_interface_and_full_card(self):
+        new = {"commit": "a" * 40, "nro_sha256": "1" * 64}
+        pin = self.root / "qualified.json"
+        pin.write_text(json.dumps(new), encoding="utf-8")
+        self.plugins["libssbu_hw_bridge.nro"] = new["nro_sha256"]
+        self.write_pins()
+        args = {"bridge_pin": pin, "seat": "sw", "interface": "test-eth0"}
+        with self.assertRaisesRegex(ValueError, "stamped"):
+            self.make("boot", **args)
+        data = self.full_pins()
+        self.pin.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "native Eden"):
+            self.make("boot", hardware=True, **args)
+        plan = self.make("boot", **args)
+        self.assertEqual([row["id"] for row in plan["rows"]], ["pretitle", "stock-main"])
+        self.assertEqual([row["on"] for row in plan["rows"]], ["sw", "sw"])
+        self.assertEqual(plan["rows"][0]["steps"][0]["args"], {"interface": "test-eth0"})
+        self.assertEqual(plan["target"]["bridge_sha256"], new["nro_sha256"])
+
+    def test_paired_guest_boot_precedes_every_peer_effect_under_the_same_root_pins(self):
+        new = {"commit": "f" * 40, "nro_sha256": "e" * 64}
+        pins = self.full_pins()
+        pins["plugins"]["libssbu_hw_bridge.nro"] = new["nro_sha256"]
+        self.pin.write_text(json.dumps(pins))
+        pin = self.root / "bridge-new.json"
+        pin.write_text(json.dumps(new))
+        training = {"commit": "b" * 40, "nro_sha256": "c" * 64}
+        training_pin = self.root / "training-release.json"
+        training_pin.write_text(json.dumps(training))
+        with self.assertRaisesRegex(ValueError, "lineup"):
+            self.make("paired-session", bridge_pin=pin, pair=self.pair,
+                      tile_tree=self.tree, interface="wlp0s20f3", training_pin=training_pin)
+        pins["plugins"]["libtraining_rooms.nro"] = training["nro_sha256"]
+        self.pin.write_text(json.dumps(pins))
+        plan = self.make("paired-session", bridge_pin=pin, pair=self.pair,
+                         tile_tree=self.tree, interface="wlp0s20f3", training_pin=training_pin)
+        self.assertEqual(plan["target"]["plugin"]["commit"], training["commit"])
+        self.assertEqual(plan["target"]["plugin"]["nro_sha256"], training["nro_sha256"])
+        self.assertEqual(plan["start"], "frontend")
+        self.assertEqual([row["on"] for row in plan["rows"][:2]], ["sw", "sw"])
+        self.assertEqual([row["id"] for row in plan["rows"][:2]], ["pretitle", "stock-main"])
+        self.assertEqual(plan["rows"][0]["steps"][0]["args"], {"interface": "wlp0s20f3"})
+        self.assertTrue((self.root / "paired-session/boot.py").is_file())
+        self.assertTrue((self.root / "paired-session/paired.py").is_file())
+        self.assertEqual(plan["rows"][1]["end"], plan["rows"][2]["start"])
+        self.assertEqual(plan["target"]["bridge"]["commit"], new["commit"])
+
+    def test_nominal_release_pair_requires_full_stamped_assets_and_matching_nro(self):
+        plan_args = {"commit": "a" * 40, "nro_sha256": "7" * 64}
+        for key in plan_args:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "together"):
+                self.make("peer-host", **{key: plan_args[key]})
+        with self.assertRaisesRegex(ValueError, "lineup"):
+            self.make("peer-host", **plan_args)
+        self.plugins["libtraining_rooms.nro"] = plan_args["nro_sha256"]
+        self.write_pins()
+        with self.assertRaisesRegex(ValueError, "599"):
+            self.make("peer-host", **plan_args)
+        full = self.full_pins()
+        full["assets"].pop(next(iter(full["assets"])))
+        self.pin.write_text(json.dumps(full))
+        with self.assertRaisesRegex(ValueError, "599"):
+            self.make("peer-host", **plan_args)
+        self.pin.write_text(json.dumps(self.full_pins()))
+        plan = self.make("peer-host", **plan_args)
+        self.assertEqual(plan["target"]["plugin"]["commit"], plan_args["commit"])
+        self.assertEqual(plan["target"]["plugin"]["nro_sha256"], plan_args["nro_sha256"])
+        self.assertEqual(json.loads((self.root / "peer-host/training-release-pin.json").read_bytes()), plan_args)
+
     def test_paired_references_are_local_and_pinned_by_materialized_bytes(self):
         self.make("already-joined", pair=self.pair)
         root = self.root / "already-joined"
@@ -121,6 +257,61 @@ class PairedEvidence(unittest.TestCase):
                 paired.joined(host, {**guest, "values": {**guest["values"], key: value}})
         with self.assertRaises(RuntimeError):
             paired.joined(host, {**guest, "boot": host["boot"]})
+
+    def test_optional_failure_recovery_refuses_changed_room_or_open_guest_editor(self):
+        host = member("0x0000000000000001", "host")
+        guest = member("0x0000000000000002", "guest")
+        visit = paired.joined(host, guest)
+        settings = {role: {"instance": seat} for role, seat in (("host", "peer"), ("guest", "sw"))}
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            receipt = out / "ldn-native-join" / "native-join.json"
+            receipt.parent.mkdir()
+            receipt.write_text(json.dumps({
+                "completed": {"room": {"network": visit["room"], "boots": visit["boots"]}},
+            }))
+            blocks = {"peer": host, "sw": guest}
+            state = {"tr.menu": {"open": "0"}, "tr.practice": {"game": "none", "phase": "idle"}}
+
+            def read(provider, _cap):
+                return SimpleNamespace(block={"boot": guest["boot"], "filtered": False, "values": state[provider]})
+
+            ctx = SimpleNamespace(runner=SimpleNamespace(out=out, verify_ldn_peer=lambda _seat, boot: {"boot": boot}),
+                                  on="peer", row_dir=out)
+            with (patch.object(paired, "_pair_settings", return_value=(settings, {})),
+                  patch.object(paired, "StepContext", side_effect=lambda runner, on: SimpleNamespace(runner=runner, on=on)),
+                  patch.object(paired, "_ui", side_effect=lambda seat: blocks[seat.on]),
+                  patch.object(paired.routes, "BridgePickerIO", return_value=SimpleNamespace(read=read)),
+                  patch.object(paired, "_still_ready") as ready):
+                self.assertEqual(paired.recover_joined(ctx)["visit"], visit)
+                self.assertEqual(ready.call_count, 1)
+                state["tr.menu"]["open"] = "1"
+                with self.assertRaisesRegex(RuntimeError, "editor closed"):
+                    paired.recover_joined(ctx)
+                blocks["sw"] = member("0x0000000000000003", "guest")
+                with self.assertRaisesRegex(RuntimeError, "room or boot"):
+                    paired.recover_joined(ctx)
+                self.assertEqual(ready.call_count, 1)
+
+    def test_match_counters_require_two_independent_same_boot_advancing_samples(self):
+        boot = "0x0000000000000002"
+        ui = member(boot, "guest")
+        values = {f"cpu.{slot}.ai_thinks": str(slot) for slot in range(1, 8)}
+        raw = {"name": "tr.practice", "filtered": False, "boot": boot, "values": values}
+        early = paired.counter_sample(ui, {"scene": {"frame": 10}}, raw)
+        late = paired.counter_sample(ui, {"scene": {"frame": 20}}, raw)
+        self.assertEqual(paired.counter_comparison(early, late), {
+            "status": "unchanged", "frames": [10, 20],
+            "delta": {key: 0 for key in values},
+        })
+        changed = paired.counter_sample(ui, {"scene": {"frame": 20}},
+                                       {**raw, "values": {**values, "cpu.6.ai_thinks": "7"}})
+        self.assertEqual(paired.counter_comparison(early, changed)["status"], "advanced")
+        self.assertEqual(paired.counter_comparison(early, late | {"frame": 10})["status"], "unavailable")
+        self.assertEqual(paired.counter_comparison(early, late | {"boot": "other"})["status"], "unavailable")
+        malformed = paired.counter_sample(ui, {"scene": {"frame": 20}},
+                                         {**raw, "values": {"cpu.1.ai_thinks": "1"}})
+        self.assertEqual(paired.counter_comparison(early, malformed)["status"], "unavailable")
 
     def test_movement_requires_the_local_fighter_and_the_other_fighter_held(self):
         initial = {"scene": {"class": "local_wireless", "battle": True, "netplay": True,
