@@ -1637,6 +1637,49 @@ class RunnerEffects(unittest.TestCase):
         self.assertTrue(captures)
         return folder / 'out' / row / captures[0]['file']
 
+    def test_named_visual_captures_require_the_prompt_and_its_return(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            names = ['before', 'prompt', 'after']
+            row = {'id': 'a', 'outcome': 'visual', 'visual_captures': names,
+                   'steps': [{'shot': name} for name in names]}
+            engine = make_plan(folder, [row])
+            bridge = folder / 'bridge.log'
+            engine.instances['sw']['bridge_log'] = str(bridge)
+            frames = iter((1000, 1060, 1120))
+            client = engine.clients['sw']
+            request = client.request
+
+            def observed_request(method, params=None):
+                if method == 'ui.screenshot':
+                    frame = next(frames)
+                    with bridge.open('a') as stream:
+                        stream.write(f'[Bridge] boot=0xabc frame={frame} wall={frame * 17}\n')
+                return request(method, params)
+
+            client.request = observed_request
+            self.assertEqual(engine.run(), 'DONE')
+            stills = {c['name']: engine.out / 'a' / c['file'] for c in receipt(folder, 'a')['captures']}
+            judged = receipt(folder, 'a')
+            shots = [{'phase': 'step', 'name': c['name'], 'label': c['name'], 'path': str(stills[c['name']]),
+                      'fresh': c['fresh']} for c in judged['captures']]
+            prompt_only = {'verdict': 'PASS', 'reason': 'prompt present', 'shots_cited': ['prompt']}
+            jq.apply_verdict(judged, {'ok': True}, prompt_only, {}, shots=shots)
+            self.assertEqual(judged['status'], 'RAN-UNVERIFIED')
+            self.assertEqual([b['capture'] for b in judged['blockers']], ['before', 'after'])
+            jq.apply_verdict(judged, {'ok': True}, {**prompt_only, 'shots_cited': names}, {}, shots=shots)
+            self.assertEqual(judged['status'], 'PASS')
+            for phase in ('before', 'prompt'):
+                result = self.record_read(folder, stills[phase])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(receipt(folder, 'a')['status'], 'RAN-UNVERIFIED')
+            repeated = self.record_read(folder, stills['prompt'])
+            self.assertNotEqual(repeated.returncode, 0)
+            self.assertEqual([b['capture'] for b in receipt(folder, 'a')['blockers']], ['after'])
+            result = self.record_read(folder, stills['after'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(receipt(folder, 'a')['status'], 'PASS')
+
     def visual_fresh_run(self, state):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

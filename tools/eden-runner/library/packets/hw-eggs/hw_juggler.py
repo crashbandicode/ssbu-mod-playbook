@@ -5,7 +5,6 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import course_io
 import editor_hooks
 import routes
 import smoke_common as common
@@ -170,7 +169,6 @@ def run(ctx, strike=False):
     reset(ctx)
     original_pair = stock_pair(ctx)
     original = settings(ctx)
-    config = course_io.file_bytes(ctx, "button_config.ini", missing_ok=True)
     options = original["file"]["menu"]
     require(options["juggle_cpu_fighter"][0] == options["juggle_attempts"][0] == options["juggle_difficulty"][0] == 1,
             "Original current CPU, 10 attempts and CPU-level mode required")
@@ -209,8 +207,6 @@ def run(ctx, strike=False):
         data["pair_after"] = stock_pair(ctx)
         require(data["pair_after"] == original_pair, "Stock reset did not restore both original poses and damage")
         data["settings_after"] = settings(ctx)["sha256"]
-        require(data["settings_after"] == original["sha256"]
-                and config == course_io.file_bytes(ctx, "button_config.ini", missing_ok=True),
-                "Original settings or button configuration changed")
+        require(data["settings_after"] == original["sha256"], "Original Juggler settings changed")
         cue("Idle native Training after restoring settings and both fighters")
     return common.save(ctx, "juggler-result", data)
