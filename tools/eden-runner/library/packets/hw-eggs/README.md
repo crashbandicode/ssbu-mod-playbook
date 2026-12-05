@@ -1,6 +1,8 @@
 # Eggs-ercise
 
-Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. For example, the XPS card profile assigned R to Jump and X, Y and A to Attack. The packet records the observed bindings in `control-mapping.json`.
+Configure your controller, capture source and game files using the [console setup and session command](../../../../../docs/CONSOLE-TESTING.md).
+
+Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. The packet records the observed bindings in `control-mapping.json`.
 
 Run this family on an admitted offline Battlefield with Pikachu and Link. The same rows and button holds drive both backends. Materialize with `tr-smoke/materialize.py --packet hw-eggs` and the admitted 21-plugin roster, then use the canonical runner. The ordinary session owns the terminal cleanup of `settings.json`. Its original byte snapshot must exist before the first menu edit. Each revision uses a fresh bridge file transfer with length and SHA verification.
 
@@ -21,7 +23,8 @@ After `eggs-cold-set`, retain its `departure.json` and stop at the row boundary.
 
 ### Live disc reset
 
-For EF-FS-14, start with L+R+A Reset enabled. The Random procedure can leave its scored two-jab disc game running for this row. From idle, the reset row uses the same recorded jab parts and physical contact procedure to earn its own point. Verify live disc score 1, then play the shared `reset-lra` segment once. Its original SHA-256 is `54e917aa28b0af97505e73a53fa991d3f79ed597b79ae8bc07f364c5fc6dbdd7`. L precedes L+R+A by one frame and neutral follows four frames later. Verify the new disc, score 0, advancing native observations and the unchanged settings hash. Stop through the menu, confirm idle, and verify the admission inventory on closed-profile checkout. When comparing the film, use the pre-reset scored HUD and the new zero-score disc. The physical donors are `hw-console/rows/v051-EF-FS-14/{before-reset.json,new-disc.json,actions.jsonl,verdict.json}`.
+For EF-FS-14, start with L+R+A Reset enabled. The Random procedure can leave its scored two-jab disc game running for this row. From idle, the reset row uses the same recorded jab parts and physical contact procedure to earn its own point. Verify live disc score 1, then play the shared `reset-lra` segment once. Its original SHA-256 is `54e917aa28b0af97505e73a53fa991d3f79ed597b79ae8bc07f364c5fc6dbdd7`. L precedes L+R+A by one frame and neutral follows four frames later. Verify the new disc, score 0, advancing native observations and the unchanged settings hash. Stop through the menu, confirm idle, and verify the admission inventory on closed-profile checkout. When comparing the film, use the pre-reset scored HUD and the new zero-score disc.
+
 ### Juggler
 
 The two Juggler rows use the same Battlefield Training admission and physical pad on either backend. Each keeps the current CPU as Link, uses 10 attempts, and compares the complete settings bytes and both starting positions at the end.

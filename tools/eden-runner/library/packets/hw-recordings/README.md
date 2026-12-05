@@ -1,9 +1,11 @@
-
 # Recording, playback and combo drills
-Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. For example, the XPS card profile assigned R to Jump and X, Y and A to Attack. The packet records the observed bindings in `control-mapping.json`.
+
+Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. The packet records the observed bindings in `control-mapping.json`.
+
+Configure your controller, capture source and game files using the [console setup and session command](../../../../../docs/CONSOLE-TESTING.md).
 
 
-Materialize this packet with `tr-smoke/materialize.py --packet <hw-recordings>`, the admitted source tree/commit, the NRO SHA and the full card pins. The same rows and pad segments run on Eden and on the physical controller. `routes:parity_training` enters stock Battlefield Training as Pikachu and Link. The reserved XPS recording flight uses release `22126d5d`; the December 5 console receipts used release `ceea2a54`. The catalog identifies each source receipt.
+Materialize this packet with `tr-smoke/materialize.py --packet <hw-recordings>`, the admitted source tree/commit, the NRO SHA and the full card pins. The same rows and pad segments run on Eden and on the physical controller. `routes:parity_training` enters stock Battlefield Training as Pikachu and Link.
 
 Run the packet through the parity session so its pre-input data snapshot exists before the first button. `parity-session.json.file_inventory` contains original relative paths and hashes. Each newly allocated file is reserved in `recording-footprint.json` before its pad action. A returned file must pass the bridge's length and SHA checks before entering `parity-owned-files.json`. The macro JSON, position track and named start save belong together. The shared session restores baseline files byte-for-byte after the title closes and removes only new files with their recorded hashes. Keep failed-run receipts intact for `restore-from-baseline`.
 
@@ -24,16 +26,14 @@ The complete plan creates **four recording assets**: two role takes, one chain a
 
 The release-relative `coverage.json` preserves the original PASS, PENDING-SETUP and EXCLUDED entries independently for EF-REC-01 through -18. EF-REC-05 did not produce a saved combo in the console run. EF-REC-08 verified the macro mismatch choices, while a second distinct combo drill remained unavailable. The drill, crop and local lobby clauses retain their original limits. The native dual report does not establish mapped-input equality for both seats on every simulation frame.
 
-On XPS release 22126d5d, eight registered rows passed. The joint row armed the two position callbacks before the pad chord. Both actors reported jab status 39 on native frame 195067, and Link finished at 5.9350195%. The Mario/Ryu setup uses the native common-frame positions and the physical precontact gap from `hw-console/rows/v051-save-live-combo/mario-facing-ryu.json` to walk or jump to the occupied platform. R12 verified equal height and both actors facing each other before the jabs.
+### Console-only rows on the tested Eden release
 
-### XPS native keyboard comparison
+| Row | Why it needs the console |
+| --- | --- |
+| `recording-chain` | Eden closes the native keyboard after submitting the chain name, but the game creates no named macro file. |
+| `recording-live-combo` | Eden closes the native keyboard after submitting the combo name, but the game creates no named combo file. |
+| `recording-combo-grade` | The drill needs the named combo created by the previous row. |
 
-Both Training Rooms releases produced the same file outcome on XPS. The comparison used source `22126d5d` (NRO `2847b32c…`) and source `ceea2a54` (NRO `6ec21e7e…`), the same released Eden AppImage `3e8cc800…`, bridge `82a50521…`, card roster and two-file baseline. The title inherited the global Qt keyboard mode `swkbd_applet_mode=0`. The native keyboard showed `chain-1` before Plus and `combo-1` before A on the actual OK cell. Both dialogs closed on each release. Fresh bridge file reads found neither `macros/chain-1.json` nor `combos/combo-1.json`.
-
-On the older release the captured input schedule printed `chs` where the Chain trial expected `cha` on both attempts. The Combo schedule printed `cl` where it expected `co`. Those streams ended before submission. The controller corrected the text using the observed native key and field, 90 ms directions and 100 ms A presses, then repeated the original submit action for each name. After the first Chain cancellation, the CPU macro and position file disappeared and its start save remained. A fresh three-taunt CPU recording restored the ordered pair before the second picker. The films, original and corrected input streams, file reads and baseline comparisons are in the Training Rooms campaign under `artifacts/phase23/hw-parity/{recordings-xps,recording-control-xps}/`.
-
-Three rows retain their physical comparison receipts. EF-REC-12 (`recording-chain`) verified ordered members, first-start warp and second-member taunt on console. EF-REC-06 (`recording-live-combo`) read back the saved Mario Jab → Jab link. EF-REC-07 (`recording-combo-grade`) observed a clean 1/1 followed by a late 0/1. Chain playback, the saved combo and the dependent grade remain unverified on both Eden releases. [Physical row observations](coverage.json)
-
-For an SDK diagnostic follow-up, correlate one naming job ID across the existing `[NativeKeyboard]` begin/returned messages in `src/runtime/mii/native_keyboard.rs` and consume/applied messages in `src/runtime/macros/named_macros.rs`, then read the destination file. The release logs omit these messages, so they cannot distinguish an SDK cancellation or failure from a result that never reached the save code.
+Both the current release (`22126d5d`) and the earlier release (`ceea2a54`) showed the expected text before submission. Plus submitted the chain. A on OK submitted the combo. The release log does not expose the keyboard return value. On console, check the game-written files and their hashes before attempting the dependent playback or drill.
 
 Use `runner.py dry-run` on the materialized plan. Execute the rows in order on an admitted instance with a baseline. The runner records the original native Eden MP4 or physical-session marks for each take. Check actual footage and use `runner.py record-read` for the visual verdict. Select at most three timed crops for each picture-only claim; damage alone never proves a grade, a hidden strip or a keyboard label. FPS samples are tied to cues. Attribute sub-55 samples only when the host telemetry identifies a cause.
