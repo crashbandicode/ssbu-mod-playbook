@@ -2471,6 +2471,30 @@ class Lifecycle:
         require(done.returncode == 0, 'Playbook commit unreadable: ' + (done.stderr or done.stdout)[-300:])
         return done.stdout.strip()
 
+    def external_release_check(self):
+        """Bind an external row target to the actual staged files for every guest."""
+        try:
+            packet = json.loads(Path(self.c['rows']['path']).read_bytes())
+        except (OSError, ValueError) as error:
+            return {'name': 'rows', 'ok': False, 'detail': f'Cannot read row manifest: {error}'}
+        target = packet.get('target') if isinstance(packet, dict) else None
+        if not isinstance(target, dict) or target.get('kind') != 'external-release':
+            return None
+
+        check = {'name': 'external-release', 'ok': False}
+        helper = Path(self.c['runner']['path']).with_name('external_target.py')
+        try:
+            spec = importlib.util.spec_from_file_location('_lifecycle_external_target', helper)
+            external_target = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(external_target)
+            external_target.validate(target)
+            check.update(label=external_target.label(target), source=target['source'], files=target['files'])
+            external_target.verify_config(target, self.c)
+            check['ok'] = True
+        except (OSError, ValueError) as error:
+            check['detail'] = f'External release target: {error}'
+        return check
+
     def static_checks(self):
         """Pins, game base, declared update version, playbook commit and display. No writes."""
         problems, lines, checks = [], [], []
@@ -2501,6 +2525,17 @@ class Lifecycle:
             else:
                 lines.append(f'OK pin: {path}')
                 checks.append({'name': 'pin', 'ok': True, 'path': str(path)})
+        if not self.c.get('lifecycle_only'):
+            packet_paths = {self.c[k]['path'] for k in ('runner', 'rows')}
+            if not any(c['path'] in packet_paths and not c['ok'] for c in checks):
+                target = self.external_release_check()
+                if target:
+                    checks.append(target)
+                    if 'label' in target:
+                        lines.insert(0, target['label'])
+                    if not target['ok']:
+                        problems.append(target['detail'])
+                        lines.append('FAIL ' + target['detail'])
         for item in self.c['instances']:
             game = Path(item['game'])
             if game.is_file():

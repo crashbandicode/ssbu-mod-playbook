@@ -2712,6 +2712,46 @@ else:
         self.assertTrue(any(line.startswith('FAIL pin:') for line in bad['lines']))
         self.assertFalse(self.ledger.claimed)
 
+    def test_external_release_preflight_binds_the_declared_files_on_both_guests(self):
+        self.pair()
+        target = {'kind': 'external-release', 'name': 'Example plugin', 'version': 'v1.2',
+                  'source': 'https://example.org/releases/v1.2',
+                  'files': {'public.nro': life.digest(self.plugin)}}
+        self.rows.write_text(json.dumps({'target': target}))
+        self.config['rows']['sha256'] = life.digest(self.rows)
+        runner = Path(__file__).resolve().parents[1] / 'eden-runner/runner.py'
+        self.config['runner'] = {'path': str(runner), 'sha256': life.digest(runner)}
+        for instance in self.config['instances']:
+            instance['plugins'][0]['name'] = 'public.nro'
+        label = 'external release, pinned by digest: Example plugin v1.2'
+        report = self.controller().preflight(runtime=False)
+        self.assertTrue(report['ok'], report['message'])
+        self.assertEqual(report['lines'][0], label)
+        check = next(item for item in report['checks'] if item['name'] == 'external-release')
+        self.assertTrue(check['ok'])
+        self.assertEqual(check['source'], target['source'])
+        self.assertEqual(check['files'], target['files'])
+
+        original = self.plugin.read_bytes()
+        self.plugin.write_bytes(b'changed after staging')
+        tampered = self.controller().preflight(runtime=False)
+        target_check = next(item for item in tampered['checks'] if item['name'] == 'external-release')
+        self.assertFalse(target_check['ok'])
+        self.assertIn('staged SHA-256', target_check['detail'])
+        self.plugin.write_bytes(original)
+
+        other = self.base / 'other.nro'
+        other.write_bytes(b'different, correctly pinned staged input')
+        self.config['instances'][1]['plugins'][0].update(path=str(other), sha256=life.digest(other))
+        bad = self.controller().preflight(runtime=False)
+        self.assertFalse(bad['ok'])
+        self.assertEqual(bad['lines'][0], label)
+        self.assertIn('instance b', bad['message'])
+        with self.assertRaisesRegex(life.Refused, 'instance b'):
+            self.controller().up()
+        self.assertFalse(self.ledger.claimed)
+        self.assertFalse(Path(self.config['state_dir']).exists())
+
     def test_preflight_requires_a_declared_update_version_and_commit(self):
         self.config['expected_game_version'] = '13.0.5'
         missing = self.controller().preflight()
