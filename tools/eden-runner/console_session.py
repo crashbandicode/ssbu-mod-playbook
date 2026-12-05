@@ -1,6 +1,7 @@
 """Run a physical parity campaign. Dry-run validates local inputs without opening a device."""
 import argparse
 import contextlib
+from copy import deepcopy
 import ftplib
 import hashlib
 import json
@@ -15,6 +16,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import console_fixtures as fixtures
+import console_provider_smoke
 import console_rows
 import parity_admission
 import parity_ftp
@@ -43,7 +45,6 @@ def completed_add(journal, pins):
 
 def prepare(config_path, out):
     """Bind checked-in packets using local source pins. This opens no rig clients."""
-    import subprocess
     config = load(config_path)
     def path(value):
         return str((config_path.resolve().parent / value).resolve())
@@ -62,6 +63,16 @@ def prepare(config_path, out):
         spec["reference"] = str((gate_root / spec["reference"]).resolve())
     for field in ("baseline", "source"):
         config["ftp"][field] = path(config["ftp"][field])
+    original = deepcopy(config["packets"])
+    bind_packets(config, out, path)
+    if config.get("bridge_fallback") is not None:
+        prepare_fallback(config, original, out, path)
+    return config
+
+
+def bind_packets(config, out, path):
+    import subprocess
+    rig = config["rig"]
     for packet in config["packets"]:
         if "manifest" in packet:
             packet["manifest"] = path(packet["manifest"])
@@ -117,7 +128,49 @@ def prepare(config_path, out):
                 args.extend(("--pins", rig["pins"]))
         subprocess.run(args, check=True)
         packet["manifest"] = str(dest / "rows.json")
-    return config
+
+
+def packet_rows(packet):
+    rows = runner.expand_library(load(packet["manifest"]))["rows"]
+    selected = packet.get("rows")
+    return [row for row in rows if selected is None or row["id"] in selected]
+
+
+def paired(packet):
+    return (bool(packet.get("managed_peer")) or any(row.get("on") == "peer"
+            for row in packet_rows(packet)))
+
+
+def prepare_fallback(config, original, out, resolve):
+    spec = config.pop("bridge_fallback")
+    if (not isinstance(spec, dict) or not all(isinstance(spec.get(k), str) and spec[k]
+            for k in ("source", "pins"))):
+        raise ValueError("bridge_fallback requires the exact fallback source and pins")
+    fallback = deepcopy(config)
+    fallback.pop("peer", None)
+    fallback["rig"]["pins"] = resolve(spec["pins"])
+    fallback["ftp"]["source"] = resolve(spec["source"])
+    fallback["packets"] = []
+    overrides = spec.get("manifests", {})
+    if not isinstance(overrides, dict):
+        raise ValueError("bridge_fallback.manifests must map packet names to offline manifests")
+    skipped = []
+    for packet, original_source in zip(config["packets"], original, strict=True):
+        source = deepcopy(original_source)
+        if paired(packet):
+            skipped.append({"packet": packet["name"], "rows": [r["id"] for r in packet_rows(packet)]})
+            continue
+        if "manifest" in source:
+            if not isinstance(overrides.get(packet["name"]), str):
+                raise ValueError("bridge_fallback.manifests needs a fallback-pinned manifest for " + packet["name"])
+            source["manifest"] = overrides[packet["name"]]
+        else:
+            source.pop("bridge_pin", None)
+        fallback["packets"].append(source)
+    if fallback["packets"]:
+        bind_packets(fallback, out / "fallback", resolve)
+    config["bridge_fallback"] = {"session": fallback, "paired_not_run": skipped}
+
 
 
 EDEN_JOIN_BRIDGE = ("5b2d254ad491c1bcc2a1f906c0d69661b77671e816c3d82b650bf08380f4836b", 393216)
@@ -209,8 +262,29 @@ def validate(config, *, dry_run=False, session_out=None):
                       "inputs": runner.packet_gate.inputs_identity(manifest.parent, plan)})
     if not all(boot_probes):
         raise ValueError("each owned title boot needs a native gameplay control measurement")
-    return {"packets": gates, "dbi_mode": custody, "boot_control_probes": boot_probes, "plugins": pins,
-            "baseline_sha256": hash_file(ftp["baseline"])}
+    result = {"packets": gates, "dbi_mode": custody, "boot_control_probes": boot_probes, "plugins": pins,
+              "baseline_sha256": hash_file(ftp["baseline"])}
+    fallback = config.get("bridge_fallback")
+    if bridge == EDEN_JOIN_BRIDGE[0]:
+        if not fallback:
+            raise ValueError("the paired bridge needs bridge_fallback source and pins for smoke-first checkout")
+        child = fallback["session"]
+        pins_with_fallback = {**pins, parity_ftp.NAME: parity_ftp.CANDIDATE_SHA}
+        if (load(child["rig"]["pins"])["plugins"] != pins_with_fallback
+                or {k: v for k, v in child["rig"].items() if k != "pins"}
+                != {k: v for k, v in rig.items() if k != "pins"}
+                or {k: v for k, v in child["ftp"].items() if k != "source"}
+                != {k: v for k, v in ftp.items() if k != "source"}
+                or hash_file(child["ftp"]["source"]) != parity_ftp.CANDIDATE_SHA
+                or any(paired(packet) for packet in child["packets"])):
+            raise ValueError("bridge fallback needs exact 82a50521 and the same original card lineup")
+        result["bridge_fallback"] = {"paired_not_run": fallback["paired_not_run"],
+                                     "bridge_sha256": parity_ftp.CANDIDATE_SHA}
+        if child["packets"]:
+            result["bridge_fallback"]["plan"] = validate(child, dry_run=dry_run, session_out=session_out)
+    elif fallback:
+        raise ValueError("bridge_fallback is only used with the nominated paired bridge")
+    return result
 
 
 class Console:
@@ -447,6 +521,20 @@ class Console:
                     "fixtures": str(self.baseline / "restore.json")}
         self.stage("released", lambda: self.rig.release(checkout))
 
+    def smoke_before_packets(self):
+        bridge = self.pins["plugins"][parity_ftp.NAME]
+        try:
+            console_provider_smoke.run(self.rig, self.config["packets"][0]["manifest"],
+                                       self.out / "bridge-provider-smoke.json", bridge)
+        except console_provider_smoke.ProviderSmokeFailed:
+            raise
+        except Exception as error:
+            if not self.rig.state.get("navigation_stop"):
+                self.rig.state["navigation_stop"] = {
+                    "reason": str(error), "receipt": str(self.out / "bridge-provider-smoke.json")}
+                self.rig._save()
+            raise
+
     def run(self):
         self.stage("claimed", self.rig.claim)
         try:
@@ -458,6 +546,13 @@ class Console:
             self.stage("launched", self.rig.launch)
             self.stage("admitted", self.rig.admit)
             self.stage("startup-files", self.startup_files)
+            if self.pins["plugins"].get(parity_ftp.NAME) == EDEN_JOIN_BRIDGE[0]:
+                self.stage("bridge-provider-smoke", self.smoke_before_packets)
+                first = self.config["packets"][0]
+                if not first.get("new_boot") and packet_rows(first)[0]["id"] == "solo-first-entry":
+                    self.stage("preclose-smoke", self.preclose, retry=True)
+                    self.stage("cold-after-smoke", self.cold_restart)
+                    self.stage("startup-after-smoke", self.startup_files)
             self.packets()
         finally:
             try:
@@ -474,6 +569,71 @@ class Console:
                     self.recover()
 
 
+FALLBACK_MARKER = "bridge-fallback.json"
+
+
+@contextlib.contextmanager
+def fallback_session(candidate, out):
+    from console_rig import RigAdapter
+    out = Path(out).resolve()
+    child = out / "fallback"
+    if child.resolve() != child:
+        raise RuntimeError("bridge fallback must use its owned session child directory")
+    config = candidate.config["bridge_fallback"]["session"]
+    snapshot = child / "session.json"
+    if snapshot.exists():
+        if load(snapshot) != config:
+            raise RuntimeError("persisted fallback configuration changed")
+    else:
+        validate(config, session_out=out)
+        child.mkdir(exist_ok=True)
+        atomic_json(snapshot, config)
+    rig = RigAdapter(config["rig"], child, grant_session=out)
+    try:
+        yield Console(config, child, rig)
+    finally:
+        rig.close()
+
+
+def run_session(candidate, out):
+    try:
+        candidate.run()
+    except console_provider_smoke.ProviderSmokeFailed as error:
+        if not candidate.done("released") or not candidate.config.get("bridge_fallback"):
+            raise
+        receipt = console_rows.read(out / "bridge-provider-smoke.json", {})
+        if receipt.get("state") != "FAILED" or receipt.get("bridge_sha256") != EDEN_JOIN_BRIDGE[0]:
+            raise RuntimeError("fallback needs a failed smoke receipt from the nominated bridge") from error
+        spec = candidate.config["bridge_fallback"]
+        pending = spec["paired_not_run"]
+        snapshot = {"state": "active" if spec["session"]["packets"] else "no-nonpaired-packets",
+                    "reason": str(error), "bridge_sha256": parity_ftp.CANDIDATE_SHA,
+                    "paired_not_run": [{"status": "NOT-RUN", **item} for item in pending]}
+        atomic_json(out / FALLBACK_MARKER, snapshot)
+        if spec["session"]["packets"]:
+            with fallback_session(candidate, out) as fallback:
+                try:
+                    fallback.run()
+                finally:
+                    if fallback.done("admitted"):
+                        report(fallback.config, Path(out) / "fallback")
+
+
+def recover_session(candidate, out):
+    marker = console_rows.read(out / FALLBACK_MARKER)
+    if not marker:
+        return candidate.recover()
+    if not candidate.done("released"):
+        raise RuntimeError("fallback has no verified candidate checkout")
+    if (marker.get("state") not in ("active", "no-nonpaired-packets")
+            or marker.get("bridge_sha256") != parity_ftp.CANDIDATE_SHA):
+        raise RuntimeError("unexpected bridge fallback receipt")
+    if marker["state"] == "no-nonpaired-packets" or not (out / "fallback/session-journal.json").is_file():
+        return  # No fallback hardware operation was dispatched.
+    with fallback_session(candidate, out) as fallback:
+        fallback.recover()
+
+
 def report(config, out):
     paths = console_rows.read(out / "packet-paths.json", {})
     docs = []
@@ -482,8 +642,22 @@ def report(config, out):
         docs.append((spec["name"], console_rows.certify_packet(spec, directory, out / "rig" / "obs-stats.jsonl")))
     totals = {grade: sum(doc["totals"][grade] for _, doc in docs) for grade in console_rows.console_evidence.GRADES}
     row_totals = {grade: sum(doc["row_totals"][grade] for _, doc in docs) for grade in console_rows.console_evidence.ROW_GRADES}
-    atomic_json(out / "results.json", {"totals": totals, "row_totals": row_totals, "packets": [name for name, _ in docs]})
-    text = ["# Console session", "", "| Grade | Rows | Clauses |", "| --- | ---: | ---: |"] + [
+    result = {"totals": totals, "row_totals": row_totals, "packets": [name for name, _ in docs]}
+    text = ["# Console session"]
+    smoke = console_rows.read(out / "bridge-provider-smoke.json")
+    if smoke:
+        result["bridge_provider_smoke"] = smoke["state"]
+        text += ["", f"Bridge provider smoke **{smoke['state']}**. [Receipt](bridge-provider-smoke.json)"]
+    fallback = console_rows.read(out / FALLBACK_MARKER)
+    if fallback:
+        result["fallback"] = fallback
+        text += ["", "## Candidate checkout and fallback", "", fallback["reason"], ""]
+        for packet in fallback["paired_not_run"]:
+            text += [f"- {packet['packet']} / {row} **NOT-RUN**" for row in packet["rows"]]
+        if (out / "fallback/RESULTS.md").is_file():
+            text += ["", "[Fallback results](fallback/RESULTS.md)"]
+    atomic_json(out / "results.json", result)
+    text += ["", "| Grade | Rows | Clauses |", "| --- | ---: | ---: |"] + [
         f"| {grade} | {count} | {totals.get(grade, '—')} |" for grade, count in row_totals.items()]
     for name, _ in docs:
         folder = Path(paths.get(name, out / "unflown" / name))
@@ -520,9 +694,9 @@ def main(argv=None):
     session = Console(config, out, rig)
     try:
         if args.mode == "restore-from-baseline":
-            session.recover()
+            recover_session(session, out)
         else:
-            session.run()
+            run_session(session, out)
     finally:
         rig.close()
         if session.done("admitted"):

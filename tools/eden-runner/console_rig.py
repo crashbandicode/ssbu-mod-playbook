@@ -133,9 +133,11 @@ class _Client:
 
 
 class RigAdapter:
-    def __init__(self, config, out):
+    def __init__(self, config, out, *, grant_session=None):
         self.config = dict(config)
-        self.dbi_mode = console_navigation.dbi_mode(config, out)
+        if grant_session is not None and Path(out).resolve() != Path(grant_session).resolve() / 'fallback':
+            raise ValueError('only the exact session fallback may reuse the DBI grant')
+        self.dbi_mode = console_navigation.dbi_mode(config, grant_session or out)
         self.root = Path(out).resolve() / 'rig'
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / 'session-state.json'
