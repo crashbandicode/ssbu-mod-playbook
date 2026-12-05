@@ -7568,6 +7568,28 @@ def reach_training(ctx, p1, cpu=None, stage='Final Destination', form='normal', 
     })
 
 
+def record_parity_main(ctx):
+    """Retain the stock Main scene in the active backend's own recording."""
+    import film
+    film.fullscreen(ctx)
+    with film.take(ctx, "stock-main", cap=20, stop_after_body=True) as cue:
+        io = BridgePickerIO(ctx)
+        try:
+            ui = native_picker.wait_sample(io, native_picker.UI, time.monotonic() + 6)
+        finally:
+            io.cursor.close()
+        if ui.values.get("screen") != "main_menu":
+            raise RuntimeError(f"Expected fresh stock Main: {ui.values}")
+        cue("Actual stock Main")
+        evidence = {"boot": ui.block["boot"], "state": ui.values, "still": str(ctx.shot("stock-main"))}
+        if not on_switch(ctx):
+            status = ctx.call("status", {})
+            evidence["game_fps"] = [{"utc": datetime.now(timezone.utc).isoformat(), "cue": "Actual stock Main",
+                                     "fps": status.get("game_fps"), "stats_age_ms": status.get("stats_age_ms"),
+                                     "emulation_speed": status.get("emulation_speed")}]
+    return _save(ctx, "stock-main-witness", evidence)
+
+
 def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
     """Reach the stock Battlefield Training fixture using native menus on either backend."""
     target = ctx.runner.plan["target"]["plugin"]
@@ -7603,8 +7625,7 @@ def parity_training(ctx, *, room_setup=None, after_main=None, packet_dir=None):
         bridge_on(ctx)
         ready = bridge_alive(ctx)
         main = to_main(ctx)
-    if after_main is not None:
-        after_main(ctx)
+    (after_main or record_parity_main)(ctx)
     selection = reach_training(ctx,p1="Pikachu",cpu="Link",stage="Battlefield",cap=245)
     native = native_state(ctx,fresh=("scene","fighters"),cap=8)
     fighters = native["fighters"]

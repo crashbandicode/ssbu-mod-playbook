@@ -42,20 +42,6 @@ def take(ctx, name, data, *, cap):
         cue("Native row ends")
 
 
-def stock_main(ctx):
-    data = {}
-    with take(ctx, "stock-main", data, cap=20) as cue:
-        io = routes.BridgePickerIO(ctx)
-        current = routes.native_picker.wait_sample(io, routes.native_picker.UI, time.monotonic()+6)
-        if current.values.get("screen") != "main_menu":
-            raise RuntimeError(f"Expected fresh stock Main: {current.values}")
-        data["state"] = current.values
-        cue("Actual stock Main")
-        data["still"] = str(ctx.shot("stock-main"))
-        time.sleep(1)
-    return data
-
-
 def player(ctx, *, floor=False):
     limit = time.monotonic() + 8
     while time.monotonic() < limit:
@@ -364,4 +350,4 @@ def finish_restore(ctx, prior, data):
 
 
 def training(ctx):
-    return routes.parity_training(ctx, after_main=stock_main)
+    return routes.parity_training(ctx)

@@ -48,6 +48,26 @@ class ParityRows(unittest.TestCase):
         witness=json.loads((self.ctx.row_dir/"physical-witness.json").read_text())
         self.assertTrue(witness["capture"]["film_complete"])
 
+    def test_stock_main_witness_rejects_demo_and_records_main(self):
+        from contextlib import nullcontext
+        import routes
+        self.ctx.shot = Mock(return_value=self.ctx.row_dir / "stock.png")
+        io = Mock()
+        sample = SimpleNamespace(values={"screen": "demo"}, block={"boot": "first"})
+        with patch.object(smoke_common.film, "take", return_value=nullcontext(Mock())), \
+             patch.object(smoke_common.film, "fullscreen"), \
+             patch.object(routes, "BridgePickerIO", return_value=io), \
+             patch.object(routes.native_picker, "wait_sample", return_value=sample):
+            with self.assertRaisesRegex(RuntimeError, "stock Main"):
+                routes.record_parity_main(self.ctx)
+            self.ctx.shot.assert_not_called()
+            sample.values["screen"] = "main_menu"
+            result = routes.record_parity_main(self.ctx)
+        self.assertEqual(result["state"]["screen"], "main_menu")
+        self.assertEqual(result["boot"], "first")
+        self.ctx.shot.assert_called_once_with("stock-main")
+        self.assertEqual(io.cursor.close.call_count, 2)
+
     def test_same_release_and_count_cannot_substitute_another_companion_at_start(self):
         pins = json.loads((PACKET/'card-pins.json').read_bytes())['plugins']
         other = dict(pins)
