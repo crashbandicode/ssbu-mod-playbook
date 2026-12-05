@@ -617,7 +617,7 @@ class NativeGateTests(unittest.TestCase):
                 if item["row"] is not None:
                     self.assertTrue(item["review"])
                     linked = rows[item["row"]]
-                    if item["row"] in CPU_MACHINE_ROWS or item["row"] == "display-taunts":
+                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn"}:
                         self.assertNotIn("outcome", linked)
                         self.assertTrue(linked["steps"][0]["effect"])
                     else:
@@ -692,6 +692,73 @@ class PhysicalAdapterTests(unittest.TestCase):
                         self.assertNotIn("visual_read", receipt)
                         self.assertEqual([call.args for call in ctx_press.call_args_list],
                                          [(key, 80) for key in ("up", "left", "down", "up")])
+
+
+    def test_respawn_checks_both_native_revivals_and_rejects_missing_off_ko(self):
+        from contextlib import nullcontext
+        import runner
+
+        def p1(frame, status=0, x=0, y=0, situation=0):
+            return [{"kind": 8, "frame": frame, "status": status, "x": x, "y": y,
+                     "situation": situation, "dmg": 0, "lr": 1}]
+
+        spec = importlib.util.spec_from_file_location("cpu_vis_respawn_materializer", PACKET / "materialize.py")
+        maker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(maker)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pins = root / "pins.json"
+            plugins = {f"fixture{i}.nro": "0" * 64 for i in range(19)}
+            plugins.update({"libtraining_rooms.nro": maker.TRAINING, "libssbu_hw_bridge.nro": maker.BRIDGE})
+            pins.write_text(json.dumps({"plugins": plugins}))
+            for instance, hardware in (("offline", False), ("sw", True)):
+                packet = root / instance
+                plan = maker.materialize(packet, instance, root, root, pins, hardware=hardware)
+                row = next(row for row in plan["rows"] if row["id"] == "fighters-respawn")
+                hook = runner.load_step(packet, row["steps"][0]["run"])
+                for off_ko in (False, True):
+                    with self.subTest(backend=instance, off_ko=off_ko):
+                        baseline = p1(100, x=-40, y=24.129)
+                        on = [p1(180, 470, -146, -145.306, 1), p1(200, 182, 0, 70, 1),
+                              p1(221, 182, 0, 70, 1)]
+                        off = [p1(300, 470 if off_ko else 14, -146, -145.306, 1),
+                               p1(310, 14, 0, 55, 1), p1(321, 22, 0, 47.199), p1(333, 0, 0, 47.199)]
+                        proof = {"samples": {}}
+                        adjust, calls = MagicMock(), MagicMock()
+
+                        def observe(_ctx, output, _read, seconds):
+                            if seconds == 5:
+                                output.extend(on if output is proof["samples"]["on"] else off)
+
+                        out = root / f"{instance}-respawn-{off_ko}"
+                        engine = runner.Runner(packet / "rows.json", {instance: {"socket": "fake"}}, out, 15,
+                                               client_factory=lambda _: MagicMock())
+                        with (patch.object(runner, "load_step", return_value=hook),
+                              patch.object(runner.StepContext, "call", calls),
+                              patch.dict(hook.__globals__, {
+                                  "taking": MagicMock(return_value=nullcontext((proof, MagicMock()))),
+                                  "restoring": MagicMock(return_value=nullcontext(adjust)),
+                                  "reset": MagicMock(return_value=baseline),
+                                  "action_positions": MagicMock(return_value=baseline),
+                                  "observe": observe,
+                              }), patch.object(hook.__globals__["routes"], "tr_close"),
+                              patch.object(engine, "session_start"),
+                              patch.object(engine, "session_mark"),
+                              patch.object(engine, "session_stop"),
+                              patch.object(engine, "collect_failure_evidence", return_value=[]),
+                              patch.object(engine, "stop_input")):
+                            if off_ko:
+                                engine.run(only={row["id"]})
+                            else:
+                                with self.assertRaisesRegex(ValueError, "no fenced P1 blast-zone KO"):
+                                    engine.run(only={row["id"]})
+                        receipt = json.loads((out / (row["id"] + ".json")).read_text())
+                        self.assertEqual(receipt["status"], "PASS" if off_ko else "FAILED")
+                        self.assertNotIn("visual_read", receipt)
+                        self.assertEqual(receipt.get("effects_passed", []),
+                                         ["run:rows_items_respawn.py:respawn"] if off_ko else [])
+                        self.assertEqual([call.args[1]["lease_ms"] for call in calls.call_args_list],
+                                         [1550, 135, 1350, 100] * 2)
 
     def test_taunts_require_fresh_idle_controls_and_an_actual_up_taunt(self):
         import rows_display

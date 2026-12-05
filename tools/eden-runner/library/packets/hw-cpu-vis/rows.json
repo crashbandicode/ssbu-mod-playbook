@@ -1099,10 +1099,10 @@
         {
           "run": "rows_items_respawn.py:respawn",
           "args": {},
-          "check": true
+          "check": true,
+          "effect": true
         }
-      ],
-      "outcome": "visual"
+      ]
     },
     {
       "id": "display-stick-directions",
