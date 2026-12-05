@@ -2,7 +2,7 @@
 
 The console runs the same packet steps as Eden. A controller sends pad inputs, reads game state from the test bridge, and records the HDMI output. Use the same test command as Eden and select the Switch backend. Start with a short packet on your first rig.
 
-See the results for each procedure before planning a pass. [Break the Targets, saves, CPU, displays and Local Wireless](CONSOLE-ROWS.md)
+See the results for each procedure before planning a pass. [Break the Targets, saves, CPU, displays and Local Wireless](CONSOLE-ROWS.md) · [Roster, Eggs-ercise, hitbox choice and recordings](PRACTICE-ROW-STATUS.md)
 
 ## What you need
 
