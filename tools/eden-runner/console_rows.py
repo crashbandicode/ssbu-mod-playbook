@@ -355,8 +355,25 @@ def play_packet(spec, rig, baseline, directory):
 
 
 def certify_packet(spec, directory, stats_log=None):
-    rows = runner.expand_library(read(spec["manifest"]))["rows"]
+    manifest = Path(spec["manifest"])
+    raw = manifest.read_bytes()
+    manifest_sha = hashlib.sha256(raw).hexdigest()
+    rows = runner.expand_library(json.loads(raw))["rows"]
     if "rows" in spec:
         rows = [row for row in rows if row["id"] in spec["rows"]]
     directory.mkdir(parents=True, exist_ok=True)
+    from console_coverage import attempts_at, matching_attempt
+
+    attempts = attempts_at(directory / "attempts.jsonl")
+    expected_rows = {row["id"] for row in rows}
+    receipts = [read(path) for key in expected_rows
+                if (path := directory / (key + ".json")).is_file()]
+    executed = [receipt for receipt in receipts if not receipt.get("not_executed")]
+    if executed:
+        snapshot = directory / "manifests" / (manifest_sha + ".json")
+        if not snapshot.is_file() or snapshot.read_bytes() != raw:
+            raise ValueError("Report manifest differs from the executed manifest snapshot")
+        if any(receipt.get("manifest_sha256") != manifest_sha or not matching_attempt(receipt, attempts)
+               for receipt in executed):
+            raise ValueError("Row receipt is not bound to a unique attempt of the executed manifest")
     return console_evidence.certify_session(directory, rows=rows, stats_log=stats_log)

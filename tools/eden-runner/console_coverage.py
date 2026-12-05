@@ -3,13 +3,16 @@ import argparse
 from collections import defaultdict
 import hashlib
 import json
-from pathlib import Path
+import math
+from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import runner
+from console_evidence import LOW_PRIORITY
 from physical_bridge import atomic_json
 
 
@@ -30,69 +33,291 @@ def packet(name, manifest):
     return rows, claims
 
 
+SHA = re.compile(r"[0-9a-f]{64}")
+ROW = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+ATTEMPT_FIELDS = ("id", "role", "role_source", "start", "end", "manifest_sha256", "started", "ended")
+EXECUTION_FIELDS = (*ATTEMPT_FIELDS, "instances_sha256", "inputs_identity", "plan_identity")
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def read_optional(path):
+    return load(path) if path.is_file() else {}
+
+
+def matching_attempt(row, attempts):
+    matches = [attempt for attempt in attempts
+               if all(attempt.get(key) == row.get(key) for key in ATTEMPT_FIELDS)]
+    if len(matches) == 1 and not matches[0].get("not_executed"):
+        return matches[0]
+    return {}
+
+
+def attempts_at(path):
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()] if path.is_file() else []
+
+
+def seconds(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def row_executed(row, spec, plan, manifest_sha, inputs, instance_sha):
+    return (spec is not None and row.get("id") == spec["id"]
+            and row.get("role") == runner.row_role(spec) == "test"
+            and all(row.get(key) == spec.get(key) for key in ("start", "end"))
+            and not row.get("not_executed") and row.get("manifest_sha256") == manifest_sha
+            and row.get("plan_identity") == runner.plan_identity(plan)
+            and row.get("instances_sha256") == instance_sha and row.get("inputs_identity") == inputs
+            and isinstance(inputs, str) and SHA.fullmatch(inputs)
+            and seconds(row.get("started")) and seconds(row.get("ended")) and row["started"] < row["ended"])
+
+
+def eden_seat(plan, spec, instances):
+    if "session_recording" in plan or not instances or any(
+            seat.get("hardware") or str(seat.get("socket", "")).startswith(runner.SWITCH_SCHEMES)
+            for seat in instances.values()):
+        return None
+    name = spec.get("on") or (next(iter(instances)) if len(instances) == 1 else None)
+    seat = instances.get(name, {})
+    if (seat.get("managed_peer") or not all(isinstance(seat.get(key), str) and seat[key]
+                                          for key in ("socket", "profile", "game"))):
+        return None
+    return name
+
+
+def attempt_file(source, row):
+    # Archival relocation may change the parent directories, but not the original row or basename.
+    path = PurePosixPath(source.replace(chr(92), "/")) if isinstance(source, str) else None
+    if path is None or not (path.parent.name == row or re.fullmatch(re.escape(row) + r"\.rerun-\d+", path.parent.name)):
+        return None
+    return path.name
+
+
+def capture_records(value):
+    if isinstance(value, dict):
+        if "recorder" in value and "film_probe" in value:
+            yield value
+        else:
+            for item in value.values():
+                yield from capture_records(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from capture_records(item)
+
+
+def mp4_stream(path):
+    # Read the container index. The recorder's film_probe already performed the full frame scan.
+    try:
+        value = json.loads(subprocess.check_output(
+            [*LOW_PRIORITY, "ffprobe", "-v", "error", "-select_streams", "v",
+             "-show_entries", "stream=codec_name,width,height,nb_frames,duration:format=format_name",
+             "-of", "json", str(path)], timeout=15))
+        stream, = value["streams"]
+        if ("mp4" in value["format"]["format_name"].split(",") and stream["codec_name"]
+                and int(stream["nb_frames"]) > 0 and 0 < float(stream["duration"]) < math.inf):
+            return stream
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def native_film(row, name, row_dir, selected=None):
+    for result in row.get("results", []):
+        if result.get("on") != name:
+            continue
+        for capture in capture_records(result.get("value")):
+            recorder = capture.get("recorder") or {}
+            probe = capture.get("film_probe") or {}
+            source = capture.get("source")
+            basename = attempt_file(source, row["id"])
+            if (not basename or not basename.endswith(".mp4") or capture.get("backend") != "native"
+                    or type(capture.get("capture_status")) is not int or capture["capture_status"] != 0
+                    or recorder.get("path") != source or recorder.get("format") != "mp4"
+                    or recorder.get("state") != "finished" or recorder.get("returncode") != 0):
+                continue
+            path = selected or row_dir / basename
+            if path.name != basename or not path.is_file():
+                continue
+            try:
+                duration = float(probe["duration"])
+                frames = int(probe["frames"])
+                size = int(probe["size"])
+            except (KeyError, ValueError, TypeError):
+                continue
+            if (not seconds(duration) or duration == 0 or frames <= 0 or size <= 12
+                    or path.stat().st_size != size or not capture.get("cues_after_first_bytes")):
+                continue
+            stream = mp4_stream(path)
+            if not stream or any(stream.get(axis) != probe.get(axis) for axis in ("width", "height")):
+                continue
+            return {"file": str(path), "sha256": digest(path), "frames": frames, "duration": duration,
+                    "stream": stream}
+    return None
+
+
+def native_visual(row, row_dir, selected=None):
+    read = row.get("visual_read") or {}
+    capture = read.get("capture") or {}
+    if (read.get("state") != "read" or read.get("verdict") != "PASS"
+            or not read.get("reader") or not read.get("text") or capture.get("row") != row["id"]
+            or not runner.still_fresh.usable(capture.get("fresh"))):
+        return None
+    basename = attempt_file(read.get("still"), row["id"])
+    if not basename or basename != capture.get("file"):
+        return None
+    fields = ("name", "file", "sha256", "utc", "status", "fresh")
+    registered = [{"row": row["id"]} | {key: item[key] for key in fields if key in item}
+                  for item in row.get("captures", []) if item.get("file") == basename
+                  and all(key in item for key in fields)]
+    if registered != [capture]:
+        return None
+    path = selected or row_dir / basename
+    if (path.name != basename or not path.is_file() or digest(path) != read.get("still_sha256")
+            or read["still_sha256"] != capture.get("sha256") or runner.judge_queue.image_issue(path) is not None):
+        return None
+    return {"reader": read["reader"], "still": str(path), "sha256": read["still_sha256"]}
+
+
+def native_effects(row, spec, gates, name):
+    declared = set()
+    for step in spec.get("steps", []):
+        if "run" in step and step.get("effect"):
+            declared.add(("run", step["run"]))
+        elif "gate" in step and (step.get("effect") or gates.get(step["gate"], {}).get("effect")):
+            declared.add(("gate", step["gate"]))
+    finished = set()
+    for result in row.get("results", []):
+        if result.get("on") != name:
+            continue
+        if (("run", result.get("run")) in declared
+                and runner.judge_queue.effect_evidence(result.get("value"))):
+            finished.add("run:" + result["run"])
+        if ("gate", result.get("gate")) in declared and result.get("effect") is True:
+            finished.add(result["gate"])
+    return finished.intersection(row.get("effects_passed", []))
+
+
+def native_grade(row, spec, gates, name, attempt, row_dir, *, movie=None, still=None):
+    if not attempt:
+        return None
+    initial = attempt.get("status")
+    final = row.get("status")
+    if initial != final and (initial, final) != ("RAN-UNVERIFIED", "PASS"):
+        return None
+    evidence = native_film(row, name, row_dir, movie)
+    if final != "PASS":
+        return {"grade": final, **({"film": evidence} if evidence else {})}
+    wanted = {clause["effect"] for clause in spec.get("clauses", []) if clause.get("effect")}
+    effects = native_effects(row, spec, gates, name)
+    needs_read = (initial != "PASS" or spec.get("outcome") == "visual"
+                  or any(clause.get("visual") for clause in spec.get("clauses", [])))
+    visual = native_visual(row, row_dir, still) if needs_read else None
+    if initial == "RAN-UNVERIFIED" and visual:
+        read = row["visual_read"]
+        if not any(item.get("kind") == "visual" and item.get("reader") == read["reader"]
+                   and item.get("utc") == read.get("utc") for item in row.get("cleared", [])):
+            visual = None
+    if (not evidence or row.get("gates_status") != "PASS" or row.get("blockers")
+            or not wanted <= effects or (needs_read and not visual) or not (effects or visual)):
+        return {"grade": "RAN-UNVERIFIED", **({"film": evidence} if evidence else {})}
+    return {"grade": "PASS", "film": evidence, **({"visual_read": visual} if visual else {})}
+
+
+def native_result(plan, spec, receipt, instances_path, attempts, inputs, *, movie=None, still=None):
+    row = load(receipt)
+    if not instances_path.is_file() or not row_executed(
+            row, spec, plan, row["manifest_sha256"], inputs, digest(instances_path)):
+        return None
+    seat = eden_seat(plan, spec, load(instances_path))
+    if seat is None:
+        return None
+    observed = native_grade(row, spec, plan.get("gates", {}), seat, matching_attempt(row, attempts),
+                            receipt.parent / row["id"], movie=movie, still=still)
+    if observed is None:
+        return None
+    return {**observed, "row_calls": spec.get("steps", []), "receipt": str(receipt),
+            "manifest_sha256": row["manifest_sha256"], "inputs_identity": inputs,
+            "plugin_sha256": plan["target"]["plugin"]["nro_sha256"]}
+
+
 def native_results(manifest, out):
-    plan = load(manifest)
-    rows = {r["id"]: r for r in runner.expand_library(plan)["rows"]}
-    sha = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    manifest_sha = digest(manifest)
+    snapshot = out / "manifests" / f"{manifest_sha}.json"
+    if not snapshot.is_file() or digest(snapshot) != manifest_sha:
+        return {}
+    plan = runner.expand_library(load(snapshot))
+    if "session_recording" in plan:
+        return {}
+    gate = read_optional(out / "packet-gate.json")
     inputs = runner.packet_gate.inputs_identity(manifest.parent, plan)
-    effects = {}
-    for key in sorted(rows):
-        path = out / (key + ".json")
-        if not path.is_file():
+    if not (gate.get("manifest_sha256") == manifest_sha and gate.get("inputs_identity") == inputs
+            and gate.get("plan_identity") == runner.plan_identity(plan) and gate.get("result") == "OK"
+            and gate.get("errors") == [] and gate.get("target") == plan.get("target")):
+        return {}
+    instance_candidates = (out / "instances.json", out.parent / "state" / "instances.json")
+    instances = next((path for path in instance_candidates if path.is_file()), instance_candidates[0])
+    attempts = attempts_at(out / "attempts.jsonl")
+    results = {}
+    for spec in plan["rows"]:
+        key = spec["id"]
+        if not ROW.fullmatch(key):
             continue
-        receipt = load(path)
-        if (receipt.get("id") != key or receipt.get("manifest_sha256") != sha or not receipt.get("plan_identity")
-                or receipt.get("inputs_identity") != inputs or not receipt.get("instances_sha256")
-                or not receipt.get("started") or not receipt.get("ended") or receipt.get("not_executed")):
-            continue
-        effects[key] = {"row_calls": rows[key].get("steps", []), "grade": receipt.get("status"), "receipt": str(path), "manifest_sha256": sha,
-                        "plugin_sha256": plan["target"]["plugin"]["nro_sha256"],
-                        "inputs_identity": receipt["inputs_identity"]}
-    return effects
+        receipt = out / (key + ".json")
+        if receipt.is_file() and load(receipt).get("manifest_sha256") == manifest_sha:
+            effect = native_result(plan, spec, receipt, instances, attempts, inputs)
+            if effect is not None:
+                results[key] = effect
+    return results
 
 
 def audited_results(index, root):
-    """Recheck the original row receipt and its unique, hashed runner invocation."""
-    def verified(relative, digest):
-        candidate = (root / relative).resolve()
-        if not candidate.is_relative_to(root.resolve()):
+    """Recheck versioned attempt, registry and native media without rebuilding historic input IDs."""
+    def verified(relative, checksum):
+        path = (root / relative).resolve()
+        if not path.is_relative_to(root.resolve()):
             raise ValueError("audit path escapes campaign")
-        with candidate.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                raise ValueError("changed original artifact: " + str(candidate))
-        return candidate
+        if digest(path) != checksum:
+            raise ValueError("changed original artifact: " + str(path))
+        return path
+
     for item in load(index)["rows"]:
         receipt = verified(item["receipt"], item["receipt_sha256"])
         row = load(receipt)
         if (row.get("id") != item["row"] or row.get("not_executed")
-                or any(row.get(key) != item[key] for key in ("status","manifest_sha256","instances_sha256",
-                                                              "inputs_identity","plan_identity","started","ended"))):
+                or any(row.get(key) != item[key] for key in ("status", "manifest_sha256", "instances_sha256",
+                                                              "inputs_identity", "plan_identity", "started", "ended"))):
             raise ValueError("native receipt differs from the audited execution")
-        log, = item["matching_original_logs"]
-        invocation = verified(log["file"], log["sha256"])
-        original = invocation.read_text(encoding="utf-8")
-        headers = []
-        for start in re.finditer(r'(?m)^\{\s*\n\s*"manifest":', original):
-            header, _ = json.JSONDecoder().raw_decode(original[start.start():])
-            gate = header.get("packet_gate", {})
-            if (header.get("manifest_sha256") == row["manifest_sha256"]
-                    and gate.get("inputs_identity") == row["inputs_identity"]
-                    and gate.get("plan_identity") == row["plan_identity"]
-                    and gate.get("result") == "OK" and not gate["errors"]
-                    and gate.get("target", {}).get("plugin") == log["target"]
-                    and gate.get("gate_sha256") == log["gate_sha256"]
-                    and gate.get("packet_sha256") == log["packet_sha256"]):
-                headers.append(header)
-        lines = [json.loads(line) for line in original.splitlines() if line.startswith('{"row":')]
-        printed = log["printed_row"]
-        if (len(headers) != 1 or lines.count(printed) != 1 or printed["row"] != row["id"]
-                or (printed.get("status") != row["status"] and
-                    (printed.get("status"), row["status"]) != ("RAN-UNVERIFIED", "PASS"))):
-            raise ValueError("original invocation does not substantiate the indexed receipt")
-        yield item["family"], item["row"], {"grade":row["status"], "receipt":str(receipt),
-            "manifest_sha256":row["manifest_sha256"], "inputs_identity":row["inputs_identity"],
-            "plugin_sha256":log["target"]["nro_sha256"], "invocation":str(invocation),
-            "historical_execution":True}
+        keys = ("original_manifest", "original_instances", "original_attempts", "native_movie")
+        if not all(key in item for key in keys):
+            # An older inventory names a checked receipt and log only. It is not proof of the attempt media.
+            continue
+        snapshot = verified(item["original_manifest"], row["manifest_sha256"])
+        instances = verified(item["original_instances"], row["instances_sha256"])
+        attempts = attempts_at(verified(item["original_attempts"], item["attempts_sha256"]))
+        movie = verified(item["native_movie"], item["movie_sha256"])
+        still = verified(item["visual_still"], row["visual_read"]["still_sha256"]) if "visual_still" in item else None
+        plan = runner.expand_library(load(snapshot))
+        spec = next((spec for spec in plan["rows"] if spec["id"] == row["id"]), None)
+        if "original_execution" in item:
+            raw = load(verified(item["original_execution"], item["execution_sha256"]))
+            if (any(raw.get(key) != row.get(key) for key in (*EXECUTION_FIELDS, "gates_status",
+                                                             "effects_passed", "results", "captures"))
+                    or raw.get("status") != matching_attempt(row, attempts).get("status")):
+                raise ValueError("visual verdict cannot replace the original native execution")
+        elif "original_gate" in item:
+            gate = load(verified(item["original_gate"], item["gate_sha256"]))
+            if (gate.get("result") != "OK" or gate.get("errors") != [] or gate.get("target") != plan["target"]
+                    or any(gate.get(key) != row[key] for key in ("manifest_sha256", "inputs_identity", "plan_identity"))):
+                raise ValueError("original packet gate does not attest the archived execution")
+        else:
+            continue
+        effect = native_result(plan, spec, receipt, instances, attempts, row["inputs_identity"], movie=movie, still=still)
+        if effect is not None:
+            yield item["family"], item["row"], {**effect, "historical_execution": True}
 
 
 def report(history, register, packets, proofs, audited=()):
@@ -110,7 +335,7 @@ def report(history, register, packets, proofs, audited=()):
             required = claim.get("requires_call", {})
             def offered(row):
                 return not required or any(step.get("run") == required["run"]
-                    and all(step.get("args", {}).get(k) == v for k,v in required["args"].items())
+                    and all(step.get("args", {}).get(k) == v for k,v in required.get("args", {}).items())
                     for step in row.get("steps", []))
             mapped = {"family":family, "rows":[i for i in ids if i in rows and offered(rows[i])],
                                 "requires_call":required,
@@ -138,7 +363,7 @@ def report(history, register, packets, proofs, audited=()):
             requirements = [m["requires_call"] for m in mappings
                             if m["family"] == family and row in m["rows"] and m["requires_call"]]
             return all(any(step.get("run") == req["run"] and all(
-                    step.get("args", {}).get(k) == v for k,v in req["args"].items())
+                    step.get("args", {}).get(k) == v for k,v in req.get("args", {}).items())
                 for step in receipt.get("row_calls", [])) for req in requirements)
         passed = sorted((family, row) for family, row in linked if any(
             r["grade"] == "PASS" and qualifying(family, row, r) for r in qualified[family, row]))
