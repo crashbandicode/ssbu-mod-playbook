@@ -116,6 +116,35 @@ class BaselineTests(unittest.TestCase):
         fixtures.restore(self.disk, data, {"settings.json": sha(b"set")})
         self.assertEqual(fixtures.inventory(self.disk), baseline)
 
+    def test_optional_index_absent_before_and_after_is_not_a_cold_hash(self):
+        obs = MagicMock(boot="first")
+        obs.file_digest.return_value = None
+        hooks = console_rows.RowChecks(self.data, self.root, obs)
+        row = {"id":"setter", "footprint":[{"path":"recording-index.json","restore":"baseline"}]}
+        receipt = {}
+        hooks.before(row, receipt)
+        hooks.after(row, receipt)
+        entry = receipt["preclose"]["recording-index.json"]
+        self.assertEqual((entry["checkout"], entry["observed"], entry["preclose_sha"]), ("absent", "absent", None))
+        obs.boot = "second"
+        with self.assertRaisesRegex(Exception, "preclose hash differs"):
+            hooks.before({"id":"reader", "footprint":[{"path":"recording-index.json","requires_preclose":"setter"}]}, {})
+
+    def test_frontend_observes_absence_without_requesting_a_bridge(self):
+        import eden_checkout
+        atomic_json(self.data / "eden.json", {"profile":"/profile", "instance":"offline"})
+        tool = MagicMock()
+        tool.instances = {"offline":{"profile":"/profile"}}
+        tool.out = self.root / "out"
+        checks = eden_checkout.EdenRowChecks(tool, self.root, "offline")
+        row = {"id":"training","footprint":[{"path":"recording-index.json","restore":"baseline"}]}
+        receipt = {}
+        with patch.object(eden_checkout, "closed_profile", return_value=(self.disk, {"profile":"/profile"})), \
+                patch.object(checks, "checks", side_effect=AssertionError("bridge requested before load")):
+            checks.before(row, receipt)
+        self.assertEqual(receipt["closed_fixture_before"], {"profile":"/profile"})
+        self.assertIsNone(receipt["absent_at_checkout"]["recording-index.json"])
+
     def test_local_backup_altered_stops_before_restore(self):
         (self.data / "contents/events.log").write_bytes(b"changed")
         with self.assertRaisesRegex(RuntimeError, "baseline changed"):

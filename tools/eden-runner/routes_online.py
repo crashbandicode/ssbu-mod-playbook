@@ -88,11 +88,25 @@ def start_both(ctx, instances=('a', 'b')):
     return out
 
 
-def ldn_join(ctx, host='a', guest='b', guest_segment='guest-request', host_segment='host-approval', cap=25):
-    """Local Wireless Join stays closed pending exact-release room binding evidence."""
-    from native_picker import refuse_join
+def ldn_join(ctx, host="peer", guest="sw", cap=25):
+    """Send one shared Join only to a verified own peer using fresh native bridge reads."""
+    import ldn_admission
 
-    refuse_join()
+    if (not callable(getattr(getattr(ctx, 'runner', None), 'verify_ldn_peer', None))
+            or host == guest):
+        raise RuntimeError("Local Wireless Join is disabled without a separate verified owned peer")
+    if type(cap) not in (int, float) or not 1 <= cap <= 60:
+        raise ValueError("Local Wireless Join cap must be 1 to 60 seconds")
+    io = ldn_admission.BridgeJoin(ctx, host, guest)
+    start = io.now()
+    try:
+        result = ldn_admission.run(io, cap=cap)
+    except RuntimeError as error:
+        io.save("stopped", {"reason": str(error), "elapsed_s": round(io.now() - start, 3)})
+        raise
+    result["elapsed_s"] = round(io.now() - start, 3)
+    io.save("completed", result)
+    return result
 
 
 def ldn_pick_fighter(ctx, fighter, *, topology=None, form='default'):

@@ -1,0 +1,286 @@
+"""One bridge-authorized native Local Wireless request to an owned peer."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+
+def _require(condition, message):
+    if not condition:
+        raise RuntimeError("Local Wireless Join: " + message)
+
+
+def _hex(value, digits, prefix=""):
+    return bool(isinstance(value, str) and re.fullmatch(prefix + "[0-9a-f]{" + str(digits) + "}", value)
+                and int(value, 16))
+
+
+def _text(value):
+    return (isinstance(value, str) and 0 < len(value.encode("utf-8")) <= 128
+            and value not in ("unknown", "none") and value.strip() and value.isprintable())
+
+
+def _positive(value, maximum=None):
+    return (isinstance(value, str) and value.isascii() and value.isdecimal()
+            and 0 < int(value) and (maximum is None or int(value) <= maximum))
+
+
+def _block(state, boot=None):
+    _require(state.get("name") == "ssbu.ui" and state.get("filtered") is False
+             and _hex(state.get("boot"), 16, "0x") and (boot is None or state["boot"] == boot)
+             and isinstance(state.get("values"), dict) and type(state.get("frame")) is int,
+             "native provider boot or fenced frame changed")
+    values = state["values"]
+    _require(values.get("observation.active") == "yes" and _positive(values.get("observation")),
+             "native provider is not actively observing this screen")
+    return values
+
+
+def _identity(values):
+    token = tuple(values.get(field) for field in ("ldn.net.key", "ldn.net.bssid", "ldn.net.session"))
+    _require(all(_hex(value, size) for value, size in zip(token, (8, 12, 32))),
+             "native room identity is incomplete")
+    return token
+
+
+def _host_ready(values, count, pending="no"):
+    _require((values.get("screen"), values.get("ldn.role"), values.get("ldn.net.nodes"),
+              values.get("ldn.request_pending")) == ("ldn.waiting", "host", count, pending),
+             "owned host is not in the expected native Waiting state")
+
+
+def _owned(io, boot):
+    rec = io.owned(boot)
+    _require(isinstance(rec, dict) and rec.get("boot") == boot and _text(rec.get("owner"))
+             and _text(rec.get("label")) and _hex(rec.get("source_commit"), 40)
+             and _hex(rec.get("plugin_sha256"), 64) and _hex(rec.get("executable_sha256"), 64),
+             "peer ownership, source, executable, or game boot could not be verified")
+    return {key: rec[key] for key in ("boot", "owner", "label", "source_commit", "plugin_sha256", "executable_sha256")}
+
+
+def _list(values):
+    _require((values.get("screen"), values.get("input.owner"), values.get("input.ready"),
+              values.get("dialog")) == ("ldn.room_list", "native", "yes", "none"),
+             "guest does not own a ready native Rooms List")
+
+
+def _cursor(values):
+    _list(values)
+    index = values.get("focus.index")
+    if (index, values.get("focus.id"), values.get("focus.label")) == ("0", "ldn.create_room", "Create Room"):
+        return 0, None, None
+    key, rows, generation = (values.get(field) for field in ("ldn.room.key", "ldn.room.rows", "ldn.scan.generation"))
+    _require(_hex(key, 8) and _positive(rows, 50) and _positive(index, int(rows))
+             and _positive(generation) and values.get("ldn.room.ready") == "yes"
+             and values.get("focus.id") == f"ldn.room.{key}", "native Rooms List selection is unsettled")
+    return int(index), int(rows), int(generation)
+
+
+def _focus_target(io, guest, key, name, deadline):
+    boot = guest["boot"]
+    values = _block(guest, boot)
+    index, rows, generation = _cursor(values)
+    while values.get("ldn.room.key") != key:
+        _require(rows is None or index < rows, "owned peer key is absent from the ready native Rooms List")
+        _require(io.now() < deadline, "timed out selecting the owned peer")
+        io.check()
+        io.send("guest", "down", 35)
+        while io.now() < deadline:
+            io.check()
+            current = io.read("guest")
+            found = _block(current, boot)
+            _list(found)
+            if current["frame"] <= guest["frame"] or int(found["observation"]) <= int(values["observation"]):
+                io.delay()
+                continue
+            if found.get("ldn.room.ready") == "no":
+                io.delay()
+                continue
+            next_index, next_rows, next_generation = _cursor(found)
+            _require(rows is None or (next_rows, next_generation) == (rows, generation),
+                     "native Rooms List size or scan generation changed during focus")
+            if next_index == index:
+                io.delay()
+                continue
+            _require(next_index == index + 1, "one Down did not move to exactly the next native room")
+            index, rows, generation = next_index, next_rows, next_generation
+            guest, values = current, found
+            break
+        else:
+            raise RuntimeError("Local Wireless Join: timed out verifying the next native row")
+    return guest, values, _selection(values, key, name)
+
+
+def _selection(values, key, name):
+    _list(values)
+    _require((values.get("ldn.room.key"), values.get("focus.label"), values.get("focus.id"),
+              values.get("ldn.room.key.count"), values.get("ldn.room.ready")) ==
+             (key, name, f"ldn.room.{key}", "1", "yes")
+             and _positive(values.get("ldn.room.rows"), 50)
+             and _positive(values.get("focus.index"), int(values["ldn.room.rows"]))
+             and _positive(values.get("ldn.scan.generation")),
+             "room name, unique key, focus, or ready scan is absent or mismatched")
+    _require(_text(values.get("ldn.self.name")), "guest's native name is unreadable")
+    return tuple(values[key] for key in ("focus.index", "ldn.scan.generation", "ldn.self.name"))
+
+
+def _same_host(state, boot, token, name):
+    values = _block(state, boot)
+    _require(_identity(values) == token and values.get("ldn.host.name") == name,
+             "owned host room key or advertised name changed")
+    return values
+
+
+def _pending(state, values, before, guest_name, *, after_approval=False):
+    _host_ready(values, "2/8", "yes")
+    _require(state["frame"] > before["frame"]
+             and int(values["observation"]) > int(before["values"]["observation"]),
+             "challenger prompt is not newer than the pre-request host observation")
+    slot = values.get("ldn.request.slot")
+    _require((values.get("ldn.prompt"), values.get("ldn.prompt.name")) == ("challenger", guest_name)
+             and _positive(slot, 7), "native challenger does not name the expected guest")
+    owner = values.get("dialog"), values.get("input.owner")
+    ready = values.get("ldn.prompt.ready"), values.get("ldn.prompt.focus")
+    if after_approval and owner == ("unknown", "unknown") and ready == ("unknown", "unknown"):
+        return slot, False
+    _require(owner == ("ldn.challenger", "ldn.challenger"), "native challenger does not own the input")
+    if ready == ("no", "unknown"):
+        return slot, False
+    _require(ready == ("yes", "accept"), "native challenger does not have accept focus")
+    return slot, True
+
+
+def run(io, *, cap):
+    """Execute on two owned clients with fresh bridge reads and one dispatch per side."""
+    deadline = io.now() + cap
+    host, guest = io.read("host"), io.read("guest")
+    hv, gv = _block(host), _block(guest)
+    hb, gb = host["boot"], guest["boot"]
+    _require(hb != gb, "host and guest must be different native boots")
+    owner = _owned(io, hb)
+    _host_ready(hv, "1/8")
+    _require((hv.get("dialog"), hv.get("input.owner")) == ("none", "native"), "unexpected host prompt already present")
+    name, token = hv.get("ldn.host.name"), _identity(hv)
+    _require(_text(name), "owned host did not publish its native room name")
+    guest, gv, select = _focus_target(io, guest, token[0], name, deadline)
+    io.save("selection", {"host": host, "guest": guest, "owner": owner})
+    host = io.read("host")
+    hv = _same_host(host, hb, token, name)
+    _host_ready(hv, "1/8")
+    _require((hv.get("dialog"), hv.get("input.owner")) == ("none", "native") and _owned(io, hb) == owner, "host prompt or ownership changed")
+    io.check()
+    io.once(hb, gb, token)
+    current = io.read("guest")
+    final = _block(current, gb)
+    _require(current["frame"] >= guest["frame"] and int(final["observation"]) >= int(gv["observation"])
+             and _selection(final, token[0], name) == select, "native room selection changed before dispatch")
+    _require(io.now() < deadline, "timed out before request dispatch")
+    io.send("guest", "a", 100)
+    io.save("requested", {"host": host, "guest": current})
+    while io.now() < deadline:
+        io.check()
+        sample = io.read("host")
+        cv = _same_host(sample, hb, token, name)
+        if cv.get("ldn.request_pending") == "no":
+            count = cv.get("ldn.net.nodes")
+            _require(count in ("1/8", "2/8"), "unexpected host transport count while awaiting prompt")
+            _host_ready(cv, count)
+            _require(cv.get("dialog") == "none", "unexpected host prompt")
+            io.delay()
+            continue
+        slot, ready = _pending(sample, cv, host, select[2])
+        if not ready:
+            io.delay()
+            continue
+        io.save("challenger", sample)
+        _require(_owned(io, hb) == owner, "host ownership changed before approval")
+        io.check()
+        last = io.read("host")
+        final = _same_host(last, hb, token, name)
+        _require(last["frame"] >= sample["frame"] and int(final["observation"]) >= int(cv["observation"])
+                 and _pending(last, final, host, select[2]) == (slot, True), "native challenger changed before approval")
+        _require(io.now() < deadline, "timed out before approval dispatch")
+        io.send("host", "a", 100)
+        io.save("approved", last)
+        break
+    else:
+        raise RuntimeError("Local Wireless Join: timed out waiting for the named challenger")
+    while io.now() < deadline:
+        io.check()
+        a, b = io.read("host"), io.read("guest")
+        hv, gv = _same_host(a, hb, token, name), _block(b, gb)
+        pending = hv.get("ldn.request_pending")
+        if pending == "yes":
+            _require(_pending(a, hv, host, select[2], after_approval=True)[0] == slot, "unexpected challenger after approval")
+        else:
+            _host_ready(hv, "2/8")
+            _require(hv.get("dialog") == "none", "unexpected host dialog after approval")
+        if gv.get("screen") == "ldn.waiting":
+            _require(gv.get("ldn.role") == "guest" and gv.get("dialog") in ("none", "unknown")
+                     and gv.get("ldn.net.nodes") == "2/8" and _identity(gv) == token,
+                     "guest membership differs from the owned host room")
+            if pending == "no":
+                data = {"room": {"network": token, "boots": {"host": hb, "guest": gb}}, "host": a, "guest": b}
+                io.save("joined", data)
+                return data
+        else:
+            _require((gv.get("screen"), gv.get("dialog")) == ("ldn.room_list", "ldn.wait"),
+                     "unexpected native guest screen after request")
+        io.delay()
+    raise RuntimeError("Local Wireless Join: timed out waiting for both native members")
+
+
+class BridgeJoin:
+    def __init__(self, ctx, host, guest):
+        from runner import StepContext
+        import routes
+
+        self.context = ctx
+        self.seats = {"host": StepContext(ctx.runner, host), "guest": StepContext(ctx.runner, guest)}
+        self.readers = {role: routes.BridgePickerIO(seat) for role, seat in self.seats.items()
+                        if seat.instance.get("managed_peer") is not True}
+        journal = getattr(ctx.runner, "ldn_join_journal", None)
+        if any(seat.instance.get("managed_peer") is True for seat in self.seats.values()) and journal is None:
+            raise RuntimeError("Managed native Join needs the persisted session dispatch journal")
+        self.journal = Path(journal) if journal is not None else Path(ctx.runner.out) / "ldn-join-dispatched"
+        self.routes = routes
+        self.evidence = {}
+
+    def read(self, role):
+        seat = self.seats[role]
+        if seat.instance.get("managed_peer") is True:
+            return seat.runner.peer_ui(seat.on, 5)
+        return self.readers[role].read("ssbu.ui", 5).block
+
+    def owned(self, boot):
+        return self.context.runner.verify_ldn_peer(self.seats["host"].on, boot)
+
+    def check(self):
+        self.context.check_stop()
+
+    def once(self, host, guest, room):
+        key = hashlib.sha256(json.dumps([host, guest, room]).encode()).hexdigest()
+        receipt = self.journal / (key + ".json")
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with receipt.open("x", encoding="utf-8") as stream:
+                json.dump({"host_boot": host, "guest_boot": guest, "room": room}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileExistsError as error:
+            raise RuntimeError("Local Wireless Join: this native visit already used its dispatch") from error
+
+    def send(self, role, button, ms):
+        self.seats[role].press(button, ms)
+
+    now = staticmethod(time.monotonic)
+
+    @staticmethod
+    def delay():
+        time.sleep(.15)
+
+    def save(self, phase, value):
+        self.evidence[phase] = value
+        self.routes._save(self.context, "native-join", self.evidence)

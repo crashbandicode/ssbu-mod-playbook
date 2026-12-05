@@ -1,0 +1,63 @@
+{
+  "game_id": "01006A800016E000",
+  "about": "Owned native Local Wireless already-joined",
+  "start": "both-native-ready",
+  "early_stop": false,
+  "native_settings_only": true,
+  "target": {
+    "plugin": {
+      "tree": "",
+      "commit": "ceea2a5432b5149a0671c0ad7818e8c949f73f55",
+      "nro_sha256": "6ec21e7ecfe22ffcedef3c0bb9a78050063c7469964ec916cc6e9816096abad6"
+    },
+    "bridge": {
+      "tree": "",
+      "commit": "45d142daaabc51596fdac8402fca1baed774867b"
+    },
+    "bridge_sha256": "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b",
+    "settings": "bindings.json"
+  },
+  "segments": {},
+  "rows": [
+    {
+      "id": "ldn-already-joined",
+      "on": "peer",
+      "role": "test",
+      "start": "both-native-ready",
+      "end": "same-room-return",
+      "on_failure": "stop",
+      "budget_min": 17,
+      "reads": [],
+      "outcome": "visual",
+      "steps": [
+        {
+          "run": "paired.py:already_joined",
+          "check": true,
+          "effect": true
+        }
+      ],
+      "clauses": [
+        {
+          "id": "native-lr-opens-match",
+          "effect": "run:paired.py:already_joined"
+        },
+        {
+          "id": "guest-alone-moves",
+          "effect": "run:paired.py:already_joined"
+        },
+        {
+          "id": "host-alone-moves",
+          "effect": "run:paired.py:already_joined"
+        },
+        {
+          "id": "same-room-return",
+          "effect": "run:paired.py:already_joined"
+        },
+        {
+          "id": "native-film",
+          "visual": true
+        }
+      ]
+    }
+  ]
+}

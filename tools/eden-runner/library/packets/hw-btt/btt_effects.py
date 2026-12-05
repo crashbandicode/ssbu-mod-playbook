@@ -233,23 +233,67 @@ def target_options(ctx):
     return data
 
 
-def room_return(ctx):
+def return_from_stage_picker(ctx, owner, data):
+    """Complete a native stage pick when the broad screen lacks a context token."""
+    screen = editor.state(ctx, "ssbu.ui", {"screen": "stage_select", "observation.active": "yes"})
+    io = routes.BridgePickerIO(ctx)
+    tile = io.read("tile.cursor", 4)
+    data["native_stage_admission"] = {"screen": screen, "tile": tile.values}
+    if screen["boot"] != owner or tile.block["boot"] != owner or screen["values"].get("focus.source") != "tile.cursor":
+        raise RuntimeError("Native stage picker cannot be attributed to this solo-room boot")
+    at = tile.values.get("at")
+    if at not in ("0", "1"):
+        raise RuntimeError(f"Stage cursor is outside the qualified Training/Battlefield cells: {tile.values}")
+    if at == "0":
+        routes.play(ctx, "tile-right", requalify=routes.macro_gate.BLIND)
+        time.sleep(.35)
+        tile = io.read("tile.cursor", 4)
+    data["native_stage_chosen"] = tile.values
+    if tile.block["boot"] != owner or (tile.values.get("at"), tile.values.get("stage.kind")) != (
+            "1", routes.stage_entry("Battlefield")["ui_kind"]):
+        raise RuntimeError("Native stage cursor failed to acknowledge exact Battlefield")
+    routes.play(ctx, "tap-a1", requalify=routes.macro_gate.BLIND)
+    css = editor.state(ctx, "ssbu.ui", {"screen": "css.training", "observation.active": "yes"}, cap=12)
+    if css["boot"] != owner:
+        raise RuntimeError("Native Training picker belongs to another boot")
+    data["native_css"] = css
+    routes.remember(ctx, stage_id=0)
+
+
+def room_return(ctx, resume_stage=False):
     prior = common.read_prior(ctx, "solo-room-motion", "solo-room")
     owner = prior["entered"]["identity"]["boot"]
     data = {}
     with common.take(ctx, "same-boot-main-to-ordinary-training", data, cap=240) as cue:
-        admission = {"screen": "main_menu", "observation.active": "yes", "focus": "main_menu.top.smash"}
-        data["main"] = [editor.state(ctx, "ssbu.ui", admission)]
-        time.sleep(.3)
-        data["main"].append(editor.state(ctx, "ssbu.ui", admission))
-        if any(block["boot"] != owner for block in data["main"]):
-            raise RuntimeError("Returned native Main belongs to a different boot")
-        data["main_still"] = common.still(ctx, "returned-native-main")
+        admission = {"screen": "main_menu", "observation.active": "yes", "dashboard": "closed"}
+        if resume_stage:
+            data["main"] = [prior["departed"]["main_after_leave"]]
+            if data["main"][0]["boot"] != owner or data["main"][0]["values"].get("screen") != "main_menu":
+                raise RuntimeError("Missing the same boot's prior Main receipt")
+            return_from_stage_picker(ctx, owner, data)
+        else:
+            data["main"] = [editor.state(ctx, "ssbu.ui", admission)]
+            time.sleep(.3)
+            data["main"].append(editor.state(ctx, "ssbu.ui", admission))
+            if any(block["boot"] != owner for block in data["main"]):
+                raise RuntimeError("Returned native Main belongs to a different boot")
+            data["main_still"] = common.still(ctx, "returned-native-main")
         cue("Re-enter ordinary Training without starting a practice game")
-        data["route"] = routes.reach_training(ctx, p1="Pikachu", cpu="Link", stage="Battlefield", cap=170)
+        try:
+            data["route"] = routes.reach_training(ctx, p1="Pikachu", cpu="Link", stage="Battlefield", cap=170)
+        except RuntimeError:
+            if resume_stage:
+                raise
+            return_from_stage_picker(ctx, owner, data)
+            data["route"] = routes.reach_training(ctx, p1="Pikachu", cpu="Link", stage="Battlefield", cap=100)
         data["training"] = editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
         if data["training"]["boot"] != owner:
             raise RuntimeError("Ordinary Training re-entry crossed a boot")
-        data["native_scene"] = routes.native_state(ctx, fresh=("scene", "fighters"), cap=8)
+        want = {i: routes.fighter_entry(name)["kind"] for i, name in enumerate(("Pikachu", "Link"))}
+        data["native_scene"] = routes.wait_native(ctx, lambda state: (
+            state.get("stage") == 0 and (scene := state.get("scene", {})).get("class") == "training"
+            and scene.get("battle") is True and all(state.get("fighters", {}).get(role, {}).get("kind") == kind
+                                                    for role, kind in want.items())),
+            fresh=("scene", "fighters"), cap=10)
         data["training_still"] = common.still(ctx, "returned-native-training-idle")
     return data

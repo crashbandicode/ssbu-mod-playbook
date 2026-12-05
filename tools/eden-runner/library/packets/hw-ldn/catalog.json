@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "packet": "hw-ldn",
+  "qualification": "Executable native effect inventory. Current-pin paired flight remains pending. A staged packet is not physical card authorization.",
+  "procedures": [
+    {
+      "id": "LDN-PEER-HOST",
+      "mode": "peer-host",
+      "rows": [
+        "ldn-peer-host"
+      ],
+      "seats": 1,
+      "effect": "The owned muted Eden peer opens native Local Wireless using the verified interface and reaches native host Waiting, with an empty 1/8 room and no request."
+    },
+    {
+      "id": "LDN-ROOMS-LIST",
+      "mode": "rooms-list",
+      "rows": [
+        "ldn-rooms-list"
+      ],
+      "seats": 1,
+      "effect": "The guest reaches the native Rooms List from stock Main with active ownership and presses no Join."
+    },
+    {
+      "id": "LDN-NATIVE-JOIN",
+      "mode": "native-join",
+      "rows": [
+        "ldn-native-join"
+      ],
+      "seats": 2,
+      "effect": "One request to the exclusive peer matched by positive native key and advertised name, one matching host challenger acceptance, then paired same-room Waiting with opposite roles and expected SDK roster.",
+      "uncovered": "The independently filtered native applied-members count and native self slot are unpublished. The new bridge remains unauthorized on the physical card."
+    },
+    {
+      "id": "LDN-NATIVE-MATCH",
+      "mode": "already-joined",
+      "rows": [
+        "ldn-already-joined"
+      ],
+      "seats": 2,
+      "effect": "From both named fighters visibly Ready in one independently matched native visit, qualified L+R enters an initialized native match on both sides, then returns both to Ready in the same room.",
+      "uncovered": "Local Wireless is distinct from Internet Quickplay, zero practice-callback instrumentation, and game-speed parity."
+    },
+    {
+      "id": "LDN-TWO-PLAYERS",
+      "mode": "already-joined",
+      "rows": [
+        "ldn-already-joined"
+      ],
+      "seats": 2,
+      "effect": "One independent pad probe per seat moves only that named native fighter; both active entries and unchanged other fighter are checked.",
+      "uncovered": "This does not exercise two controllers attached to one Switch or CPU Control."
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 """Terrain, path playback, and native Save/Load evidence for rows c/d/f."""
+import json
 import math
 from pathlib import Path
 import re
@@ -61,7 +62,7 @@ def preview_start(ctx, binding, count, data):
     routes.play(ctx, "tap-a1")
     common.native_owner(ctx, "native")
     data["actual_preview_modal"] = one_frame.modal(ctx, binding, 1)
-    data["preview_clock"] = one_frame.settled_placing(ctx, count)
+    data["preview_clock"] = common.observe(ctx, game="btt", phase="placing", score=0, **{"wizard.step": "targets", "target.count": count})
 
 
 def preview_back(ctx, binding, count, data):
@@ -168,8 +169,19 @@ def ordered_course_index(target, docs):
 
 def load_saved_course(ctx, saved, data, cue):
     target = saved["path"]
-    if target not in course_io.ledger(ctx) or course_io.digest(course_io.file_bytes(ctx,target)) != saved["sha256"]:
-        raise RuntimeError("Expected a run-owned native course with its original checksum")
+    owned = course_io.ledger(ctx).get(target)
+    if owned is None:
+        raise RuntimeError("Expected a run-owned native course")
+    raw = course_io.file_bytes(ctx, target)
+    current = json.loads(raw)
+    if course_io.digest(raw) != owned:
+        raise RuntimeError("Run-owned course differs from its last accepted checksum")
+    original = saved["layout"]
+    if (current["used"] < original["used"]
+            or current != {**original, "used": current["used"]}
+            or (current["used"] == original["used"] and owned != saved["sha256"])):
+        raise RuntimeError("Native course changed beyond an accepted Load recency update")
+    data["course_before_load"] = {"layout": current, "sha256": owned}
     index, candidates = ordered_course_index(target, course_io.inventory(ctx))
     data["layouts_before"] = candidates
     data["expected_native_layout_name"] = saved["layout"]["name"]
@@ -186,7 +198,7 @@ def load_saved_course(ctx, saved, data, cue):
     data["load_action_still"] = common.still(ctx, "native-load-action")
     cue("Load the same two-path native saved file")
     routes.play(ctx, "tap-a1")
-    data["loaded"] = course_io.accept_used(ctx, target, saved["layout"])
+    data["loaded"] = course_io.accept_used(ctx, target, current)
     for _ in range(3):
         if common.menu_state(ctx).get("editor") != "Layouts":
             break
@@ -272,7 +284,7 @@ def opaque_dots(ctx):
         for i in range(5):
             time.sleep(.44)
             data["preview_stills"].append(common.still(ctx, f"long-routes-native-preview-{i + 1}"))
-        data["preview_clock_after_hold"] = one_frame.settled_placing(ctx, 2)
+        data["preview_clock_after_hold"] = common.observe(ctx, game="btt", phase="placing", score=0, **{"wizard.step": "targets", "target.count": 2})
         preview_back(ctx, binding, 2, data)
         common.stop(ctx)
     return data

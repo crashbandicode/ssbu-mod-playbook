@@ -1,0 +1,236 @@
+"""The shared Join checks real bridge-field shapes before dispatch."""
+from copy import deepcopy
+from collections import deque
+from unittest import TestCase
+
+import ldn_admission as join
+
+
+HOST = "0x1234567890abcdef"
+GUEST = "0x2234567890abcdef"
+KEY = "abcdef01"
+BSSID = "020000000001"
+SESSION = "a" * 32
+
+
+def block(boot, frame, **data):
+    return {"name": "ssbu.ui", "filtered": False, "boot": boot, "frame": frame,
+            "values": {"observation": str(frame), "observation.active": "yes", **data}}
+
+
+def host(frame=1, *, size="1/8", pending="no", **extra):
+    return block(HOST, frame, **{"screen": "ldn.waiting", "ldn.role": "host",
+        "ldn.net.key": KEY, "ldn.net.bssid": BSSID, "ldn.net.session": SESSION,
+        "ldn.net.nodes": size, "ldn.host.name": "Own Peer",
+        "ldn.request_pending": pending, "dialog": "none", "input.owner": "native", **extra})
+
+
+def guest(frame=3, **extra):
+    return block(GUEST, frame, **{"screen": "ldn.room_list", "input.owner": "native", "input.ready": "yes",
+        "dialog": "none", "focus.id": "ldn.room." + KEY, "focus.index": "1",
+        "focus.label": "Own Peer", "ldn.room.key": KEY, "ldn.room.key.count": "1",
+        "ldn.room.rows": "1", "ldn.room.ready": "yes", "ldn.scan.generation": "11",
+        "ldn.self.name": "Session Guest", **extra})
+
+
+def prompt(frame=7, **extra):
+    return host(frame, size="2/8", pending="yes", **{
+        "dialog": "ldn.challenger", "ldn.prompt": "challenger", "ldn.prompt.name": "Session Guest",
+        "ldn.prompt.ready": "yes", "ldn.prompt.focus": "accept", "ldn.request.slot": "1",
+        "input.owner": "ldn.challenger", **extra})
+
+
+def membership(frame=12, **extra):
+    return block(GUEST, frame, **{"screen": "ldn.waiting", "ldn.role": "guest",
+        "ldn.net.key": KEY, "ldn.net.nodes": "2/8", "ldn.net.bssid": BSSID, "ldn.net.session": SESSION,
+        "dialog": "none", **extra})
+
+
+class IO:
+    def __init__(self, hosts=(), guests=()):
+        self.hosts = deque(hosts or [host(), host(2), prompt(), prompt(8), host(11, size="2/8")])
+        self.guests = deque(guests or [guest(), guest(4), membership()])
+        self.inputs = []
+        self.evidence = []
+        self.stamp = 0
+        self.used = False
+        self.ownership = {"boot": HOST, "owner": "owned", "label": "peer-run", "source_commit": "c" * 40,
+                          "plugin_sha256": "d" * 64, "executable_sha256": "e" * 64}
+        self.alter_claim = False
+
+    def read(self, role):
+        return (self.hosts if role == "host" else self.guests).popleft()
+
+    def owned(self, boot):
+        result = deepcopy(self.ownership)
+        if self.alter_claim and self.inputs:
+            result["owner"] = "replaced"
+        return result
+
+    def send(self, role, button, ms):
+        self.inputs.append((role, button, ms))
+
+    def once(self, *identity):
+        if self.used:
+            raise RuntimeError("used")
+        self.used = True
+
+    def check(self):
+        pass
+
+    def now(self):
+        return self.stamp
+
+    def delay(self):
+        self.stamp += 1
+
+    def save(self, phase, value):
+        self.evidence.append((phase, value))
+
+
+class JoinTests(TestCase):
+    def test_exact_native_owned_pair_sends_once_each_and_confirms_two_sides(self):
+        io = IO()
+        data = join.run(io, cap=6)
+        self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+        self.assertEqual(data["room"]["network"], (KEY, BSSID, SESSION))
+        self.assertEqual(data["room"]["boots"], {"host": HOST, "guest": GUEST})
+        self.assertEqual([x[0] for x in io.evidence][-1], "joined")
+
+    def test_changed_selected_name_key_generation_count_or_ownership_sends_no_a(self):
+        changes = {"focus.label": "Neighbor", "ldn.room.key": "76543210", "ldn.scan.generation": "12",
+                   "ldn.room.key.count": "2", "input.owner": "popup", "focus.index": "2",
+                   "ldn.room.ready": "unknown", "ldn.self.name": "Other", "focus.id": "ldn.create_room"}
+        for field, replacement in changes.items():
+            with self.subTest(field=field):
+                io = IO(guests=[guest(), guest(4, **{field: replacement})])
+                with self.assertRaises(RuntimeError):
+                    join.run(io, cap=6)
+                self.assertEqual(io.inputs, [])
+
+    def test_foreign_or_wrong_focus_or_missing_challenger_never_approves(self):
+        for field, value in [("ldn.prompt.name", "Stranger"), ("ldn.prompt", "spread"),
+                             ("ldn.prompt.ready", "unknown"), ("ldn.prompt.focus", "decline"),
+                             ("ldn.request.slot", "2"), ("input.owner", "tr.menu"),
+                             ("ldn.net.session", "b" * 32)]:
+            with self.subTest(field=field):
+                io = IO(hosts=[host(), host(2), prompt(), prompt(8, **{field: value})])
+                with self.assertRaises(RuntimeError):
+                    join.run(io, cap=6)
+                self.assertEqual(io.inputs, [("guest", "a", 100)])
+
+    def test_prompt_requires_new_same_boot_observation_after_guest_dispatch(self):
+        broken = [prompt(2), {**prompt(7), "boot": GUEST}, prompt(7, **{"ldn.prompt.name": "unknown"})]
+        for state in broken:
+            with self.subTest(state=state):
+                io = IO(hosts=[host(), host(2), state])
+                with self.assertRaises(RuntimeError):
+                    join.run(io, cap=6)
+                self.assertEqual(io.inputs, [("guest", "a", 100)])
+
+    def test_live_claim_changed_before_host_approval_fails(self):
+        io = IO()
+        io.alter_claim = True
+        with self.assertRaisesRegex(RuntimeError, "ownership"):
+            join.run(io, cap=6)
+        self.assertEqual(io.inputs, [("guest", "a", 100)])
+
+    def test_no_retry_after_timeout_or_an_ambiguous_send(self):
+        io = IO(hosts=[host(), host(2), *[host(n) for n in range(4, 20)]])
+        with self.assertRaisesRegex(RuntimeError, "timed out"):
+            join.run(io, cap=3)
+        self.assertEqual(io.inputs, [("guest", "a", 100)])
+        for ambiguous_ack in (False, True):
+            io = IO()
+            if ambiguous_ack:
+                def send(role, button, ms):
+                    io.inputs.append((role, button, ms))
+                    raise RuntimeError("connection lost after dispatch")
+                io.send = send
+                with self.assertRaisesRegex(RuntimeError, "connection lost"):
+                    join.run(io, cap=6)
+            else:
+                io.used = True
+            io.hosts = deque([host(), host(2)])
+            io.guests = deque([guest(), guest(4)])
+            with self.assertRaisesRegex(RuntimeError, "used"):
+                join.run(io, cap=6)
+            self.assertEqual(len(io.inputs), int(ambiguous_ack))
+
+    def test_sdk_count_alone_never_establishes_membership(self):
+        io = IO(guests=[guest(), guest(4), membership(**{"ldn.role": "host"})])
+        with self.assertRaises(RuntimeError):
+            join.run(io, cap=6)
+        self.assertEqual(len(io.inputs), 2)
+
+    def test_moves_from_the_verified_create_row_to_single_owned_peer(self):
+        create = guest(3, **{"focus.id": "ldn.create_room", "focus.index": "0",
+                             "focus.label": "Create Room", "ldn.room.key": "unknown",
+                             "ldn.room.rows": "unknown", "ldn.scan.generation": "unknown"})
+        io = IO(guests=[create, guest(4), guest(5), membership()])
+        join.run(io, cap=6)
+        self.assertEqual(io.inputs, [("guest", "down", 35), ("guest", "a", 100), ("host", "a", 100)])
+
+    def test_cursor_can_move_past_an_unrelated_row_but_never_after_changed_generation(self):
+        stranger = guest(3, **{"focus.id": "ldn.room.11110000", "ldn.room.key": "11110000",
+                               "focus.label": "Neighbor", "ldn.room.rows": "2"})
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                result = guest(4, **{"focus.index": "2", "ldn.room.rows": "2",
+                                    "ldn.scan.generation": "12" if changed else "11"})
+                io = IO(guests=[stranger, result, deepcopy(result), membership()])
+                if changed:
+                    with self.assertRaisesRegex(RuntimeError, "generation"):
+                        join.run(io, cap=6)
+                    self.assertEqual(io.inputs, [("guest", "down", 35)])
+                else:
+                    join.run(io, cap=6)
+                    self.assertEqual(io.inputs, [("guest", "down", 35), ("guest", "a", 100), ("host", "a", 100)])
+
+    def test_expected_transport_arrival_can_precede_native_prompt(self):
+        io = IO(hosts=[host(), host(2), host(5, size="2/8"), prompt(), prompt(8), host(11, size="2/8")])
+        join.run(io, cap=6)
+        self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+
+    def test_known_exact_prompt_can_settle_and_close_without_another_press(self):
+        opening = prompt(6, **{"ldn.prompt.ready": "no", "ldn.prompt.focus": "unknown"})
+        closing = prompt(9, **{"dialog": "unknown", "input.owner": "unknown",
+                               "ldn.prompt.ready": "unknown", "ldn.prompt.focus": "unknown"})
+        io = IO(hosts=[host(), host(2), opening, prompt(), prompt(8), closing, host(11, size="2/8")],
+                guests=[guest(), guest(4), membership(), membership(13)])
+        join.run(io, cap=6)
+        self.assertEqual(io.inputs, [("guest", "a", 100), ("host", "a", 100)])
+        self.assertEqual(io.evidence[-1][0], "joined")
+
+
+class ManagedAdmissionTests(TestCase):
+    def test_managed_host_uses_remote_bridge_and_same_marker_across_runner_outputs(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as path:
+            root = Path(path)
+            journal = root / "rig" / "ldn-join-dispatched"
+            instances = {"peer": {"managed_peer": True}, "sw": {"bridge_log": str(root / "switch.log")}}
+            picker = SimpleNamespace(read=lambda provider, cap: SimpleNamespace(block=guest()))
+
+            def initialize(name, with_journal=True):
+                runner = SimpleNamespace(instances=instances, out=root / name, row_dir=root / name,
+                                         peer_ui=lambda on, cap: host() if (on, cap) == ("peer", 5) else None)
+                if with_journal:
+                    runner.ldn_join_journal = journal
+                return join.BridgeJoin(SimpleNamespace(runner=runner), "peer", "sw")
+
+            with patch("routes.BridgePickerIO", return_value=picker) as init:
+                with self.assertRaisesRegex(RuntimeError, "persisted"):
+                    initialize("missing", False)
+                first = initialize("first")
+                self.assertEqual(init.call_args.args[0].on, "sw")
+                self.assertEqual(set(first.readers), {"guest"})
+                self.assertEqual(first.read("host"), host())
+                self.assertEqual(first.read("guest"), guest())
+                first.once(HOST, GUEST, (KEY, BSSID, SESSION))
+                with self.assertRaisesRegex(RuntimeError, "already used"):
+                    initialize("recovery").once(HOST, GUEST, (KEY, BSSID, SESSION))

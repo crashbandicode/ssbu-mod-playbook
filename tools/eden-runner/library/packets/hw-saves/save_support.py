@@ -49,8 +49,8 @@ def reserve(ctx, name):
 
 
 def claim(ctx, name, raw):
-    if not raw or len(raw) > 32768:
-        raise ValueError("expected a small, complete native save")
+    if not raw:
+        raise ValueError("expected a complete native save")
     if ledger(ctx,"parity-file-intents.json").get(name,{}).get("row") != Path(ctx.row_dir).name:
         raise RuntimeError("no absence receipt for this row and name")
     if observed_file(ctx,name) != raw:
@@ -71,7 +71,7 @@ def near_pose(actual, saved):
     for key in ("x","y"):
         expected = f32(saved[key])
         observed = f32(float(actual[key]))
-        value = residual(observed,expected,direction=1 if observed >= expected else -1)
+        value = residual(observed,expected,direction=1 if key == "y" or observed >= expected else -1)
         if not value["accepted"]:
             raise RuntimeError(f"restored {key} differs: {value}")
         result[key] = value

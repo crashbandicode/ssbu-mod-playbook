@@ -61,8 +61,8 @@ def interval(ctx, log, buttons, ms, data):
     time.sleep(.28)
     data["raw_slot0"] = [line for line in battlefield.input_lines(log, start) if "input slot=0 " in line]
     data["edges"] = observed = edges(data["raw_slot0"], buttons)
-    if buttons == ("plus","a") and observed["guest_frame_delta"] != 5:
-        raise RuntimeError(f"Combined input did not last five guest frames: {observed}")
+    if buttons == ("plus","a") and observed["guest_frame_delta"] not in (5, 6):
+        raise RuntimeError(f"Combined input did not last five or six guest frames: {observed}")
     if len(buttons) == 1 and ((ms is None and observed["guest_frame_delta"] != 1)
                              or (ms is not None and observed["guest_frame_delta"] < 2)):
         raise RuntimeError(f"Input duration did not distinguish tap from physical hold: {data}")

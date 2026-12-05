@@ -81,8 +81,11 @@ def prepare(config_path, out):
             args = [sys.executable, str(builder), str(dest), "--mode", packet["mode"],
                     "--tree", path(config["source_tree"]), "--bridge-tree", path(config["bridge_tree"]),
                     "--pins", rig["pins"]]
+            args.append("--hardware")
             if packet.get("pair"):
                 args.extend(("--pair", path(packet["pair"])))
+            if packet.get("bridge_pin"):
+                args.extend(("--bridge-pin", path(packet["bridge_pin"])))
         subprocess.run(args, check=True)
         packet["manifest"] = str(dest / "rows.json")
     return config
@@ -255,6 +258,7 @@ class Console:
         journal = load(self.rig.run / "journal.json")
         obs = Observations(self.rig.run, journal["physical_identity"]["boot"])
         owned = load(self.baseline / "owned.json")
+        console_rows.reconcile_file_intents(self.baseline, self.rig.run, obs)
         # Include native saves whose write completed during a row interrupted before after().
         for name, digest in console_rows.native_owned(self.rig.run).items():
             if owned.get(name, {}).get("sha256") != digest:
@@ -267,7 +271,8 @@ class Console:
             digest = obs.file_digest(name)
             fixtures.preclose_log(self.baseline, name, obs.run / "bridge/files" / name, digest)
         owned = load(self.baseline / "owned.json")
-        named = {name for changes in console_rows.read(self.baseline / "row-hashes.json", {}).values() for name in changes}
+        named = {name for changes in console_rows.read(self.baseline / "row-hashes.json", {}).values()
+                 for name, measurement in changes.items() if measurement["preclose_sha"]}
         current = {name: owned[name]["sha256"] if name in owned and name in fixtures.APPEND_LOGS
                    else obs.file_digest(name) for name in sorted(named | owned.keys())}
         if any(current[n] != entry["sha256"] for n, entry in owned.items()):

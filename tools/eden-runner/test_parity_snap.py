@@ -32,7 +32,7 @@ class SnapGeometry(unittest.TestCase):
                 stub(snap.routes, "tr_close")
                 stub(snap.common, "take", return_value=nullcontext(Mock()))
                 stub(snap.battlefield, "place_air_sentinel", return_value={"identity":[0.,72.]})
-                stub(snap.battlefield, "aim")
+                aim = stub(snap.battlefield, "aim", side_effect=lambda ctx, xy: {"xy": xy})
                 stub(snap.course_io, "prepare_save", return_value="layouts/new.json")
                 speeds = stub(snap.one, "speed")
                 stub(snap.editor, "hold_button", return_value=nullcontext(Mock()))
@@ -42,13 +42,17 @@ class SnapGeometry(unittest.TestCase):
                 steps = stub(snap.one, "step")
                 stub(snap, "sample", return_value={"xy":[-43.,snap.FACES["left"][1]]})
                 stub(snap.battlefield, "press_a")
-                stub(snap.editor, "placement", return_value={"values":{"target.count":"1"}})
+                stub(snap.editor, "placement", return_value={"values": {
+                    "target.count": "1", "wizard.x": "-43", "wizard.y": "24.119",
+                }})
                 stub(snap.routes, "play")
                 collect = stub(snap.course_io, "collected")
                 with self.assertRaisesRegex(RuntimeError, "before the placement step"):
                     snap.one_frame(ctx)
                 self.assertEqual([call.args[1] for call in speeds.call_args_list], ["left", "right"])
                 self.assertEqual(steps.call_count, early)
+                if early:
+                    aim.assert_called_with(ctx, (0, 65))
                 collect.assert_not_called()
 
     def test_gc_held_a_releases_before_ordinary_a(self):

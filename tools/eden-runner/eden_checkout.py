@@ -71,6 +71,20 @@ class ProfileFiles:
         self.file(name).unlink()
 
 
+class ClosedFiles:
+    boot = None
+
+    def __init__(self, disk):
+        self.disk = disk
+
+    def file_digest(self, name, *, allow_absent=False):
+        file = self.disk.file(fixtures.ROOT + "/" + name)
+        if not file.exists() and allow_absent:
+            return None
+        with file.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def closed_profile(instances_path, instance):
     instances_path = Path(instances_path)
     instances = json.loads(instances_path.read_bytes())
@@ -118,14 +132,39 @@ class EdenRowChecks:
         return console_rows.RowChecks(data, Path(self.tool.out).parent, obs)
 
     def before(self, row, receipt):
-        if row.get("footprint"):
+        if not row.get("footprint"):
+            return
+        if self.tool.instances[self.instance].get("bridge_log"):
             self.checks().before(row, receipt)
+            return
+        # The launch row owns game.load. Its closed profile is independently observed
+        # before dispatch; the bridge can first publish a boot ID after that load.
+        from console_rows import RowChecks, read
+        data = self.session / "data"
+        identity = read(data / "eden.json")
+        path = Path(self.tool.out).parent / "state/instances.json"
+        disk, current = closed_profile(path, self.instance)
+        if current["profile"] != identity["profile"]:
+            raise RuntimeError("launch row belongs to another fixture")
+        hooks = RowChecks(data, Path(self.tool.out).parent, ClosedFiles(disk))
+        hooks.before(row, receipt)
+        receipt["closed_fixture_before"] = current
+
 
     def after(self, row, receipt):
         from console_rows import native_owned
+        if not self.tool.instances[self.instance].get("bridge_log") and row.get("footprint"):
+            raise RuntimeError("row ended without the bridge needed to certify its fixture effects")
         if self.tool.instances[self.instance].get("bridge_log"):
             check = self.checks()
             if row.get("footprint") or native_owned(Path(self.tool.out).parent):
+                if "closed_fixture_before" in receipt:
+                    from console_rows import footprint, read
+                    history = read(check.history_path, {})
+                    for item in footprint(row):
+                        setter = item.get("requires_preclose")
+                        if setter and history[setter][item["path"]]["boot"] == check.observer.boot:
+                            raise RuntimeError("cold reader remained in the setter boot")
                 check.after(row, receipt)
             from console_rows import read
             for name in sorted(read(check.baseline / "owned.json", {}).keys() & fixtures.APPEND_LOGS):
@@ -142,6 +181,16 @@ def bind(tool, session, instances_path, instance):
     if entry.get("hardware") or identity["profile"] != entry.get("profile") or identity["instance"] != instance:
         raise ValueError("fixture checkout belongs to another Eden run")
     run = Path(instances_path).resolve().parent.parent
+    # Native row hooks share the run-root inventory even when the local baseline
+    # directory has an independent lifetime across two private boots.
+    target = run / "parity-session.json"
+    source = session / "parity-session.json"
+    if target != source:
+        exported = json.loads(source.read_bytes())
+        spec = json.loads(target.read_bytes()) if target.exists() else {}
+        for field in ("file_inventory", "save_inventory", "layout_inventory"):
+            spec[field] = exported[field]
+        atomic_json(target, spec)
     marker = run / "state/fixture-checkout.json"
     token = json.loads((run / "state/lifecycle.json").read_bytes()).get("token")
     if not token:
@@ -162,7 +211,9 @@ def restore_private(run, session, instance):
             or str(profile) != old["profile"] or instance != old["instance"]):
         raise RuntimeError("closed profile does not belong to this fixture checkout")
     disk = ProfileFiles(profile / "user/sdmc/ultimate/TrainingRooms", allow_missing=old.get("root_absent", False))
-    from console_rows import native_owned, read
+    from console_rows import native_owned, read, reconcile_file_intents
+    if not any(e.get("operation") == "verified" for e in read(data / "restore.json", [])):
+        reconcile_file_intents(data, run, ClosedFiles(disk))
     for name, digest in native_owned(run).items():
         if read(data / "owned.json", {}).get(name, {}).get("sha256") != digest:
             fixtures.record_owned(data, "native-game", name, digest)

@@ -42,6 +42,25 @@ def native_owned(directory):
     return {**ledgers[0], **ledgers[1]}
 
 
+def reconcile_file_intents(baseline, directory, observer):
+    """Recover a game-created output after input dispatch lost its final row receipt."""
+    for name, intent in read(Path(directory) / "parity-file-intents.json", {}).items():
+        if intent.get("was_absent") is not True or not intent.get("row"):
+            raise RuntimeError("incomplete file intent: " + name)
+        parts = files.components(name)
+        if (len(parts) != 2 or parts[0] not in files.OWNED_DIRS or
+                name in read(Path(baseline) / "baseline.json")["files"]):
+            raise RuntimeError("file intent does not name a disposable output: " + name)
+        digest = observer.file_digest(name, allow_absent=True)
+        if digest is None:
+            continue
+        prior = read(Path(baseline) / "owned.json", {}).get(name)
+        if prior and prior["sha256"] != digest:
+            raise RuntimeError("owned intent changed after its receipt: " + name)
+        if not prior:
+            files.record_owned(baseline, intent["row"], name, digest)
+
+
 class RowChecks:
     def __init__(self, baseline, directory, observer, measure_after=(), tap=None):
         self.baseline = Path(baseline)
@@ -68,7 +87,7 @@ class RowChecks:
             setter = item.get("requires_preclose")
             if setter:
                 prior = history.get(setter, {}).get(name)
-                if (not prior or prior["boot"] == self.observer.boot
+                if (not prior or not prior["preclose_sha"] or prior["boot"] == self.observer.boot
                         or self.observer.file_digest(name) != prior["preclose_sha"]):
                     raise runner.UnmetRecovery(f"{setter}/{name}: cold boot or preclose hash differs")
 
@@ -80,10 +99,13 @@ class RowChecks:
             if not item.get("restore"):
                 continue
             name = item["path"]
-            digest = self.observer.file_digest(name)
-            if name not in self.original:
+            optional = item["restore"] == "baseline" and name not in self.original and name in files.ROOT_BOOKKEEPING
+            digest = self.observer.file_digest(name, allow_absent=True) if optional else self.observer.file_digest(name)
+            if name not in self.original and digest:
                 files.record_owned(self.baseline, key, name, digest)
-            outcomes[name] = {"preclose_sha": digest, "boot": self.observer.boot, "restore": item["restore"]}
+            outcomes[name] = {"preclose_sha": digest, "boot": self.observer.boot, "restore": item["restore"],
+                              "checkout": "present" if name in self.original else "absent",
+                              "observed": "present" if digest else "absent"}
         for name, expected in native_owned(self.directory).items():
             owned = read(self.baseline / "owned.json", {})
             if owned.get(name, {}).get("sha256") == expected:
