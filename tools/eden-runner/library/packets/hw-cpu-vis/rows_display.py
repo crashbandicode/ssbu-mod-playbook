@@ -557,15 +557,26 @@ def strip_sticks(ctx):
         start = reset(ctx, lambda: roles(ctx))
         read = partial(action_positions, ctx, start)
         try:
-            before = read()
-            ctx.stick(-1, 0, 400)
-            left = read()
+            proof["samples"]["spawn"] = start
+            # Walk inward off the near side platform before testing both directions.
             ctx.stick(1, 0, 400)
+            time.sleep(.70)
+            before = read()
+            directions = proof["samples"]["directions"] = [before]
+            p1 = before[0]
+            p.require(p1["situation"] == 0 and p1["y"] < start[0]["y"]
+                      and start[0]["x"] < p1["x"] < start[1]["x"],
+                      "P1 did not reach the central Battlefield floor")
+            ctx.stick(-1, 0, 180)
+            left = read()
+            directions.append(left)
+            ctx.stick(1, 0, 180)
             right = read()
+            directions.append(right)
             p.require(left[0]["x"] < before[0]["x"] and right[0]["x"] > left[0]["x"],
                       "P1 did not move left then right on Battlefield")
             ctx.stick(0, -1, 250)
-            proof["samples"]["directions"] = [before, left, right, read()]
+            directions.append(read())
             mark("Left, right and down marks under the P1 lane")
             reset(ctx, read)
             ctx.call("input.reset", {})

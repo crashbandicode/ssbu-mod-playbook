@@ -45,6 +45,55 @@ class DisplayRowsTests(unittest.TestCase):
                 self.assertEqual(menu["spacing_grader"], [1, 0])
                 self.assertEqual(menu["input_display_strip"], original_strip)
 
+    def test_stick_directions_use_the_floor_below_the_reset_platform(self):
+        spawn = [{"kind": 8, "x": -40.0, "y": 24.129, "situation": 0, "status": 0},
+                 {"kind": 2, "x": 40.0, "y": 24.129, "situation": 0, "status": 0}]
+        actor = dict(spawn[0])
+        proof = {"samples": {}}
+        ctx = Mock()
+
+        def read(*_args):
+            return [dict(actor), dict(spawn[1])]
+
+        def reset(_ctx, _read):
+            actor.update(spawn[0])
+            return read()
+
+        def stick(x, y, milliseconds):
+            if (x, y, milliseconds) == (-1, 0, 400):
+                actor.update(x=-74.405, y=12.729, situation=2, status=14)
+            elif (x, y, milliseconds) == (1, 0, 400):
+                if actor["situation"] == 2:
+                    actor.update(x=-81.7136, y=-9.935743, situation=1, status=118)
+                else:
+                    actor.update(x=2.0, y=.0102595)
+            else:
+                actor["x"] += 12 * x
+
+        def call(verb, params):
+            if verb == "input.stick" and params["stick"] == "right":
+                actor["status"] = 42 if params["x"] else 0
+
+        def observe(_ctx, out, read_pair, _seconds):
+            out.append(read_pair())
+
+        ctx.stick.side_effect = stick
+        ctx.call.side_effect = call
+        with (patch.object(rows_display, "taking", return_value=nullcontext((proof, Mock()))),
+              patch.object(rows_display, "restoring", return_value=nullcontext(Mock())),
+              patch.object(rows_display, "roles"),
+              patch.object(rows_display, "reset", side_effect=reset),
+              patch.object(rows_display, "action_positions", side_effect=read),
+              patch.object(rows_display, "observe", side_effect=observe),
+              patch.object(rows_display.routes, "tr_close"),
+              patch.object(rows_display.time, "sleep")):
+            rows_display.strip_sticks(ctx)
+
+        self.assertEqual(proof["samples"]["spawn"], spawn)
+        self.assertEqual([pair[0]["x"] for pair in proof["samples"]["directions"]], [2, -10, 2, 2])
+        self.assertEqual(proof["samples"]["c-stick"][1][0]["status"], 42)
+        self.assertEqual(proof["reset"], spawn)
+
     def test_hit_grab_samples_steady_guard_while_mapped_button_is_held(self):
         ctx = Mock()
         initial = [dict(frame=100, kind=kind, status=0, x=x, y=.01, dmg=0)
