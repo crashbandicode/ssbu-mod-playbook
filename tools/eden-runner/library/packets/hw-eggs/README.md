@@ -19,6 +19,16 @@ Use canonical `record-read` on at most three cue crops per physical procedure. A
 
 After `eggs-cold-set`, retain its `departure.json` and stop at the row boundary. The session coordinator owns the shared relaunch with settings preserved and read-only Training admission. Run `eggs-cold-admission` to compare SHA at native Main before any Training menu edit and again after entry. Continue `eggs-cold-read` in the same evidence directory and its new boot. A mismatch in the first settings read or the boot identity requires setup correction before additional input. At terminal cleanup, close the game, restore the session-owned baseline files and verify their hashes and listings.
 
+### Earlier physical procedures
+
+The older console runbook uses the same Eggs menu for three different trials. Keep their results separate when reporting coverage. Their physical receipts are under `hw-console/rows/<procedure>/verdict.json`.
+
+| Procedure | Shared-row evidence | Additional physical observation |
+| --- | --- | --- |
+| EF-FS-13 | `eggs-timed` observes a one-minute clock ending at zero with the Time! notice and a 0/best 0 result in the Off round. | A flying disc, the clock near start and midpoint, and Start available again after the result. The shared timed row uses a CPU target. |
+| EF-FS-15 | `eggs-cpu` observes Link as the target, including the native body, Wrong and Valid contacts. | While Hide is selected, the CPU rises and falls. A fresh launch after Retry reaches ground, with the tag and portrait visible. |
+| EF-FS-16 | Disc-target and timed rows establish the two starting modes independently. | Cross Hide and Show with both timed and Free practice. Observe the CPU panel while each game runs and after Stop, then restore Hide and Free practice. |
+
 ### Live disc reset
 
 For EF-FS-14, start with L+R+A Reset enabled. The Random procedure can leave its scored two-jab disc game running for this row. From idle, the reset row uses the same recorded jab parts and physical contact procedure to earn its own point. Verify live disc score 1, then play the shared `reset-lra` segment once. Its original SHA-256 is `54e917aa28b0af97505e73a53fa991d3f79ed597b79ae8bc07f364c5fc6dbdd7`. L precedes L+R+A by one frame and neutral follows four frames later. Verify the new disc, score 0, advancing native observations and the unchanged settings hash. Stop through the menu, confirm idle, and verify the admission inventory on closed-profile checkout. When comparing the film, use the pre-reset scored HUD and the new zero-score disc. The physical donors are `hw-console/rows/v051-EF-FS-14/{before-reset.json,new-disc.json,actions.jsonl,verdict.json}`.
