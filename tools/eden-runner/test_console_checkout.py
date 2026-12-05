@@ -53,12 +53,21 @@ class SwitchPhaseTests(unittest.TestCase):
         console_session.stage_rows(self.config, self.run)
         atomic_json(self.run / "session.json", self.config)
         atomic_json(self.run / "out/first.json", {"status": "PASS"})
-        with patch("console_rig.RigAdapter", side_effect=AssertionError), patch.object(console_session, "validate") as validate:
+        atomic_json(self.run / "dry-run.json", {"packets": []})
+        with patch("console_rig.RigAdapter", side_effect=AssertionError), patch.object(console_session, "validate", return_value={"packets": []}) as validate:
             self.assertEqual(console_session.eden_phase("check", self.run), 0)
             validate.assert_called_once_with(self.config, dry_run=True, session_out=self.run)
             with patch("builtins.print") as emit:
                 self.assertEqual(console_session.eden_phase("pace", self.run), 0)
             self.assertEqual(json.loads(emit.call_args.args[0])["rows"], {"first": "PASS", "second": "NOT-RUN"})
+
+    def test_changed_plan_stops_before_the_rig_is_opened(self):
+        atomic_json(self.run / "session.json", self.config)
+        atomic_json(self.run / "dry-run.json", {"packets": [{"sha256": "old"}]})
+        with patch("console_rig.RigAdapter", side_effect=AssertionError), patch.object(
+                console_session, "validate", return_value={"packets": [{"sha256": "changed"}]}):
+            with self.assertRaisesRegex(RuntimeError, "changed after new"):
+                console_session.eden_phase("up", self.run)
 
     def test_partial_up_cannot_dispatch_rows(self):
         rig = MagicMock()

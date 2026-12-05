@@ -325,6 +325,10 @@ def validate(config, *, dry_run=False, session_out=None):
     return result
 
 
+class PacketFailed(RuntimeError):
+    """The shared row runner returned a terminal failure."""
+
+
 class Console:
     def __init__(self, config, out, rig):
         self.config, self.out, self.rig = config, Path(out), rig
@@ -424,7 +428,7 @@ class Console:
                            if self.manual_guest_authorization else {})
                 result = console_rows.play_packet(packet, self.rig, self.baseline, directory, **options)
                 if result != "DONE":
-                    raise RuntimeError(f"{name}: runner ended {result}")
+                    raise PacketFailed(f"{name}: runner ended {result}")
             self.stage("packet-" + name, execute)
 
     def cold_restart(self):
@@ -734,13 +738,14 @@ def eden_phase(mode, run):
                         for r in packet_rows(packet)}
             print(json.dumps({"packet": packet["name"], "rows": statuses}))
         return 0
-    if mode == "check":
-        validate(config, dry_run=True, session_out=out)
-        return 0
-    if mode not in ("up", "run", "down", "all"):
+    if mode not in ("up", "run", "down", "all", "check"):
         raise ValueError("unknown Switch lifecycle phase " + mode)
     if mode != "down":
-        validate(config, session_out=out)
+        plan = validate(config, dry_run=mode == "check", session_out=out)
+        if plan != load(out / "dry-run.json"):
+            raise RuntimeError("the packet inputs or admission plan changed after new")
+        if mode == "check":
+            return 0
     from console_rig import RigAdapter
     rig = RigAdapter(config["rig"], out)
     session = Console(config, out, rig)
@@ -766,6 +771,9 @@ def eden_phase(mode, run):
                 raise RuntimeError("run requires a successful up on this session")
             rig.claim(existing=True)
             session.run_rows()
+    except PacketFailed as error:
+        print(error, file=sys.stderr)
+        return 3
     finally:
         rig.close()
         if session.done("admitted") and mode != "up":

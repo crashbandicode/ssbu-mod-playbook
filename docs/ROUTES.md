@@ -400,8 +400,9 @@ eden-ldn-coexistence runtime-12/13 (Local Wireless). They have not been booted a
 
 ## A real Switch (the same rows, the pad and OBS)
 
-Rows for the console use the same `rows.json` format, segments, gates and `routes:` hooks as Eden. Only the
-instance differs, and every input is a macro (no manual presses).
+Use the shared lifecycle for a console session. It takes the same row definitions, relative packet inputs and verdict files as Eden. The commands below show the individual adapter calls. [Console setup and session commands](CONSOLE-TESTING.md)
+
+Keep the expected effect in the row. The adapter supplies the pad input, the fresh bridge observation from the current boot and the recorder for that host. Keep setup rows with their dependent gameplay rows. Compare attempts by row, packet hash, release and fixture. Each backend earns its own verdict. A controller acknowledgement proves delivery, and a later game observation proves the effect. OBS frame counters describe the capture. The fenced fighter callback witnesses a gameplay step.
 
 ```text
 /usr/bin/python3 -I tools/eden-runner/recipe_macro.py rows.json            # recipes -> .edenmacro.json + sha256
