@@ -345,9 +345,10 @@ def pilot_information(ctx):
     with taking(ctx, "display-pilot-information", 75) as (proof, mark):
         before = settings(ctx)
         try:
-            routes.tr_goto(ctx, page="cpu", path=[{"row": "Player 1 control"}, {"row": "P1 control"}])
+            routes.tr_goto(ctx, page="cpu", path=[{"row": "P1 control"}])
             here = menu(ctx)
             p.require(here.values.get("row", "").casefold() == "p1 control", "read-only P1 control focus missing")
+            p.require(here.values.get("list.value") == "CPU pilot plugin", "P1 control did not identify CPU pilot plugin")
             proof["row"] = dict(here.values)
             mark("Read-only P1 control; verify CPU pilot plugin wording in the original")
             time.sleep(.70)
