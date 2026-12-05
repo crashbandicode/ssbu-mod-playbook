@@ -859,6 +859,12 @@ def eden_boot_settings(config, item):
 def validate(config):
     require(config.get('host') in HOSTS, 'host must be surface, yoga, xps or ally')
     windows = config['host'] == 'ally'
+    if 'local_wireless_host' in config:
+        host_key = config['local_wireless_host']
+        require(windows and isinstance(host_key, str) and host_key in {i['key'] for i in config['instances']}
+                and config.get('network_interface') and not config.get('lan_online_pair')
+                and not config.get('network_check', {}).get('no_lobby'),
+                'Windows local-wireless host requires a declared Ally instance and a Wi-Fi interface for a lobby run')
     if 'stale_claim_hours' in config:
         validate_stale_claim_hours(config['stale_claim_hours'])
     require(isinstance(config.get('hostname'), str) and re.fullmatch(r'[A-Za-z0-9_.-]+', config['hostname']),
@@ -1323,6 +1329,120 @@ class Host:
         return self.unit(unit).get('ActiveState') == 'active'
 
 
+WINDOWS_LDN_FIREWALL = r"""
+$ErrorActionPreference = 'Stop'
+function RuleList($store) {
+    @(Get-NetFirewallRule -PolicyStore $store -ErrorAction Stop |
+        Where-Object { $_.Name -in $spec.endpoints.name })
+}
+function PrivateImage($rule) {
+    $app = $rule | Get-NetFirewallApplicationFilter
+    return [Environment]::ExpandEnvironmentVariables([string]$app.Program) -ieq $spec.program
+}
+function CheckOwner($rule) {
+    if ($rule.Group -ne $spec.group -or !(PrivateImage $rule)) {
+        throw "Refusing foreign rule $($rule.Name) for $($spec.program)"
+    }
+}
+function CheckPolicy {
+    $nic = @(Get-NetAdapter | Where-Object { $_.InterfaceAlias -eq $spec.interface })
+    if ($nic.Count -ne 1 -or $nic[0].Status -ne 'Up' -or [int]$nic[0].NdisPhysicalMedium -notin 1,9) {
+        throw "Expected active Wi-Fi adapter '$($spec.interface)': $($nic | Out-String)"
+    }
+    $index = $nic[0].InterfaceIndex
+    $network = @(Get-NetConnectionProfile -InterfaceIndex $index)
+    $ips = @(Get-NetIPAddress -InterfaceIndex $index -AddressFamily IPv4 |
+        Where-Object { $_.IPAddress -like '192.168.0.*' -and $_.PrefixLength -eq 24 })
+    if ($network.Count -ne 1 -or $network[0].NetworkCategory -ne 'Private' -or !$ips.Count) {
+        throw "Expected Private Wi-Fi on 192.168.0.0/24: $($network.NetworkCategory), $($ips.IPAddress)"
+    }
+    $profile = Get-NetFirewallProfile -PolicyStore ActiveStore -Name Private
+    $effective = New-Object -ComObject HNetCfg.FwPolicy2
+    # NET_FW_PROFILE2_PRIVATE=2, NET_FW_ACTION_BLOCK=0. COM supplies effective OS defaults
+    # even when Get-NetFirewallProfile reports NotConfigured for a policy override.
+    if (!($effective.FirewallEnabled(2)) -or [int]$effective.DefaultInboundAction(2) -ne 0 -or
+            $effective.BlockAllInboundTraffic(2) -or $profile.AllowLocalFirewallRules -eq 'False' -or
+            $profile.AllowInboundRules -eq 'False') {
+        throw "Unsafe effective Private firewall: enabled=$($effective.FirewallEnabled(2)) defaultInbound=$($effective.DefaultInboundAction(2)) blockAll=$($effective.BlockAllInboundTraffic(2)) allowLocal=$($profile.AllowLocalFirewallRules) allowInbound=$($profile.AllowInboundRules)"
+    }
+    $apps = @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore)
+    $imageApps = @($apps | Where-Object {
+        [Environment]::ExpandEnvironmentVariables([string]$_.Program) -ieq $spec.program })
+    $foreign = @($imageApps | Get-NetFirewallRule | Where-Object {
+        $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Name -notin $spec.endpoints.name -and
+        ([string]$_.Profile -match 'Private|Any') })
+    if ($foreign.Count) { throw "Existing active inbound rule for private image: $($foreign.Name -join ', ')" }
+    # An all-program, all-inbound Block wins even over a more specific Allow. Ignore
+    # service/package/other-interface rules which do not describe this executable.
+    $wild = @($apps | Where-Object { $_.Program -eq 'Any' -and $_.Package -in 'Any','',$null })
+    $blocks = @($wild | Get-NetFirewallRule | Where-Object {
+        $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and
+        ([string]$_.Profile -match 'Private|Any') })
+    foreach ($block in $blocks) {
+        $port = $block | Get-NetFirewallPortFilter
+        $addr = $block | Get-NetFirewallAddressFilter
+        $service = $block | Get-NetFirewallServiceFilter
+        $iface = $block | Get-NetFirewallInterfaceFilter
+        $kind = $block | Get-NetFirewallInterfaceTypeFilter
+        if ($port.Protocol -in 'Any',256 -and [string]$port.LocalPort -eq 'Any' -and
+                [string]$port.RemotePort -eq 'Any' -and [string]$addr.LocalAddress -eq 'Any' -and
+                [string]$addr.RemoteAddress -eq 'Any' -and $service.Service -eq 'Any' -and
+                ('Any' -in $iface.InterfaceAlias -or $spec.interface -in $iface.InterfaceAlias) -and
+                ('Any' -in $kind.InterfaceType -or 'Wireless' -in $kind.InterfaceType)) {
+            throw "Existing all-inbound Block applies to private image: $($block.Name)"
+        }
+    }
+    return @{interface=$spec.interface; ipv4=@($ips.IPAddress); profile='Private'; enabled=$true; default_inbound='Block'}
+}
+function RuleEvidence($rule,$endpoint) {
+    CheckOwner $rule
+    $port = $rule | Get-NetFirewallPortFilter
+    $addr = $rule | Get-NetFirewallAddressFilter
+    $iface = $rule | Get-NetFirewallInterfaceFilter
+    if ($rule.DisplayName -ne $endpoint.name -or $rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound' -or
+            $rule.Action -ne 'Allow' -or $rule.EdgeTraversalPolicy -ne 'Block' -or [string]$rule.Profile -ne 'Private' -or
+            [string]$port.Protocol -ne $endpoint.protocol -or [string]$port.LocalPort -ne [string]$endpoint.port -or
+            [string]$port.RemotePort -ne 'Any' -or [string]$addr.RemoteAddress -notin '192.168.0.0/24','192.168.0.0/255.255.255.0' -or
+            [string]$addr.LocalAddress -ne 'Any' -or [string]$iface.InterfaceAlias -ne $spec.interface) {
+        throw "Firewall rule readback differs for $($rule.Name): $($rule.DisplayName),$($rule.Group),$($rule.Enabled),$($rule.Direction),$($rule.Action),$($rule.EdgeTraversalPolicy),$($rule.Profile),$($port.Protocol),$($port.LocalPort),$($port.RemotePort),$($addr.LocalAddress),$($addr.RemoteAddress),$($iface.InterfaceAlias)"
+    }
+    return @{name=$rule.Name; program=$spec.program; enabled=[string]$rule.Enabled; direction=[string]$rule.Direction;
+             action=[string]$rule.Action; protocol=[string]$port.Protocol; local_port=[string]$port.LocalPort;
+             edge_traversal=[string]$rule.EdgeTraversalPolicy; remote_address=[string]$addr.RemoteAddress; profile=[string]$rule.Profile; interface=[string]$iface.InterfaceAlias}
+}
+$local = @(RuleList PersistentStore)
+if ($action -eq 'remove') {
+    foreach ($rule in $local) { CheckOwner $rule }
+    foreach ($rule in $local) { Remove-NetFirewallRule -PolicyStore PersistentStore -Name $rule.Name }
+    $left = @(@(RuleList PersistentStore) + @(RuleList ActiveStore))
+    if ($left.Count) { throw "LDN firewall cleanup incomplete: $($left.Name -join ', ')" }
+    $receipt = @{removed=@($local.Name | Where-Object { $_ }); left=0}
+} else {
+    $policy = CheckPolicy
+    $active = @(RuleList ActiveStore)
+    if ($local.Count -or $active.Count) { throw "Pre-existing lifecycle rule name: $(@($local + $active).Name -join ', ')" }
+    if ($action -eq 'admit') {
+        $receipt = $policy
+    } else {
+        foreach ($e in $spec.endpoints) {
+            New-NetFirewallRule -PolicyStore PersistentStore -Name $e.name -DisplayName $e.name -Group $spec.group `
+                -Program $spec.program -Direction Inbound -Action Allow -EdgeTraversalPolicy Block -Profile Private -InterfaceAlias $spec.interface `
+                -Protocol $e.protocol -LocalPort $e.port -RemoteAddress '192.168.0.0/24' -Enabled True | Out-Null
+        }
+        $policy = CheckPolicy
+        $active = @(RuleList ActiveStore)
+        $verified = @(foreach ($e in $spec.endpoints) {
+            $found = @($active | Where-Object Name -eq $e.name)
+            if ($found.Count -ne 1) { throw "Expected one effective rule $($e.name), found $($found.Count)" }
+            RuleEvidence $found[0] $e
+        })
+        $receipt = @{policy=$policy; rules=$verified}
+    }
+}
+$receipt | ConvertTo-Json -Depth 5 -Compress
+"""
+
+
 class WindowsHost(Host):
     """Native Ally executor: interactive task + session-scoped, kill-on-close Job.
 
@@ -1479,14 +1599,43 @@ class WindowsHost(Host):
         require(re.fullmatch(r'eden-life-[0-9a-f]{32}-[A-Za-z][A-Za-z0-9_-]{0,20}\.service', unit),
                 'Foreign Windows task refused')
 
-    def launch(self, item, config):
+    def ldn_firewall_spec(self, item):
+        token_instance = self.task_name(item).removeprefix('EdenLife-')
+        group = f"TrainingRooms Eden LDN ({self.config['label']} {token_instance})"
+        return {'group': group, 'program': str(Path(item['profile']) / 'eden.exe'),
+                'interface': self.config['network_interface'],
+                'endpoints': [{'name': f'{group} {proto} {port}', 'protocol': proto, 'port': port}
+                              for proto, port in [('UDP', 11452), ('TCP', 11452), ('UDP', 12345)]]}
+
+    def ldn_firewall_action(self, spec, action):
+        command = ('$spec=ConvertFrom-Json ' + self.quote(json.dumps(spec))
+                   + '; $action=' + self.quote(action) + '\n' + WINDOWS_LDN_FIREWALL)
+        return json.loads(self.ps(command))
+
+    def install_ldn_firewall(self, item):
+        spec = self.ldn_firewall_spec(item)
         run = Path(item['run'])
-        run.mkdir(parents=True, exist_ok=True)
-        for pin in (config['windows_control'], config['windows_python']):
-            require(digest(pin['path']) == pin['sha256'], 'Windows helper changed')
-        exe = Path(item['profile']) / 'eden.exe'
+        policy = self.ldn_firewall_action(spec, 'admit')
+        # Persist deterministic ownership before the first rule may be created. Recovery uses
+        # this record even when the process is interrupted before New-NetFirewallRule returns.
+        save(run / 'ldn-firewall-intent.json', spec)
+        effective = self.ldn_firewall_action(spec, 'install')
+        save(run / 'firewall.json', {'mode': 'local-wireless-host', 'intent': spec,
+                                     'before': policy, 'effective': effective, 'utc': stamp()})
+
+    def remove_ldn_firewall(self, item):
+        run = Path(item['run'])
+        intent = run / 'ldn-firewall-intent.json'
+        if not intent.is_file():
+            return
+        spec = self.ldn_firewall_spec(item)
+        require(json.loads(intent.read_text()) == spec, 'LDN firewall ownership journal differs')
+        receipt = self.ldn_firewall_action(spec, 'remove')
+        require(receipt.get('left') == 0, 'LDN firewall rules remain')
+        save(run / 'ldn-firewall-removed.json', {'intent': spec, **receipt, 'utc': stamp()})
+
+    def offline_firewall(self, item, config, exe, rule):
         # No prompt interaction. Only an explicitly authorized inbound Block may be added.
-        rule = self.task_name(item)
         script = ("$ErrorActionPreference='Stop'; $exe=" + self.quote(exe) + '; '
                   "$rules=@(Get-NetFirewallApplicationFilter | Where-Object {$_.Program -ieq $exe} | "
                   "Get-NetFirewallRule | Where-Object {$_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block'}); "
@@ -1497,7 +1646,19 @@ class WindowsHost(Host):
                    "$rules=@(Get-NetFirewallRule -Name " + self.quote(rule) + '); '
                    if config.get('allow_inbound_block') is True else "throw 'Explicit inbound Block policy required'; ") +
                   "}; @{program=$exe;rules=@($rules.Name);created=$created;utc=[DateTimeOffset]::UtcNow.ToString('o')}|ConvertTo-Json -Compress")
-        save(run / 'firewall.json', json.loads(self.ps(script)))
+        save(Path(item['run']) / 'firewall.json', json.loads(self.ps(script)))
+
+    def launch(self, item, config):
+        run = Path(item['run'])
+        run.mkdir(parents=True, exist_ok=True)
+        for pin in (config['windows_control'], config['windows_python']):
+            require(digest(pin['path']) == pin['sha256'], 'Windows helper changed')
+        exe = Path(item['profile']) / 'eden.exe'
+        rule = self.task_name(item)
+        if config.get('local_wireless_host') == item['key']:
+            self.install_ldn_firewall(item)
+        else:
+            self.offline_firewall(item, config, exe, rule)
         if config.get('block_https') is True:
             name = rule + '-no-https'
             script = ("$ErrorActionPreference='Stop'; $exe=" + self.quote(exe) + '; $name=' + self.quote(name) + '; '
@@ -3176,6 +3337,11 @@ class Lifecycle:
                         save(run / 'run.json', metadata)
                 except Exception as error:
                     failures.append({'key': item['key'], 'stage': 'stop', 'error': repr(error)})
+            if item['launch_intent'] and self.c.get('local_wireless_host') == item['key']:
+                try:
+                    self.host.remove_ldn_firewall(item)
+                except Exception as error:
+                    failures.append({'key': item['key'], 'stage': 'ldn-firewall', 'error': repr(error)})
             if item.get('display_intent'):
                 for unit in reversed(item['display_units']):
                     try:

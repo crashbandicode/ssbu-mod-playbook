@@ -514,13 +514,26 @@ Windows config differences:
   Job **before** creating Eden (the child inherits membership): 8GiB total Job
   **commit**, 256 processes, finite wall lifetime. Windows commit is not Linux
   RSS and there is no claim of disabling Windows paging.
-- An enabled inbound Block rule for the private executable is required.
+- An ordinary offline Windows run requires an enabled inbound Block for its private executable.
   `allow_inbound_block: true` explicitly permits creating only that token-named
   Block rule where operator policy authorizes it. The rule name/program/time
   receipt is retained as `run-*/firewall.json`; existing Allow rules are never
   modified. The Block remains associated with the retained private executable.
-  No firewall prompt is answered or dismissed. Hosting peers needs separate
-  authorization/policy because inbound Block prevents it.
+  No firewall prompt is answered or dismissed.
+- For an authorized Windows local-wireless host run, add
+  `--local-wireless-host offline --network-interface Wi-Fi` to `eden_test.py go --host ally`,
+  using the actual host instance key and Wi-Fi alias. Use a fresh label such as
+  `v51-fw-ally` and supply the normal owner, NRO and local-wireless rows. Include
+  `--prepare` for staging before an independently authorized Up. This setting
+  applies to the named instance for that run. Other instances use the offline Block.
+  Up requires an active Private Wi-Fi connection on 192.168.0.0/24, effective
+  Defender default inbound Block, and a private Eden executable free of conflicting
+  inbound rules. It verifies inbound UDP 11452, TCP 11452 and UDP 12345 rules for
+  that executable, interface and remote subnet. The intent and effective readback
+  are in `state/run-<key>/ldn-firewall-intent.json` and `firewall.json`. Down,
+  including recovery from a partial Up, checks that the token-owned rules have
+  disappeared from both policy stores and writes `ldn-firewall-removed.json`.
+  A cleanup failure retains the claim for the next canonical Down.
 - `lifecycle_only: true` is the explicit Windows no-row proof mode. It records
   `LIFECYCLE_ONLY` / **zero rows**, does not import or execute a runner, and
   authorizes no input. Otherwise the ordinary pinned shared-runner dry run is

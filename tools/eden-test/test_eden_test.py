@@ -2323,6 +2323,22 @@ class EdenTestTests(unittest.TestCase):
             up.assert_not_called()
             self.assertFalse((eden_test.RUNS / 'go-1').exists())
 
+    def test_go_requires_explicit_ally_local_wireless_host_admission(self):
+        base = json.loads(self.previous.read_text())
+        base.update(host='ally', local_wireless_host=True)
+        self.previous.write_text(json.dumps(base))
+        args = self.go_new_args(label='ldn-host')
+        args.host = 'ally'
+        args.network_interface = 'Wi-Fi'
+        with mock.patch.object(eden_test, 'host_interface_problem', return_value=None):
+            args.local_wireless_host = base['instances'][0]['key']
+            run = eden_test.go_new(args)
+            self.assertEqual(json.loads((run / 'config.json').read_text())['local_wireless_host'], args.local_wireless_host)
+            args.label = 'offline'
+            args.local_wireless_host = False
+            run = eden_test.go_new(args)
+            self.assertFalse(json.loads((run / 'config.json').read_text()).get('local_wireless_host'))
+
     def test_go_accepts_example_and_matching_host_network_interface(self):
         example = Path(__file__).resolve().parent / 'example'
         plan = json.loads((example / 'rows.json').read_text())
