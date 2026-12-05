@@ -52,7 +52,7 @@ Prepare a separately owned, muted Eden peer on a Linux host reachable by SSH. Bo
 
 ## Cleanup and recovery
 
-The runner closes Smash through a witnessed HOME → Close transition, then reopens the permitted SD scope. It preserves changed or newly created in-scope files on the host, restores original bytes and verifies the complete fixture tree and plugin inventory. A change outside the declared footprint stops restoration before any fixture write. The temporary bridge is removed by a journaled transaction. HOME, capture teardown and rig release appear in the session journal. The operator can disconnect hardware after the session reports release.
+The runner closes Smash through a witnessed HOME → Close transition, then reopens the permitted SD scope. It archives newly created in-scope files on the host before removing them from the card. For an existing in-scope file, it restores the pre-session copy. It verifies the complete fixture tree and plugin inventory before release. A change outside the declared footprint stops restoration before any fixture write. The temporary bridge is removed by a journaled transaction. HOME, capture teardown and rig release appear in the session journal. The operator can disconnect hardware after the session reports release.
 
 After an interruption keep the output directory and original config. Recovery reopens the same claim and reconciles the stored transactions. If setup stopped before the read-only baseline finished, it releases only the resources it acquired and records that no card write occurred. An unresolved ownership or Close receipt requires human inspection.
 
