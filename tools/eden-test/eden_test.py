@@ -1541,7 +1541,13 @@ def cmd_run(run, retry=False, rows=None, fixture_session=None, eden_peer=None,
     if fixture_session is None:
         marker = run / 'state' / 'fixture-checkout.json'
         if marker.is_file():
-            fixture_session = Path(json.loads(marker.read_bytes())['session'])
+            bound = json.loads(marker.read_bytes())
+            token = json.loads((run / 'state/lifecycle.json').read_bytes()).get('token')
+            if not token or bound.get('token') != token:
+                raise RuntimeError('fixture checkout belongs to another lifecycle')
+            fixture_session = Path(bound['session'])
+            if not (fixture_session / 'data/baseline.json').is_file():
+                raise RuntimeError('bound fixture checkout has lost its baseline')
         else:
             # A later row can save a file even when the first selected row only enters Training.
             plan = json.loads((run / 'rows' / 'rows.json').read_bytes())
