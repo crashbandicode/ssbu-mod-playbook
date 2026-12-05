@@ -4,6 +4,8 @@ import struct
 import subprocess
 import time
 
+from PIL import Image
+
 import film
 import routes
 from eggs_menu import descend_platform, require, see, start, stop
@@ -41,7 +43,7 @@ def color_center(raw, width, height, rgb):
         return (left+right)/2, middle, spans[-1][2]-spans[0][2]+1
 
 
-def player_tag_center(raw, width, height):
+def tag_triangles(raw, width, height):
     """Match the filled P1 down triangle, independent of the rendered green/blue channels."""
     solid = re.compile(rb"(?P<rgb>\xfe..)(?P=rgb){5,}", re.DOTALL)
     candidates = []
@@ -67,7 +69,33 @@ def player_tag_center(raw, width, height):
             else:
                 # Keep the original six-pixel-run locator's median occupied scanline.
                 candidates.append((mid, y + ((size - 6) // 2 + 1) // 2, size))
-    return candidates[0] if len(candidates) == 1 else None
+    return candidates
+
+
+def player_tag_center(raw, width, height):
+    native = tag_triangles(raw, width, height)
+    if native:
+        return native[0] if len(native) == 1 else None
+
+    # The same filled triangle can be rasterized on a two-pixel sampling grid.
+    # Test all four grid origins, without blending RGB values. Different phases
+    # of one marker meet the same solid source run at its top edge.
+    source = Image.frombytes("RGB", (width, height), raw)
+    markers = {}
+    for dx, dy in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        size = ((width + 1 - dx) // 2, (height + 1 - dy) // 2)
+        lattice = source.transform(size, Image.Transform.AFFINE, (2, 0, dx-1, 0, 2, dy-1),
+                                   resample=Image.Resampling.NEAREST)
+        for x, y, span in tag_triangles(lattice.tobytes(), *size):
+            x, y = 2*x + dx, 2*y + dy
+            rgb = source.getpixel((x, y))
+            left, top = x, y
+            while top and source.getpixel((x, top-1)) == rgb:
+                top -= 1
+            while left and source.getpixel((left-1, top)) == rgb:
+                left -= 1
+            markers.setdefault((left, top), (x, y, 2*span))
+    return next(iter(markers.values())) if len(markers) == 1 else None
 
 
 def floor_disc(shot, player):
