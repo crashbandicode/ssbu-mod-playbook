@@ -208,6 +208,68 @@ class RecordingRows(unittest.TestCase):
         self.assertEqual(active_row(10,False),3)
         self.assertEqual(active_row(11,False),4)
 
+    def test_mario_approach_uses_fenced_floor_and_the_physical_contact_gap(self):
+        from recording_inputs import combo_approach_step
+        def bodies(x, y, lr):
+            return {0:{"x":x, "y":y, "lr":lr}, 1:{"x":40, "y":24.129, "lr":-1}}
+        self.assertEqual(combo_approach_step(bodies(12.848864, .010259508, 1)), ("walk", 1))
+        self.assertEqual(combo_approach_step(bodies(33.38617, .010259508, 1)), ("jump", 0))
+        self.assertEqual(combo_approach_step(bodies(33.38617, 24.129, -1)), ("turn", 1))
+        self.assertEqual(combo_approach_step(bodies(33.38617, 24.129, 1)), ("ready", 0))
+
+    def test_eden_name_uses_modal_text_and_its_actual_hyphen_cell(self):
+        import recording_library as lib
+        self.assertEqual(lib.EDEN_KEYS[0].index("-"), 10)
+        self.assertEqual(lib.KEYS[3].index("-"), 9)
+        def widget(attached=True):
+            return [{"id":"dialog","class":"QtSoftwareKeyboardDialog","visible":True,
+                     "properties":{"isActiveWindow":{"value":True}}},
+                    {"id":"edit","parent":"dialog" if attached else "other","visible":True,
+                     "name":"text_edit_osk","class":"QTextEdit",
+                     "properties":{"plainText":{"value":"chain-"}}}]
+        self.assertEqual(lib.eden_name_text(widget()), "chain-")
+        with self.assertRaises(RuntimeError):
+            lib.eden_name_text(widget(False))
+
+    def test_eden_ok_wraps_from_the_last_digit_with_space_between_pad_reports(self):
+        import recording_library as lib
+        from unittest.mock import Mock
+        timeline = []
+        ctx = Mock()
+        ctx.press.side_effect = lambda b, ms: timeline.append((b,ms))
+        ctx.call.return_value = []
+        with patch.object(lib.routes, "on_switch", return_value=False), \
+             patch.object(lib, "observe_name"), patch.object(lib, "save"), \
+             patch.object(lib.time, "sleep", side_effect=lambda sec: timeline.append(("gap",sec))):
+            lib.type_name(ctx,(0,0),"1")
+        self.assertEqual(timeline,[("a",100),("down",90),("gap",.07),("down",90),("gap",.07),
+                                   ("down",90),("gap",.07),("left",90),("gap",.07),("a",100)])
+
+    def test_joint_position_sampling_is_armed_before_physical_chord(self):
+        import record_cpu
+        import threading
+        from unittest.mock import Mock
+        played, first_after = threading.Event(), threading.Event()
+        observed = []
+        ctx = Mock()
+        def pair(_):
+            if observed:
+                self.assertTrue(played.wait(1))
+                first_after.set()
+                threading.Event().wait(.001)
+            observed.append(played.is_set())
+            return {"frame":len(observed)}
+        def play(name):
+            self.assertEqual(name, "play-both")
+            self.assertEqual(observed,[False])
+            played.set()
+        ctx.play.side_effect = play
+        with patch.object(record_cpu, "pair", side_effect=pair), patch.object(record_cpu, "menu", return_value={}), \
+             patch.object(record_cpu, "save"), patch.object(record_cpu.time, "sleep", side_effect=lambda _: first_after.wait(1)):
+            _, samples = record_cpu.observe_both(ctx,Mock())
+        self.assertGreaterEqual(len(samples),2)
+        self.assertTrue(observed[-1])
+
     def test_manifest_binds_same_report_and_timed_attacks(self):
         row_plan=json.loads((HERE/"rows.json").read_bytes())
         for name, segment in row_plan["segments"].items():

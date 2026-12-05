@@ -11,7 +11,21 @@ def controls(ctx):
     return {action: routes.gameplay_button(ctx, action) for action in ("attack", "jump")}
 
 
-def contact_setup(ctx, characters, *, left_facing=False):
+def combo_approach_step(bodies):
+    mario, ryu = (bodies[i] for i in (0, 1))
+    dx = float(ryu["x"]) - float(mario["x"])
+    direction = 1 if dx > 0 else -1
+    # Physical v051-save-live-combo/mario-facing-ryu placed Mario here for Jab 1 → Jab 2.
+    if abs(dx) > 46.92652 - 38.73356:
+        return "walk", direction
+    if float(mario["y"]) != float(ryu["y"]):
+        return "jump", 0
+    if dx * float(mario["lr"]) < 0:
+        return "turn", direction
+    return "ready", 0
+
+
+def contact_setup(ctx, characters, *, face_target=False):
     ctx.play("quick-reset")
     until = time.monotonic() + 8
     while True:
@@ -28,17 +42,26 @@ def contact_setup(ctx, characters, *, left_facing=False):
     ctx.stick(.55, 0, ms=240)
     ctx.press(controls(ctx)["jump"], 155)
     time.sleep(1.1)
-    if left_facing:
-        ctx.stick(-.48, 0, ms=75)
     until = time.monotonic() + 5
     while True:
         result = pair(ctx)
         p1, cpu = (result["positions"][i] for i in (0, 1))
         dx = float(cpu["x"]) - float(p1["x"])
-        if (p1["frame"] == cpu["frame"] and all(int(p["status"]) == int(p["situation"]) == 0
-                and float(p["dmg"]) == 0 for p in (p1, cpu)) and float(p1["y"]) == float(cpu["y"])
-                and dx * float(p1["lr"]) > 0 and dx * float(cpu["lr"]) < 0):
-            return save(ctx, "same-platform-start", result)
+        settled = p1["frame"] == cpu["frame"] and all(
+            int(p["status"]) == int(p["situation"]) == 0 and float(p["dmg"]) == 0
+            for p in (p1, cpu))
+        if settled:
+            action, direction = combo_approach_step(result["positions"]) if face_target else ("ready", 0)
+            if action == "walk":
+                ctx.stick(direction * .55, 0, ms=240)
+            elif action == "jump":
+                ctx.press(controls(ctx)["jump"], 155)
+                time.sleep(1.1)
+            elif action == "turn":
+                ctx.stick(direction * .48, 0, ms=75)
+            elif (float(p1["y"]) == float(cpu["y"])
+                  and dx * float(p1["lr"]) > 0 and dx * float(cpu["lr"]) < 0):
+                return save(ctx, "same-platform-start", result)
         if time.monotonic() >= until:
             raise RuntimeError(f"Same-frame grounded facing contact geometry was not established: {result}")
 
