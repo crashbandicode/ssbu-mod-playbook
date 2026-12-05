@@ -69,11 +69,15 @@ python3 -I -B tools/eden-test/eden_test.py check RUN
 
 ## Read the result
 
+### Preflight messages
+
 | Preflight message | How to read it |
 | --- | --- |
-| `OK ledger: no blocking claim` | The ledger had no conflicting claim. Up records your claim and Down releases it. The config’s `ledger` is the ledger path. If `ledger_ssh` is set, that path is on the SSH host. Create an empty writable file for a new private ledger. An unreadable ledger fails the check. |
+| `OK ledger: no blocking claim` | The ledger check found no conflicting claim. This check is read-only. Up records your claim and Down releases it. The config’s `ledger` is the ledger path. If `ledger_ssh` is set, that path is on the SSH host. Create an empty writable file for a new private ledger. An unreadable ledger fails the check. |
 | `OK playbook commit: not declared` | The optional `playbook` pin is absent. Set its `root` and `commit` to verify a specific checkout. Packet target pins are checked separately. |
 | `Instance … set core.volume=0 and saved it` | Up verifies both the live value and the saved profile before game load. Find the read-backs for each instance in `lifecycle-up.log`. |
+
+### Run files
 
 | File | What it tells you |
 | --- | --- |
@@ -81,12 +85,14 @@ python3 -I -B tools/eden-test/eden_test.py check RUN
 | `out/<row-id>.json`, `out/summary.json` | The row’s evidence and verdict, and which rows are still unrun. Check the film for picture-only claims. |
 | `RESULTS.md`, `out/down-cleanup.json` | Run summary after Down and which files were pruned or retained. Review any pending ledger release. |
 
-A tool error such as a missing fixture fails the row. Eden can continue if the packet allows recovery to the next row’s start. When it writes `out/STOP-INPUT`, later rows stay unrun. Read the failed row’s receipt before grading its gameplay. After the row phase, `all` calls Down even on failure. For a split run, run Down yourself.
+A tool error such as a missing fixture fails the row. Eden can continue when the game is still running and the packet can recover to and verify the next row’s starting state. Without a recovery route, Eden writes `out/STOP-INPUT` and leaves the remaining rows unrun. Read the failed row’s receipt before grading its gameplay. After Up succeeds, `all` calls Down even if the row phase fails. For a split run, run Down yourself.
+
+### Eden exit codes
 
 | Eden exit | Meaning |
 | --- | --- |
 | 0 | The row phase completed successfully. |
-| 1 | Setup or a lifecycle step failed. Read the named log. |
+| 1 | Setup or a lifecycle step failed. Read the error and any log it names. |
 | 2 | Run stopped, or the command arguments were invalid. |
 | 3 | A row or tool failed. Check its receipt before diagnosing gameplay. |
 | 4 | A verdict needs review. |
