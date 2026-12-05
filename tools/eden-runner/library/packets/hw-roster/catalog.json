@@ -207,7 +207,10 @@
       "coverage": "Stock original Ice Climbers: c04 pair, solo, pair with held costume",
       "physical": "hw-console/rows/v051-original-ic-visible/verdict.json",
       "review": "Read the c04 lead and HUD on paired, solo and returned bodies.",
-      "remaining": "Eden take and review"
+      "remaining": "Eden take and review",
+      "historical_receipts": [
+        "rows/v051-original-ic/verdict.json"
+      ]
     },
     {
       "procedure": "v051-HW-IC-owned",

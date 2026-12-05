@@ -104,6 +104,7 @@ class SoloRoomTests(unittest.TestCase):
                 room.waiting(self.ctx, keep)
 
     def test_stock_leave_fences_room_list_or_direct_main_and_refuses_changed_boot(self):
+        self.ctx.instance = {"socket": "/fake"}
         @contextmanager
         def take(*args, **kwargs):
             yield lambda _: None
@@ -124,6 +125,24 @@ class SoloRoomTests(unittest.TestCase):
                         room.leave(self.ctx,owner)
                 played=[c.args[0] for c in self.ctx.play.call_args_list]
                 self.assertEqual(played, ["ldn-leave-stock"] + (["ldn-rooms-back"] if ok and screen=="ldn.room_list" else []))
+
+    def test_physical_leave_requires_host_callback_and_never_plays_stock_macro(self):
+        @contextmanager
+        def take(*args, **kwargs):
+            yield lambda _: None
+        owner = room.identity(self.gold["screen"])
+        witness = {"screen": self.gold["screen"], "identity": owner}
+        final = {"boot": owner["boot"], "values": {"screen": "main_menu", "observation.active": "yes"}}
+        callback = Mock(return_value={"main": final})
+        with (patch.object(room.common, "take", take), patch.object(room, "waiting", return_value=witness),
+              patch.object(room.common, "still"), patch.object(routes, "tr_menu_in_room"),
+              patch.object(room.editor, "state")):
+            with self.assertRaisesRegex(RuntimeError, "ordered"):
+                room.leave(self.ctx, owner)
+            self.ctx.runner.ldn_ordered_leave = callback
+            self.assertEqual(room.leave(self.ctx, owner)["main_after_leave"], final)
+            callback.assert_called_once_with(self.ctx, "host", owner)
+        self.ctx.play.assert_not_called()
 
     def test_windows_owned_udp_port_rejects_foreign_absent_and_reused_pid(self):
         owned = {"pid":91,"start":"100001","image":"C:/sandbox/eden.exe"}

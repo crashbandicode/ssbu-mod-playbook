@@ -198,7 +198,7 @@ def bind(tool, session, instances_path, instance):
     tool.session_checks = EdenRowChecks(tool, session, instance)
 
 
-def restore_private(run, session, instance):
+def restore_private(run, session, instance, *, stopped=None):
     data = session / "data"
     old = json.loads((data / "eden.json").read_bytes())
     instances = json.loads((run / "state/instances.json").read_bytes())
@@ -206,7 +206,18 @@ def restore_private(run, session, instance):
     if (profile.resolve() != profile or not profile.is_relative_to(run.resolve() / "work")
             or str(profile) != old["profile"] or instance != old["instance"]):
         raise RuntimeError("closed profile does not belong to this fixture checkout")
-    disk = ProfileFiles(profile / "user/sdmc/ultimate/TrainingRooms", allow_missing=old.get("root_absent", False))
+    target = profile if stopped is None else stopped
+    disk = ProfileFiles(target / "user/sdmc/ultimate/TrainingRooms", allow_missing=old.get("root_absent", False))
+    if stopped is not None:
+        # Lifecycle moves the completed private profile here before restoring its
+        # boot snapshot. Preserve the original output bytes before checkout.
+        preserved = data / "terminal-output"
+        if not (preserved / "baseline.json").exists():
+            import tempfile
+            with tempfile.TemporaryDirectory(dir=data) as temp:
+                snapshot = Path(temp) / "terminal"
+                fixtures.checkout(disk, snapshot)
+                snapshot.rename(preserved)
     from console_rows import native_owned, read, reconcile_file_intents
     if not any(e.get("operation") == "verified" for e in read(data / "restore.json", [])):
         reconcile_file_intents(data, run, ClosedFiles(disk))
@@ -220,7 +231,8 @@ def restore_private(run, session, instance):
     fixtures.restore(disk, data, preclose)
     if old.get("root_absent") and disk.root.exists():
         disk.root.rmdir()  # Only an empty directory can return to its original absence.
-    atomic_json(data / "restored-profile.json", {"profile": str(profile), "instance": instance})
+    atomic_json(data / "restored-profile.json", {"profile": str(profile), "instance": instance,
+                "terminal_profile": str(target), "terminal_observed": stopped is not None})
 
 
 def restore_after_down(run):
@@ -233,7 +245,24 @@ def restore_after_down(run):
             or journal.get("cleanup_failures") or journal.get("release_pending")
             or not (journal.get("released") or journal.get("claimed") is False)):
         raise RuntimeError("lifecycle did not confirm this private guest stopped")
-    restore_private(run, Path(record["session"]), record["instance"])
+    key = record["instance"]
+    if not key or Path(key).name != key or key in (".", ".."):
+        raise RuntimeError("invalid fixture seat key")
+    matches = [i for i in journal["instances"] if i["key"] == key]
+    if len(matches) != 1 or not all(matches[0].get(k) for k in ("restored", "verified")):
+        raise RuntimeError("the lifecycle did not restore the boot snapshot of this fixture seat")
+    expected = run / "state" / ("post-run-" + key)
+    session = Path(record["session"])
+    identity = json.loads((session / "data/eden.json").read_bytes())
+    if (identity["profile"] != matches[0]["profile"] or expected.resolve() != expected
+            or Path(matches[0]["snapshot"]) != run / "state" / ("snapshot-" + key)):
+        raise RuntimeError("terminal profile does not belong to the checked-out lifecycle seat")
+    if not expected.is_dir():
+        receipt = session / "data/restored-profile.json"
+        if receipt.is_file() and json.loads(receipt.read_bytes()).get("terminal_profile") == str(expected):
+            return
+        raise RuntimeError("lifecycle retained no completed private profile for this seat")
+    restore_private(run, session, key, stopped=expected)
 
 
 def main(argv=None):

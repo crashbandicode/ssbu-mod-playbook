@@ -1,0 +1,7 @@
+{
+  "name": "paired-native-match",
+  "manifest": "PRIVATE/paired/rows.json",
+  "managed_peer": true,
+  "ordered_leave": true,
+  "rows": ["ldn-already-joined"]
+}

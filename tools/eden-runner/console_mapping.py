@@ -27,14 +27,18 @@ def classify(samples):
     return {"action": found[0] if found else "unresolved", "status": statuses, "vertical_travel": travel}
 
 
-def measure(observer, tap, path, *, required=("jump", "attack", "shield", "grab"), clock=time.monotonic):
+def measure(observer, tap, path, *, required=("jump", "attack", "shield", "grab"), clock=time.monotonic, joined_guest=None):
     def ready():
-        ui = observer.state("ssbu.ui")["values"]
+        block = observer.state("ssbu.ui")
+        ui = block["values"]
         if ui.get("screen") == "training":
             entries = (0, 1)
         elif (ui.get("screen") == "ldn.waiting" and ui.get("ldn.role") == "host"
               and ui.get("ldn.net.nodes") == "1/8" and ui.get("observation.active") == "yes"
               and ui.get("ldn.request_pending") == "no"):
+            entries = (0, 4)
+        elif ui.get("screen") == "ldn.waiting" and joined_guest is not None:
+            joined_guest(block)
             entries = (0, 4)
         else:
             raise RuntimeError("measure controls in Training or an admitted solo local room")
@@ -47,6 +51,8 @@ def measure(observer, tap, path, *, required=("jump", "attack", "shield", "grab"
     trials, bindings = {}, {}
     identity = None
     for button in BUTTONS:
+        if joined_guest is not None and ready() != entries:
+            raise RuntimeError("paired Waiting owner changed before isolated input")
         deadline = clock() + 8
         while True:
             pose = observer.positions(entries)["bodies"][0]

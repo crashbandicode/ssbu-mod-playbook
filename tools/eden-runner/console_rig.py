@@ -461,7 +461,8 @@ class RigAdapter:
                     result = navigate(_Client(self, pad))
                     if pad.request('input.reset', {}).get('ok') is not True:
                         raise RuntimeError('cannot verify the physical pad returned to neutral')
-            elif route == 'join-failure' and context == 'join-request':
+            elif (route == 'join-failure' and context == 'join-request'
+                  or route in ('leave', 'leave-guest', 'leave-list-back') and context == 'ordered-leave'):
                 result = navigate(self._pad)
             else:
                 raise RuntimeError('close the row input client before native navigation')

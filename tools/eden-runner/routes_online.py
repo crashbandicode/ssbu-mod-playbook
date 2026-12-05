@@ -134,6 +134,8 @@ def _ldn_join(ctx, host, guest, cap, guest_fighter):
         raise
     result["elapsed_s"] = round(io.now() - start, 3)
     io.save("completed", result)
+    if measure := getattr(ctx.runner, "measure_joined_guest", None):
+        measure(result)
     return result
 
 

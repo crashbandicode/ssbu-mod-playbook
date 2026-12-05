@@ -172,14 +172,14 @@
         "f-step-control"
       ],
       "effect": "Authored three-target fixture, ordinary-speed no-ZL control, ten independently armed idle steps and ten independently queued Preview steps with paired fighter stamps and CPU deltas.",
-      "uncovered": "Shared repeat has not flown; old physical counts remain separately sourced."
+      "uncovered": "Shared Ally native repeat passed both 10-trial controls. Physical counts remain separately sourced."
     },
     {
       "id": "v051-COLD-BTT-READ",
       "physical_receipt": "rows/v051-COLD-BTT-READ/verdict.json",
       "rows": [],
       "effect": "Native two-boot SET/READ on the owned checkout, authored two colors and routes, selected Pikachu Jab, separate Save poses, checked binding switch, Off/On control.",
-      "uncovered": "Requires the separately materialized cold SET and READ manifests with preclose custody. An empty private profile uses naturally assigned Save and Layout IDs; historical Layout 6 stays separately attributed. Shared repeat is unflown.",
+      "uncovered": "Requires the separately materialized cold SET and READ manifests with preclose custody. Both shared Yoga rows passed across distinct native boots with naturally assigned Save and Layout IDs. Historical Layout 6 stays separately attributed.",
       "cold_rows": [
         "cold-btt-set",
         "cold-btt-read"

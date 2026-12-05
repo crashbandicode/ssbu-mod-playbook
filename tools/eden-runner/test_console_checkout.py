@@ -54,6 +54,36 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(identity["profile"], str(self.root))
         self.assertEqual(files.root, self.root / "user/sdmc/ultimate/TrainingRooms")
 
+    def test_after_down_restores_the_completed_seat_and_preserves_its_original_output(self):
+        import eden_checkout
+        run = self.root / "run"
+        state = run / "state"
+        state.mkdir(parents=True)
+        profile = run / "work/profiles/profile-offline"
+        # The reset profile is deliberately absent. The stopped guest is here.
+        stopped = state / "post-run-offline"
+        output = stopped / "user/sdmc/ultimate/TrainingRooms"
+        output.mkdir(parents=True)
+        (output / "settings.json").write_bytes(b"edited in game")
+        session = self.root / "fixture"
+        data = session / "data"
+        original = self.root / "original"
+        original.mkdir()
+        (original / "settings.json").write_bytes(b"before")
+        fixtures.checkout(ProfileFiles(original), data)
+        atomic_json(data / "eden.json", {"profile":str(profile),"instance":"offline","root_absent":False})
+        atomic_json(state / "instances.json", {"offline":{"profile":str(profile)}})
+        atomic_json(state / "fixture-checkout.json", {"token":"held","session":str(session),"instance":"offline"})
+        journal = {"token":"held","phase":"down","released":True,"instances":[{
+            "key":"offline", "profile":str(profile),"snapshot":str(state / "snapshot-offline"),
+            "restored":True,"verified":True}]}
+        atomic_json(state / "lifecycle.json", journal)
+        eden_checkout.restore_after_down(run)
+        self.assertEqual((output / "settings.json").read_bytes(), b"before")
+        self.assertEqual((data / "terminal-output/contents/settings.json").read_bytes(), b"edited in game")
+        self.assertFalse(profile.exists())
+        self.assertEqual(json.loads((data / "restored-profile.json").read_bytes())["terminal_profile"], str(stopped))
+
     def test_full_card_checkout_including_log_and_identical_tree_after_restore(self):
         (self.sd / "settings.json").write_bytes(b"row change")
         (self.sd / "events.log").write_bytes(b"native close")
@@ -288,11 +318,122 @@ class ObservationsTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "changed"):
                     obs.file_digest("settings.json")
 
+    def test_paired_control_mapping_checks_the_owned_room_before_tapping(self):
+        observer = MagicMock()
+        observer.state.side_effect = lambda provider: {"values": ({
+            "screen":"ldn.waiting", "ldn.role":"guest", "ldn.net.nodes":"2/8",
+            "observation.active":"yes", "pause.open":"no"} if provider == "ssbu.ui" else
+            {"open":"0", "phase":"idle"})}
+        tap = MagicMock()
+        with self.assertRaisesRegex(RuntimeError, "admitted solo"):
+            console_mapping.measure(observer, tap, Path("unused"))
+        with self.assertRaisesRegex(RuntimeError, "other room"):
+            console_mapping.measure(observer, tap, Path("unused"),
+                                    joined_guest=MagicMock(side_effect=RuntimeError("other room")))
+        tap.assert_not_called()
+
     def test_one_status_and_positive_travel_for_jump(self):
         self.assertEqual(console_mapping.classify([{"status":11,"y":0},{"status":11,"y":0}])["action"],"unresolved")
         self.assertEqual(console_mapping.classify([{"status":0,"y":0},{"status":11,"y":2}])["action"],"jump")
         with self.assertRaisesRegex(RuntimeError,"ambiguous"):
             console_mapping.classify([{"status":39,"y":0},{"status":27,"y":0}])
+
+
+class OrderedRoomLeaveTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.boot = "0xb213956fd41fdecf"
+        self.owner = {"boot": self.boot, "ldn.net.key": "cef1fac9", "ldn.net.bssid": "0200c0a800de",
+                      "ldn.net.session": "c17457bf02167b9c6a8eef7a2445ce6f"}
+        self.waiting = {"screen": "ldn.waiting", "observation.active": "yes", "ldn.role": "guest",
+                        "ldn.net.nodes": "2/8", "input.owner": "unknown", "input.ready": "unknown",
+                        "dialog": "unknown", **{k: self.owner[k] for k in console_rows.ROOM_FIELDS}}
+        self.ctx = MagicMock(on="sw", row_dir=self.directory)
+        self.rig = MagicMock(state={})
+
+    def block(self, provider, values, boot=None):
+        return {"name": provider, "filtered": False, "boot": boot or self.boot, "values": values}
+
+    def run_leave(self, listing="ldn.room_list", waiting=None, nav_effect=None):
+        states = [
+            self.block("tr.menu", {"scene": "lobby", "open": "0"}),
+            self.block("tr.practice", {"game": "none", "phase": "idle"}),
+            self.block("ssbu.ui", self.waiting if waiting is None else waiting),
+            self.block("ssbu.ui", {"screen": listing, "observation.active": "yes"}),
+            self.block("ssbu.ui", {"screen": "main_menu", "observation.active": "yes"}),
+        ]
+        self.rig.dismiss_dialog.side_effect = nav_effect
+        self.rig.dismiss_dialog.return_value = {"state": "observed"}
+        with patch("routes.on_switch", return_value=True), patch("routes.BridgePickerIO") as bridge:
+            bridge.return_value.read.side_effect = [MagicMock(block=block) for block in states]
+            return console_rows.ordered_room_leave(self.ctx, self.rig, self.boot, "guest", self.owner)
+
+    def test_reads_list_before_its_back_action_and_retains_mismatch(self):
+        with self.assertRaisesRegex(RuntimeError, "Rooms List"):
+            self.run_leave(listing="main_menu")
+        self.ctx.press.assert_called_once_with("plus", 88)
+        self.rig.dismiss_dialog.assert_called_once_with("leave-guest", context="ordered-leave")
+        saved = console_rows.read(self.directory / "ordered-native-leave.json")
+        self.assertEqual(saved["rooms_list"]["values"]["screen"], "main_menu")
+        self.assertIn("error", saved)
+        self.rig.dismiss_dialog.reset_mock()
+        result = self.run_leave()
+        self.assertEqual([c.args[0] for c in self.rig.dismiss_dialog.call_args_list],
+                         ["leave-guest", "leave-list-back"])
+        self.assertEqual(result["main"]["values"]["screen"], "main_menu")
+
+    def test_wrong_waiting_room_refuses_plus(self):
+        with self.assertRaisesRegex(RuntimeError, "identity"):
+            self.run_leave(waiting={**self.waiting, "ldn.net.key": "88888888"})
+        self.ctx.press.assert_not_called()
+        self.rig.dismiss_dialog.assert_not_called()
+
+    def test_play_packet_orders_leave_only_after_explicit_done(self):
+        atomic_json(self.directory / "instances.json", {"sw": {"socket": "native"}})
+        atomic_json(self.directory / "journal.json", {"physical_identity": {"boot": self.boot}})
+        self.rig.run = self.directory
+        self.rig.peer.endpoint = "managed-peer"
+        spec = {"manifest": self.directory / "rows.json", "managed_peer": True, "ordered_leave": True}
+        output = self.directory / "out"
+        gate = {"errors": [], "packet_gate": {}, "manifest_sha256": "manifest"}
+        tool = MagicMock()
+        with (patch.object(console_rows.runner, "up_check", return_value=gate),
+              patch.object(console_rows.runner, "Runner", return_value=tool),
+              patch.object(console_rows, "Observations", return_value=MagicMock(boot=self.boot)),
+              patch.object(console_rows, "RowChecks"),
+              patch.object(console_rows, "postmatch_owner", return_value=self.owner) as owner,
+              patch.object(console_rows, "ordered_room_leave") as leave):
+            for result in ("FAILED", "REVIEW"):
+                tool.run.return_value = result
+                self.assertEqual(console_rows.play_packet(spec, self.rig, self.directory, output), result)
+            tool.run.return_value = "DONE"
+            self.assertEqual(console_rows.play_packet(spec | {"ordered_leave": False}, self.rig,
+                                                       self.directory, output), "DONE")
+            owner.assert_not_called()
+            leave.assert_not_called()
+            self.assertEqual(console_rows.play_packet(spec, self.rig, self.directory, output), "DONE")
+            owner.assert_called_once_with(tool, output, self.boot)
+            ctx, rig, boot, role, expected = leave.call_args.args
+            self.assertEqual((ctx.on, ctx.row_dir), ("sw", output))
+            self.assertEqual((rig, boot, role, expected), (self.rig, self.boot, "guest", self.owner))
+
+    def test_postmatch_requires_current_invocation_and_successful_native_gates(self):
+        packet = console_rows.PAIRED_MATCH
+        peer_row = self.directory / packet
+        peer_row.mkdir()
+        atomic_json(peer_row / "paired-native.json", {"effects": {"returned": {"members": {
+            "guest": self.block("ssbu.ui", self.waiting)}}}})
+        row_path = self.directory / (packet + ".json")
+        atomic_json(row_path, {"status": "RAN-UNVERIFIED", "gates_status": "PASS"})
+        self.assertEqual(console_rows.postmatch_owner(MagicMock(executed_rows=[packet]), self.directory, self.boot),
+                         self.owner)
+        with self.assertRaisesRegex(RuntimeError, "invocation"):
+            console_rows.postmatch_owner(MagicMock(executed_rows=[]), self.directory, self.boot)
+        atomic_json(row_path, {"status": "RAN-UNVERIFIED", "gates_status": "FAIL"})
+        with self.assertRaisesRegex(RuntimeError, "successful native gates"):
+            console_rows.postmatch_owner(MagicMock(executed_rows=[packet]), self.directory, self.boot)
 
 
 class SessionTests(unittest.TestCase):
