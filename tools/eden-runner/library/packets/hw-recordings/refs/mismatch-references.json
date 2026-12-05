@@ -1,0 +1,24 @@
+{
+  "physical_procedure": "v051-mismatch-macro",
+  "roi_1280x720": [
+    209,
+    100,
+    342,
+    124
+  ],
+  "permitted_limit": 0.3,
+  "references": {
+    "present": {
+      "source": "hw-console/rows/v051-fighter-mismatch/macro-prompt.png",
+      "source_sha256": "8d7c9efe2ceb655e8c77c2d4a342e33b189857da1bcb0309f70b064d50786689",
+      "crop_sha256": "d99dfd391a90b9b0960f7caea6184e77474d6a4d77f8cee662ccdefe11c0fa92",
+      "distance_from_present": 0.0
+    },
+    "absent": {
+      "source": "hw-console/rows/v051-fighter-mismatch/visible-strip-pre.png",
+      "source_sha256": "460f1643f18d7f3846ba08e674cecd4f7aeb704faba1a64d5c86a5ea72fe91db",
+      "crop_sha256": "93e9272c7dcbaf618608caced515ec59a3d1dc9bb0da5d8ebcc287d670de6f1a",
+      "distance_from_present": 0.9609120521172638
+    }
+  }
+}

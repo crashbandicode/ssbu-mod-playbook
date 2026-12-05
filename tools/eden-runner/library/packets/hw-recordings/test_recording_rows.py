@@ -1,0 +1,156 @@
+
+"""Regression cases for the shared recording packet. No emulator or pad."""
+import contextlib
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+RUNNER = HERE.parents[2]
+sys.path[:0] = [str(HERE), str(RUNNER)]
+import hw_recordings as hw
+import recording_batch as batch
+import record_take
+import routes
+from PIL import Image
+
+
+class RecordingRows(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.row = self.root / "out" / "role"
+        self.row.mkdir(parents=True)
+        self.ctx = SimpleNamespace(row_dir=self.row, runner=SimpleNamespace(out=self.row.parent))
+
+    def test_full_planned_batch_counts_four_assets_and_nine_paths(self):
+        files = {f"macros/macro-{n}.{ext}":{"bytes":100} for n in (1,2) for ext in ("json","pos")}
+        files.update({f"saves/macro-{n}-start.json":{"bytes":40} for n in (1,2)})
+        files.update({"macros/chain-1.json":{"bytes":60},"combos/combo-1.json":{"bytes":70},"recording-index.json":{"bytes":200}})
+        self.assertEqual(len(files),9)
+        self.assertEqual(batch.asset_sizes(files),{"macros/macro-1":200,"macros/macro-2":200,"macros/chain-1":60,"combos/combo-1":70})
+
+    def test_ninth_asset_and_existing_private_names_refused_before_input(self):
+        batch.write(self.ctx,{"files":{f"combos/c-{n}.json":{"bytes":1} for n in range(8)},"roles":{}})
+        with patch.object(batch,"file_bytes") as read, self.assertRaisesRegex(RuntimeError,"Eight"):
+            batch.reserve(self.ctx,"r",["combos/next.json"],{})
+        read.assert_not_called()
+        batch.write(self.ctx,{"files":{},"roles":{}})
+        with patch.object(batch,"file_bytes") as read, self.assertRaisesRegex(RuntimeError,"overlap"):
+            batch.reserve(self.ctx,"r",["macros/private.json"],{"macros/private.json":"sha"})
+        read.assert_not_called()
+
+    def test_pending_reservation_and_position_sidecars_count_before_another_pad_action(self):
+        files = {f"macros/macro-{i}.{ext}":{"state":"reserved"} for i in range(4) for ext in ("json","pos")}
+        batch.write(self.ctx,{"files":files,"roles":{}})
+        with patch.object(batch,"file_bytes") as read, self.assertRaisesRegex(RuntimeError,"Eight"):
+            batch.reserve(self.ctx,"r",["combos/next.json"],{})
+        read.assert_not_called()
+        batch.write(self.ctx,{"files":{"macros/macro-1.json":{"state":"reserved"}},"roles":{}})
+        with patch.object(batch,"file_bytes") as read, self.assertRaisesRegex(RuntimeError,"overlap"):
+            batch.reserve(self.ctx,"r",["macros/macro-1.json"],{})
+        read.assert_not_called()
+
+    def test_reservation_and_readback_preserve_shared_peer_and_root_index_ownership(self):
+        peer = "layouts/existing-course.json"
+        batch.mark_shared(self.ctx,{peer:"c"*64})
+        names = ["macros/macro-1.json","macros/macro-1.pos","saves/macro-1-start.json","recording-index.json"]
+        with patch.object(batch,"file_bytes",return_value=None):
+            batch.reserve(self.ctx,"record-player",names,{})
+        self.assertEqual(batch.shared_owners(self.ctx),{peer:"c"*64})
+        with patch.object(batch,"file_bytes",side_effect=lambda ctx,name,**kw:name.encode()):
+            batch.readback(self.ctx,names)
+        shared=batch.shared_owners(self.ctx)
+        self.assertEqual(shared[peer],"c"*64)
+        self.assertNotIn("recording-index.json",shared)
+        for name in names[:-1]:
+            self.assertEqual(shared[name],hashlib.sha256(name.encode()).hexdigest())
+        mark=batch.load(self.ctx)["files"]["recording-index.json"]
+        self.assertEqual(mark["restore"],"baseline")
+        self.assertEqual(mark["preclose_sha"],hashlib.sha256(b"recording-index.json").hexdigest())
+
+    def test_name_allocation_uses_file_names_and_retained_collision_suffixes(self):
+        data={"macros/renamed.json":b'{"name":"Macro 1"}',"macros/macro-2.json":b'{"name":"Old work"}'}
+        paths={k:hashlib.sha256(v).hexdigest() for k,v in data.items()}
+        paths["saves/macro-2-start.json.bak"]="a"*64
+        with patch.object(record_take,"file_bytes",side_effect=lambda ctx,k:data[k]):
+            self.assertEqual(record_take.output_ids(self.ctx,paths),("macro-2-2","macro-2-start-2"))
+
+    def test_only_whole_not_found_reply_before_chunks_is_absence(self):
+        log=self.root/"bridge.log"
+        err="[Bridge] req file result=error reason=read name=macros/p.json error=Result code: 514 frame=200 wall=300"
+        def read(lines):
+            def reply(ctx,cursor,until,predicate,label):
+                for line in lines:
+                    if v:=predicate(line):return v
+                raise AssertionError("No complete response")
+            with patch.object(routes,"instance_path",return_value=log), patch.object(routes,"LogCursor"), patch.object(routes,"_spool_file"), patch.object(routes,"_wait_bridge_lines",side_effect=reply):
+                return hw.file_bytes(self.ctx,"macros/p.json",missing=True)
+        self.assertIsNone(read([err]))
+        with self.assertRaises(RuntimeError):
+            read([err.replace("514","516")])
+        with self.assertRaises(RuntimeError):
+            read(["[Bridge] file_data name=macros/p.json seq=0 b64=MTIz",err])
+
+    def test_failed_role_observation_still_restores_initial_role_and_closes_popup(self):
+        live = {"recording.popup.role":"player", "recording.popup.open":"0","open":"0"}
+        self.ctx.play = lambda name:live.update({"recording.popup.open":"1"})
+        def press(button, ms):
+            if button == "zr":
+                live["recording.popup.role"] = {"player":"cpu","cpu":"player"}[live["recording.popup.role"]]
+            elif button == "b":
+                live["recording.popup.open"] = "0"
+        self.ctx.press = press
+        def observe(ctx, **expected):
+            if expected.get("recording.popup.role") == "cpu":
+                raise RuntimeError("Native reply lost")
+            self.assertTrue(all(live[k] == v for k,v in expected.items()))
+            return dict(live)
+        with patch.object(hw,"training",return_value=dict(live)), patch.object(hw,"menu",side_effect=observe), patch.object(hw,"take",return_value=contextlib.nullcontext(lambda label:None)):
+            with self.assertRaisesRegex(RuntimeError,"Native reply lost"):
+                hw.popup(self.ctx)
+        self.assertEqual(live["recording.popup.role"],"player")
+        self.assertEqual(live["recording.popup.open"],"0")
+
+    def test_physical_fighter_mismatch_positive_and_same_scene_negative(self):
+        ref=HERE/"refs"
+        metadata=json.loads((ref/"mismatch-references.json").read_bytes())
+        masks={}
+        for name, values in metadata["references"].items():
+            path=ref/f"mismatch-{name}.png"
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),values["crop_sha256"])
+            with Image.open(path) as im:masks[name]=routes._ink(im)
+        self.assertEqual(routes.ink_mismatch(masks["present"],masks["present"]),0)
+        self.assertGreater(routes.ink_mismatch(masks["present"],masks["absent"]),metadata["permitted_limit"])
+
+    def test_active_row_accounts_for_start_momentum_and_optional_offset(self):
+        # Import the family helper without materializing the independent roster donor.
+        from unittest.mock import MagicMock
+        with patch.dict(sys.modules, {"roster":MagicMock()}):
+            from record_chain import active_row
+        self.assertEqual(active_row(7,True),2)
+        self.assertEqual(active_row(10,False),3)
+        self.assertEqual(active_row(11,False),4)
+
+    def test_manifest_binds_same_report_and_timed_attacks(self):
+        row_plan=json.loads((HERE/"rows.json").read_bytes())
+        for name, segment in row_plan["segments"].items():
+            self.assertEqual(hashlib.sha256((HERE/segment["file"]).read_bytes()).hexdigest(),segment["sha256"],name)
+        raw=json.loads((HERE/row_plan["segments"]["play-both"]["file"]).read_bytes())
+        self.assertEqual([(e["frame"],e["buttons"]) for e in raw["events"]],[(0,0),(1,12800),(10,0)])
+        for name,word in (("a",1),("x",4),("y",8)):
+            seg=json.loads((HERE/row_plan["segments"]["four-jabs-"+name]["file"]).read_bytes())
+            self.assertEqual([e["frame"] for e in seg["events"] if e["buttons"]==word],[1,13,25,37])
+        ids={r["id"] for r in row_plan["rows"]}
+        for entry in json.loads((HERE/"catalog.json").read_bytes())["procedures"]:
+            self.assertIn(entry["row"],ids)
+
+
+if __name__=="__main__":
+    unittest.main()
