@@ -1538,6 +1538,15 @@ def cmd_run(run, retry=False, rows=None, fixture_session=None, eden_peer=None,
                '--out', str(run / 'out')], run / 'dry-run.log')
     if code:
         return code
+    if fixture_session is None:
+        marker = run / 'state' / 'fixture-checkout.json'
+        if marker.is_file():
+            fixture_session = Path(json.loads(marker.read_bytes())['session'])
+        else:
+            # A later row can save a file even when the first selected row only enters Training.
+            plan = json.loads((run / 'rows' / 'rows.json').read_bytes())
+            if any(row.get('footprint') for row in plan['rows']):
+                fixture_session = run
     stop = run / 'out' / 'STOP-INPUT'
     if (retry or rows) and stop.exists():
         stop.rename(run / 'out' / f'STOP-INPUT.{int(time.time())}')
