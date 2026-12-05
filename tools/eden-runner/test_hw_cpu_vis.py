@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 PACKET = Path(__file__).resolve().parent / "library/packets/hw-cpu-vis"
 for name in ("hw-saves", "tr-smoke", "hw-cpu-vis"):
@@ -321,6 +321,23 @@ class NativeGateTests(unittest.TestCase):
 
 
 class PhysicalAdapterTests(unittest.TestCase):
+    def test_taunts_require_fresh_idle_controls_and_an_actual_up_taunt(self):
+        import rows_display
+        for positive in (0, 471):
+            inputs = MagicMock()
+            samples = [sample(i + 1, positive if i == 7 else 0) for i in range(8)]
+            with (patch.object(rows_display, "roles", return_value=samples[0]),
+                  patch.object(rows_display, "action_positions", side_effect=samples),
+                  patch.object(rows_display, "set_option"),
+                  patch.object(rows_display.routes, "tr_close")):
+                if positive == 0:
+                    with self.assertRaisesRegex(ValueError, "Taunt or idle"):
+                        rows_display.gameplay_taunts(inputs, {}, MagicMock())
+                else:
+                    rows_display.gameplay_taunts(inputs, {}, MagicMock())
+            self.assertEqual([call.args for call in inputs.press.call_args_list],
+                             [(key, 80) for key in ("up", "left", "down", "up")])
+
     def test_card_virtual_jump_uses_the_r_binding(self):
         import native
 

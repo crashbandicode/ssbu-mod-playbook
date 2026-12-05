@@ -327,6 +327,34 @@
       ],
       "effect": "First practice after title is the solo host on native Battlefield; same Mario Jab matched Hitboxes Off and On, then restores original flags.",
       "uncovered": "Shared row not yet flown on Eden."
+    },
+    {
+      "id": "v051-solo-LDN-EGGS",
+      "physical_receipt": "rows/v051-solo-LDN-EGGS/verdict.json",
+      "rows": [
+        "solo-room-eggs"
+      ],
+      "selection": "--solo big --solo-eggs",
+      "effect": "Record/select a room-local Mario Jab without disturbing the existing Pikachu key; native unmatched grounded attack stays at zero, selected Jab scores, remove Mario and restore native actor/settings baseline.",
+      "uncovered": "Verify the marked native Wrong/Valid counts and selector images from the same visit. The shared port has no new live PASS."
+    },
+    {
+      "id": "EF-FS-17",
+      "physical_receipt": "rows/EF-FS-17/verdict.json",
+      "rows": [
+        "placing-controls-and-finish"
+      ],
+      "effect": "Mario places three red targets, B removes one, Y twice clears the rest, then Plus starts the new one-target course at Ready/0.",
+      "uncovered": "Fresh native execution of this shared row is pending."
+    },
+    {
+      "id": "EF-FS-18",
+      "physical_receipt": "rows/EF-FS-18/verdict.json",
+      "rows": [
+        "placing-controls-and-finish"
+      ],
+      "effect": "A fresh Mario Jab breaks the one target, records a positive completion time and automatically returns to Ready/0.",
+      "uncovered": "Fresh native execution of this shared row is pending."
     }
   ],
   "delegated": {
@@ -336,9 +364,7 @@
       "v051-moving-selected",
       "v051-moving-feedback-floor",
       "v051-moving-any",
-      "v051-thunder-114",
-      "v051-LDN-EGGS",
-      "v051-solo-LDN-EGGS"
+      "v051-thunder-114"
     ],
     "recording": [
       "v051-EF-SAV-03",

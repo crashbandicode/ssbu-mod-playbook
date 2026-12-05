@@ -258,14 +258,28 @@ def _still_ready(seats, profiles, cue, receipt):
             raise RuntimeError(f"{role}: both Ready native picture is unqualified; retained {path}")
 
 
-def ready_picture(path, _gate):
-    """Runner recovery gate for the fresh host picture after both seats requalify."""
+def _ready_picture(path, role):
     _, profiles = _pair_settings()
     with Image.open(path) as image:
         frame = image.convert("RGB")
-    matches = {state: result for state, crops in profiles["host"].items()
+    matches = {state: result for state, crops in profiles[role].items()
                if "reference_sha256" in (result := console_navigation._match(frame, crops))}
     return matches.get("ready") if set(matches) == {"ready"} else False
+
+
+def ready_picture(path, _gate):
+    """Match recovery gate for the fresh host Ready picture."""
+    return _ready_picture(path, "host")
+
+
+def guest_ready_picture(path, _gate):
+    """Guest Eggs recovery gate for the fresh guest Ready picture."""
+    return _ready_picture(path, "guest")
+
+
+def recover_guest_eggs(ctx):
+    """Verify original membership and guest idle after a failed optional course."""
+    return recover_joined(StepContext(ctx.runner, "peer"))
 
 
 def recover_joined(ctx):

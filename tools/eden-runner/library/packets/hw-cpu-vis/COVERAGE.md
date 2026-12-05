@@ -23,7 +23,7 @@
 | #95; EF-FS-19 | Roster owner. Requires actual ordered stock stage-select/CSS entries and restored rotation; direct stage change is a different test. |
 | #96, EF-CPU-24 | `cpu-always-dodge` covers exact repeated Spot Dodge. `cpu-autonomous-rolls` verifies distinct completed native forward/back cycles, facing-relative motion and neutral separators on a stocked wide stage. |
 | #98 | Up DI movement can be reproduced by `cpu-di`; SDI displacement by `cpu-sdi`. The `display-direction-art` row separately records blue chip art in both opened direction grids plus a blank control for direct crop review. |
-| #99 | `display-taunts` performs Left and Right at the same native focus and proves both setting values and restoration. The separate full Taunts Off gameplay suppression clause needs a taunt action witness. |
+| #99 | `display-taunts` performs Left and Right at the same native focus and proves both setting values and restoration. The gameplay check repeats the physical 80 ms Up, Left and Down with Taunts Off and Up with Taunts On, reading Pikachu idle or native status 471 respectively. |
 | #100 | Historical exact slow Ridley forward-tilt pad donor exists. The `display-ridley-shape` row executes paired quarter-speed trials; the elongated connected capsule still needs frame review. |
 | #101 | `display-fireball` covers actual projectile control only. Thrown-item clause needs isolated Give Item with native held item/throw and matched moving overlay On/Off. |
 | #102, #105 Mario | `display-hit-hurt-grab` captures native shield, Jab and Grab, with layers On/Off. Exact active-interval and the fighter's *own* hurtbox while holding a victim remain separate picture checks. |

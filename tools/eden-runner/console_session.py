@@ -80,6 +80,10 @@ def prepare(config_path, out):
             args.extend(("--solo", packet["solo"]))
             if packet.get("solo_combo"):
                 args.extend(("--solo-combo", packet["solo_combo"]))
+            if packet.get("solo_eggs"):
+                args.extend(("--solo-eggs", "--bridge-tree", path(config["bridge_tree"])))
+                if packet.get("bridge_pin"):
+                    args.extend(("--bridge-pin", path(packet["bridge_pin"])))
             if packet.get("solo_follow_big"):
                 args.append("--solo-follow-big")
         if family in ("hw-cpu-vis", "hw-saves"):
@@ -97,7 +101,7 @@ def prepare(config_path, out):
             args.append("--hardware")
             if packet.get("pair"):
                 args.extend(("--pair", path(packet["pair"])))
-            for option in ("guest_course", "guest_panel", "guest_speed", "guest_ready"):
+            for option in ("guest_course", "guest_panel", "guest_speed", "guest_ready", "guest_eggs"):
                 if packet.get(option):
                     args.append("--" + option.replace("_", "-"))
             if packet.get("tile_tree"):
@@ -119,11 +123,12 @@ def prepare(config_path, out):
 EDEN_JOIN_BRIDGE = ("5b2d254ad491c1bcc2a1f906c0d69661b77671e816c3d82b650bf08380f4836b", 393216)
 
 
-def validate(config, *, dry_run=False):
+def validate(config, *, dry_run=False, session_out=None):
     if config.get("schema") != 1 or not config.get("packets"):
         raise ValueError("session needs schema 1 and a packet order")
     rig = config["rig"]
-    from console_navigation import validate_profile
+    from console_navigation import dbi_mode, validate_profile
+    custody = dbi_mode(rig, session_out)
     validate_profile(rig["navigation_profile"])
     spec = rig["parity_session"] if isinstance(rig["parity_session"], dict) else load(rig["parity_session"])
     gates = {name: [spec[name]] for name in ("cold_title", "post_chord_main")}

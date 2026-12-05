@@ -154,6 +154,39 @@ class Materialization(unittest.TestCase):
         for name in ("joined_course.py", "course_io.py"):
             self.assertTrue((self.root / "paired-session" / name).is_file())
 
+    def test_optional_guest_eggs_materializes_physical_and_native_eden(self):
+        pin = self.root / "bridge-new.json"
+        proof = {"commit": "f" * 40, "nro_sha256": "e" * 64}
+        pin.write_text(json.dumps(proof))
+        self.plugins["libssbu_hw_bridge.nro"] = proof["nro_sha256"]
+        self.write_pins()
+        for hardware in (True, False):
+            out = self.root / ("eggs-hardware" if hardware else "eggs-eden")
+            plan = materialize.materialize(out, "paired-session", self.tree, self.tree, self.pin,
+                pair=self.pair, hardware=hardware, bridge_pin=pin, tile_tree=self.tree,
+                guest_course=hardware, guest_eggs=True)
+            rows = plan["rows"]
+            before, eggs, match = rows[-3:]
+            self.assertEqual(before["id"], "ldn-joined-course" if hardware else "ldn-native-join")
+            self.assertEqual(eggs["start"], before["end"])
+            self.assertEqual(match["start"], eggs["end"])
+            if hardware:
+                self.assertEqual(eggs["recover"], [{"run": "paired.py:recover_guest_eggs", "check": True}])
+                self.assertEqual(plan["gates"][eggs["start_gate"]]["function"], "guest_ready_picture")
+            else:
+                self.assertNotIn("recover", eggs)
+            self.assertEqual("session_recording" in plan, hardware)
+            self.assertTrue(set(eggs["reads"]) >= {"ssbu.ui:ldn.role", "tr.practice:score"})
+            self.assertEqual(eggs["steps"], [{"run": "room_eggs.py:guest", "check": True, "effect": True}])
+            config = json.loads((out / "bindings.json").read_bytes())
+            self.assertEqual(config["menu"]["input_record"], [int(i in (7, 9)) for i in range(16)])
+            for name in ("record-start", "record-stop"):
+                segment = plan["segments"][name]
+                self.assertEqual(hashlib.sha256((out / segment["file"]).read_bytes()).hexdigest(),
+                                 segment["sha256"])
+            for name in ("room_eggs.py", "eggs_menu.py", "smoke_trace.py"):
+                self.assertTrue((out / name).is_file())
+
     def test_owned_boot_is_bound_to_one_seat_interface_and_full_card(self):
         new = {"commit": "a" * 40, "nro_sha256": "1" * 64}
         pin = self.root / "qualified.json"

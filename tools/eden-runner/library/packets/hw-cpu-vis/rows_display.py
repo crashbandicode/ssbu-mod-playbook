@@ -9,7 +9,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import predicates as p
-from native import (DISPLAY, P1_CPU, action_button, await_setting, held, menu, observe, play, reset, restoring,
+from native import (DISPLAY, P1_CPU, action_button, action_positions, await_setting, held, menu, observe, play, reset, restoring,
                     roles, save, select_train, set_option, settings, speed, state, taking, tap, tap_action, tap_menu)
 from rows_cpu import jab_trial, quiet_options
 import routes
@@ -264,7 +264,25 @@ def ganondorf_wind(ctx):
         select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
-def taunts(ctx):
+def gameplay_taunts(ctx, proof, mark):
+    reference = roles(ctx)
+    for label, bits, buttons, status in (("off", [0, 1], ("up", "left", "down"), 0),
+                                          ("on", [1, 0], ("up",), 471)):
+        set_option(ctx, DISPLAY, "taunts", "toggle", bits)
+        routes.tr_close(ctx)
+        for button in buttons:
+            before = action_positions(ctx, reference)
+            p.require(before[0]["status"] == 0 and before[0]["situation"] == 0,
+                      "Taunt input needs an idle grounded fighter")
+            mark(f"Taunts {label}, D-pad {button}")
+            ctx.press(button, 80)
+            after = action_positions(ctx, reference)
+            p.require(after[0]["frame"] > before[0]["frame"] and after[0]["status"] == status
+                      and after[1]["status"] == 0, "Taunt or idle control was not observed")
+            proof[f"{label}-{button}"] = {"before": before, "after": after}
+
+
+def taunts(ctx, gameplay=False):
     with taking(ctx, "display-taunts", 70) as (proof, mark):
         before = settings(ctx)["taunts"]
         p.require(before in ([1, 0], [0, 1]), "Taunts did not start at a native toggle value")
@@ -280,6 +298,8 @@ def taunts(ctx):
                 mark(label + "; " + here.values.get("list.value", ""))
                 routes.tr_close(ctx)
                 proof[label] = await_setting(ctx, "taunts", wanted)
+            if gameplay:
+                gameplay_taunts(ctx, proof, mark)
         finally:
             if settings(ctx)["taunts"] != before:
                 proof["restore"] = set_option(ctx, DISPLAY, "taunts", "toggle", before)

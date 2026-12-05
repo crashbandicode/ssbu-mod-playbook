@@ -123,6 +123,72 @@ def hover_remove(ctx):
     return data
 
 
+def place_and_finish(ctx):
+    """Repeat the console Mario placement controls and its three-frame Jab course."""
+    import smoke_terrain
+
+    data = {}
+    common.stop(ctx)
+    initial_bytes = routes._fetch_settings(ctx)
+    with common.take(ctx, "placing-controls-and-one-target-finish", data) as cue:
+        before = common.place_editor(ctx)
+        original_count = int(before["target.count"])
+        if original_count:
+            data["original"] = editor.save_native(ctx, "pre-Mario-course")
+        common.stop(ctx)
+        original_kind = int(routes.fenced_positions(ctx, entries=(0,))["positions"][0]["kind"])
+        if original_kind != routes.fighter_entry("Pikachu")["kind"]:
+            raise RuntimeError("This route starts in the shared Pikachu Training fixture")
+        routes.set_player(ctx, "Mario")
+        try:
+            common.empty_course(ctx)
+            body = routes.fenced_positions(ctx, entries=(0, 1))["positions"]
+            mario = body[0]
+            if (int(mario["kind"]), int(mario["status"]), int(mario["situation"]),
+                    int(body[1]["kind"])) != (0, 0, 0, 2):
+                raise RuntimeError("The target placement requires idle grounded Mario and CPU Link")
+            data["body"] = body
+            cue("Mario places three red targets")
+            for count, target in enumerate(((-32, 39), (0, 39), (32, 39)), 1):
+                editor.steer(ctx, target)
+                ctx.press("a", 88)
+                data[f"place_{count}"] = editor.placement(ctx, count)
+            data["placing_picture"] = common.still(ctx, "placing-three-on-Battlefield")
+            ctx.press("b", 88)
+            data["removed"] = editor.placement(ctx, 2)
+            for _ in range(2):
+                ctx.press("y", 88)
+                time.sleep(.20)
+            data["cleared"] = editor.placement(ctx, 0)
+            point = (float(mario["x"]) + 6 * float(mario["lr"]), float(mario["y"]) + 6)
+            data["jab_target"] = editor.steer(ctx, point)
+            ctx.press("a", 88)
+            editor.placement(ctx, 1)
+            ctx.press("plus", 88)
+            data["ready"] = common.ready_zero(ctx, 1)
+            cue("A fresh Mario Jab breaks the only target")
+            common.attack_jab(ctx)
+            done = data["done"] = common.observe(ctx, game="btt", phase="done", score=1, **{"target.count":1})
+            if int(done["attempt.frames"]) <= 0:
+                raise RuntimeError("Completing the course did not record a positive time")
+            data["done_picture"] = common.still(ctx, "one-target-finish")
+            data["auto_retry"] = editor.state(ctx, "tr.practice", {"game":"btt", "phase":"ready",
+                                             "score":0, "attempt.frames":0, "target.count":1}, cap=10)
+        finally:
+            common.stop(ctx)
+            routes.set_player(ctx, "Pikachu")
+            if original_count:
+                smoke_terrain.load_saved_course(ctx, data["original"], data, cue)
+                common.place_editor(ctx)
+                editor.placement(ctx, original_count)
+            else:
+                common.empty_course(ctx)
+            common.stop(ctx)
+        if routes._fetch_settings(ctx) != initial_bytes:
+            raise RuntimeError("The original Pikachu selection and settings bytes were not restored")
+    return data
+
+
 def handback_words(lines, expected):
     from smoke_pause import NPAD
 

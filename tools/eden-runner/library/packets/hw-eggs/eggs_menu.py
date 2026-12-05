@@ -36,7 +36,9 @@ def rules(ctx):
     return settings(ctx)["file"]["menu"].get(PRECISION, {})
 
 
-def focus(ctx, *path):
+def focus(ctx, *path, room=False):
+    if room:
+        return routes.tr_menu_in_room(ctx, page="fighters_stages", path=list(path), cap=25)
     return routes.tr_goto(ctx, page="fighters_stages", path=list(path), cap=25)
 
 
@@ -48,7 +50,9 @@ def see(ctx, **expected):
     return smoke_common.observe(ctx, **expected)
 
 
-def select(ctx, *path):
+def select(ctx, *path, room=False):
+    if room:
+        return routes.tr_menu_in_room(ctx, page="fighters_stages", path=list(path), then="press", cap=25)
     focus(ctx, *path)
     menu(ctx, open=1, action=path[-1])
     ctx.press("a", 88)
@@ -84,22 +88,26 @@ def area(ctx, wanted):
     require(settings(ctx)["file"]["menu"]["eggsercise_area"] == wanted, "Spawn area readback differs")
 
 
-def stop(ctx):
+def close(ctx, *, room=False):
+    return routes.tr_menu_in_room(ctx, then="close") if room else routes.tr_close(ctx)
+
+
+def stop(ctx, *, room=False):
     state = see(ctx)
     if state["game"] == "eggs":
-        select(ctx, *GAME, "start.1")
-        routes.tr_close(ctx)
+        select(ctx, *GAME, "start.1", room=room)
+        close(ctx, room=room)
         state = see(ctx)
         # Starting after Time enters a fresh live round. Stop that round through its native row.
         if state["game"] == "eggs" and state["phase"] == "live":
-            select(ctx, *GAME, "start.1")
-            routes.tr_close(ctx)
+            select(ctx, *GAME, "start.1", room=room)
+            close(ctx, room=room)
     see(ctx, game="none", phase="idle")
 
 
-def start(ctx, step):
-    select(ctx, *GAME, "start.1")
-    routes.tr_close(ctx)
+def start(ctx, step, *, room=False):
+    select(ctx, *GAME, "start.1", room=room)
+    close(ctx, room=room)
     return see(ctx, game="eggs", phase="live", step=step, score=0)
 
 

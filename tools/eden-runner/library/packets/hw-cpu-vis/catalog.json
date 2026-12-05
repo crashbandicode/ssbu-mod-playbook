@@ -926,6 +926,23 @@
       ],
       "description": "Samus tether grab box drawn once (#103)",
       "procedure_source": "artifacts/phase23/hw-console/recipes/remaining-ledger.md#ef-dc-27"
+    },
+    {
+      "procedure": "EF-FS-08",
+      "row": "display-taunts",
+      "coverage": "full",
+      "physical": "pass",
+      "physical_receipt": "artifacts/phase23/hw-console/rows/EF-FS-08/verdict.json",
+      "review": [
+        "Off keeps Pikachu idle on Up, Left and Down. On produces taunt status 471 on the same Up."
+      ],
+      "remaining": [],
+      "requires_call": {
+        "run": "rows_display.py:taunts",
+        "args": {
+          "gameplay": true
+        }
+      }
     }
   ],
   "recipe_rows": {
