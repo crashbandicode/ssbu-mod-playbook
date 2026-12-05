@@ -279,6 +279,21 @@ class NativeFilmTests(unittest.TestCase):
         self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
         self.assertNotEqual(eden.state, 'recording')
 
+    def test_release_fps_sample_without_emulation_speed(self):
+        ctx, eden = self.eden_context()
+        original = ctx.call
+        def call(method, params):
+            if method == "status":
+                return {"game_fps": 51.5, "system_fps": 60.0, "stats_age_ms": 3}
+            return original(method, params)
+        ctx.call = call
+        with film.take(ctx, "clip", 0.3, before=0, after=0, sample_game=True) as cue:
+            cue("change")
+        sample = self.receipt(ctx)["cues_after_first_bytes"][1]
+        self.assertEqual((sample["game_fps"], sample["system_fps"], sample["stats_age_ms"]),
+                         (51.5, 60.0, 3))
+        self.assertIsNone(sample["emulation_speed"])
+
     def test_sampled_native_cues_keep_speed_fps_and_utc(self):
         ctx, eden = self.eden_context()
         original = ctx.call
