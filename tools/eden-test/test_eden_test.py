@@ -5567,10 +5567,50 @@ class RerunTests(unittest.TestCase):
     def setUp(self):
         self.run = Path(tempfile.mkdtemp(prefix='eden-test-rerun-'))
         self.addCleanup(shutil.rmtree, self.run)
+        (self.run / 'rows').mkdir()
+        (self.run / 'rows/rows.json').write_text(json.dumps({'rows': [{'id': 'r1'}]}))
         (self.run / 'out/r1').mkdir(parents=True)
         (self.run / 'out/r1/sub.json').write_text('{}')
         (self.run / 'out/r1.json').write_text(json.dumps({'id': 'r1', 'status': 'PASS'}))
         (self.run / 'out/STOP-INPUT').write_text('r0')
+
+    def test_plain_family_binds_its_own_checkout_before_first_input(self):
+        plan = {'rows': [{'id': 'training'}, {'id': 'choice-jab', 'footprint': [
+            {'path': 'settings.json', 'restore': 'baseline'}]}]}
+        (self.run / 'rows/rows.json').write_text(json.dumps(plan))
+        with mock.patch.object(eden_test, 'sh', return_value=0) as shell, mock.patch.object(eden_test, 'cmd_pace'):
+            eden_test.cmd_run(self.run, rows='training')
+        command = shell.call_args.args[0]
+        self.assertEqual(command[command.index('--fixture-session') + 1], str(self.run))
+
+    def test_default_reuses_the_checkout_bound_to_the_boot(self):
+        selected = self.run / 'named-session'
+        (self.run / 'state').mkdir()
+        (self.run / 'state/lifecycle.json').write_text(json.dumps({'token': 'this-run'}))
+        (self.run / 'state/fixture-checkout.json').write_text(json.dumps({'session': str(selected), 'token': 'this-run'}))
+        (selected / 'data').mkdir(parents=True)
+        (selected / 'data/baseline.json').write_text('{}')
+        with mock.patch.object(eden_test, 'sh', return_value=0) as shell, mock.patch.object(eden_test, 'cmd_pace'):
+            eden_test.cmd_run(self.run)
+        command = shell.call_args.args[0]
+        self.assertEqual(command[command.index('--fixture-session') + 1], str(selected))
+        (self.run / 'state/lifecycle.json').write_text(json.dumps({'token': 'new-run'}))
+        with mock.patch.object(eden_test, 'sh', return_value=0) as shell:
+            with self.assertRaisesRegex(RuntimeError, 'another lifecycle'):
+                eden_test.cmd_run(self.run)
+        self.assertEqual(shell.call_count, 1)
+
+    def test_default_refuses_to_recreate_a_lost_bound_checkout(self):
+        state = self.run / 'state'
+        state.mkdir()
+        selected = self.run / 'lost-session'
+        (state / 'lifecycle.json').write_text(json.dumps({'token': 'this-run'}))
+        (state / 'fixture-checkout.json').write_text(json.dumps({'session': str(selected), 'token': 'this-run'}))
+        with mock.patch.object(eden_test, 'sh', return_value=0) as shell, mock.patch.object(eden_test, 'cmd_pace'):
+            with self.assertRaisesRegex(RuntimeError, 'baseline'):
+                eden_test.cmd_run(self.run)
+        self.assertEqual(shell.call_count, 1)  # Only the dry admission ran.
+        self.assertFalse(selected.exists())
 
     def test_bad_admission_preserves_stop_and_previous_receipt_and_row_folder(self):
         before_receipt = (self.run / 'out/r1.json').read_bytes()
@@ -5605,6 +5645,7 @@ class RerunTests(unittest.TestCase):
         with mock.patch.object(eden_test, 'sh', return_value=0) as sh, mock.patch.object(eden_test, 'cmd_pace'):
             eden_test.cmd_run(self.run)
         self.assertNotIn('--rows', sh.call_args[0][0])
+        self.assertNotIn('--fixture-session', sh.call_args[0][0])
         self.assertTrue((self.run / 'out/r1.json').exists())
 
     def test_down_stops_only_this_runs_bridge_capture(self):
