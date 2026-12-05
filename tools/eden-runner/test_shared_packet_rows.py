@@ -138,6 +138,21 @@ class FamilyBinding(unittest.TestCase):
                 materialize.materialize(root / "bad", "sw", root, "1" * 40, sha, packet=family,
                                         pins=pins, variants=["misspelled"])
 
+    def test_eggs_reset_starts_after_idle_any_or_explicit_random(self):
+        pins = PACKETS / "tr-smoke/card-pins.json"
+        sha = json.loads(pins.read_bytes())["plugins"]["libtraining_rooms.nro"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for instance in ("sw", "offline"):
+                for extra in ((), ("eggs-random",)):
+                    plan = materialize.materialize(root / f"{instance}-{len(extra)}", instance, root,
+                                                   "1" * 40, sha, packet=PACKETS / "hw-eggs", pins=pins,
+                                                   variants=extra, hardware=instance == "sw")
+                    rows = {r["id"]: r for r in plan["rows"]}
+                    self.assertEqual("eggs-random" in rows, bool(extra))
+                    prior = "eggs-random" if extra else "eggs-any"
+                    self.assertEqual(rows["eggs-reset"]["start"], rows[prior]["end"])
+
     def test_rejects_dependency_outside_packet(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -91,7 +91,6 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
     if unknown := requested - optional:
         raise ValueError(f"Unknown variant(s): {', '.join(sorted(unknown))}")
     if optional:
-        # A roster row restores the native fixture before the next picker opens.
         # Reconnect only the synthetic start labels for omitted variants.
         predecessor = {}
         selected = []

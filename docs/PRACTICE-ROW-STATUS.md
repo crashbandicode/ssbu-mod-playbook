@@ -1,6 +1,6 @@
 # Practice and roster row status
 
-These 67 rows target TrainingRooms `22126d5dd`, including setup and restore. Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 38 graded passes. Four rows require a console, four hit known product defects and three remain unrepaired. All 67 await the shared Switch session.
+These 67 rows include setup and restore. Results are from TrainingRooms `22126d5dd` except for the combined Eggs reset, verified on v0.5.2 (`8023a6f1`). Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 39 graded passes. Four rows require a console, four hit known product defects and two remain unrepaired. All 67 await the shared Switch session.
 
 ### Record a visual verdict
 
@@ -14,7 +14,7 @@ python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACK
 
 ## Eggs-ercise and Juggler
 
-Packet `hw-eggs` · 15 rows
+Packet `hw-eggs` · 14 default rows and one named variant
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
@@ -23,8 +23,8 @@ Packet `hw-eggs` · 15 rows
 | `eggs-trace` | PASS (graded) | not yet run | Review shows both saved jab hitboxes, then only the retained slot after the removal. `eggs-jab-trace-1080p-capture.mp4` |
 | `eggs-selected` | PASS (graded) | not yet run | The unselected jab flashes Wrong and leaves the same disc at 0. The selected jab breaks it and raises Valid to 1. `eggs-same-disc-1080p-capture.mp4` |
 | `eggs-any` | PASS (graded) | not yet run | Neutral special reaches the disc and raises the score under Any hit. `eggs-any-special-1080p-capture.mp4` |
-| `eggs-random` | PASS (graded) | not yet run | Read the initial disc and the successor after scoring. Each number belongs to the two saved jabs and the number may repeat. `eggs-two-random-1080p-capture.mp4` |
-| `eggs-reset` | not repaired | not yet run | The score fell from 1 to 0, but the post-reset disc number could not be read. A passing take must show the number on the new live disc. `live-disc-reset-1080p-capture.mp4` |
+| `eggs-random` | PASS (graded) | not yet run | variant, not in the default run. Represented by `eggs-reset`. Read the initial disc and the successor after scoring. Each number belongs to the two saved jabs and the number may repeat. `eggs-two-random-1080p-capture.mp4` |
+| `eggs-reset` | PASS (graded) | not yet run | At 127.112 s the disc shows #1 at zero. At 133.494 s its successor shows #0 at one point. At 139.758 s the reset disc shows #0 at zero. `live-disc-reset-1080p-capture.mp4` |
 | `eggs-cpu` | PASS (graded) | not yet run | The unselected jab increases Wrong at score 0. The selected jab raises Valid and scores on the CPU. `eggs-cpu-jab-1080p-capture.mp4` |
 | `eggs-projectile` | PASS (graded) | not yet run | Jolt hits Link in both halves. With Projectiles Off the score stays 0 and On, it reaches 1. `eggs-jolt-pair-1080p-capture.mp4` |
 | `eggs-timed` | PASS (machine) | not yet run | The native Time! notice and zero remaining frames ended all three rounds. The selected filter retained its first best and the alternate filter kept its own zero. |

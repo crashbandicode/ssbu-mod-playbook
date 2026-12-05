@@ -1,6 +1,6 @@
 # Shared row results on Eden and Switch
 
-These results cover the TrainingRooms v0.5.1 shared procedures. Eden used the full card lineup. The Switch column refers to the shared-runner session. Earlier pad-driven console runs helped establish the procedures.
+These results cover the TrainingRooms v0.5.1 shared procedures, with the combined Eggs reset rechecked on v0.5.2. Eden used the full card lineup. The Switch column refers to the shared-runner session. Earlier pad-driven console runs helped establish the procedures.
 
 [Console testing](CONSOLE-TESTING.md) · [Running Eden](../tools/eden-test/README.md) · [Roster, Eggs-ercise, hitbox choice and recordings](PRACTICE-ROW-STATUS.md)
 
@@ -12,13 +12,13 @@ The counts include setup. All 165 Switch entries await their first shared-runner
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | hw-btt | 4 | 1 | 20 | 1 | 0 | 3 | 13 |
 | hw-cpu-vis | 10 | 6 | 3 | 0 | 0 | 35 | 0 |
-| hw-eggs | 4 | 4 | 10 | 0 | 0 | 1 | 0 |
+| hw-eggs | 4 | 4 | 11 | 0 | 0 | 0 | 0 |
 | hw-hitbox-choice | 6 | 6 | 6 | 0 | 0 | 1 | 0 |
 | hw-ldn | 2 | 2 | 0 | 0 | 0 | 0 | 6 |
 | hw-recordings | 5 | 5 | 3 | 3 | 0 | 0 | 0 |
 | hw-roster | 6 | 3 | 19 | 1 | 4 | 1 | 0 |
 | hw-saves | 6 | 4 | 0 | 0 | 0 | 4 | 0 |
-| **Total** | 43 | 31 | 61 | 5 | 4 | 45 | 19 |
+| **Total** | 43 | 31 | 62 | 5 | 4 | 44 | 19 |
 
 ## Run a shared family
 
@@ -31,9 +31,9 @@ python3 -I -B tools/eden-test/eden_test.py --backend switch all --from SWITCH-SE
 
 Both commands run the setup, rows and teardown. The Eden command returns 3 for a row failure and 4 for a pending review. Use the output report to find the first failing check or the row waiting for a picture grade.
 
-## Optional roster rows
+## Optional rows
 
-To include a variant, pass `--variant ROW-ID` when materializing the roster family, or name it in the Switch packet’s `variants` array. The default packet keeps the same setup and teardown. The results above include earlier runs of all variants.
+To include a variant, pass `--variant ROW-ID` when materializing its family, or name it in the Switch packet’s `variants` array. The default packet keeps the same setup and teardown. The results above include earlier runs of all variants.
 
 | Row | Schedule | Representative |
 | --- | --- | --- |
@@ -49,6 +49,7 @@ To include a variant, pass `--variant ROW-ID` when materializing the roster fami
 | `form-villager-p1` | variant, not in the default run | `form-koopalings-p1` |
 | `form-wii-fit-p1` | variant, not in the default run | `form-koopalings-p1` |
 | `original-climbers-visible` | variant, not in the default run | `original-climbers-owned` |
+| `eggs-random` | variant, not in the default run | `eggs-reset` shows the initial assignment, the next scored disc and the live reset. |
 
 ## Record a picture verdict
 
