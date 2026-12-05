@@ -36,6 +36,23 @@ def smash(recovery, start=50, move=53, fighter=0, after_damage=67.64):
 class NativeGateTests(unittest.TestCase):
 
 
+    def test_grid_recordings_fit_native_mp4_limit(self):
+        from film import NATIVE_MP4_MAX_SECONDS
+        from rows_grid import grid_cpu
+
+        stop = RuntimeError("stop after recorder request")
+        ctx = object()
+        with (patch("rows_grid.select_train"),
+              patch("rows_grid.taking", side_effect=stop) as taking):
+            for comparator in ("di", "air-dodge", "getup", "hide"):
+                with self.subTest(comparator=comparator):
+                    with self.assertRaisesRegex(RuntimeError, str(stop)):
+                        grid_cpu(ctx, comparator)
+                    _, name, seconds = taking.call_args.args
+                    self.assertEqual(name, f"cpu-grid-{comparator}")
+                    self.assertLessEqual(seconds, NATIVE_MP4_MAX_SECONDS)
+                    self.assertGreaterEqual(seconds, .1)
+
     def test_ganondorf_enables_saved_windbox_slot_then_clears_it(self):
         from contextlib import nullcontext
         from unittest.mock import Mock, call

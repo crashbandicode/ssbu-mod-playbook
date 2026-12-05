@@ -6,6 +6,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from film import NATIVE_MP4_MAX_SECONDS
 from native import action_button, action_positions, approach, observe, play, restoring, roles, select_train, state, taking
 from rows_cpu import mash, quiet_options
 import predicates as p
@@ -116,8 +117,9 @@ def grid_cpu(ctx, comparator):
     pair = ("Mario", "Mario")
     read = partial(roles, ctx, "Training", pair)
     select_train(ctx, "Training", pair)
+    recording_seconds = NATIVE_MP4_MAX_SECONDS if comparator == "di" else 400
     try:
-        with taking(ctx, "cpu-grid-" + comparator, 660 if comparator == "di" else 400) as (proof, mark), restoring(ctx, proof) as adjust:
+        with taking(ctx, "cpu-grid-" + comparator, recording_seconds) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             baseline = read()[1]["dmg"]
             p.require(abs(baseline - round(baseline)) < .02, "non-integer stock CPU damage outside the portable fixture")
