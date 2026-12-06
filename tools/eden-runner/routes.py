@@ -2929,7 +2929,7 @@ def read_state(ctx, cap=6.0):
     request = instance_path(ctx, 'settings').parent / 'diag-pos.req'
     cursor = _log_cursor(ctx, 'diag_log')
     try:
-        request.write_text('')
+        switch_hw.publish_bytes(request, b'')
         bodies = {}
         regex = re.compile(POS)
         until = time.monotonic() + cap
@@ -4297,16 +4297,10 @@ def _spool_file(ctx, name, data):
     path = directory / name
     if path.exists():
         raise RuntimeError(f'bridge request is already pending: {name}')
-    temporary = directory / f'.{name}.{os.getpid()}.{time.time_ns()}.tmp'
-    try:
-        temporary.write_bytes(data)
-        os.replace(temporary, path)
-        metrics = getattr(ctx.runner, 'setup_metrics', None)
-        if metrics is not None:
-            metrics['bridge_requests'] += 1
-    finally:
-        if temporary.exists():
-            temporary.unlink()
+    switch_hw.publish_bytes(path, data)
+    metrics = getattr(ctx.runner, 'setup_metrics', None)
+    if metrics is not None:
+        metrics['bridge_requests'] += 1
 
 
 def _wait_bridge_lines(ctx, cursor, until, predicate, label):

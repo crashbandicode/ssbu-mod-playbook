@@ -29,12 +29,10 @@ class Observations:
         with self.log.open("rb") as stream:
             stream.seek(0, 2)
             if command == "pos":
-                (self.run / "bridge" / "diag-pos.req").touch()
+                switch_hw.publish_bytes(self.run / "bridge" / "diag-pos.req", b"")
             elif command.startswith("file "):
                 spool = self.run / "bridge" / "bridge-file.req"
-                tmp = spool.with_suffix(".session.tmp")
-                tmp.write_text(command[5:] + "\n", encoding="ascii")
-                tmp.replace(spool)
+                switch_hw.publish_bytes(spool, (command[5:] + "\n").encode("ascii"))
             else:
                 switch_hw.bridge_v2(self.run, command)
             deadline = time.monotonic() + self.cap
