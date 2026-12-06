@@ -172,6 +172,37 @@ class RecordingRows(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             read(["[Bridge] file_data name=macros/p.json seq=0 b64=MTIz",err])
 
+    def test_placement_temp_uses_scoped_read_with_exact_absence_or_verified_bytes(self):
+        name = "saves/macro-1-start.json.tmp"
+        log = self.root / "bridge.log"
+        spool = self.root / "bridge"
+        mirror = spool / "files" / name
+        mirror.parent.mkdir(parents=True)
+        payload = b"interrupted native save"
+        mirror.write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        missing = f"[Bridge] req file result=error reason=read name={name} error=Result code: 514 frame=2 wall=3"
+        found = f"[Bridge] file_end name={name} bytes={len(payload)} sha256={digest} result=ok mirrored=true"
+        def read(line):
+            def reply(ctx, cursor, until, predicate, label):
+                request = spool / "bridge-file.req"
+                self.assertEqual(request.read_bytes(), (name + "\n").encode())
+                request.unlink()
+                return predicate(line)
+            with patch.object(routes, "instance_path", return_value=log), patch.object(routes, "LogCursor"), \
+                    patch.object(routes, "_wait_bridge_lines", side_effect=reply):
+                return hw.file_bytes(self.ctx, name, missing=True)
+        self.ctx.runner.setup_metrics = None
+        self.assertIsNone(read(missing))
+        self.assertEqual(read(found), payload)
+        with self.assertRaisesRegex(RuntimeError, "readback differs"):
+            read(found.replace(digest, "1" * 64))
+        with self.assertRaises(RuntimeError):
+            read(missing.replace("514", "516"))
+        for unrelated in ("macros/a.json.tmp", "saves/../a.json.tmp", "saves/a.tmp"):
+            with self.subTest(unrelated=unrelated), self.assertRaises(ValueError):
+                hw.file_bytes(self.ctx, unrelated, missing=True)
+
     def test_failed_contact_setup_leaves_no_output_reservation(self):
         closed = {"recording.popup.role": "player", "recording.popup.open": "0"}
         with patch.object(record_take, "training", return_value=closed), \
