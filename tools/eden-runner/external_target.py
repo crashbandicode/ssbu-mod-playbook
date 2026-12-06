@@ -9,6 +9,9 @@ def validate(target, lineup=None):
     """Raise ValueError for an invalid declaration or a pin absent from the supplied name-to-SHA256 map."""
     if not isinstance(target, dict) or target.get('kind') != 'external-release':
         raise ValueError("kind must be 'external-release'")
+    for field in ('plugin', 'commit', 'nro_sha256'):
+        if field in target:
+            raise ValueError(f'{field} is a build identity field, incompatible with external-release')
     for field in ('name', 'version'):
         value = target.get(field)
         if not isinstance(value, str) or not value.strip():
@@ -52,6 +55,10 @@ def verify_config(target, config):
     instances = config.get('instances') if isinstance(config, dict) else None
     if not isinstance(instances, list) or not instances:
         raise ValueError('release target needs at least one configured instance')
+    plugin_dir = PureWindowsPath('user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins')
+    reserved = {plugin_dir / name: name for name in target['files']}
+    if len(reserved) != len(target['files']):
+        raise ValueError('external release filenames collide on Windows')
     for index, instance in enumerate(instances):
         if not isinstance(instance, dict):
             raise ValueError(f'instance {index}: expected an object')
@@ -59,6 +66,10 @@ def verify_config(target, config):
         plugins = instance.get('plugins', [])
         if not isinstance(plugins, list):
             raise ValueError(f'instance {key}: plugins must be a list')
+        for extra in instance.get('files', []):
+            destination = PureWindowsPath(extra['to'])
+            if destination in reserved:
+                raise ValueError(f'instance {key}: file staging overlaps plugin {reserved[destination]!r}')
         matched = {}
         for pin in plugins:
             if not isinstance(pin, dict):
@@ -66,6 +77,8 @@ def verify_config(target, config):
             name = pin.get('name')
             if 'name' not in pin and isinstance(pin.get('path'), str):
                 name = Path(pin['path']).name
+            if isinstance(name, str) and (original := reserved.get(plugin_dir / name)) and name != original:
+                raise ValueError(f'instance {key}: plugin {name!r} aliases {original!r}')
             if not isinstance(name, str) or name not in target['files']:
                 continue
             if name in matched:

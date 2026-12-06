@@ -177,6 +177,24 @@ for side in ["p1", "cpu"] {
         self.plan['target']['kind'] = 'preview'
         self.assertTrue(any('kind' in error for error in self.errors()))
 
+    def test_external_target_refuses_mixed_build_identity(self):
+        for field, value in [('plugin', self.plan['target']['plugin']), ('commit', 'a' * 40)]:
+            with self.subTest(field=field):
+                self.plan['target'] = {**self.release_target(), field: value}
+                self.assertTrue(any(field in error for error in self.errors()))
+
+    def test_external_target_reserves_its_installed_filename(self):
+        source = Path(self.tmp.name) / 'payload'
+        source.write_bytes(b'release')
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        pin = {'name': 'public.nro', 'path': str(source), 'sha256': digest}
+        target = dict(self.release_target(), files={'public.nro': digest})
+        plugins = 'user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins'
+        for extra in ({'files': [{'to': plugins + '/public.nro'}]},
+                      {'plugins': [pin, dict(pin, name='PUBLIC.nro')]}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'public.nro'):
+                external_target.verify_config(target, {'instances': [{'plugins': [pin], **extra}]})
+
     def test_binary_release_still_gates_provider_reads_and_effects(self):
         bridge = self.plan['target']['bridge']
         self.plan['target'] = self.release_target()

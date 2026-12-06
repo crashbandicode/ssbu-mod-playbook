@@ -2732,6 +2732,13 @@ else:
         self.assertEqual(check['source'], target['source'])
         self.assertEqual(check['files'], target['files'])
 
+        # Preflight trusts the verifier shipped with lifecycle, even for a copied runner.
+        local_runner = self.base / 'runner.py'
+        local_runner.write_bytes(runner.read_bytes())
+        (self.base / 'external_target.py').write_text("raise AssertionError('unverified sibling imported')")
+        self.config['runner']['path'] = str(local_runner)
+        self.assertTrue(self.controller().preflight(runtime=False)['ok'])
+
         original = self.plugin.read_bytes()
         self.plugin.write_bytes(b'changed after staging')
         tampered = self.controller().preflight(runtime=False)
