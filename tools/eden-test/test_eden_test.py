@@ -482,6 +482,79 @@ class TargetStageTests(unittest.TestCase):
         up.assert_not_called()
         self.assertFalse((self.root / 'elsewhere').exists())
 
+    def test_all_validates_run_ownership_with_empty_targets(self):
+        args = self.all_args('../elsewhere', [])
+        with mock.patch.object(eden_test, 'RUNS', self.runs), mock.patch.object(eden_test, 'cmd_up') as up:
+            with self.assertRaisesRegex(SystemExit, 'invalid .*label'):
+                eden_test.main(args)
+        up.assert_not_called()
+        self.assertFalse((self.root / 'elsewhere').exists())
+
+    def test_all_refuses_linked_runs_root_before_writing(self):
+        destination = self.root / 'destination'
+        destination.mkdir()
+        self.runs.symlink_to(destination, target_is_directory=True)
+        with mock.patch.object(eden_test, 'RUNS', self.runs), mock.patch.object(eden_test, 'cmd_up') as up:
+            with self.assertRaisesRegex(SystemExit, 'linked run root'):
+                eden_test.main(self.all_args('root-link', [self.commit]))
+        up.assert_not_called()
+        self.assertEqual(list(destination.iterdir()), [])
+
+    def test_all_rejects_invalid_existing_stage_before_up(self):
+        self.seed_cache(self.commit)
+        destination = self.runs / '_eden-test' / 'stage' / 'invalid-stage' / 'targets' / self.commit
+        destination.parent.mkdir(parents=True)
+        destination.write_text('belongs to an earlier preparation')
+        self.assert_all_staging_refused('invalid-stage', [self.commit], 'not a checkout directory')
+        self.assertEqual(destination.read_text(), 'belongs to an earlier preparation')
+
+    def test_all_missing_second_cache_does_not_publish_partial_set(self):
+        self.seed_cache(self.commit)
+        self.assert_all_staging_refused('partial-set', [self.commit, self.parent], 'is missing')
+        first = self.runs / '_eden-test' / 'stage' / 'partial-set' / 'targets' / self.commit
+        self.assertFalse(first.exists())
+
+    def test_all_refuses_tracked_and_ignored_changes_in_a_cache(self):
+        cache = self.runs / '_eden-test' / 'target-cache' / self.commit
+        cache.parent.mkdir(parents=True)
+        subprocess.run(['git', 'clone', '-q', '--no-local', str(self.repo), str(cache)], check=True)
+        tracked = cache / 'tracked.txt'
+        original = tracked.read_bytes()
+        tracked.write_text('modified')
+        self.assert_all_staging_refused('tracked-dirt', [self.commit], 'changed after staging')
+        self.assertEqual(tracked.read_text(), 'modified')
+        tracked.write_bytes(original)
+        (cache / '.git/info/exclude').write_text('local-only.txt\n')
+        ignored = cache / 'local-only.txt'
+        ignored.write_text('leave in place')
+        self.assert_all_staging_refused('ignored-dirt', [self.commit], 'changed after staging')
+        self.assertEqual(ignored.read_text(), 'leave in place')
+
+    def test_all_missing_second_cache_preserves_prepared_first_stage(self):
+        self.seed_cache(self.commit)
+        first = eden_test.stage_target(self.commit, 'already-staged', runs=self.runs)
+        staged = Path(first['staged'])
+        inode = staged.stat().st_ino
+        self.assert_all_staging_refused('already-staged', [self.commit, self.parent], 'is missing')
+        self.assertEqual(staged.stat().st_ino, inode)
+        self.assertEqual((staged / 'tracked.txt').read_text(), 'new\n')
+
+    def test_all_retains_the_actual_failed_dry_run_log(self):
+        label = 'incomplete-packet'
+        args = self.all_args(label, [])
+        with mock.patch.object(eden_test, 'RUNS', self.runs), \
+                mock.patch.object(eden_test, 'check_run', return_value=[]), \
+                mock.patch.object(eden_test, 'lifecycle') as lifecycle, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, 'dry run failed'):
+                eden_test.main(args)
+            log = self.runs / label / 'dry-run.log'
+            report = log.read_bytes()
+            self.assertTrue(report.strip())
+            with self.assertRaisesRegex(SystemExit, 'pick a new label'):
+                eden_test.main(args)
+            self.assertEqual(log.read_bytes(), report)
+        lifecycle.assert_not_called()
+
     def test_all_refuses_invalid_staged_target_declarations(self):
         for label, commits, problem in (
                 ('bad-list', self.commit, 'staged_targets must be a list'),

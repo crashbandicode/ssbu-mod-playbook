@@ -69,7 +69,10 @@ python3 -I -B tools/eden-test/eden_test.py go --down --no-lobby --host PROFILE_I
 
 Pass the packet's prepared, pinned Eden configuration to `all --from`. It
 carries the verified card lineup, plugin and bridge hashes, game and Eden pins,
-and packet-specific settings. The host's `RUNS_ROOT/_eden-test/base.json`
+and packet-specific settings. Get this configuration and its pinned inputs
+from the packet author, or use the `config.json` produced by [Linux batch
+preparation](#prepare-a-linux-batch) with this packet's exact release, card and trace settings.
+The host's `RUNS_ROOT/_eden-test/base.json`
 serves `go` and can pin a different build or trace configuration. Set `PACKET`
 to the directory containing the family's materialized `rows.json`. Keep the
 pinned files and lineup manifest in durable storage, such as an

@@ -71,6 +71,38 @@ class NativeChoiceReads(unittest.TestCase):
         instance.read.side_effect = read
         return instance.read
 
+    def test_empty_field_and_then_silence_classifies_the_missing_option(self):
+        row = {"open": "1", "row_id": "btt_projectiles", "list.value": ""}
+        read = self.provider_reads("tr.menu", [row])
+        first = read.side_effect
+
+        def silent(provider, cap):
+            if read.call_count == 1:
+                return first(provider, cap)
+            self.clock.spend(cap)
+            raise RuntimeError("no fenced bridge reply for state tr.menu")
+
+        read.side_effect = silent
+        with self.assertRaises(choice.editor.harness.UnconfirmedBridgeState) as caught:
+            choice.editor.state(self.ctx, "tr.menu", {"open": 1}, fields=("list.value",))
+        self.assertEqual(caught.exception.field, "tr.menu.list.value")
+        self.assertEqual(read.call_count, 2)
+
+    def test_shared_helpers_wait_before_deciding_whether_to_send_input(self):
+        placing = {**choice.editor.PLACEMENT, "score": "0", "target.count": "0"}
+        self.provider_reads("tr.practice", [{}, {"game": "btt"}, placing, placing])
+        with patch.object(choice.common, "choose") as choose:
+            self.assertEqual(choice.common.place_editor(self.ctx), placing)
+        choose.assert_not_called()
+
+        self.provider_reads("tr.practice", [{}, {"game": "btt"}, {"game": "none", "phase": "idle"}])
+        with patch.object(choice.common.menu, "action") as focus, \
+                patch.object(choice.common, "menu_state"), patch.object(choice.routes, "play") as play, \
+                patch.object(choice.routes, "tr_close"):
+            choice.common.stop(self.ctx)
+        focus.assert_called_once_with(self.ctx, "start.2")
+        play.assert_called_once_with(self.ctx, "tap-a1")
+
     def test_option_waits_for_value_before_and_after_one_input(self):
         key = "btt_projectiles"
         row = {"open": "1", "row_id": key}

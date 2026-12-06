@@ -113,7 +113,9 @@ def classify_failure(error, facts):
     kind is harness-suspect, product-suspect, or unknown.
     """
     cause = error
-    while cause is not None:
+    seen = set()
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
         if isinstance(cause, UnconfirmedBridgeState):
             return ('harness-suspect', 'bridge-state:' + cause.field)
         cause = cause.__cause__
