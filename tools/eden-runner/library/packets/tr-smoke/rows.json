@@ -131,6 +131,11 @@
   "rows": [
     {
       "id": "training",
+      "footprint": [
+        {"path": "settings.json", "restore": "baseline"},
+        {"path": "recording-index.json", "restore": "baseline"},
+        {"path": "save_states.json", "restore": "baseline"}
+      ],
       "on": "offline",
       "role": "setup",
       "start": "admitted",

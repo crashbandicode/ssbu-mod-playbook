@@ -15,7 +15,7 @@ def digest(raw):
 
 
 def session(ctx):
-    return json.loads((session_root(ctx.runner) / "parity-session.json").read_bytes())
+    return json.loads((routes.fixture_directory(ctx) / "parity-session.json").read_bytes())
 
 
 def file_bytes(ctx, name, *, missing_ok=False):

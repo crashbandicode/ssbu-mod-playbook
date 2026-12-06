@@ -549,6 +549,15 @@ def on_switch(ctx):
     return str(ctx.instance.get('socket', '')).startswith(SWITCH_SCHEMES)
 
 
+def fixture_directory(ctx):
+    """Locate the admitted boot's inventory and its terminal file reservations."""
+    checks = getattr(ctx.runner, "session_checks", None)
+    directory = getattr(checks, "directory", None)
+    if getattr(ctx, "instance", None) and on_switch(ctx) and not isinstance(directory, (str, Path)):
+        raise RuntimeError("physical fixture changes require an admitted checkout")
+    return session_root(ctx.runner)
+
+
 def _switch_spec(name):
     ref = SWITCH_REFS[name]
     table = json.loads((ROUTES / 'refs' / 'hw-refs.json').read_text())[ref]
