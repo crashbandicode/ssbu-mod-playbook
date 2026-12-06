@@ -185,6 +185,10 @@ The settled-room follow-up on Yoga used TrainingRooms v0.5.3 and playbook `66dd7
 
 `solo-room-items` enabled Lobby Items and confirmed the saved On setting. All 87 native item-manager samples in the 65-second window were empty. The runner restored Off and stopped before the partner panel, the motion and Leave dependency, and the return to Training. The earlier graded motion and Leave result remains in the console row table.
 
+The final solo-room flight used the same v0.5.3 release on Yoga and playbook `1dd33ff9`. Entry passed again. Stock Main had Games & More focused at 07:51:11 UTC, and the registered 07:51:47 UTC picture shows P1 Ready, three Waiting seats and a separate practice fighter. Fresh native reads identify a Waiting host with one member out of eight and no request on that boot.
+
+Panel opened on Automatic and Attack. The row required explicit 1 and Stop, so it reached no partner edit, exchange or Reset. The handback picture still showed the stock panel open. The runner left Input Display on Frame strip and Frame Advantage On, then stopped game input. Down restored the disposable profile. Motion, Leave, Training Return, re-entry and the Items trace did not run. The separate graded Speed flight and earlier 65-second Items observation still apply.
+
 On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
 
 Seven later rows require that selection: `solo-first-hitboxes`, `solo-combo-rename`, `solo-first-leave`, `solo-big-entry`, `solo-room-eggs`, `solo-big-course` and `solo-big-leave`. All eight Eden rows are blocked on the bridge. Their Switch verdicts are unchanged.
