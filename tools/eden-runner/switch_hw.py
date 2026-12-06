@@ -57,6 +57,7 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -85,14 +86,22 @@ V2_VERBS = {'caps', 'mem', 'scene', 'fighters', 'status_names', 'hid', 'input_wa
             'bridge'}
 
 
+def publish_bytes(path, data):
+    """Expose the complete file in one rename; spool consumers ignore temporary names."""
+    temporary = path.with_name(f'.{path.name}.{uuid.uuid4().hex}.tmp')
+    try:
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def bridge_v2(run, *requests):
     """Queue protocol v2 request lines for the run's bridge capture (one spool file per call, sent in order)."""
     spool = Path(run) / 'bridge'
     spool.mkdir(parents=True, exist_ok=True)
     path = spool / f'bridge-v2-{time.time_ns()}.req'
-    tmp = path.with_suffix('.tmp')
-    tmp.write_bytes(b''.join(r.encode() + b'\n' for r in requests))
-    os.replace(tmp, path)
+    publish_bytes(path, b''.join(r.encode() + b'\n' for r in requests))
     return path
 
 
@@ -264,10 +273,9 @@ class BridgeMirror:
             if ok:
                 target = self.run / 'bridge' / 'files' / name.decode()
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(body)
+                publish_bytes(target, body)
                 if name == b'settings.json':
-                    (self.run / 'bridge' / 'settings.json.tmp').write_bytes(body)
-                    os.replace(self.run / 'bridge' / 'settings.json.tmp', self.run / 'bridge' / 'settings.json')
+                    publish_bytes(self.run / 'bridge' / 'settings.json', body)
             raw += b' mirrored=' + (b'true' if ok else b'false')
         if raw.startswith(SETTINGS_WRITTEN):
             self.wanted.append(b'file settings.json')
@@ -532,9 +540,7 @@ def capture_bridge_file(run, sd_dir, console, stop=None, poll_s=0.05):
             queue += mirror.wanted + spool_requests(spool)
             mirror.wanted.clear()
             if queue and not requests.exists():
-                tmp = requests.with_name('requests.txt.tmp')
-                tmp.write_bytes(b''.join(r + b'\n' for r in queue))
-                os.replace(tmp, requests)
+                publish_bytes(requests, b''.join(r + b'\n' for r in queue))
                 for r in queue:
                     sent.write(json.dumps({'wall': time.time(), 'request': r[:80].decode('ascii', 'replace')}) + '\n')
                 sent.flush()
@@ -728,7 +734,7 @@ def fighters_now(run, cap=6.0):
     log = run / 'bridge.log'
     start = log.stat().st_size if log.exists() else 0
     filename, _, payload = FRESH['fighters']
-    (run / 'bridge' / filename).write_bytes(payload)
+    publish_bytes(run / 'bridge' / filename, payload)
     until = time.monotonic() + cap
     while True:
         if log.exists():
@@ -750,7 +756,8 @@ def bridge_state(run, fresh=(), cap=6.0, *, roster_entries=(), complete_fighters
     log = run / 'bridge.log'
     start = log.stat().st_size if log.exists() else 0
     for name in fresh:
-        (run / 'bridge' / FRESH[name][0]).write_bytes(FRESH[name][2])
+        filename, _, payload = FRESH[name]
+        publish_bytes(run / 'bridge' / filename, payload)
     want = {name: re.compile(FRESH[name][1]) for name in fresh}
     if complete_fighters and 'fighters' not in want:
         raise ValueError('complete_fighters needs a fresh fighters request')
