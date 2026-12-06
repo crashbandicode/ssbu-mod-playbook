@@ -4579,6 +4579,34 @@ class TrainingReturnTests(unittest.TestCase):
                             routes.back_to_main(object(), solo_room=True)
                 self.assertEqual(io.actions, expected)
 
+    def test_solo_shell_settling_before_b_rechecks_the_training_submenu(self):
+        from unittest.mock import patch
+        import test_native_picker as fixtures
+
+        io = self.IO('held')
+        io.screen = -1
+        read = io.read
+        shell = {**routes._UNOWNED_FOCUS, 'screen': 'main_menu', 'focus': 'main_menu',
+                 'screen.tab': 'unknown', 'screen.layer': 'unknown', 'screen.context': 'unknown',
+                 'dashboard': 'unknown', 'input.ready': 'unknown'}
+        after_css = iter([shell, routes.GAMES_TRAINING, routes.GAMES_TRAINING])
+
+        def sample(provider, cap):
+            if provider == routes.native_picker.UI and (io.screen < 0 or io.actions):
+                io.revision += 1
+                values = (routes.TRAINING_SCREEN if io.screen < 0 else
+                          next(after_css) if len(io.actions) == 1 else routes._main_tab('games_and_more'))
+                return fixtures.native(io.revision, **values)
+            return read(provider, cap)
+
+        io.read = sample
+        with patch.object(routes, 'BridgePickerIO', return_value=io), patch.object(
+                routes, 'quit_training', side_effect=lambda ctx: setattr(io, 'screen', 0)), patch.object(
+                routes, '_save', side_effect=lambda ctx, name, data: data):
+            result = routes.back_to_main(object(), solo_room=True)
+        self.assertEqual(result['focus'], 'main_menu.top.games_and_more')
+        self.assertEqual(io.actions, ['leave-css', 'tap-b1'])
+
     def test_inactive_tile_can_fence_direct_return_to_games_and_more(self):
         io = self.IO('placed')
         send = io.send

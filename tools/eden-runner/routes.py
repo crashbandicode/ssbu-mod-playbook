@@ -3201,8 +3201,16 @@ def back_to_main(ctx, presses=10, *, solo_room=False):
             return _save(ctx, 'routes-back-to-main', {'looks': looks, **_navigation_receipt(state)})
         if direct_main and _fields_match(state, shell):
             known = tuple(_main_tab(tab) for tab in MAIN_TABS)
-            _, state = _watched_native_input(io, state, shell, known[0], 'tap-b1', time.monotonic() + 9,
-                                             route='solo room return', scene_change=True, additional_targets=known[1:])
+            try:
+                _, state = _watched_native_input(io, state, shell, known[0], 'tap-b1', time.monotonic() + 9,
+                                                 route='solo room return', scene_change=True, additional_targets=known[1:])
+            except _SourceChanged as change:
+                if not (_fields_match(change.sample, GAMES_TRAINING) or _main_top(change.sample)):
+                    raise
+                # No B was sent. Dispatch from the qualified settled screen on the next iteration.
+                state = change.sample
+                io.finish()
+                continue
             io.finish()
             return _save(ctx, 'routes-back-to-main', {'looks': [*looks, 'games_and_more'],
                                                        **_navigation_receipt(state)})
@@ -3423,6 +3431,12 @@ def _armed_native_sample(io, initial, until, route, *, settling=False):
     return before
 
 
+class _SourceChanged(RuntimeError):
+    def __init__(self, message, sample):
+        super().__init__(message)
+        self.sample = sample
+
+
 def _watched_native_input(io, initial, source, target, macro, until, *, route='Main Menu', scene_change=False,
                           settling=False, pending_destinations=(), additional_targets=()):
     source_focus = source.get('focus', source.get('focus.id', source['screen']))
@@ -3430,7 +3444,7 @@ def _watched_native_input(io, initial, source, target, macro, until, *, route='M
         raise RuntimeError(f'{route} source must be native focus {source_focus!r}')
     before = _armed_native_sample(io, initial, until, route, settling=settling)
     if not _fields_match(before, source):
-        raise RuntimeError(f'{route} source changed before {macro!r} at {source_focus!r}')
+        raise _SourceChanged(f'{route} source changed before {macro!r} at {source_focus!r}', before)
 
     io.send(macro, until=until)
     if scene_change:
