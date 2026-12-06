@@ -16,6 +16,188 @@
       "commit": "45d142daaabc51596fdac8402fca1baed774867b"
     }
   },
+  "gates": {
+    "deluxe-b3-eden-hidden": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-hidden.png",
+      "sha256": "022cef44cdad8fb369427562491b9187bcb47423eca6af5066fe09682be9e5c9",
+      "roi": [
+        1630,
+        4,
+        1725,
+        26
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3x3d30b 0.615967s"
+    },
+    "deluxe-b3-eden-hidden-yoga": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-hidden-yoga.png",
+      "sha256": "b9691df6278be3432f85be037c7a39d823a4138b45ecb327ba23d4f72b6efd40",
+      "roi": [
+        1630,
+        4,
+        1725,
+        26
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3yv53b 0.599111s"
+    },
+    "deluxe-b3-eden-settings-you-stealth": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-settings-you-stealth.png",
+      "sha256": "4c3253d552a941d97ce965f5ad6486e4e5f3ba4e98095b7948eb3f849afbb3e9",
+      "roi": [
+        1572,
+        30,
+        1594,
+        51
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3x3d30b 2.251789s"
+    },
+    "deluxe-b3-eden-settings-you-streamer": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-settings-you-streamer.png",
+      "sha256": "7e9f2d75930de6438a96e1f49a16b05df0a96109d551700f9e87e6c1b570301f",
+      "roi": [
+        1572,
+        30,
+        1618,
+        49
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3x3d30b 1.949278s"
+    },
+    "deluxe-b3-eden-plugins": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-plugins.png",
+      "sha256": "483c07ee6681875a973d5e57e7b6c73ed142fa51ba0c46ecc6069a45311a22b1",
+      "roi": [
+        1535,
+        32,
+        1620,
+        47
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3x3d30b 2.532556s"
+    },
+    "deluxe-b3-eden-stages-counterpick": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-stages-counterpick.png",
+      "sha256": "f8cda07fb33e0781addb478280a07d6010d1def0dab8244aa52801f5c21fa6f4",
+      "roi": [
+        1529,
+        4,
+        1642,
+        16
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3x3d30b 3.515911s"
+    },
+    "deluxe-b3-eden-cpu-pilot": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-cpu-pilot.png",
+      "sha256": "8a7982e9a04f23a8282709601cece2443c1256d406ceb64f7b446332ef53db07",
+      "roi": [
+        1529,
+        7,
+        1596,
+        16
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3x3d30b 5.232533s"
+    },
+    "deluxe-b3-eden-performance": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-performance.png",
+      "sha256": "d7d5e4ec02fdeb0e34bf8ec2524d0ddb74a0bd1b2001128a851e8a255e1def93",
+      "roi": [
+        1529,
+        32,
+        1620,
+        50
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3x3d30b 5.533700s"
+    },
+    "deluxe-b3-eden-window-options": {
+      "kind": "image",
+      "reference": "refs/deluxe-b3-eden-window-options.png",
+      "sha256": "4ef29ebd7137843ebe725a62121c570e719d3f63b5503157b6be82fae03b9728",
+      "roi": [
+        1535,
+        7,
+        1644,
+        17
+      ],
+      "tolerance": 8,
+      "cap": 6,
+      "reference_is_roi": true,
+      "frame": [
+        1920,
+        1080
+      ],
+      "scale": "off",
+      "from_run": "b3x3d30b 6.432467s"
+    }
+  },
   "segments": {
     "cpu-smash-up": {
       "file": "segments/cpu-smash-up.edenmacro.json",

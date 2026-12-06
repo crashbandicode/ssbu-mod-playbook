@@ -8,9 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, held,
                     observe, reset, restoring, roles, select_train, settings,
-                    state, taking, tap, tap_action)
+                    state, taking, tap_action)
 import predicates as p
 import routes
+from runner import digest, reference_approved
 from rows_cpu import quiet_options
 from rows_display import INPUT_DISPLAY, aimed
 from rows_grid import SMASH_SEGMENTS, smash_segment
@@ -150,52 +151,152 @@ def deluxe_closed(ctx):
     return menu
 
 
-# Fresh full-card 0.10.9 default fixture. The shared Plugins page, two
-# companion pages and Performance all precede the always-present Window Options.
-DELUXE_RETURN_PAGES = ("Plugins", "Stages + Counterpick", "CPU Pilot",
-                       "Performance", "Window Options", "hidden")
+# These are reference identities, not the number or order of pad inputs.
+DELUXE_VIEWS = {"hidden", "settings-you-stealth", "settings-you-streamer", "plugins",
+                "stages-counterpick", "cpu-pilot", "performance", "window-options"}
+
+
+def _deluxe_observer(ctx):
+    backend = "switch" if routes.on_switch(ctx) else "eden"
+    prefix = f"deluxe-b3-{backend}-"
+    tool = ctx.runner
+    views = {name.removeprefix(prefix): gate for name, gate in tool.plan["gates"].items()
+             if name.startswith(prefix)}
+    if not DELUXE_VIEWS <= views.keys() or any(
+        gate.get("kind") != "image" or gate.get("recover") or gate.get("acquire")
+        or "tolerance" not in gate or not reference_approved(tool.base, gate)
+        for gate in views.values()
+    ):
+        raise RuntimeError(f"{backend} #87 requires approved Deluxe picture references for the complete native profile")
+
+    boot = None
+
+    def read():
+        io = routes.BridgePickerIO(ctx)
+        try:
+            native = io.read("ssbu.ui", 6)
+        finally:
+            io.cursor.close()
+        nonlocal boot
+        if boot is None:
+            boot = native.block["boot"]
+        p.require(native.block["boot"] == boot and all(native.values.get(k) == v for k, v in TRAINING.items()),
+                  "Deluxe observation lost the owned Training boot")
+        shot = ctx.shot("deluxe-native-view")
+        still = tool._still_record(shot)
+        p.require(still and still.get("status") in ("fresh", "same")
+                  and still.get("boot") == boot and still.get("on") == ctx.on
+                  and type(still.get("frame")) is int and still["frame"] >= native.block["frame"]
+                  and still.get("sha256") == digest(shot),
+                  "Deluxe observation has no fresh owned native picture")
+        matches = set()
+        for label, gate in views.items():
+            p.require(reference_approved(tool.base, gate), "Approved Deluxe picture reference changed")
+            delta, _detail = tool.compare_region(shot, Path(tool.base) / gate["reference"], gate["roi"],
+                                                 gate.get("reference_is_roi"), tool.image_scale(gate),
+                                                 gate.get("frame"), gate["tolerance"])
+            if delta <= gate["tolerance"]:
+                # Separate Battlefield sky references may identify the same Hidden state.
+                matches.add("hidden" if label.startswith("hidden-") else label)
+        p.require(len(matches) == 1, f"Native Deluxe view or focus is ambiguous: {sorted(matches)}")
+        label = next(iter(matches))
+        if label.startswith("settings-you-"):
+            return "settings", label.removeprefix("settings-you-")
+        return label, None
+
+    return read
+
+
+def _focus_left(ctx):
+    with held(ctx, "zr"):
+        ctx.press("left", 100)
+
+
+def _recover_deluxe_input(action, read, expected, reason):
+    try:
+        action()
+    except Exception as error:
+        # Dispatch can be accepted even when the ACK is lost. Decide from a
+        # new observation after the pad lease has had time to settle.
+        time.sleep(.45)
+        observed = read()
+        if not expected(observed):
+            raise RuntimeError(reason) from error
+        return observed
+    observed = read()
+    p.require(expected(observed), reason)
+    return observed
+
+
+def _restore_deluxe(ctx, read, focus, mark):
+    view = read()
+    popup = state(ctx, "tr.menu", MENU)
+    if popup[POPUP] == "1":
+        _recover_deluxe_input(lambda: ctx.press("b", 88),
+                             lambda: state(ctx, "tr.menu", MENU),
+                             lambda menu: menu[POPUP] == "0",
+                             "Native Recording popup did not close")
+    deluxe_closed(ctx)
+
+    if view[0] == "settings" and focus is not None and view[1] != focus:
+        view = _recover_deluxe_input(lambda: _focus_left(ctx), read,
+                                     lambda item: item == ("settings", focus),
+                                     "Deluxe did not restore the original You icon focus")
+
+    seen = set()
+    while view != ("hidden", None):
+        p.require(view not in seen, "Native Deluxe page traversal looped before Hidden")
+        seen.add(view)
+        previous = view
+        view = _recover_deluxe_input(lambda: deluxe_toggle(ctx), read, lambda item: item != previous,
+                                     "Native Deluxe page did not advance toward Hidden")
+        mark(f"Observed Deluxe page: {view[0]}")
+        deluxe_closed(ctx)
+    return {"deluxe_restored": view, "closed": deluxe_closed(ctx)}
 
 
 def deluxe_menu_input(ctx):
     """Compare the same Recording shortcut on Deluxe Settings and with it hidden."""
+    read = _deluxe_observer(ctx)
     state(ctx, "ssbu.ui", TRAINING)
+    p.require(read() == ("hidden", None), "#87 starts with native Deluxe Hidden")
     p.require(settings(ctx)["recording_popup"] == [int(i in (7, 11)) for i in range(16)],
               "live Recording shortcut must be ZR+D-pad Right")
     with taking(ctx, "deluxe-menu-input", 75) as (proof, mark):
         proof["before"] = deluxe_closed(ctx)
-        mark("Start with Deluxe hidden; L+R+Down opens Settings with You selected")
-        deluxe_toggle(ctx)
+        focus = None
         try:
+            mark("Start with Deluxe hidden; L+R+Down opens Settings with You selected")
+            deluxe_toggle(ctx)
+            page, focus = read()
+            p.require(page == "settings" and focus is not None, "Native Deluxe Settings / You focus is unavailable")
+            proof["settings_before"] = (page, focus)
             mark("Deluxe Settings: ZR+Right moves the You icon focus without toggling it")
             recording_chord(ctx)
             proof["while_deluxe"] = deluxe_closed(ctx)
             time.sleep(.45)
             proof["after_deluxe_chord"] = deluxe_closed(ctx)
+            changed = read()
+            p.require(changed[0] == "settings" and changed[1] != focus,
+                      "The same native Settings / You row did not change icon focus")
+            proof["settings_after"] = changed
             mark("Review You icon focus and closed TrainingRooms Recording")
-            with held(ctx, "zr"):
+            proof.update(_restore_deluxe(ctx, read, focus, mark))
+
+            mark("Deluxe hidden: L+R+Left leaves TrainingRooms closed")
+            with held(ctx, "l", "r"):
                 ctx.press("left", 100)
-            proof["restored_icon_focus"] = deluxe_closed(ctx)
-        finally:
-            current = state(ctx, "tr.menu", {"scene": "training"})
-            if current[POPUP] == "1":
-                tap(ctx, "b")
-                state(ctx, "tr.menu", {**MENU, POPUP: "0"})
-            for page in DELUXE_RETURN_PAGES:
-                deluxe_toggle(ctx)
-                mark(f"Deluxe page cycle: {page}")
+            proof["peer_chord"] = deluxe_closed(ctx)
 
-        mark("Deluxe hidden: L+R+Left leaves TrainingRooms closed")
-        with held(ctx, "l", "r"):
-            ctx.press("left", 100)
-        proof["peer_chord"] = deluxe_closed(ctx)
-
-        mark("Deluxe hidden: the same ZR+Right opens TrainingRooms Recording")
-        recording_chord(ctx)
-        proof["hidden_control"] = state(ctx, "tr.menu", {**MENU, POPUP: "1"})
-        try:
+            p.require(read() == ("hidden", None), "Deluxe is not Hidden before the positive Recording control")
+            mark("Deluxe hidden: the same ZR+Right opens TrainingRooms Recording")
+            recording_chord(ctx)
+            proof["hidden_control"] = state(ctx, "tr.menu", {**MENU, POPUP: "1"})
             time.sleep(.8)
         finally:
-            tap(ctx, "b")
-            proof["closed"] = state(ctx, "tr.menu", {**MENU, POPUP: "0"})
-        state(ctx, "ssbu.ui", TRAINING)
+            # Covers the first open and the final shortcut even if either
+            # input was accepted without its ACK or follow-up proof.
+            time.sleep(.45)
+            proof.update(_restore_deluxe(ctx, read, focus, mark))
+            state(ctx, "ssbu.ui", TRAINING)
     return proof
