@@ -45,20 +45,21 @@ def observe(ctx, provider, expected, previous=None, cap=8, *, io=None):
     deadline = time.monotonic() + cap
     state = None
     try:
-        while time.monotonic() < deadline:
-            ctx.check_stop()
-            reply = io.read(provider, deadline - time.monotonic())
-            state = MenuSample(reply.values, (reply.block["boot"], reply.connection, reply.block["rev"]),
-                               reply.block.get("frame"))
-            if previous:
-                if previous.clock[:2] != state.clock[:2] or state.clock[2] < previous.clock[2]:
-                    raise RuntimeError(f"{provider} boot, connection or revision discontinuity")
-                if previous.clock == state.clock and previous.values != state.values:
-                    raise RuntimeError(f"{provider} contents changed without a revision")
-            if all(state.values.get(key) == value for key, value in expected.items()):
-                return state
-            previous = state
-        raise RuntimeError(f"{provider} did not reach {expected}; last read {state}")
+        with routes.native_picker_io.ProviderWait(io, provider, deadline, expected) as wait:
+            while time.monotonic() < deadline:
+                ctx.check_stop()
+                reply = io.read(provider, deadline - time.monotonic())
+                state = MenuSample(reply.values, (reply.block["boot"], reply.connection, reply.block["rev"]),
+                                   reply.block.get("frame"))
+                if previous:
+                    if previous.clock[:2] != state.clock[:2] or state.clock[2] < previous.clock[2]:
+                        raise RuntimeError(f"{provider} boot, connection or revision discontinuity")
+                    if previous.clock == state.clock and previous.values != state.values:
+                        raise RuntimeError(f"{provider} contents changed without a revision")
+                if all(state.values.get(key) == value for key, value in expected.items()):
+                    return state
+                previous = state
+            raise RuntimeError(wait.report())
     finally:
         if owned:
             io.cursor.close()

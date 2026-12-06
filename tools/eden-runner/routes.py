@@ -4186,20 +4186,22 @@ def switch_to_training(ctx, p1=None, *, stage_topology=None, fighter_topology=No
     return _save(ctx, 'routes-switch-training', out)
 
 def _wait_tr_menu(io, until, opened, after=None, *, strict=False):
-    while (remaining := until - time.monotonic()) > 0:
-        state = _remember(io, io.read('tr.menu', remaining))
-        block = state.block
-        if block['schema'] != 'tr.menu/1' or block['rev'] <= 0 or block['filtered']:
-            raise RuntimeError(f'expected complete tr.menu/1 reply; saw {block!r}')
-        if after is not None:
-            native_picker.same_epoch(after, state, in_flight=True)
-            if block['rev'] <= after.block['rev']:
-                continue
-        if _fields_match(state, {'scene': 'training', 'keyboard': '0', 'open': str(int(opened))}):
-            return state
-        if strict:
-            raise RuntimeError(f'expected Training Mod scene, keyboard and open state; saw {state.values!r}')
-    raise RuntimeError(f'expected tr.menu scene=training, keyboard=0, open={int(opened)}; saw no matching menu')
+    expected = {'scene': 'training', 'keyboard': '0', 'open': str(int(opened))}
+    with native_picker_io.ProviderWait(io, 'tr.menu', until, expected) as wait:
+        while (remaining := until - time.monotonic()) > 0:
+            state = _remember(io, io.read('tr.menu', remaining))
+            block = state.block
+            if block['schema'] != 'tr.menu/1' or block['rev'] <= 0 or block['filtered']:
+                raise RuntimeError(f'expected complete tr.menu/1 reply; saw {block!r}')
+            if after is not None:
+                native_picker.same_epoch(after, state, in_flight=True)
+                if block['rev'] <= after.block['rev']:
+                    continue
+            if _fields_match(state, expected):
+                return state
+            if strict:
+                raise RuntimeError(f'expected Training Mod scene, keyboard and open state; saw {state.values!r}')
+        raise RuntimeError(wait.report())
 
 
 def _tr_menu_gate(ctx, cap):
@@ -5589,10 +5591,11 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
     focus_fields = ('open', 'page', 'depth', 'group', 'cursor', 'focus', 'action', 'row_id')
 
     def scene_timeout():
-        return harness.UnconfirmedBridgeState('tr.menu.scene', f'{macro}: handled ACK {old_ack + 1}, scene unconfirmed')
+        return harness.UnconfirmedBridgeState('tr.menu.scene', f'{macro}: handled ACK {old_ack + 1}, scene unconfirmed. {report.report()}')
 
     def wait(deadline):
         nonlocal latest
+        report.deadline = deadline
         acknowledged = None
         while (remaining := deadline - time.monotonic()) > 0:
             try:
@@ -5639,7 +5642,7 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
                 if opened_value not in ('0', '1') or (opened_value == '1' and not after.values.get('focus')):
                     raise harness.UnconfirmedBridgeState('tr.menu.focus', f'{macro}: handled ACK has no focus')
                 acknowledged = focus
-                deadline = until
+                report.deadline = deadline = until
                 continue
             if not _fields_match(after, wanted):
                 raise RuntimeError(f'expected the TrainingRooms menu in scene {scene} with {wanted}; saw {after.values}')
@@ -5648,10 +5651,14 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
             raise scene_timeout()
         return None
 
-    after = _send_with_retry(io, macro, until, wait)
-    if after is None:
-        raise RuntimeError(f'expected {macro} handled ACK; saw input was not handled')
-    return after
+    expected = {'ack': str(old_ack + 1), 'ack.result': 'handled', 'scene': scene, 'keyboard': '0'}
+    if opened is not None:
+        expected['open'] = str(int(opened))
+    with native_picker_io.ProviderWait(io, 'tr.menu', until, expected) as report:
+        after = _send_with_retry(io, macro, until, wait)
+        if after is None:
+            raise RuntimeError(f'expected {macro} handled ACK; {report.report()}')
+        return after
 
 
 # Costume group counts in the release's model/swap/choices.rs COSTUME_ROWS.

@@ -210,6 +210,10 @@ def capture_log(path, host, port, stop=None, connect=socket.create_connection, r
 def spool_requests(spool):
     """The request files Eden rows write beside TR's settings.json, oldest first, as bridge request lines; each file
     is removed once read (what TR does with its diag-*.req files)."""
+    return [request for request, _, _ in _spool_requests(spool)]
+
+
+def _spool_requests(spool):
     spool = Path(spool)
     found = []
     for path in spool.iterdir() if spool.is_dir() else []:
@@ -217,22 +221,82 @@ def spool_requests(spool):
         v2 = name.startswith('bridge-v2') and name.endswith('.req')
         if path.is_file() and (v2 or name in REQUEST_FILES or name in ('diag-item.req', 'diag-settings-next.json', 'bridge-file.req')):
             found.append((path.stat().st_mtime_ns, name, path))
-    lines = []
     for _, name, path in sorted(found):
         data = path.read_bytes()
         path.unlink()
         if name.startswith('bridge-v2'):
             # One protocol v2 request per line; only v2 verbs pass (the fixture verbs keep their own files).
-            lines.extend(line.strip() for line in data.splitlines() if line.strip().split(b' ')[0].decode('ascii', 'replace') in V2_VERBS)
+            for index, line in enumerate(data.splitlines()):
+                line = line.strip()
+                if line.split(b' ', 1)[0].decode('ascii', 'replace') in V2_VERBS:
+                    yield line, name, index
         elif name in REQUEST_FILES:
-            lines.append(REQUEST_FILES[name].encode())
+            yield REQUEST_FILES[name].encode(), name, 0
         elif name == 'diag-item.req':
-            lines.append(b'item ' + data.strip())
+            yield b'item ' + data.strip(), name, 0
         elif name == 'diag-settings-next.json':
-            lines.append(b'set ' + base64.b64encode(data))
+            yield b'set ' + base64.b64encode(data), name, 0
         else:
-            lines.extend(b'file ' + n.strip() for n in data.splitlines() if n.strip())
-    return lines
+            for index, line in enumerate(data.splitlines()):
+                if line.strip():
+                    yield b'file ' + line.strip(), name, index
+
+
+class BridgeTiming:
+    """Recent host-monotonic timing metadata, separate from the existing log and request journal."""
+
+    SEGMENT_BYTES = 1024 * 1024
+    SPOOL_ID = re.compile(r'bridge-v2-[0-9]{1,20}\.req')
+    COMMANDS = {b'providers': 'providers', b'state': 'state', b'state_watch': 'state_watch'}
+
+    def __init__(self, run, transport):
+        self.path = run / 'bridge.timing.jsonl'
+        self.transport = transport
+        self.connection = 0
+        self.file = None
+        self.failed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.file is not None:
+            with contextlib.suppress(OSError):
+                self.file.close()
+
+    def event(self, event, t_ns=None, **fields):
+        if self.failed:
+            return
+        line = (json.dumps({'event': event, 't_ns': time.monotonic_ns() if t_ns is None else t_ns,
+                            'transport': self.transport, 'connection': self.connection, **fields},
+                           separators=(',', ':')) + '\n').encode('ascii')
+        try:
+            if self.file is None:
+                self.file = self.path.open('ab')
+            if self.file.tell() + len(line) > self.SEGMENT_BYTES:
+                self.file.close()
+                os.replace(self.path, self.path.with_suffix('.jsonl.1'))
+                self.file = self.path.open('ab')
+            self.file.write(line)
+            self.file.flush()
+        except OSError:
+            # Diagnostics must not stop the capture or change which requests it sends.
+            self.failed = True
+            if self.file is not None:
+                with contextlib.suppress(OSError):
+                    self.file.close()
+                self.file = None
+
+    def dequeue(self, spool, wanted):
+        queued = [(request, None) for request in wanted]
+        for request, name, index in _spool_requests(spool):
+            fields = None
+            command = self.COMMANDS.get(request.split(b' ', 1)[0])
+            if command is not None and self.SPOOL_ID.fullmatch(name):
+                fields = {'spool_id': name, 'line_index': index, 'command': command, 'bytes': len(request) + 1}
+                self.event('dequeue', **fields)
+            queued.append((request, fields))
+        return queued
 
 
 class BridgeMirror:
@@ -241,13 +305,14 @@ class BridgeMirror:
     FILE_DATA = re.compile(rb'^\[Bridge\] file_data name=(\S+) seq=(\d+) b64=(\S*)')
     FILE_END = re.compile(rb'^\[Bridge\] file_end name=(\S+) bytes=(\d+) sha256=([0-9a-f]{64}) result=ok')
 
-    def __init__(self, run, logs):
+    def __init__(self, run, logs, timing=None):
         self.run, self.logs, self.parts, self.wanted = Path(run), logs, {}, []
+        self.timing = timing
         self.recovered = False
         # The bridge boot the latest hello named, and the boot in which the bridge opened a backup for this capture.
         self.boot = self.backup_boot = None
 
-    def line(self, raw):
+    def line(self, raw, received_ns=None):
         raw = raw.rstrip(b'\r')
         hello = HELLO_BOOT.search(raw)
         if hello:
@@ -291,9 +356,22 @@ class BridgeMirror:
                 # per connection: a restore that can't complete yet must not loop.
                 self.recovered = True
                 self.wanted.extend([b'restore', b'backup'])
-        for log in self.logs:
-            log.write(raw + b'\n')
+        line = raw + b'\n'
+        fence = None
+        if self.timing is not None:
+            if raw.startswith(b'[Bridge] req providers result='):
+                fence = 'catalog_fence'
+            elif raw.startswith(b'[Bridge] state end name='):
+                fence = 'state_end'
+        flushed_ns = None
+        for index, log in enumerate(self.logs):
+            log.write(line)
             log.flush()
+            if index == 0 and fence:
+                flushed_ns = time.monotonic_ns()
+                end = log.tell()
+        if flushed_ns is not None:
+            self.timing.event(fence, flushed_ns, received_ns=received_ns, start=end - len(line), end=end)
 
 
 def validate_physical_request(request, *, read_only):
@@ -341,9 +419,9 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
     except BlockingIOError:
         lock.close()
         raise SystemExit(f'refused: another capture-bridge holds {run / "bridge.lock"}') from None
-    with lock, (run / 'bridge.log').open('ab') as blog, Path(console).open('ab') as clog, \
+    with lock, BridgeTiming(run, 'tcp') as timing, (run / 'bridge.log').open('ab') as blog, Path(console).open('ab') as clog, \
             (run / 'bridge.requests.jsonl').open('a') as sent:
-        mirror = BridgeMirror(run, [blog, clog])
+        mirror = BridgeMirror(run, [blog, clog], timing)
         # Same-boot reconnect: the bridge's hello names its boot; ring lines carry ` ev=<seq>` once `events on` is
         # sent, and after a reconnect `since <cursor>` replays what was missed (or answers `result=gap`). A request
         # whose answer was lost is never sent again by the capture: the row's gate re-reads state instead.
@@ -353,12 +431,15 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
             try:
                 sock = connect((host, port), timeout=3)
             except OSError:
+                timing.event('connect_failed')
                 time.sleep(backoff)
                 backoff = min(backoff * 2, max_backoff_s)
                 continue
             sock.settimeout(0.1)
             pending = b''
             link['connects'] += 1
+            timing.connection = link['connects']
+            timing.event('connected', offset=blog.tell())
             first_data = None
             if physical_boot is not None:
                 try:
@@ -367,6 +448,7 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
                     contract = journal['bridge_contract']
                     read_only = journal['fixture_state'] == 'read_only'
                     physical.identity(**contract, expected_boot=physical_boot)
+                    first_received_ns = time.monotonic_ns()
                     first_data = physical.hello_line.encode() + b'\n' + physical.pending
                     sock.settimeout(.1)
                 except BaseException:
@@ -397,6 +479,7 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
                         continue
                     if not chunk:
                         break
+                    first_received_ns = time.monotonic_ns()
                     greeting.extend(chunk)
                     match = HELLO_BOOT.search(greeting.rpartition(b'\n')[0])
                 if match is None:
@@ -429,6 +512,7 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
             # without a FIN reaching us: Eden after the bridge replaced this client): a heartbeat request after
             # `heartbeat_s` of silence, a reconnect after `idle_s`.
             last_rx, last_beat = time.monotonic(), 0.0
+            disconnect = 'stop'
             try:
                 # The fixture backup (D-Q12) comes first: the bridge refuses fixture requests until it is open.
                 if physical_boot is None:
@@ -438,29 +522,36 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
                     mirror.recovered = True  # never recover a different session's backup  # the bridge greets each new client by itself
                 link['resumed'] = False  # `events on` + `since` wait for this connection's hello (link_line)
                 while not (stop and stop()):
-                    for request in mirror.wanted + spool_requests(spool):
+                    for request, fields in timing.dequeue(spool, mirror.wanted):
                         if physical_boot is not None:
                             validate_physical_request(request, read_only=read_only)
                         sock.sendall(request + b'\n')
+                        if fields is not None:
+                            timing.event('send', **fields)
                         sent.write(json.dumps({'wall': time.time(), 'request': request[:80].decode('ascii', 'replace')}) + '\n')
                         sent.flush()
                     mirror.wanted.clear()
                     try:
                         if first_data is not None:
                             data, first_data = first_data, None
+                            received_ns = first_received_ns
                         else:
                             data = sock.recv(65536)
+                            received_ns = time.monotonic_ns()
                     except socket.timeout:
                         quiet = time.monotonic() - last_rx
                         if quiet > idle_s:
+                            disconnect = 'idle'
                             blog.write(b'[Adapter] connection idle %.1f s: reconnecting\n' % quiet)
                             blog.flush()
                             break
                         if quiet > heartbeat_s and time.monotonic() - last_beat > heartbeat_s:
                             sock.sendall(b'providers\n')
                             last_beat = time.monotonic()
+                            timing.event('heartbeat', bytes=len(b'providers\n'))
                         continue
                     if not data:
+                        disconnect = 'eof'
                         break
                     last_rx = time.monotonic()
                     lines = (pending + data).split(b'\n')
@@ -470,18 +561,20 @@ def capture_bridge(run, host, port, console, stop=None, connect=socket.create_co
                         if note:
                             blog.write(note + b'\n')
                             blog.flush()
+                            timing.event('hello', received_ns=received_ns, offset=blog.tell())
                         if link.get('resume') is not None:
                             sock.sendall(link.pop('resume'))
                             backoff = retry_s
                         try:
-                            mirror.line(raw)
+                            mirror.line(raw, received_ns)
                         except (OSError, ValueError) as error:  # one bad line never stops the capture
                             blog.write(b'[Adapter] line not handled: ' + repr(error).encode() + b'\n')
                             blog.flush()
             except OSError:
-                pass
+                disconnect = 'io_error'
             finally:
                 sock.close()
+                timing.event('disconnected', reason=disconnect, offset=blog.tell())
             # A connection that ended before a valid hello (accept then EOF) backs off like a refused connect.
             time.sleep(backoff)
             backoff = min(backoff * 2, max_backoff_s)
@@ -531,17 +624,21 @@ def capture_bridge_file(run, sd_dir, console, stop=None, poll_s=0.05):
         lock.close()
         raise SystemExit(f'refused: another capture-bridge holds {run / "bridge.lock"}') from None
     stream, requests = sd_dir / 'stream.log', sd_dir / 'requests.txt'
-    with lock, (run / 'bridge.log').open('ab') as blog, Path(console).open('ab') as clog, \
+    with lock, BridgeTiming(run, 'sd') as timing, (run / 'bridge.log').open('ab') as blog, Path(console).open('ab') as clog, \
             (run / 'bridge.requests.jsonl').open('a') as sent:
-        mirror = BridgeMirror(run, [blog, clog])
-        queue, offset, pending, first_line = [b'backup', b'file settings.json'], 0, b'', None
+        mirror = BridgeMirror(run, [blog, clog], timing)
+        queue = [(b'backup', None), (b'file settings.json', None)]
+        offset, pending, first_line = 0, b'', None
         link = {'boot': None, 'cursor': 0, 'connects': 0}
         while not (stop and stop()):
-            queue += mirror.wanted + spool_requests(spool)
+            queue.extend(timing.dequeue(spool, mirror.wanted))
             mirror.wanted.clear()
             if queue and not requests.exists():
-                publish_bytes(requests, b''.join(r + b'\n' for r in queue))
-                for r in queue:
+                publish_bytes(requests, b''.join(request + b'\n' for request, _ in queue))
+                sent_ns = time.monotonic_ns()
+                for r, fields in queue:
+                    if fields is not None:
+                        timing.event('send', sent_ns, **fields)
                     sent.write(json.dumps({'wall': time.time(), 'request': r[:80].decode('ascii', 'replace')}) + '\n')
                 sent.flush()
                 queue = []
@@ -555,6 +652,7 @@ def capture_bridge_file(run, sd_dir, console, stop=None, poll_s=0.05):
                             start = 0 if reset else offset
                             f.seek(start)
                             data = f.read(size - start)
+                            received_ns = time.monotonic_ns()
                             # Drop buffered read-ahead before rechecking the identity.
                             f.seek(0, os.SEEK_END)
                             f.seek(0)
@@ -574,20 +672,26 @@ def capture_bridge_file(run, sd_dir, console, stop=None, poll_s=0.05):
                     pending = lines.pop()
                     for raw in lines:
                         if HELLO_BOOT.search(raw):
+                            if timing.connection:
+                                timing.event('disconnected', reason='new_hello', offset=blog.tell())
                             link['connects'] += 1
+                            timing.connection = link['connects']
+                            timing.event('connected', received_ns, offset=blog.tell())
                         note = link_line(link, raw)
                         if note:
                             blog.write(note + b'\n')
                             blog.flush()
-                            queue.extend(link.pop('resume').splitlines())
+                            queue.extend((request, None) for request in link.pop('resume').splitlines())
                             if link['connects'] > 1:
-                                queue.extend([b'backup', b'file settings.json'])
+                                queue.extend([(b'backup', None), (b'file settings.json', None)])
                         try:
-                            mirror.line(raw)
+                            mirror.line(raw, received_ns)
                         except (OSError, ValueError) as error:
                             blog.write(b'[Adapter] line not handled: ' + repr(error).encode() + b'\n')
                             blog.flush()
             time.sleep(poll_s)
+        if timing.connection:
+            timing.event('disconnected', reason='stop', offset=blog.tell())
 
 
 SUFFIX = re.compile(r' frame=(\d+) wall=(\d+)$')

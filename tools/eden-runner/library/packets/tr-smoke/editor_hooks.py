@@ -19,36 +19,37 @@ def state(ctx, provider, expected=None, cap=5, *, fields=()):
     until = time.monotonic()+cap
     last = {}
     missing = []
-    while (remaining := until-time.monotonic()) > 0:
-        ctx.check_stop()
-        try:
-            block = io.read(provider, remaining).block
-        except RuntimeError as error:
-            if missing and routes.native_picker_io.no_reply(error, "state " + provider):
+    with routes.native_picker_io.ProviderWait(io, provider, until, expected, fields=fields) as wait:
+        while (remaining := until-time.monotonic()) > 0:
+            ctx.check_stop()
+            try:
+                block = io.read(provider, remaining).block
+            except RuntimeError as error:
+                if missing and routes.native_picker_io.no_reply(error, "state " + provider):
+                    break
+                raise
+            if (block.get("schema") != provider+"/1" or block.get("filtered") or not block.get("boot")
+                    or block.get("rev",0) < 1):
+                raise RuntimeError(f"Incomplete native provider reply: {block}")
+            boot = getattr(ctx.runner,"parity_boots",{})
+            if ctx.on in boot and boot[ctx.on] != block["boot"]:
+                raise RuntimeError("Parity rows crossed a guest boot")
+            boot[ctx.on] = block["boot"]
+            ctx.runner.parity_boots = boot
+            remaining = until - time.monotonic()
+            last = block["values"]
+            if all(last.get(k) == str(v) for k,v in expected.items()):
+                absent = [field for field in fields if last.get(field) in (None, "")]
+                if not absent and remaining >= 0:
+                    return block
+                if absent:
+                    missing = absent
+            if remaining <= 0:
                 break
-            raise
-        if (block.get("schema") != provider+"/1" or block.get("filtered") or not block.get("boot")
-                or block.get("rev",0) < 1):
-            raise RuntimeError(f"Incomplete native provider reply: {block}")
-        boot = getattr(ctx.runner,"parity_boots",{})
-        if ctx.on in boot and boot[ctx.on] != block["boot"]:
-            raise RuntimeError("Parity rows crossed a guest boot")
-        boot[ctx.on] = block["boot"]
-        ctx.runner.parity_boots = boot
-        remaining = until - time.monotonic()
-        last = block["values"]
-        if all(last.get(k) == str(v) for k,v in expected.items()):
-            absent = [field for field in fields if last.get(field) in (None, "")]
-            if not absent and remaining >= 0:
-                return block
-            if absent:
-                missing = absent
-        if remaining <= 0:
-            break
-        time.sleep(min(.05, remaining))
-    if missing:
-        raise harness.UnconfirmedBridgeState(f"{provider}.{missing[0]}", f"missing {missing} in {last}")
-    raise RuntimeError(f"Expected {provider} {expected}, last observation {last}")
+            time.sleep(min(.05, remaining))
+        if missing:
+            raise harness.UnconfirmedBridgeState(f"{provider}.{missing[0]}", f"missing {missing}. {wait.report()}")
+        raise RuntimeError(wait.report())
 
 
 def placement(ctx, count=None, *, fields=("target.count",)):

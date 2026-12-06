@@ -76,6 +76,111 @@ def _reply_reason(asked, spool, folder, lines, fences, elapsed):
     return f'answered ({fences} fenced {noun}), but no usable state'
 
 
+class ProviderWait:
+    """Describe expiry of a predicate wait. The caller owns its polling, checks and deadline."""
+
+    def __init__(self, io, provider, deadline, expected, *, fields=()):
+        self.io, self.provider, self.deadline = io, provider, deadline
+        self.expected = {key: self.field_value(key, value) for key, value in expected.items()}
+        self.fields = tuple(fields)
+        self.complete = 0
+        self.last = None
+        self.poll = None
+        self.previous = None
+
+    @staticmethod
+    def field_value(key, value):
+        if re.search(r'(?:token|password|credential|secret|api[._-]?key)', key, re.I):
+            return '[redacted]'
+        return value
+
+    def __enter__(self):
+        if isinstance(self.io, BridgePickerIO):
+            self.previous = self.io.wait_report
+            self.io.wait_report = self
+        return self
+
+    def __exit__(self, kind, error, traceback):
+        if isinstance(self.io, BridgePickerIO):
+            self.io.wait_report = self.previous
+        if isinstance(error, RuntimeError) and no_reply(error, f'state {self.provider}'):
+            raise RuntimeError(self.report(final_status=str(error))) from None
+
+    def received(self, sample):
+        self.complete += 1
+        self.last = sample
+
+    def capture_events(self, folder):
+        # Rotation bounds this scan. The capture may still be appending its last line.
+        events = []
+        for filename in ('bridge.timing.jsonl.1', 'bridge.timing.jsonl'):
+            try:
+                stream = (folder / filename).open('rb')
+            except FileNotFoundError:
+                continue
+            with stream:
+                for line in stream:
+                    if line.endswith(b'\n'):
+                        event = json.loads(line)
+                        if event['t_ns'] >= self.poll['publish_start_ns']:
+                            events.append(event)
+        return events
+
+    def report(self, *, final_status=None):
+        # The complete block remains in bridge.log. Show the condition fields and native
+        # navigation state, without duplicating arbitrary provider payloads in diagnostics.
+        last = None
+        if self.last is not None:
+            block = self.last.block
+            names = ('scene', 'screen', 'focus', 'action', 'ack', 'ack.result', *self.fields)
+            names += tuple(self.expected)
+            last = {k: block[k] for k in ('name', 'rev', 'frame', 'wall') if k in block}
+            last['values'] = {key: self.field_value(key, self.last.values.get(key))
+                              for key in dict.fromkeys(names)
+                              if key in self.last.values or key in self.fields or key in self.expected}
+
+        detail = (f'{self.provider} did not reach {self.expected}; {self.complete} complete replies; '
+                  f'last complete state: {last}')
+        if self.fields:
+            detail += f'; required fields: {self.fields}'
+        poll = self.poll
+        if poll and poll.get('published_ns') is not None:
+            detail += (f"; final poll published at host monotonic {poll['published_ns']} ns "
+                       f"with {poll['remaining_ns'] / 1e6:.3f} ms remaining")
+        else:
+            detail += '; final poll publication unrecorded'
+        if final_status:
+            detail += '; final poll observation: ' + final_status.removeprefix(
+                f'no fenced bridge reply for state {self.provider}: ')
+
+        if isinstance(self.io, BridgePickerIO):
+            receipt = {'provider': self.provider, 'expected': self.expected, 'fields': self.fields,
+                       'complete_replies': self.complete, 'last_complete': last, 'final_poll': poll,
+                       'deadline_ns': round(self.deadline * 1e9), 'expired_ns': time.monotonic_ns(),
+                       'utc_epoch_ns': time.time_ns(), 'final_status': final_status}
+            folder = self.io.cursor.path.parent
+            try:
+                if poll and poll.get('spool_id'):
+                    receipt['capture_events'] = self.capture_events(folder)
+                    sent = next((e for e in receipt['capture_events'] if e.get('spool_id') == poll['spool_id']
+                                 and e.get('command') == 'state' and e['event'] == 'send'), None)
+                    if sent:
+                        left_ms = (receipt['deadline_ns'] - sent['t_ns']) / 1e6
+                        detail += f"; {sent['transport']} send at {sent['t_ns']} ns with {left_ms:.3f} ms remaining"
+                    else:
+                        detail += '; transport send not observed at expiry'
+                    try:
+                        receipt['spool_bytes_at_expiry'] = (folder / 'bridge' / poll['spool_id']).stat().st_size
+                    except FileNotFoundError:
+                        receipt['spool_bytes_at_expiry'] = None
+                receipt['log_bytes_at_expiry'] = self.io.cursor.path.stat().st_size
+                with (folder / 'provider-waits.jsonl').open('a', encoding='utf-8') as stream:
+                    stream.write(json.dumps(receipt) + '\n')
+            except (OSError, ValueError, KeyError) as error:
+                detail += f'; timing receipt unavailable: {error}'
+        return detail
+
+
 @dataclass
 class _StageWindow:
     boot: str
@@ -117,6 +222,7 @@ class BridgePickerIO:
         self.cursor = routes.LogCursor(path, hold=False)
         self.connection = 0
         self.boot = None
+        self.wait_report = None
         self.request_count = 0
         self.input_count = 0
         self.revisions = {}
@@ -169,9 +275,19 @@ class BridgePickerIO:
         if until is None:
             until = time.monotonic() + cap
         asked, spool, started, count, fences = False, None, None, 0, 0
+        wait = self.wait_report
+        if wait and requests[-1] == f'state {wait.provider}':
+            wait.poll = poll = {'reads': []}
+        else:
+            poll = None
         if time.monotonic() < until:
             started = time.monotonic()
             spool = self.routes.bridge_v2(self.ctx, *requests)
+            if poll is not None:
+                published = time.monotonic_ns()
+                poll.update(published_ns=published, remaining_ns=round(wait.deadline * 1e9) - published,
+                            publish_start_ns=round(started * 1e9),
+                            spool_id=Path(spool).name if spool is not None else None)
             asked = True
             if self.routes.macro_gate.abandoned():
                 raise closed_loop.DispatchRejected('bridge requalification was abandoned')
@@ -182,7 +298,12 @@ class BridgePickerIO:
         while time.monotonic() < until:
             self.ctx.check_stop()
             answer = None
+            if poll is not None:
+                offset = self.cursor.offset
             lines = self._receive()
+            if poll is not None:
+                poll['reads'].append({'t_ns': time.monotonic_ns(), 'start': offset, 'end': self.cursor.offset,
+                                      'pending_bytes': len(self.cursor.pending), 'lines': len(lines)})
             count += len(lines)
             fences += sum(bool(PROVIDERS_FENCE.search(line)) for line in lines)
             if self.routes.macro_gate.abandoned():
@@ -331,6 +452,8 @@ class BridgePickerIO:
         if self.routes.macro_gate.abandoned():
             raise closed_loop.DispatchRejected('bridge requalification was abandoned')
         provider, rev = state.block['name'], state.block['rev']
+        if self.wait_report and self.wait_report.provider == provider:
+            self.wait_report.received(state)
         self.witness[provider] = state
         self.revisions.setdefault(provider, [rev, rev])[1] = rev
         metrics = getattr(self.ctx.runner, 'setup_metrics', None)
