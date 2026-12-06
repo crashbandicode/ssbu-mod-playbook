@@ -246,8 +246,8 @@ Packet `hw-roster` · 28 rows
 
 | Feature and row | Eden | Switch |
 | --- | --- | --- |
-| 84 · `record-pilot-capture` | Awaiting flight on a disposable profile. | Needs the operator’s permission to put P1 under CPU control. |
-| 89 · `record-pilot-play-refusal` | Training Play awaits its flight. Quick Reset is not proven. The only known route is an online match, which automated runs never enter. It needs the operator’s hand test or a native operation-CPU witness in a local mode. | Needs the operator’s permission to put P1 under CPU control. |
+| 84 · `record-pilot-capture` | Not repaired after two rounds on v0.5.3. The first stopped at the Deluxe view (1.8 s). The second reached the recording reservation (7.0 s). An index absent at baseline was present before Record, so the row preserved it and stopped before changing Pilot. | Needs the operator’s permission to put P1 under CPU control. |
+| 89 · `record-pilot-play-refusal` | Training Play unproven. #84 stopped before creating the same-boot recording this row requires. Quick Reset is not proven. The only known route is an online match, which automated runs never enter. It needs the operator’s hand test or a native operation-CPU witness in a local mode. | Needs the operator’s permission to put P1 under CPU control. |
 
 On Eden, the restore check compares the owned profile’s original and final `ultimate/ssbu-cpu-pilot/config.ini` bytes, or verifies absence at both ends. The film must show the focused P1 setting returning to Player, and fenced fighter reads must show P1 responding to input. The console bridge reads files under `ultimate/TrainingRooms`, so it cannot confirm the Pilot configuration restore.
 
