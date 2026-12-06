@@ -40,11 +40,14 @@ class StockRecorder:
     def call(self, method, params, *args, **kwargs):
         if method.startswith("recording."):
             status = self.ctx.call("status", {})
-            dialogs = self.ctx.call("ui.tree", {"target": "QtSoftwareKeyboardDialog",
-                                                "visible_only": True})
-            if (status.get("modal") is not False or not isinstance(dialogs, list)
-                    or any(node.get("class") == "QtSoftwareKeyboardDialog" and node.get("visible")
-                           for node in dialogs)):
+            try:
+                nodes = self.ctx.call("ui.tree", {"visible_only": True})
+            except (RuntimeError, OSError) as error:
+                raise RecorderWithheld(f"{method} withheld: cannot read the visible Qt tree") from error
+            if (status.get("modal") is not False or not isinstance(nodes, list)
+                    or any(not isinstance(node, dict) or not isinstance(node.get("class"), str)
+                           or (node["class"] == "QtSoftwareKeyboardDialog" and node.get("visible") is not False)
+                           for node in nodes)):
                 raise RecorderWithheld(f"{method} withheld without a verified non-modal stock guest")
         return self.ctx.call(method, params, *args, **kwargs)
 

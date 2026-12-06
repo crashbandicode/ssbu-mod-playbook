@@ -96,8 +96,14 @@ class StockControls(unittest.TestCase):
             if method == "status":
                 return next(statuses)
             if method == "ui.tree":
-                self.assertEqual(params["target"], "QtSoftwareKeyboardDialog")
-                return next(dialogs)
+                if "target" in params:
+                    # The named lookup on stock Main returned this RPC error on 3a3ee2fb.
+                    raise RuntimeError({"code": "unknown_target", "message": "Target is absent or ambiguous"})
+                self.assertEqual(params, {"visible_only": True})
+                tree = next(dialogs)
+                if isinstance(tree, Exception):
+                    raise tree
+                return tree
             return {}
         self.ctx.call.side_effect = reply
         @contextmanager
@@ -110,6 +116,28 @@ class StockControls(unittest.TestCase):
                 ctx.call("recording.stop", {})
         self.enterContext(patch.object(film, "fullscreen"))
         self.enterContext(patch.object(film, "take", recorder))
+
+    def test_stock_main_allows_recorder_after_one_whole_visible_tree_read(self):
+        self.eden_recorder([{"modal": False}], [[{"class": "GMainWindow", "visible": True}]])
+        gate.StockRecorder(self.ctx).call("recording.start", {})
+        self.assertEqual([c.args[0] for c in self.ctx.call.call_args_list],
+                         ["status", "ui.tree", "recording.start"])
+
+    def test_multiple_visible_keyboards_withhold_recorder(self):
+        keyboard = {"class": "QtSoftwareKeyboardDialog", "visible": True}
+        self.eden_recorder([{"modal": False}], [[keyboard, keyboard.copy()]])
+        with self.assertRaisesRegex(gate.RecorderWithheld, "recording.stop"):
+            gate.StockRecorder(self.ctx).call("recording.stop", {})
+        self.assertEqual([c.args[0] for c in self.ctx.call.call_args_list], ["status", "ui.tree"])
+
+    def test_unreadable_visible_tree_withholds_recorder(self):
+        for tree in (RuntimeError("ui.tree read failed"), None, [{}], [None]):
+            with self.subTest(tree=tree):
+                self.ctx.call.reset_mock()
+                self.eden_recorder([{"modal": False}], [tree])
+                with self.assertRaisesRegex(gate.RecorderWithheld, "recording.start"):
+                    gate.StockRecorder(self.ctx).call("recording.start", {})
+                self.assertEqual([c.args[0] for c in self.ctx.call.call_args_list], ["status", "ui.tree"])
 
     def test_visible_keyboard_withholds_recording_start_before_first_bout(self):
         self.eden_recorder([{"modal": False}], [[{"class":"QtSoftwareKeyboardDialog", "visible":True}]])
