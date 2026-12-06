@@ -614,6 +614,134 @@
         "mismatch-cancel-prompt-strip-hidden",
         "after-cancel"
       ]
+    },
+    {
+      "id": "recording-edit-placement",
+      "on": "offline",
+      "role": "test",
+      "start": "recording-baseline-roster",
+      "end": "placement-restored",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_placement.py:placement",
+          "check": true,
+          "effect": true
+        }
+      ]
+    },
+    {
+      "id": "recording-other-fighter",
+      "on": "offline",
+      "role": "test",
+      "start": "placement-restored",
+      "end": "foreign-combo-graded",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/combo-1.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_other_fighter.py:other_fighter",
+          "check": true,
+          "args": {
+            "identifier": "combo-1",
+            "sha256": "d2b70ac7687d2ba6d9d33302cefbb984a43bc23e89e78fe83d56e1a55daf6f0b"
+          }
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-combo-connections",
+      "on": "offline",
+      "role": "test",
+      "start": "foreign-combo-graded",
+      "end": "combo-connections-closed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/kirby-tilt-up-2.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_connections.py:connections",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-drill-footer",
+      "on": "offline",
+      "role": "test",
+      "start": "combo-connections-closed",
+      "end": "combo-footer-closed",
+      "on_failure": "stop",
+      "budget_min": 4,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/kirby-tilt-up-2.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/combo-1.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_connections.py:drill_footer",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
     }
   ],
   "setup": [

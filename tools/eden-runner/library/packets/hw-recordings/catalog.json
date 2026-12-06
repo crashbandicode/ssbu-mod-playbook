@@ -122,6 +122,30 @@
       "review": "The runner checks the exact missing-save notice, the active player recording and fenced positions before, during and after playback."
     },
     {
+      "procedure": "TR-70",
+      "row": "recording-edit-placement",
+      "coverage": "A macro can play from its edited starting position and from its restored original position.",
+      "review": "Compare both actors on three plays, before the edit, five units to the right, and after undoing the edit."
+    },
+    {
+      "procedure": "TR-46",
+      "row": "recording-other-fighter",
+      "coverage": "A fighter can drill a combo recorded on another fighter.",
+      "review": "Keep the combo on a different fighter, perform its attack, and read its grade."
+    },
+    {
+      "procedure": "TR-44",
+      "row": "recording-combo-connections",
+      "coverage": "Connections identifies the direction of an attack and the direction of drift.",
+      "review": "Check the upward-right attack arrow and its separate drift in the original film."
+    },
+    {
+      "procedure": "TR-49",
+      "row": "recording-drill-footer",
+      "coverage": "The drill footer identifies the recorded fighter and shows the entire focused link.",
+      "review": "Compare both focused files and read the complete events and drift for the Kirby link."
+    },
+    {
       "procedure": "#30",
       "row": "recording-hot-five",
       "coverage": "Promote Macro 1 into a full hot five. Check both active roles, complete insertion and eviction, unchanged native focus and recording-index bytes after Y, and restoration of active roles.",

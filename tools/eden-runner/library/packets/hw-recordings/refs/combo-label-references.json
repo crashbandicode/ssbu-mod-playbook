@@ -1,0 +1,35 @@
+{
+  "combo-1-page": {
+    "evidence": "recording-drill-footer/native-comparison-footer.png",
+    "frame_sha256": "eee2c33252ef1f7bb0efdb9d570cc147ed751d9a11499bf89f61745e21c26550",
+    "crop_sha256": "2901e65afc8cf673f436dc360d266349a5fe9774c9815c771f7753bc8976e0b7",
+    "roi_1280x720": [
+      357,
+      426,
+      1226,
+      445
+    ]
+  },
+  "kirby-tilt-up-2-page": {
+    "evidence": "recording-drill-footer/native-focused-combo.png",
+    "frame_sha256": "2d619977093aa19b1b8b2f5da77873272cfd6d3eb725cf59534b9e1b2088de3f",
+    "crop_sha256": "afc0395fb26f43dabb5aa167257a130ae03fe96d4ed5701cb0bd9fd257685306",
+    "roi_1280x720": [
+      357,
+      390,
+      1226,
+      409
+    ]
+  },
+  "combo-1-file-crumb": {
+    "evidence": "recording-other-fighter/native-prompt-cutoff.png",
+    "frame_sha256": "91603e610c6373b32cf8955e249ac40eb478f3bbe91a055dd34b781929f16a05",
+    "crop_sha256": "0af6a402772a7163604892674f513863f58c6ee89eafd6e9d57f4ddec1612591",
+    "roi_1280x720": [
+      449,
+      103,
+      1226,
+      124
+    ]
+  }
+}

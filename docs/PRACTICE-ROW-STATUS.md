@@ -38,6 +38,15 @@ The #74 result comes from the confirming flight of the revised procedure. Two ea
 | 86 | `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
 | 109 | `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | With two Ready Fighters, the Swap groups help says Trainer needs three free fighters and Aegis needs two (32.888 s). Opening the list puts the cursor on PT / Aegis groups after four Down presses (35.853 s). |
 
+## TrainingRooms v0.5.3 recording rows
+
+| Ledger feature | Row | Eden | Switch | Wall time | What to check |
+| --- | --- | --- | --- | ---: | --- |
+| 44 | `recording-combo-connections` | Visual PASS | Not yet run | 16.83 s | The Kirby link showed release, ↑→ A and release. Its ↑→ drift appeared separately. |
+| 46 | `recording-other-fighter` | Not repaired after two rounds | Not yet run | 76.63 s / 98.54 s | Luigi hit Link at 9.867194 units. Drill selected the Mario combo with Ask On. With no intervening input, the file page was still open 872 frames later and B returned to the list. Product finding, fix in progress: the expected question did not appear. The row sampled a single immediate still. It did not reach Keep or the two-jab grade. |
+| 49 | `recording-drill-footer` | Visual PASS | Not yet run | 15.56 s | The footer changed from the Mario jab link to “Recorded on Kirby” and the complete Kirby jab-to-side-tilt link. |
+| 70 | `recording-edit-placement` | Not repaired after two rounds | Not yet run | 43.07 s / 55.18 s | The first run stopped on a closed-menu role read. On the repaired row, one left step moved P1 from (−40, 24.129) to (−41, 24.119). The grounded Y change stopped the row before writing the Save. |
+
 ## Eggs-ercise and Juggler
 
 Packet `hw-eggs` · 14 default rows and one named variant
@@ -100,7 +109,19 @@ Packet `hw-recordings` · 11 rows
 
 ## Solo room admission and return
 
+The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Waiting was never established. The four dependent rows (`solo-room-speed`, `solo-room-items`, `solo-room-panel` and `solo-room-return`) received no gameplay verdict.
+
+On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
+
+Seven later rows require that selection: `solo-first-hitboxes`, `solo-combo-rename`, `solo-first-leave`, `solo-big-entry`, `solo-room-eggs`, `solo-big-course` and `solo-big-leave`. All eight Eden rows are blocked on the bridge. Their Switch verdicts are unchanged.
+
 For isolated checks, `solo-big-entry` is a variant, not in the default run (represented by `solo-first-entry`), and `solo-big-leave` is a variant, not in the default run (represented by `solo-first-leave`). Both run when a Big Battlefield course needs them. The change-stage chain also checks stage restoration.
+
+## Paired Local Wireless
+
+The Eden status for all six rows is **needs a person at the fighter select (Join rule)**. The released and candidate bridges intentionally leave input ownership and dialog state unknown on Local Wireless stage and fighter select. The candidate adds the native names needed for Join. The earlier candidate attempt stopped before selecting the host fighter, and the new paired flight was deferred to an attended session.
+
+`ldn-peer-host` needs the fighter selection before the host can reach Waiting. `ldn-rooms-list` and `ldn-native-join` require that host. `ldn-joined-course`, `ldn-guest-eggs` and `ldn-already-joined` require a verified native Join.
 
 ## Roster, forms and cycles
 
