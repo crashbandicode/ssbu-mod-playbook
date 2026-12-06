@@ -42,11 +42,11 @@ A tool failure can leave later rows unrun. [Exit codes and receipts](../tools/ed
 
 ## TrainingRooms v0.5.3
 
-These rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). Each grade applies to the attempts listed in its row.
+These rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). Each grade applies to the attempts listed in its row. Rows 58 and 87 last flew at playbook `3d301f39`; rows 7 and 79 last flew at `ae9e785d`.
 
 | Feature and row | Eden | Switch | Attempt, wall time, captured FPS, encoder drops | Observation |
 | --- | --- | --- | --- | --- |
-| 7 · `frame-advantage-on-shield` | PASS | Not yet run | First 193.49 s, 59.30 FPS. Confirmation 181.90 s, 59.85 FPS. | The first input gave a Jab. The confirming film shows Mario’s forward tilt at −52 on shield (33.856 s), forward smash at −88 (43.400 s), and neutral air at −144 (51.500 s). Both fighters stayed at 0.0%. Native fighter reads identify each move and shield contact. |
+| 7 · `frame-advantage-on-shield` | PASS | Not yet run | First 193.49 s, 59.30 FPS. Confirmation 181.93 s, 59.85 FPS. | The first input gave a Jab. The confirming film shows Mario’s forward tilt at −52 on shield (33.856 s), forward smash at −88 (43.400 s), and neutral air at −144 (51.500 s). Both fighters stayed at 0.0%. Native fighter reads identify each move and shield contact. |
 | 58 · `cpu-fixed-seats` | Not repaired after two rounds | Not yet run | First 36.65 s, 54.64 FPS. Second 114.48 s, 32.11 FPS, 0 drops. | The saved cycle named Mario and Donkey Kong. The new seats held Samus and Dark Samus. The row restored the original pair and settings. Its readback did not establish which pair the planner had published before stock Pause. Guest pace fell to 11.98 FPS during recovery. |
 | 79 · `fighters-cycle-warmup` | Not repaired after two rounds | Not yet run | First 228.52 s, 41.01 FPS. Second 252.87 s, 59.97 FPS, 0 drops. | With demand 6 and capacity 7, adding Donkey Kong changed the saved order to Mario, Link, Donkey Kong. The HUD still read Ready 6/6 before Cycle. The full-capacity arm was unflown. The first take shared its host with another guest; the cause of its lower capture rate was not isolated. |
 | 87 · `deluxe-menu-input` | Not repaired after two rounds | Not yet run | First 17.46 s, 58.88 FPS. Second 22.26 s, 51.49 FPS, 0 drops. | In the second take, Window Options was still visible at 12.4 s and Recording stayed closed. One further L+R+Down during cleanup closed Window Options. The check needs to identify the hidden state before testing the shortcut. Guest pace at the Performance cue fell to 16.11 FPS. |
