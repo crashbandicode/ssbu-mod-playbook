@@ -98,7 +98,7 @@ def record(ctx, role):
     training(ctx)
     require_roster(ctx, "Pikachu", "Link")
     initial_index = file_bytes(ctx, "recording-index.json", missing=True)
-    before = json.loads(initial_index) if initial_index is not None else {"active":{}}
+    before = batch.index_doc(initial_index)
     key, start = output_ids(ctx, originals)
     paths = [f"macros/{key}.json", f"macros/{key}.pos", f"saves/{start}.json"]
     if initial_index is None:
@@ -134,7 +134,6 @@ def record(ctx, role):
                         ctx.press("up", 100)
             cue("capture-ended")
             terminal = pair(ctx)
-            other = "player" if role == "cpu" else "cpu"
             after = None
 
             def validate(payloads):
@@ -155,11 +154,13 @@ def record(ctx, role):
                     taunts = sum(word == 1024 and before_word != 1024 for word, before_word in zip(words, [0] + words))
                     if set(words) != {0, 1024} or taunts != 3:
                         raise RuntimeError("CPU take did not contain three separate mapped Up taunts")
-                after = batch.index_receipt(ctx, label)
-                if after["active"][role] != key or after["active"].get(other) != before["active"].get(other):
-                    raise RuntimeError(f"Wrong active role delta: {before['active']} to {after['active']}")
+                observe()
+                raw = file_bytes(ctx, batch.INDEX)
+                after = batch.recorded_index(before, raw, role, key, start)
+                observe()
+                batch.index_receipt(ctx, label, expected=raw)
 
-            payloads = batch.readback(ctx, paths, validate=validate)
+            payloads = batch.readback(ctx, paths[:3], validate=validate)
             recording = json.loads(payloads[paths[0]])
             start_save = json.loads(payloads[paths[2]])
             batch.remember(ctx, role, key)

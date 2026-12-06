@@ -58,6 +58,9 @@ def first_reminder(ctx):
             cue("first-record")
             batch.reserve(ctx, "first-reminder", paths, originals)
             previous = file_bytes(ctx, "recording-index.json", missing=True)
+            if previous != initial:
+                batch.protect_pre_dispatch(ctx, batch.INDEX, previous)
+                raise RuntimeError("First Reminder index changed immediately before Record")
             require_unseen(previous)
             with capture_role(ctx, "player", observe, **{"notice.header": "Recording", "notice.body": REMINDER}) as shown:
                 cue("reminder-visible", still=True)
@@ -78,15 +81,11 @@ def first_reminder(ctx):
                 verify_track(key, frames, payloads[track])
                 observe()
                 raw = file_bytes(ctx, batch.INDEX)
-                recorded = batch.index_doc(raw)
-                before = (json.loads(previous) if previous else {}).get("active", {})
-                if (recorded["chord_notice_seen"] is not True or recorded["active"]["player"] != key
-                        or recorded["active"].get("cpu") != before.get("cpu")):
-                    raise RuntimeError("Recording index does not confirm first-use and the isolated player take")
+                recorded = batch.recorded_index(batch.index_doc(previous), raw, "player", key, start)
                 observe()
                 batch.index_receipt(ctx, "first-reminder", expected=raw)
 
-            created = batch.readback(ctx, paths, validate=validate)
+            created = batch.readback(ctx, (macro, track, start_path), validate=validate)
             batch.remember(ctx, "player", key)
             with temporary_loop(ctx, "player", 1):
                 cue("repeat-eligible-play")

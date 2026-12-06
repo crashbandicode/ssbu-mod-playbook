@@ -27,7 +27,9 @@ class FirstReminderReceipt(unittest.TestCase):
             with self.subTest(case=case), ExitStack() as stack:
                 ctx = Mock()
                 initial = {"active": {"player": None, "cpu": None}, "loop": {"player": 3, "cpu": 5}}
-                recorded = {**initial, "active": {"player": "take", "cpu": None}, "chord_notice_seen": True}
+                recorded = {**initial, "active": {"player": "take", "cpu": None}, "chord_notice_seen": True,
+                            "last_used": {"save": {"start": 10}, "macro": {"take": 12}},
+                            "hot": {"save": ["start"], "macro": ["take"]}}
                 playing = placement.index_doc(raw({**recorded, "loop": {"player": 1, "cpu": 5}}))
                 restored = raw({**playing, "loop": {"player": 3, "cpu": 2 if case == "foreign" else 5}})
                 poses = {"positions": {0: {"kind": 8, "x": 4, "y": 0}, 1: {"kind": 2, "x": 40, "y": 0}}}

@@ -1,5 +1,6 @@
 
 """Budget and hash receipts for controller-created recording fixtures in this session."""
+from copy import deepcopy
 import hashlib
 import json
 import time
@@ -96,6 +97,18 @@ def apply_index_uses(expected, actual, updates):
     for kind in {kind for kind, _ in updates}:
         uses = expected["last_used"][kind]
         expected["hot"][kind] = sorted(uses, key=lambda item: (-uses[item], item))[:5]
+
+
+def recorded_index(before, raw, role, key, start):
+    """Require the native Record transition, including the other role and all untouched fields."""
+    current = index_doc(raw)
+    expected = deepcopy(before)
+    expected["chord_notice_seen"] = True
+    expected["active"][role] = key
+    apply_index_uses(expected, current, {("save", start): 0, ("macro", key): 2})
+    if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
+        raise RuntimeError("Recording index changed outside the qualified native Record action")
+    return current
 
 
 def selection_uses(state, bound_save):
