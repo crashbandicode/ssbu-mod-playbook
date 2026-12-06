@@ -137,7 +137,7 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
     dependencies = {}
     if dependencies_path.is_file():
         for donor, paths in json.loads(dependencies_path.read_bytes()).items():
-            if not isinstance(paths, list) or donor not in ("tr-smoke", "hw-roster", "hw-cpu-vis"):
+            if not isinstance(paths, list) or donor not in ("tr-smoke", "hw-roster", "hw-recordings", "hw-saves", "hw-cpu-vis"):
                 raise ValueError("Unknown shared packet dependency")
             library = Path(__file__).resolve().parent.parent / donor
             for rel in paths:

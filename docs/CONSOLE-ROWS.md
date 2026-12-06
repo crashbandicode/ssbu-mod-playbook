@@ -1,24 +1,24 @@
 # Shared row results on Eden and Switch
 
-These results cover the TrainingRooms v0.5.1 shared procedures, with the combined Eggs reset rechecked on v0.5.2. Eden used the full card lineup. The Switch column refers to the shared-runner session. Earlier pad-driven console runs helped establish the procedures.
+These results cover the original TrainingRooms v0.5.1 shared procedures and the v0.5.2 and v0.5.3 rechecks below. Eden used the full card lineup. The Switch column refers to the shared-runner session. Earlier pad-driven console runs helped establish the procedures.
 
 [Console testing](CONSOLE-TESTING.md) · [Running Eden](../tools/eden-test/README.md) · [Roster, Eggs-ercise, hitbox choice and recordings](PRACTICE-ROW-STATUS.md)
 
 ## Results by family
 
-The counts cover the original 165 procedures, including setup. The v0.5.2 additions are listed separately below. All 165 Switch entries await their first shared-runner session. “Machine-verdict rows” counts rows whose checks decide the outcome, including rows that failed a check.
+The counts cover the original 165 procedures, including setup. The v0.5.2 additions and the v0.5.3 timing and tether rechecks are listed separately below. All 165 Switch entries await their first shared-runner session. “Machine-verdict rows” counts rows whose checks decide the outcome, including rows that failed a check.
 
 | Packet | Machine-verdict rows | Machine PASS | Graded PASS | Console-only | Known defect | Not repaired | Eden effect not yet run |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | hw-btt | 4 | 1 | 20 | 1 | 0 | 3 | 13 |
-| hw-cpu-vis | 10 | 6 | 3 | 0 | 0 | 35 | 0 |
+| hw-cpu-vis | 10 | 7 | 9 | 0 | 0 | 28 | 0 |
 | hw-eggs | 4 | 4 | 11 | 0 | 0 | 0 | 0 |
 | hw-hitbox-choice | 6 | 6 | 6 | 0 | 0 | 1 | 0 |
 | hw-ldn | 2 | 2 | 0 | 0 | 0 | 0 | 6 |
 | hw-recordings | 5 | 5 | 3 | 3 | 0 | 0 | 0 |
 | hw-roster | 6 | 3 | 19 | 1 | 4 | 1 | 0 |
 | hw-saves | 6 | 4 | 0 | 0 | 0 | 4 | 0 |
-| **Total** | 43 | 31 | 62 | 5 | 4 | 44 | 19 |
+| **Total** | 43 | 32 | 68 | 5 | 4 | 37 | 19 |
 
 ## Run a shared family
 
@@ -42,7 +42,7 @@ A tool failure can leave later rows unrun. [Exit codes and receipts](../tools/ed
 
 ## TrainingRooms v0.5.3
 
-The four shared rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). The grades below belong to those flights. The revised checks await their first live run.
+The four timing and tether rows below ran on Eden with the v0.5.3 release file (`a0ce2f68`). The grades below belong to those flights. The revised checks await their first live run.
 
 | Feature and row | Eden | Switch | Attempt, wall time, captured FPS, encoder drops | Observation |
 | --- | --- | --- | --- | --- |
@@ -74,6 +74,15 @@ The #74 result comes from the confirming flight of the revised procedure. Two ea
 | 35 | hw-recordings · `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Player 1 stays at the displaced position throughout the sampled playback. The CPU stays at its original position. |
 | 36 | hw-recordings · `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
 | 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help says Trainer needs three free fighters and Aegis needs two. The row reaches PT / Aegis groups and restores the original setting. |
+
+## TrainingRooms v0.5.3 recording rows
+
+| Ledger feature | Family and row | Eden | Switch | Wall time | What to check |
+| --- | --- | --- | --- | ---: | --- |
+| 44 | hw-recordings · `recording-combo-connections` | Visual PASS | Not yet run | 16.83 s | The Kirby link showed release, ↑→ A and release. Its ↑→ drift appeared separately. |
+| 46 | hw-recordings · `recording-other-fighter` | Not repaired after two rounds | Not yet run | 76.63 s / 98.54 s | Luigi hit Link at 9.867194 units. Drill selected the Mario combo with Ask On. With no intervening input, the file page was still open 872 frames later and B returned to the list. Product finding, fix in progress: the expected question did not appear. The row sampled a single immediate still. It did not reach Keep or the two-jab grade. |
+| 49 | hw-recordings · `recording-drill-footer` | Visual PASS | Not yet run | 15.56 s | The footer changed from the Mario jab link to “Recorded on Kirby” and the complete Kirby jab-to-side-tilt link. |
+| 70 | hw-recordings · `recording-edit-placement` | Not repaired after two rounds | Not yet run | 43.07 s / 55.18 s | The first run stopped on a closed-menu role read. On the repaired row, one left step moved P1 from (−40, 24.129) to (−41, 24.119). The grounded Y change stopped the row before writing the Save. |
 
 ## Optional rows
 
@@ -171,21 +180,21 @@ Packet `hw-saves`
 
 ## CPU behaviour and displays
 
-Packet `hw-cpu-vis`
+Packet `hw-cpu-vis` · [v0.5.3 CPU results and receipt identities](PRACTICE-ROW-STATUS.md#cpu-behaviour-on-v053)
 
 | Row and claim | Eden | Switch | Evidence and grading instructions |
 | --- | --- | --- | --- |
 | `boot` The native title and pinned plugin lineup passed admission. | PASS (machine) | not yet run | The native title and pinned plugin lineup passed admission. The runner checks this row. |
 | `training` Both expected fighters reached the requested Training stage. | PASS (machine) | not yet run | Both expected fighters reached the requested Training stage. The runner checks this row. |
-| `cpu-hitstun-followup` Link jumps and uses Neutral Air after Pikachu's landed jab. | not repaired | not yet run | At measured quarter speed, the native trace showed Hit, Jump and Air in order. The row restored normal speed. The original receipt lacked a registered film digest or still for the reader’s verdict. Grade `cpu-hitstun-followup-1080p-capture.mp4`. Find the jab spark, Link's jump, then his spinning Neutral Air. The quarter-speed comparison can help separate the jump and attack. |
-| `cpu-always-dodge` With no further input, Link repeatedly spot dodges in place and takes no damage. | not repaired | not yet run | Link repeatedly spot-dodged and recovered in place for 430 native frames with both fighters at 0%. The original receipt lacked a registered film digest or still for the reader’s verdict. Grade `cpu-always-dodge-1080p-capture.mp4`. Watch Link finish one stationary spot dodge, recover, and start another. Check the damage stays fixed. |
-| `cpu-close-jump` Link stays idle at Far and jumps when Pikachu enters Close without landing an attack. | not repaired | not yet run | Link remained idle when far away. Pikachu jumped up from below the platform, and Link rose 33.84 units with no attack. The original receipt lacked a registered film digest or still for the reader’s verdict. Grade `cpu-close-jump-1080p-capture.mp4`. Compare the quiet Far interval and the Close approach. Identify Link's jump separately from Pikachu's approach motion. |
-| `cpu-sdi` The Out/High SDI setup leaves the CPU farther from P1 than the No SDI setup after the jab series. | not repaired | not yet run | High Out increased separation by 15.39 units versus 11.59 in the control. The two hits dealt different damage. The original receipt lacked a registered film digest or still for the reader’s verdict. Grade `cpu-sdi-1080p-capture.mp4`. Compare starting and ending separation across the ten inputs in each branch. Watch contact in both takes before attributing the final gap to SDI. |
+| `cpu-hitstun-followup` Link jumps and uses Neutral Air after Pikachu's landed jab. | PASS (graded) | not yet run | Pikachu's jab lands at 45.793 s. Link leaves the platform at 45.918 s and extends his leg in Neutral Air at 46.043 s. The native events occur in that order at normal speed. |
+| `cpu-always-dodge` With no further input, Link repeatedly spot dodges in place and takes no damage. | PASS (graded) | not yet run | Link spot dodges in place at 23.537 s, stands upright at 23.912 s and spot dodges again at 24.162 s. Both fighters stay at 0%. The native sample spans 439 frames. |
+| `cpu-close-jump` Link stays idle at Far and jumps when Pikachu enters Close without landing an attack. | PASS (graded) | not yet run | Link idles on the far platform at 22.128 s. Pikachu approaches without attacking at 25.606 s. Link jumps separately above the right platform at 26.326 s. Both fighters stay at 0%. |
+| `cpu-sdi` The Out/High SDI setup leaves the CPU farther from P1 than the No SDI setup after the jab series. | PASS (graded) | not yet run | After ten jab inputs in each arm, the High Out arm gains 15.39 units of separation versus 10.00 with No SDI. Initial gaps were 11.27 and 11.77 units, respectively, and first contact dealt 1.764% in both. The recording shows contact in both arms, with final HUD damage of 4.0% and 8.1%, respectively. The grade covers the observed gap after the input series. |
 | `cpu-clatter` High clatter makes the CPU escape the standing grab sooner than None. | PASS (machine) | not yet run | The grab lasted 92 observed frames with None and 21 with High. Both fighters separated without damage. The runner checks this row. |
-| `cpu-throw` Link follows the jab with a grab, holds Pikachu for about a second, then throws Pikachu behind himself. | not repaired | not yet run | The CPU caught and back-threw P1. The first sampled catch and throw were 52 frames apart, outside the required 54–72, and the samples do not resolve the exact transition. The runner checks this row. |
+| `cpu-throw` Link follows the jab with a grab, holds Pikachu for about a second, then throws Pikachu behind himself. | PASS (machine) | not yet run | The first catch sample (frame 48592) and first back-throw sample (48649) are 57 game frames apart, within the 54–72-frame window the runner checks. The film shows the jab, hold and backward launch. The registered still shows the later KO burst. |
 | `cpu-pummel` Link grabs after the jab and pummels more than once during the same hold. | PASS (machine) | not yet run | Link caught Pikachu and dealt two separate pummel increments. The two flashes and settled damage were visible in the recording. The runner checks this row. |
-| `cpu-falling-aerial` The CPU performs Neutral Air after the apex with Falling enabled and while rising in the control. | not repaired | not yet run | The first neutral aerial moved from 19 frames before the apex to five frames after it. The original receipt lacked a registered film digest or still for the reader’s verdict. Grade `cpu-aerial-falling-1080p-capture.mp4`. Match Link's Neutral Air spin to the apex in both branches. Use the side-by-side timing when the cue is brief. |
-| `cpu-in-drift` The In option makes Link's airborne Forward Air cross P1 where the control stays on its original side. | not repaired | not yet run | Forward Air moved zero units horizontally in the control and 14.20 units toward and past the opponent with In enabled. The original receipt lacked a registered film digest or still for the reader’s verdict. Grade `cpu-aerial-drift-1080p-capture.mp4`. Find Link's Forward Air animation in both branches and compare his path relative to P1 after matching jab contact. |
+| `cpu-falling-aerial` The CPU performs Neutral Air after the apex with Falling enabled and while rising in the control. | PASS (graded) | not yet run | Both jabs deal 1.7%. Link performs Neutral Air on the rise at 37.903 s. With Falling enabled he reaches the apex upright at 59.715 s and extends his leg on descent at 59.965 s. The first native Neutral Air sample is 25 game frames before the sampled apex in control and five frames after it with Falling enabled. |
+| `cpu-in-drift` The In option makes Link's airborne Forward Air cross P1 where the control stays on its original side. | PASS (graded) | not yet run | After matched 1.7% jabs, Link's control Forward Air stays to Pikachu's right at 38.700–39.200 s. With In enabled he crosses to Pikachu's left by 63.919 s. The native lateral displacement is 0.00 units in control and 15.03 toward Pikachu with In. |
 | `cpu-hop-fastfall` Short Hop plus Fast Fall yields a lower and shorter aerial sequence than Full Hop without Fast Fall. | not repaired | not yet run | With matched starting damage, the CPU’s peak fell from 27.80 to 12.72 units and the observed airborne span fell from 41 to 14 frames. The original receipt lacked a registered film digest or still for the reader’s verdict. Grade `cpu-aerial-hop-1080p-capture.mp4`. Compare the two apex heights and the time to landing. Look for the Fast Fall cue and the faster descent in the enabled branch. |
 | `cpu-crouch` In the Off, On, Off sequence, Link stands, crouches in place, then stands again. | not repaired | not yet run | Link stood, crouched, then stood again. The native statuses were 0, 18 and 0. The original receipt lacked a registered film digest or still for the reader’s verdict. Grade `cpu-crouch-1080p-capture.mp4`. Watch the standing, crouching, standing transitions without the CPU shifting position or taking damage. |
 | `cpu-hidden` Hide removes the CPU body, marker, and damage panel, and the matched jab fails to hit while hidden. | PASS (graded) | not yet run | RAN-UNVERIFIED → PASS (graded). The matched visible and restored jabs each dealt 1.7%. The hidden-body control whiffed and left the CPU at 0%. Grade `cpu-hide-1080p-capture.mp4`. Compare both visible jab trials with the hidden middle trial. Check the body, marker, and damage panel are all absent during the hidden jab. |

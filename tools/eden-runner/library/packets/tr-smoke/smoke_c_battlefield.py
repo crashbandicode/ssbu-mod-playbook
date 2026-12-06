@@ -8,6 +8,7 @@ import re
 import sys
 import time
 
+from console_fixtures import session_root
 import routes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -355,7 +356,7 @@ def signed_outward(ctx):
 def snap_button(ctx, *, gamecube_supplement=False):
     if routes.on_switch(ctx):
         from parity_admission import verify_pad
-        admitted = json.loads((Path(ctx.runner.out).parent / "journal.json").read_bytes())["pad"]
+        admitted = json.loads((session_root(ctx.runner) / "journal.json").read_bytes())["pad"]
         expected_mode = admitted["mode"]
         if gamecube_supplement:
             if not any(row["id"] == "c-gamecube" for row in ctx.runner.plan["rows"]):
