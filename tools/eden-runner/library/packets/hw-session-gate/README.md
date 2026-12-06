@@ -46,6 +46,8 @@ A refusal triggers a bounded same-boot attempt from qualified local Smash menus,
 
 On a fresh profile the first Recording shortcut displays a reminder and writes the recording index. The discard rows show the reminder before measuring the take. They use Play on an unbound seat. If both seats have a selection, or Parry is running with only the CPU seat free, the current grounded fighters must match a completed native Reset landing from this boot, including both kinds, positions, facing and damage. Without that witness the row stops before Record. It discards the neutral take with Quick Reset and checks both fighters again. The setup film and `discard-first-use.json` retain the notice, its expiry, both inventories and both index digests. The measured trial requires the complete index SHA to stay unchanged. The standalone accepted Load does this setup before the native Save captures either fighter. With the reminder already acknowledged, the row proceeds directly to the trial.
 
+Row A keeps its existing preparatory Quick Reset. It captures the original and landed fighters on the same boot and pins the producing row's `native-reset-landing.json` under the run output. On an occupied unseen profile the entry pair must still match the native Training setup or a previously witnessed Reset landing before that input. Rows B and C can use the same original receipt. They do not reset to obtain eligibility.
+
 ## Save ownership and checkout
 
 A previously bound Save must be the only original Save. Otherwise the native Bind Off display cannot identify it during checkout, and setup stops before changing settings. An unbound catalog can contain multiple Saves.

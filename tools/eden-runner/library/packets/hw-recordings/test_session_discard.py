@@ -151,6 +151,64 @@ class FirstUseTests(unittest.TestCase):
             self.assertIs(row.prepare_notice(ctx, ready, Mock(), inventory), ready)
         ctx.play.assert_called_once_with("play-player", among=("play-player", "play-cpu"))
 
+    def test_first_use_accepts_the_original_native_reset_without_a_previous_recording(self):
+        with TemporaryDirectory() as directory:
+            out = Path(directory)
+            row_dir = out / "setup-training-reset"
+            row_dir.mkdir()
+            ctx = SimpleNamespace(runner=SimpleNamespace(out=out), row_dir=row_dir, on="offline")
+            def bodies(frame):
+                return {str(i): {"frame": frame, "kind": i, "situation": 0, "x": i, "y": 0, "lr": 1, "dmg": 0}
+                        for i in (0, 1)}
+            receipt = {"boot": "boot", "instance": "offline", "chord": "quick-reset",
+                       "segment_sha256": "a"*64, "before": bodies(7), "landing": bodies(18)}
+            ctx.runner.plan = {"segments":{"quick-reset":{"sha256":"a"*64}}}
+            row.publish_reset_landing(ctx, receipt)
+            self.assertEqual(row.notice_reset_landing(ctx, "boot"), bodies(18))
+            with self.assertRaises(RuntimeError):
+                row.notice_reset_landing(ctx, "other")
+            file = row_dir / "native-reset-landing.json"
+            file.write_text(file.read_text().replace('"frame": 18', '"frame": 7'))
+            with self.assertRaises(RuntimeError):
+                row.notice_reset_landing(ctx, "boot")
+
+    def test_preliminary_reset_requires_the_original_pair_or_a_prior_landing_before_input(self):
+        ready = row.MenuSample({}, ("boot", 1, 10))
+        native = row.MenuSample({}, ("boot", 1, 11))
+        ctx = Mock(on="offline")
+        ctx.runner.plan = {"segments": {"quick-reset": {"sha256": "e" * 64}}}
+        def bodies(frame):
+            return {i: {"frame": frame, "kind": i, "situation": 0, "x": 1.0 * i, "y": 0, "lr": 1, "dmg": 0} for i in (0, 1)}
+        with TemporaryDirectory() as out:
+            ctx.runner.out = out
+            setup = {"id": "session-training", "status": "PASS", "results": [{"on":"offline", "run":"routes:parity_training",
+                     "value":{"main":{"boot":"boot"}, "route":{"bridge_boot":"boot"}, "stage":0, "fighters":bodies(1)}}]}
+            (Path(out) / "session-training.json").write_text(json.dumps(setup))
+            for condition in ("owned", "moved", "stale", "foreign-boot"):
+                with self.subTest(condition=condition):
+                    ctx.reset_mock()
+                    before, after = bodies(2), bodies(3)
+                    if condition == "moved":
+                        before[1]["x"] += 4
+                    if condition == "stale":
+                        after[1]["frame"] = before[1]["frame"]
+                    screen = native if condition != "foreign-boot" else row.MenuSample({}, ("other", 1, 11))
+                    with (patch.object(row,"index_state",return_value={"active":{"player":"a","cpu":"b"}}),
+                          patch.object(row,"settled_pose",side_effect=[before, after]),
+                          patch.object(row,"observe",return_value=screen), patch.object(row,"publish_reset_landing") as write):
+                        if condition == "owned":
+                            self.assertEqual(row.preparatory_reset(ctx,ready,None),row.coordinates(after))
+                            self.assertEqual(write.call_args.args[1]["before"],before)
+                            self.assertEqual(write.call_args.args[1]["landing"],after)
+                        else:
+                            with self.assertRaises(RuntimeError):
+                                row.preparatory_reset(ctx,ready,None)
+                            write.assert_not_called()
+                    if condition in ("owned","stale"):
+                        ctx.play.assert_called_once_with("quick-reset")
+                    else:
+                        ctx.play.assert_not_called()
+
     def test_an_acknowledged_profile_performs_no_setup_input(self):
         ctx = Mock()
         with patch.object(row, "file_bytes", return_value=b'{"chord_notice_seen":true}'):
@@ -466,6 +524,7 @@ class DiscardTests(unittest.TestCase):
                 mock(row,"observe",side_effect=observe)
                 mock(row,"file_bytes",return_value=b'{"chord_notice_seen":true}')
                 mock(row,"index_state",return_value={"bound_save":"home"})
+                prime = mock(row, "preparatory_reset", side_effect=lambda c, *_: (c.play("quick-reset"), row.coordinates(bodies))[1])
                 mock(row,"take_paths",return_value=[])
                 mock(row,"library_snapshot",return_value=self.baseline)
                 mock(row,"set_popup_role",return_value="player")

@@ -107,17 +107,96 @@ def same_inventory(first, last):
         raise RuntimeError(f"Recording or save inventory changed: {changed}")
 
 
+def publish_reset_landing(ctx, receipt):
+    """Keep the native producer's original row file and pin it within the same output directory."""
+    root, directory = Path(ctx.runner.out).resolve(), Path(ctx.row_dir).resolve()
+    if directory.parent != root:
+        raise RuntimeError("Reset producer is outside the current run output")
+    save(ctx, "native-reset-landing", receipt)
+    source = directory / "native-reset-landing.json"
+    pin = root / "recording-reset-source.json"
+    pending = pin.with_suffix(".new")
+    pending.write_text(json.dumps({"row": directory.name, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}))
+    pending.replace(pin)
+
+
 def notice_reset_landing(ctx, boot):
-    path = Path(ctx.runner.out) / "recording-discard-reset" / "recording-discard-reset.json"
-    if not path.is_file():
-        raise RuntimeError("First-use Record needs a witnessed reset landing on this boot")
-    proof = json.loads(path.read_bytes())
-    event = proof.get("transition", {})
-    if (proof.get("event") != "reset" or proof.get("active_clock", [None])[0] != boot
-            or event.get("chord") != "quick-reset" or "idle_clock" not in proof
-            or proof["idle_clock"][0] != boot):
-        raise RuntimeError("First-use reset witness is incomplete or from another boot")
-    return event["landing"]["positions"]
+    root = Path(ctx.runner.out).resolve()
+    pin = root / "recording-reset-source.json"
+    if not pin.is_file():
+        # A completed, measured Reset from an earlier packet remains a genuine landing as well.
+        prior = root / "recording-discard-reset" / "recording-discard-reset.json"
+        if not prior.is_file() or prior.resolve() != prior:
+            raise RuntimeError("First-use Record needs a witnessed reset landing on this boot")
+        proof = json.loads(prior.read_bytes())
+        event = proof.get("transition", {})
+        if (proof.get("event") != "reset" or proof.get("active_clock", [None])[0] != boot
+                or proof.get("idle_clock", [None])[0] != boot or event.get("chord") != "quick-reset"):
+            raise RuntimeError("First-use Reset landing witness is incomplete or from another boot")
+        return event["landing"]["positions"]
+    record = json.loads(pin.read_bytes())
+    source = root / record["row"] / "native-reset-landing.json"
+    if source.resolve() != source or source.parent.parent != root:
+        raise RuntimeError("Reset witness must refer to its original row in this run")
+    raw = source.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != record["sha256"]:
+        raise RuntimeError("The original native Reset receipt changed")
+    proof = json.loads(raw)
+    if (proof.get("boot") != boot or proof.get("instance") != ctx.on or proof.get("chord") != "quick-reset"
+            or proof.get("segment_sha256") != ctx.runner.plan["segments"]["quick-reset"]["sha256"]):
+        raise RuntimeError("First-use reset witness is incomplete or belongs to another boot, instance or input")
+    for seat in ("0", "1"):
+        before, after = proof["before"][seat], proof["landing"][seat]
+        if (int(after["frame"]) <= int(before["frame"]) or int(after["kind"]) != int(before["kind"])
+                or int(after["situation"]) != 0):
+            raise RuntimeError("The original Reset lacks two fresh grounded native fighters")
+    return proof["landing"]
+
+
+def starting_pair_owned(ctx, boot, bodies):
+    """The public setup owns the pair it actually brought to Battlefield on this boot."""
+    setup = Path(ctx.runner.out) / "session-training.json"
+    if not setup.is_file():
+        return False
+    row = json.loads(setup.read_bytes())
+    if row.get("id") != "session-training" or row.get("status") != "PASS":
+        return False
+    for step in row["results"]:
+        if step.get("run") != "routes:parity_training" or step.get("on") != ctx.on:
+            continue
+        checked = step["value"]
+        if checked["main"].get("boot") != boot or checked["route"].get("bridge_boot") != boot or checked["stage"] != 0:
+            continue
+        for seat in (0, 1):
+            original, current = checked["fighters"][str(seat)], bodies[seat]
+            if (int(original["kind"]) != int(current["kind"]) or int(current["frame"]) <= int(original["frame"])
+                    or any(not same_f32(current[k], original[k]) for k in ("x", "y", "lr", "dmg"))):
+                break
+        else:
+            return True
+    return False
+
+
+def preparatory_reset(ctx, ready, io):
+    """The Reset trial's existing preparatory chord is also its independent native landing witness."""
+    before = settled_pose(ctx)
+    index = index_state(ctx)
+    if not index.get("chord_notice_seen") and first_chord(ctx, ready, io, index) == "record-cpu":
+        if not starting_pair_owned(ctx, ready.clock[0], before):
+            confirm_notice_pose(ctx, notice_reset_landing(ctx, ready.clock[0]))
+    native = {"screen": "training", "input.owner": "native", "pause.open": "no"}
+    if observe(ctx, "ssbu.ui", native, io=io).clock[0] != ready.clock[0]:
+        raise RuntimeError("Preliminary Reset is outside the original Training boot")
+    ctx.play("quick-reset")
+    landing = settled_pose(ctx)
+    if (observe(ctx, "ssbu.ui", native, io=io).clock[0] != ready.clock[0] or any(
+            int(landing[i]["frame"]) <= int(before[i]["frame"]) or int(landing[i]["kind"]) != int(before[i]["kind"])
+            for i in (0, 1))):
+        raise RuntimeError("Preliminary Reset did not return fresh native poses for the same two fighters")
+    publish_reset_landing(ctx, {"boot": ready.clock[0], "instance": ctx.on, "chord": "quick-reset",
+                                "segment_sha256": ctx.runner.plan["segments"]["quick-reset"]["sha256"],
+                                "before": before, "landing": landing})
+    return coordinates(landing)
 
 
 def confirm_notice_pose(ctx, landing):
@@ -129,6 +208,20 @@ def confirm_notice_pose(ctx, landing):
                 or any(not same_f32(current[k], original[k]) for k in ("x", "y", "lr", "dmg"))):
             raise RuntimeError(f"Seat {seat} differs from the witnessed reset landing")
     return actual
+
+
+def first_chord(ctx, ready, io, index):
+    active = (index or {}).get("active") or {}
+    chord = "play-player"
+    if active.get("player") is not None:
+        chord = "record-cpu"
+        if active.get("cpu") is None:
+            practice = observe(ctx, "tr.practice", {}, io=io)
+            if practice.clock[0] != ready.clock[0] or not practice.values.get("game"):
+                raise RuntimeError("First-use setup lacks the current boot's practice game")
+            if practice.values["game"] != "parry":
+                chord = "play-cpu"
+    return chord
 
 
 def prepare_notice(ctx, ready, io, census):
@@ -147,17 +240,8 @@ def prepare_notice(ctx, ready, io, census):
     if prior.get(name) != before_sha:
         raise RuntimeError("First-use inventory differs from the live recording index")
 
-    active = (index or {}).get("active") or {}
+    chord = first_chord(ctx, ready, io, index)
     idle = {"scene": "training", "open": "0", "recording.popup.open": "0", **IDLE}
-    chord = "play-player"
-    if active.get("player") is not None:
-        chord = "record-cpu"
-        if active.get("cpu") is None:
-            practice = observe(ctx, "tr.practice", {}, io=io)
-            if practice.clock[0] != ready.clock[0] or not practice.values.get("game"):
-                raise RuntimeError("First-use setup lacks the current boot's practice game")
-            if practice.values["game"] != "parry":
-                chord = "play-cpu"
     with take(ctx, "discard-notice-setup", 75) as cue:
         cue("before-first-use")
         if chord == "record-cpu":
@@ -524,6 +608,7 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
         first = observe(ctx, "tr.menu", ready_fields, io=io)
         census = inventory if callable(inventory) else (
             None if routes.on_switch(ctx) else live_recording_inventory)
+        expected = preparatory_reset(ctx, first, io) if event == "reset" else None
         first = prepare_notice(ctx, first, io, census)
         original = dict(snapshot_inventory(ctx, inventory))
         index = index_state(ctx)
@@ -531,7 +616,7 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
         if census is None:
             def census(current):
                 return notice_census(current, first, take_files=paths)
-        saved = expected = None
+        saved = None
         if event == "load":
             if load_proof is None:
                 load_proof = json.loads((Path(ctx.row_dir) / "ko-native-save.json").read_bytes())
@@ -544,9 +629,6 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
                         any(not same_f32(bodies[i][k], actor[k]) for k in ("x","y","lr"))):
                     raise RuntimeError("The freshly saved grounded actors must still be at the native save poses")
             expected = coordinates(bodies)
-        elif event == "reset":
-            ctx.play("quick-reset")
-            expected = coordinates(settled_pose(ctx))
         before = library_snapshot(ctx, paths, inventory=census, label="recording-empty-saves-before")
         original_role = set_popup_role(ctx, role)
         label = "recording-discard-" + event
