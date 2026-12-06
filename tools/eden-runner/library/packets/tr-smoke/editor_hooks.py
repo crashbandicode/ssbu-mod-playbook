@@ -39,11 +39,11 @@ def state(ctx, provider, expected=None, cap=5, *, fields=()):
     raise RuntimeError(f"Expected {provider} {expected}, last observation {last}")
 
 
-def placement(ctx, count=None):
+def placement(ctx, count=None, *, fields=("target.count",)):
     expected = dict(PLACEMENT)
     if count is not None:
         expected["target.count"] = count
-    return state(ctx, "tr.practice", expected, fields=("target.count",))
+    return state(ctx, "tr.practice", expected, fields=fields)
 
 
 def player(ctx):
@@ -55,7 +55,7 @@ def player(ctx):
 
 
 def cursor(ctx):
-    value = state(ctx, "tr.practice", PLACEMENT, fields=("wizard.x", "wizard.y"))["values"]
+    value = placement(ctx, fields=("wizard.x", "wizard.y"))["values"]
     xy = [float(value["wizard.x"]), float(value["wizard.y"])]
     if not all(map(math.isfinite, xy)):
         raise RuntimeError(f"native placement cursor unavailable: {value}")
