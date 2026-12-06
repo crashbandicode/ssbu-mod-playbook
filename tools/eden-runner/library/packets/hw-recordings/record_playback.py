@@ -90,12 +90,15 @@ def sample_play(ctx, start, cue, stop_at_move=False):
     try:
         if not ready.wait(8):
             raise RuntimeError(f"No fresh two-seat sample before native playback: {problems}")
+        cue("interrupt-trial-before-play" if stop_at_move else "before-first-play")
         ctx.play("play-player")
         if stop_at_move:
             if not walked.wait(5) or done.is_set() or samples[-1]["playback"] != "player":
                 raise RuntimeError(f"Did not see native Player walking during playback: {problems}")
             ctx.play("play-player")
             cue("stopped-after-walk")
+        else:
+            cue("first-play-dispatched")
         if not done.wait(12):
             raise RuntimeError("Did not witness native active to idle playback")
     finally:

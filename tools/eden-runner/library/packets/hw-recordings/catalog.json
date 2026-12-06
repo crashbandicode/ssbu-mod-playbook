@@ -68,9 +68,9 @@
     {
       "procedure": "v051-record-p1",
       "row": "recording-popup-roles",
-      "coverage": "Physical #26 popup opens, switches both directions with ZR, closes with B and restores the initial role.",
+      "coverage": "Ledger #26. ZR + Right opens the popup. R switches its two library tabs with the same role. ZR switches Player/CPU. Restore the original tab and role, then close with B.",
       "physical": "hw-console/rows/v051-record-p1/p1-after-popup.json",
-      "review": "Machine verdict. Opening reads the initial role. ZR must select the opposite role, and closing must restore the initial role and clear the popup.",
+      "review": "The machine checks distinct recording/popup/8 and /9 list families, both role IDs and native closure. The film cues are initial-role, alternate-tab, other-role and restored-closed.",
       "remaining": "Read popup-role-receipts.json if this effect fails."
     },
     {
@@ -127,6 +127,13 @@
       "coverage": "Promote Macro 1 into a full hot five. Check both active roles, complete insertion and eviction, unchanged native focus and recording-index bytes after Y, and restoration of active roles.",
       "review": "In recording-hot-five read the cold name at cold-recording-before-use. At new-first-row-before-y and same-first-row-after-y confirm the same name is first, the other four retain order and Y creates no pin or new sort. Compare the order with recording-hot-proof.json. Submit the original film basename and actual cue time with record-read.",
       "remaining": "Read the visible name and separator at the three cues in the original movie. The plain-popup provider publishes its focus index and count."
+    },
+    {
+      "procedure": "#16",
+      "row": "recording-player-take",
+      "coverage": "Stored input half. Ignoring the game\u2019s neutral Flick Jump preference, the retained take contains only neutral and the observed 0x201 mapped attack, in four runs. Raw button words are preserved. Record requires advancing samples of the same grounded idle fighter before and after the chord. Stop preserves both actual native fighter samples.",
+      "review": "In record-player, inspect start-position through record-accepted-before-gameplay and before-record-stop through capture-ended for any shield or taunt attributable to the chords. In player-replay inspect before-first-play through first-play-dispatched and the corresponding native player-replay-samples.json. Report rendered effects separately from stored masks.",
+      "remaining": "Neither position callbacks nor diagnostic chord-fired bits publish the delivered button mask on the released build."
     }
   ]
 }

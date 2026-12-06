@@ -50,10 +50,12 @@ class RecordingVerdicts(unittest.TestCase):
     def test_popup_restores_the_actual_initial_role(self):
         self.film(hw)
         self.replace(hw.routes, "_fetch_settings", return_value=b"{}")
-        state = {"open": "0", "recording.popup.open": "0", "recording.popup.role": "player"}
+        state = {"list":"recording/popup/8/0", "open": "0", "recording.popup.open": "0", "recording.popup.role": "player"}
         self.ctx.play.side_effect = lambda *a: state.update({"recording.popup.open": "1"})
         def press(key, ms):
-            if key == "zr":
+            if key == "r":
+                state["list"] = "recording/popup/9/0" if state["list"].split("/")[2] == "8" else "recording/popup/8/0"
+            elif key == "zr":
                 state["recording.popup.role"] = "cpu" if state["recording.popup.role"] == "player" else "player"
             elif key == "b":
                 state["recording.popup.open"] = "0"
@@ -69,6 +71,14 @@ class RecordingVerdicts(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "wrong popup or role"):
             self.exercise("recording-popup-roles", hw.popup)
         state["recording.popup.role"] = "player"
+        def wrong_tab(key, ms):
+            original(key, ms)
+            if key == "zr":
+                original("r", ms)
+        self.ctx.press.side_effect = wrong_tab
+        with self.assertRaisesRegex(RuntimeError, "also changed the library tab"):
+            self.exercise("recording-popup-roles", hw.popup)
+        self.assertEqual(state["recording.popup.open"], "0")
         self.ctx.press.side_effect = original
         self.exercise("recording-popup-roles", hw.popup)
 

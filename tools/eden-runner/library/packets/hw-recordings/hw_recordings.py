@@ -108,18 +108,25 @@ def popup(ctx):
         if initial["recording.popup.role"] and initial["recording.popup.role"] != role:
             raise RuntimeError("Opening the popup changed its selected role")
         opposite = {"player":"cpu","cpu":"player"}[role]
+        initial_tab = popup_tab(first)
         cue("initial-role")
         try:
+            alternate = set_popup_tab(ctx, 9 if initial_tab == 8 else 8, role)
+            cue("alternate-tab")
+            set_popup_tab(ctx, initial_tab, role)
             other = set_role(ctx, opposite)
+            if popup_tab(other) != initial_tab:
+                raise RuntimeError("Changing the popup role also changed the library tab")
             cue("other-role", still=True)
         finally:
             set_role(ctx, role)
+            set_popup_tab(ctx, initial_tab, role)
             ctx.press("b", 88)
             restored = menu(ctx, open="0", **{"recording.popup.open": "0", "recording.popup.role": role})
         cue("restored-closed")
     save(ctx, "popup-settings-footprint", {"path":"settings.json","restore":"baseline",
               "preclose_sha":hashlib.sha256(routes._fetch_settings(ctx)).hexdigest()})
-    return save(ctx, "popup-role-receipts", {"before": first, "switched": other, "restored": restored})
+    return save(ctx, "popup-role-receipts", {"before": first, "alternate_tab": alternate, "switched": other, "restored": restored})
 
 
 def file_bytes(ctx, name, missing=False):

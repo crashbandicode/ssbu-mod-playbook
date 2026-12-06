@@ -59,6 +59,24 @@ def set_popup_role(ctx, role):
     return original
 
 
+def check_idle_record_chord(before, after):
+    first, last = (sample["positions"][0] for sample in (before, after))
+    if (int(last["frame"]) <= int(first["frame"]) or last["kind"] != first["kind"]
+            or any(int(p["status"]) != 0 or int(p["situation"]) != 0 for p in (first, last))):
+        raise RuntimeError(f"Record chord changed the grounded idle player at the sampled endpoints: {first}, {last}")
+
+
+def check_jab_words(frames):
+    # model/recording.rs::is_neutral ignores the tag’s FLICK_JUMP preference (0x8000).
+    # Retain every raw value; the two native jab controls showed four runs of 0x201.
+    words = [frame["buttons"] for frame in frames]
+    actions = [word & ~0x8000 for word in words]
+    edges = [i for i, word in enumerate(actions) if word == 0x201 and (i == 0 or actions[i-1] != word)]
+    if set(actions) != {0, 0x201} or len(edges) != 4:
+        raise RuntimeError(f"Stored mapped button words or jab presses differ: {sorted(set(words))}, {edges}")
+    return {"words": sorted(set(words)), "first_word": words[0], "last_word": words[-1], "attack_runs": len(edges), "attack_frames": edges}
+
+
 def record(ctx, role):
     originals = batch.originals(ctx)
     training(ctx)
@@ -81,10 +99,16 @@ def record(ctx, role):
         with take(ctx, label, 65) as cue:
             cue("start-position")
             batch.reserve(ctx, label, paths, originals)
+            chord_edges = {}
             try:
+                if role == "player":
+                    chord_edges["before_record"] = pair(ctx)
                 ctx.play("record-" + role, among=("record-player","record-cpu"))
                 capture = read(ctx, "tr.menu", {"recording.capture.role": role}, cap=2)
                 if role == "player":
+                    chord_edges["after_record"] = pair(ctx)
+                    check_idle_record_chord(chord_edges["before_record"], chord_edges["after_record"])
+                    cue("record-accepted-before-gameplay")
                     ctx.stick(.6, 0, ms=135)
                     ctx.play("four-jabs-" + attack, among=("four-jabs-a","four-jabs-x","four-jabs-y"))
                 else:
@@ -94,7 +118,12 @@ def record(ctx, role):
                         ctx.press("up", 100)
             finally:
                 if menu(ctx)["recording.capture.role"] == role:
-                    ctx.play("record-" + role, among=("record-player","record-cpu"))
+                    try:
+                        if role == "player":
+                            chord_edges["before_stop"] = pair(ctx)
+                            cue("before-record-stop")
+                    finally:
+                        ctx.play("record-" + role, among=("record-player","record-cpu"))
             menu(ctx, **{"recording.capture.role": ""})
             cue("capture-ended")
             terminal = pair(ctx)
@@ -109,6 +138,12 @@ def record(ctx, role):
                     or recording["start"]["fighter_kind"] != int(start_pair["positions"][int(role == "cpu")]["kind"])):
                 raise RuntimeError("Wrong recorded fighter, frames, position track or start association")
             if role == "player":
+                chord_edges["after_stop"] = terminal
+                words = check_jab_words(recording["frames"])
+                save(ctx, "record-chord-samples", {"native": chord_edges, "stored": words,
+                     "crop_option": json.loads(settings_before)["menu"]["recording_crop"],
+                     "recording_sha256": hashlib.sha256(payloads[paths[0]]).hexdigest(),
+                     "delivered_mask": "not exposed by the release position provider"})
                 if (sum(a["move"] == "jab" for a in recording["actions"]) != 4
                         or not any(f["lstick_x"] for f in recording["frames"])
                         or float(terminal["positions"][1]["dmg"]) <= float(start_pair["positions"][1]["dmg"])):

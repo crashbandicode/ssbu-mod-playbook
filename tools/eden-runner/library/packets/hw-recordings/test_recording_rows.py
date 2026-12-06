@@ -220,10 +220,12 @@ class RecordingRows(unittest.TestCase):
         self.assertEqual(shots, ["popup-other-role"])
 
     def test_failed_role_observation_still_restores_initial_role_and_closes_popup(self):
-        live = {"recording.popup.role":"player", "recording.popup.open":"0","open":"0"}
+        live = {"list":"recording/popup/8/0", "recording.popup.role":"player", "recording.popup.open":"0","open":"0"}
         self.ctx.play = lambda name:live.update({"recording.popup.open":"1"})
         def press(button, ms):
-            if button == "zr":
+            if button == "r":
+                live["list"] = "recording/popup/9/0" if live["list"].split("/")[2] == "8" else "recording/popup/8/0"
+            elif button == "zr":
                 live["recording.popup.role"] = {"player":"cpu","cpu":"player"}[live["recording.popup.role"]]
             elif button == "b":
                 live["recording.popup.open"] = "0"
