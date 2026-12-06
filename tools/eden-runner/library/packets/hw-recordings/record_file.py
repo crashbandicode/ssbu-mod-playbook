@@ -37,10 +37,11 @@ def focus_macro(ctx, identifier, role="player", library=None):
     rest = sorted((key for key in library if key not in hot),
                   key=lambda key: (library[key]["name"], key))
     state = section(ctx, 8, 1)
-    if state["recording.page.role"] != role:
+    original_role = state["recording.page.role"]
+    if original_role != role:
         ctx.press("zr", 100)
         menu(ctx, **{"recording.page.role": role})
-    return at(ctx, "recording/page/8/1", 1 + (hot + rest).index(identifier))
+    return at(ctx, "recording/page/8/1", 1 + (hot + rest).index(identifier)), original_role
 
 
 def enter_macro(ctx):
@@ -69,8 +70,8 @@ def wait_active(ctx, expected):
 
 
 def file_active(ctx):
-    initial = training(ctx)
-    role = initial["recording.page.role"]
+    training(ctx)
+    role = None
     identifier = batch.load(ctx)["roles"]["player"]
     original = index(ctx)["active"]
     if original["player"] != identifier:
@@ -84,7 +85,8 @@ def file_active(ctx):
     off = {**original, "player": None}
 
     def open_control():
-        focus_macro(ctx, identifier)
+        nonlocal role
+        _, role = focus_macro(ctx, identifier)
         file_menu = enter_macro(ctx)
         start = at(ctx, "recording/file", 0)
         if start["list.value"] != start_name + " · On":

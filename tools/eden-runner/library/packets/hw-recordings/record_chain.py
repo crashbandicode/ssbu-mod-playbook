@@ -16,9 +16,8 @@ from recording_library import at, keyboard_cursor, section, type_name
 
 
 def active(ctx, identifier, target_role="player"):
-    role = menu(ctx)["recording.page.role"]
     lib = macros(ctx)
-    focus_macro(ctx, identifier, target_role, lib)
+    _, role = focus_macro(ctx, identifier, target_role, lib)
     file_menu = enter_macro(ctx)
     action = at(ctx, "recording/file", active_row(int(file_menu["list.count"]), lib[identifier].get("kind") == "chain"))
     if action["list.value"] != "Off" and not action["list.value"].startswith("On"):

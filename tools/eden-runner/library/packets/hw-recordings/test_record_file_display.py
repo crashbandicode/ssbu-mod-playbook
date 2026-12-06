@@ -34,13 +34,13 @@ class FileDisplay(unittest.TestCase):
                    "film_probe": {"duration": "3.000", "size": "1024"}}
         (ctx.row_dir / "recording-file-indicators-take.json").write_text(json.dumps(capture))
         self.addCleanup(close.assert_called_once_with, ctx, "cpu")
-        with (patch.object(display, "training", return_value={"recording.page.role": "cpu"}),
+        with (patch.object(display, "training", return_value={"recording.page.role": ""}),
               patch.object(display.batch, "load", return_value={"roles":{"player": identifier}}),
               patch.object(display.batch, "originals", return_value=baseline),
               patch.object(display.batch, "shared_owners", return_value=owned),
               patch.object(display, "file_bytes", side_effect=lambda _, path: files[path]),
               patch.object(display, "section", return_value={"list.count":save_count}),
-              patch.object(display, "focus_macro", return_value={"list.count":macro_count}),
+              patch.object(display, "focus_macro", return_value=({"list.count":macro_count}, "cpu")),
               patch.object(display, "enter_macro", return_value={"list":"recording/file", "list.index":"3"}),
               patch.object(display, "at", return_value={"list":"recording/file", "list.index":"0", "list.value":start}) as focus,
               patch.object(display, "close_file", close),
