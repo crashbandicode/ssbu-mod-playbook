@@ -62,9 +62,13 @@ def shield_ready(ctx, read):
 def shield_attack(ctx, move, start, read):
     facing = 1 if start[0]["lr"] > 0 else -1
     if move == 42:
-        with aimed(ctx, .5 * facing, 0):
-            tap_action(ctx, "attack", 88)
-        return []
+        samples = []
+        with aimed(ctx, .45 * facing, 0):
+            # The tap RPC queues the hold. Keep the tilt live through its game polls.
+            time.sleep(.25)
+            tap_action(ctx, "attack", 250)
+            observe(ctx, samples, read, .5)
+        return samples
     if move == 47:
         p.require(facing == 1, "the sealed right Smash requires P1 facing right")
         button = action_button(ctx, "attack") if routes.on_switch(ctx) else None
@@ -110,8 +114,8 @@ def on_shield_timing(ctx):
                     paired = partial(action_positions, ctx, start)
                     mark(f"{label} against a held shield")
                     samples = proof["samples"][label] = [start]
-                    air = shield_attack(ctx, move, start, paired)
-                    samples.extend(pair for pair in air if pair[0]["frame"] > start[0]["frame"])
+                    action_samples = shield_attack(ctx, move, start, paired)
+                    samples.extend(pair for pair in action_samples if pair[0]["frame"] > start[0]["frame"])
                     observe(ctx, samples, paired, 3)
                     proof["shield_contacts"][label] = shield_contact(samples, move)
                     mark(f"{label} native on-shield readout")

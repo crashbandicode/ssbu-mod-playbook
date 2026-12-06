@@ -3,7 +3,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 PACKETS = Path(__file__).resolve().parent / "library/packets"
 for name in ("tr-smoke", "hw-cpu-vis"):
@@ -34,6 +34,40 @@ class ShieldReadoutTests(unittest.TestCase):
                        [self.sample(102, 0, 30), self.sample(105, 42, 28)]):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                 rows.shield_contact([shield, *suffix], 42)
+
+    def test_forward_tilt_holds_direction_through_mapped_attack_and_sampling(self):
+        for facing in (1, -1):
+            with self.subTest(facing=facing):
+                ctx = Mock()
+                timeline = Mock()
+                timeline.attach_mock(ctx.call, "dispatch")
+                start = self.sample(101, 0, 28)
+                start[0]["lr"] = facing
+                motion = [self.sample(103, 42, 28), self.sample(108, 42, 30)]
+                read = Mock()
+
+                def add_samples(_ctx, samples, _read, _seconds):
+                    samples.extend(motion)
+
+                with (patch.object(rows.routes, "on_switch", return_value=False),
+                      patch.object(rows.time, "sleep") as sleep,
+                      patch.object(rows, "observe", side_effect=add_samples) as observe):
+                    timeline.attach_mock(sleep, "wait")
+                    timeline.attach_mock(observe, "sample")
+                    samples = rows.shield_attack(ctx, 42, start, read)
+
+                self.assertEqual(timeline.mock_calls, [
+                    call.dispatch("input.stick", {"stick": "left", "x": .45 * facing,
+                                                  "y": 0, "lease_ms": 1300}),
+                    call.wait(.25),
+                    call.dispatch("input.button", {"button": "a", "state": "tap",
+                                                   "duration_ms": 250, "lease_ms": 550}),
+                    call.sample(ctx, motion, read, .5),
+                    call.dispatch("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100}),
+                ])
+                self.assertEqual(samples, motion)
+                self.assertEqual(rows.shield_contact([start, *samples], 42),
+                                 {"attack_frame": 103, "shieldstun_frame": 108})
 
     def test_neutral_air_waits_for_the_fenced_air_situation(self):
         ctx = Mock()
