@@ -11,15 +11,32 @@
     ]
   },
   "kirby-tilt-up-2-page": {
-    "evidence": "recording-drill-footer/native-focused-combo.png",
-    "frame_sha256": "2d619977093aa19b1b8b2f5da77873272cfd6d3eb725cf59534b9e1b2088de3f",
-    "crop_sha256": "afc0395fb26f43dabb5aa167257a130ae03fe96d4ed5701cb0bd9fd257685306",
-    "roi_1280x720": [
-      357,
-      390,
-      1226,
-      409
-    ]
+    "viewports": {
+      "1280x720": {
+        "evidence": "recording-drill-footer/native-focused-combo.png",
+        "frame_sha256": "2d619977093aa19b1b8b2f5da77873272cfd6d3eb725cf59534b9e1b2088de3f",
+        "crop_sha256": "afc0395fb26f43dabb5aa167257a130ae03fe96d4ed5701cb0bd9fd257685306",
+        "roi_1280x720": [
+          357,
+          390,
+          1226,
+          409
+        ],
+        "file": "kirby-tilt-up-2-page.png"
+      },
+      "1920x1080": {
+        "evidence": "recording-shared-combo/offline-075652Z-641600-qualified-kirby-tilt-up-2-page.png",
+        "frame_sha256": "ed97ea6d5300f90b0deb1a37e70b68c0273a1460d6e9f56501fe72ab36fc6c09",
+        "crop_sha256": "2ea98323be9fcd15cf19d376d13465e3134478db716767ec4bb18ebf805ebd68",
+        "roi_1280x720": [
+          357,
+          390,
+          1226,
+          409
+        ],
+        "file": "kirby-tilt-up-2-page-1920x1080.png"
+      }
+    }
   },
   "combo-1-file-crumb": {
     "evidence": "recording-other-fighter/native-prompt-cutoff.png",

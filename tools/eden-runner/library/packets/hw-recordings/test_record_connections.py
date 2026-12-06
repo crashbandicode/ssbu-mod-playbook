@@ -113,6 +113,58 @@ class Connections(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "fresh same-boot"):
                     subject.verify_combo_label(ctx, Mock(), before, "combo-1", "page")
 
+    def test_kirby_title_is_exact_for_each_registered_capture_size(self):
+        samples = HERE.parents[2] / "test-data"
+        with tempfile.TemporaryDirectory() as tmp:
+            still = Path(tmp) / "native.png"
+            ctx = Mock()
+            ctx.runner.base = HERE
+            ctx.shot.return_value = still
+            before = SimpleNamespace(block={"boot": "same", "frame": 108}, connection=0, values={"ack": "12"})
+            ctx.runner._still_record.side_effect = lambda path: {
+                "status": "fresh", "boot": "same", "frame": 108,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            }
+
+            def verify(frame):
+                frame.save(still)
+                return subject.verify_combo_label(ctx, Mock(), before, subject.KIRBY_ID, "page")
+
+            with (patch.object(subject, "save") as save,
+                  patch.object(subject.routes, "_tr_current", return_value=before)):
+                for height in (720, 1080):
+                    def scaled(*coordinates):
+                        return tuple(x * height // 720 for x in coordinates)
+
+                    native = Image.new("RGB", scaled(1280, 720))
+                    with Image.open(samples / f"kirby-focused-card-{height}.png") as card:
+                        native.paste(card, scaled(346, 386))
+                    with self.subTest(height=height, label="genuine"):
+                        self.assertIs(verify(native), before)
+                        receipt = save.call_args.args[2]
+                        self.assertEqual((receipt["viewport"], receipt["distance"]),
+                                         (f"{native.width}x{native.height}", 0.0))
+                    for variant in ("Mario", "blank", "missing digit", "appended digit"):
+                        changed = native.copy()
+                        if variant in ("Mario", "blank"):
+                            changed.paste("#0d0d0d", scaled(357, 390, 500, 409))
+                            if variant == "Mario":
+                                with Image.open(HERE / "refs/combo-1-page.png") as mario:
+                                    changed.paste(mario.crop((0, 0, 80, 19)).resize(scaled(80, 19)),
+                                                  scaled(357, 390))
+                        elif variant == "missing digit":
+                            changed.paste("#0d0d0d", scaled(447, 390, 462, 409))
+                        else:
+                            changed.paste(native.crop(scaled(447, 390, 462, 409)), scaled(466, 390))
+                        with self.subTest(height=height, label=variant), self.assertRaisesRegex(
+                                RuntimeError, "did not identify"):
+                            verify(changed)
+                # Even an exact copy of the 1080p raster must fail in a 720p capture.
+                with self.assertRaisesRegex(RuntimeError, "did not identify"):
+                    verify(native.resize((1280, 720), Image.Resampling.BOX))
+                with self.assertRaisesRegex(RuntimeError, "unregistered.*viewport"):
+                    verify(native.resize((1600, 900)))
+
     def test_link_title_arrow_and_neutral_release_are_insufficient(self):
         def combo(events):
             return {"recorded_on":"Mario","name":"Example", "links":[{"from":"aerial","to":"aerial",
