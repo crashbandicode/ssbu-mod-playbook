@@ -29,8 +29,10 @@ def save(ctx, label, data):
 
 
 def settings(ctx):
-    source = "settings" if routes.on_switch(ctx) else "sdmc:ultimate/TrainingRooms/settings.json"
-    return json.loads(routes.instance_path(ctx, source).read_bytes())["menu"]
+    if routes.on_switch(ctx):
+        return json.loads(routes._fetch_settings(ctx))["menu"]
+    path = routes.instance_path(ctx, "sdmc:ultimate/TrainingRooms/settings.json")
+    return json.loads(path.read_bytes())["menu"]
 
 
 def menu(ctx, cap=6):
@@ -172,14 +174,20 @@ def held(ctx, *buttons, until=3500):
     acquired = []
     try:
         for button in buttons:
+            acquired.append(button)
             ctx.call("input.button", {"button": button, "state": "press",
                                       "duration_ms": until, "lease_ms": until})
-            acquired.append(button)
         yield
     finally:
+        failures = []
         for button in reversed(acquired):
-            ctx.call("input.button", {"button": button, "state": "release",
-                                      "duration_ms": 1, "lease_ms": 150})
+            try:
+                ctx.call("input.button", {"button": button, "state": "release",
+                                          "duration_ms": 1, "lease_ms": 150})
+            except Exception as error:
+                failures.append(f"{button}: {error}")
+        if failures:
+            raise RuntimeError(f"could not confirm chord release: {failures}")
 
 
 def speed_popup(ctx, label, prior=None):
@@ -188,7 +196,8 @@ def speed_popup(ctx, label, prior=None):
         header = values.get("notice.header", "")
         choice = values.get("notice.body", "").strip("\ue07b\ue07c \t")
         current = prior is None or (block["boot"] == prior["boot"] and block["rev"] > prior["rev"])
-        expected = header != "Game speed" if label is None else header == "Game speed" and choice == label
+        labels = label if isinstance(label, tuple) else (label,)
+        expected = header != "Game speed" if label is None else header == "Game speed" and choice in labels
         return (not block["filtered"] and current and expected
                 and values.get("scene") == "training" and values.get("open") == "0"), str(values)
 
@@ -214,13 +223,33 @@ def speed_sample(ctx, boot):
     }
 
 
-def speed(ctx, direction, expected):
+SPEED_LABELS = ("1/4", "1/2", "2/3", "x1")
+
+
+def speed_chord(ctx):
     require(settings(ctx)["game_speed"] == [int(i in (5, 8)) for i in range(16)],
               "card speed chord was not R+D-pad Up")
+    return held(ctx, "r", "up", until=9000)
+
+
+def normal_speed(ctx, *, restore=False):
+    with speed_chord(ctx):
+        time.sleep(.24)
+        current = speed_popup(ctx, SPEED_LABELS if restore else "x1")
+        label = current["values"]["notice.body"].strip("\ue07b\ue07c \t")
+        for wanted in SPEED_LABELS[SPEED_LABELS.index(label) + 1:]:
+            ctx.press("right", 108)
+            current = speed_popup(ctx, wanted, current)
+    return speed_popup(ctx, None, current)
+
+
+def speed(ctx, direction, expected, *, on_open=None):
     opening_label, target_label = {("left", .25): ("x1", "1/4"), ("right", 1): ("1/4", "x1")}[direction, expected]
-    with held(ctx, "r", "up", until=9000):
+    with speed_chord(ctx):
         time.sleep(.24)
         opened = speed_popup(ctx, opening_label)
+        if on_open:
+            on_open()
         for _ in range(3):
             ctx.press(direction, 108)
         selected = speed_popup(ctx, target_label, opened)
@@ -355,11 +384,61 @@ def approach(ctx, read, distance=10, *, spacing=2):
 
 
 def set_option(ctx, page, row, kind, target, labels=None):
-    previous = settings(ctx)[row]
+    current = settings(ctx)
+    previous = current[row]
     require(len(previous) == len(target), f"{row}: unexpected width")
+    if kind == "number":
+        return set_number(ctx, page, row, previous, target, labels)
     if previous == target:
         return {"row": row, "before": previous, "after": target, "writer": "unchanged"}
+    delay_editor = kind == "checklist" and row in ("throw_delay", "pummel_delay", "fast_fall_delay")
+    if delay_editor:
+        require(not current[row + "_range"] and all(weight in (0, 1) for weight in previous),
+                f"{row}: inherited range or weights cannot be restored by ticking boxes")
     routes.tr_close(ctx)
+    writer = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
+    try:
+        return edit_option(ctx, page, row, kind, previous, target, labels, delay_editor)
+    except Exception:
+        # Closing commits the native menu. A lost tick acknowledgment can leave the
+        # old file visible until the writer runs. Fence that write before rollback.
+        routes.tr_close(ctx)
+        try:
+            routes._wait_writer(ctx, writer, time.monotonic() + 8)
+        except RuntimeError as error:
+            raise RuntimeError(f"{row}: edit unconfirmed after closing. Complete terminal baseline checkout.") from error
+        raise
+    finally:
+        writer.close()
+
+
+def set_number(ctx, page, row, previous, target, labels, numeric_baseline=None):
+    require(labels == tuple(map(str, range(len(target)))) and target.count(1) == sum(target) == 1
+            and previous.count(1) == sum(previous) == 1, f"{row}: invalid numeric selector")
+    wanted = target.index(1)
+    routes.tr_close(ctx)
+    try:
+        routes.tr_goto(ctx, page=page, path=[row])
+        def position(here):
+            value = here.values.get("list.value", "").strip(" <>")
+            require(here.values.get("row_id") == row and value in labels, f"{row}: unrecognized live selector")
+            return labels.index(value)
+        here = menu(ctx)
+        index = position(here)
+        if numeric_baseline:
+            require(previous.index(1) == index, f"{row}: live selector and saved baseline differ")
+            numeric_baseline(previous)
+        step = 1 if wanted > index else -1
+        button = "main-menu-right" if step == 1 else "main-menu-left"
+        for expected in range(index + step, wanted + step, step):
+            here = tap_menu(ctx, here, button)
+            require(position(here) == expected, f"{row}: selector did not reach {expected}")
+    finally:
+        routes.tr_close(ctx)
+    return {"row": row, "before": previous, "after": await_setting(ctx, row, target), "menu_value": str(wanted)}
+
+
+def edit_option(ctx, page, row, kind, previous, target, labels, delay_editor):
     routes.tr_goto(ctx, page=page, path=[row])
     here = menu(ctx)
     require(here.values.get("row_id") == row, f"wrong menu focus for {row}")
@@ -370,10 +449,7 @@ def set_option(ctx, page, row, kind, target, labels=None):
         for _ in labels:
             if value == wanted:
                 break
-            direction = "main-menu-right"
-            if kind == "number" and labels.index(value) > labels.index(wanted):
-                direction = "main-menu-left"
-            here = tap_menu(ctx, here, direction)
+            here = tap_menu(ctx, here, "main-menu-right")
             require(here.values.get("row_id") == row, f"left dropdown {row}")
             value = here.values.get("list.value", "").strip(" <>")
         require(value == wanted, f"{row}: live dropdown did not reach {wanted}")
@@ -390,14 +466,25 @@ def set_option(ctx, page, row, kind, target, labels=None):
                 here = tap_menu(ctx, here, "tap-a1")
             cursor = index
         tap_menu(ctx, here, "tap-b1")
-    elif kind == "checklist" and row in ("throw_delay", "pummel_delay", "fast_fall_delay"):
+    elif delay_editor:
         here = tap_menu(ctx, here, "tap-a1")
-        depth = routes._tr_depth(here)
-        io = routes.BridgePickerIO(ctx)
-        for index, (old, new) in enumerate(zip(previous, target)):
-            if old != new:
-                here = routes._tr_editor_move(io, here, index, len(target), depth, time.monotonic() + 30)
-                here = tap_menu(ctx, here, "tap-a1")
+        count = len(target) + 2  # The two range handles follow the delay ticks.
+        def cursor(here):
+            fields = here.values
+            require(fields.get("list") == f"popup/{row}" and fields.get("list.count") == str(count),
+                    f"{row}: wrong native delay list")
+            return int(fields["list.index"])
+        index = cursor(here)
+        for wanted, (old, new) in enumerate(zip(previous, target)):
+            if old == new:
+                continue
+            for _ in range((wanted - index) % count):
+                here = tap_menu(ctx, here, "main-menu-down")
+                index = (index + 1) % count
+                require(cursor(here) == index, f"{row}: delay cursor did not advance by one")
+            require(cursor(here) == wanted, f"{row}: wrong tick before selection")
+            here = tap_menu(ctx, here, "tap-a1")
+            require(cursor(here) == wanted, f"{row}: delay tick focus changed")
         tap_menu(ctx, here, "tap-b1")
     else:
         return routes.tr_set(ctx, page=page, path=[row], kind=kind, value=target)["verified"]
@@ -443,8 +530,13 @@ def restoring(ctx, proof):
 
     def set_value(row, picks, kind="checklist", page=CPU, labels=None):
         original = settings(ctx)[row]
-        old.setdefault(row, (page, row, kind, original, labels))
+        def remember(value):
+            old.setdefault(row, (page, row, kind, value, labels))
         target = [int(i in picks) for i in range(len(original))]
+        if kind == "number" and row not in old:
+            changes.append(set_number(ctx, page, row, original, target, labels, numeric_baseline=remember))
+            return
+        remember(original)
         if row == "hitbox_vis":
             target[3] = original[3]
         changes.append(set_option(ctx, page, row, kind, target, labels))
@@ -453,9 +545,12 @@ def restoring(ctx, proof):
     finally:
         failures = []
         for args in reversed(tuple(old.values())):
-            try:
-                changes.append({"restore": set_option(ctx, *args)})
-            except (RuntimeError, ValueError, OSError) as error:
-                failures.append(str(error))
+            for attempt in range(2):
+                try:
+                    changes.append({"restore": set_option(ctx, *args)})
+                    break
+                except Exception as error:
+                    if attempt:
+                        failures.append(f"{args[1]}: {error}")
         if failures:
             raise RuntimeError(f"option restoration failed: {failures}")
