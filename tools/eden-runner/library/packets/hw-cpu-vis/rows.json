@@ -1337,6 +1337,97 @@
         }
       ],
       "outcome": "visual"
+    },
+    {
+      "id": "frame-advantage-on-shield",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [
+        "tr.menu:open",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "tr.practice:phase"
+      ],
+      "steps": [
+        {
+          "run": "rows_menu_b3.py:on_shield_timing",
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "deluxe-menu-input",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:recording.popup.open",
+        "ssbu.ui:screen"
+      ],
+      "steps": [
+        {
+          "run": "rows_menu_b3.py:deluxe_menu_input",
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "cpu-fixed-seats",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [
+        "tr.menu:open",
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "ssbu.ui:focus.id"
+      ],
+      "steps": [
+        {
+          "run": "rows_seats_b3.py:run",
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "cycle_preload.ini",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
     }
   ]
 }

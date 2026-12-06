@@ -57,7 +57,10 @@ def materialize(out, instance, tree, bridge_tree, pins, hardware=False, *, commi
     smash_segments(src, out, plan)
     for name in ("cloud.py", "save_support.py"):
         shutil.copyfile(src.with_name("hw-saves") / name, out / name)
-    shutil.copyfile(src.with_name("tr-smoke") / "c_predicates.py", out / "c_predicates.py")
+    for name in ("roster.py", "preload.py"):
+        shutil.copyfile(src.with_name("hw-roster") / name, out / name)
+    for name in ("c_predicates.py", "course_io.py", "editor_hooks.py", "record-binding.json"):
+        shutil.copyfile(src.with_name("tr-smoke") / name, out / name)
     (out / "card-pins.json").write_text(json.dumps(lineup, indent=2) + "\n", encoding="utf-8")
     (out / "rows.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
     return plan
