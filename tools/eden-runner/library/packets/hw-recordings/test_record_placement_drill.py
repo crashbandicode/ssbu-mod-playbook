@@ -20,6 +20,25 @@ def positions(x):
 
 
 class PlacementDrill(unittest.TestCase):
+    def test_foreign_jab_calibration_needs_this_facing_pair_and_real_damage(self):
+        before = positions(31.8)
+        for index, kind, facing in ((0, 9, 1), (1, 2, -1)):
+            before["positions"][index].update(kind=kind, lr=facing, frame=12, status=0, situation=0)
+        for key, value in (("dmg", 0), ("kind", 99), ("frame", 12)):
+            after = copy.deepcopy(before)
+            for body in after["positions"].values():
+                body["frame"] = 19
+            after["positions"][1]["dmg"] = 2
+            after["positions"][1][key] = value
+            self.assertIsNone(drill.jab_contact(before, after, (9, 2)))
+        hit = copy.deepcopy(before)
+        for body in hit["positions"].values():
+            body["frame"] = 19
+        hit["positions"][1]["dmg"] = 2
+        self.assertEqual(drill.jab_contact(before, hit, (9, 2)), 40 - 31.8)
+        before["positions"][0]["lr"] = -1
+        self.assertIsNone(drill.jab_contact(before, hit, (9, 2)))
+
     def test_check_uses_both_live_poses_and_both_reset_positions(self):
         before = {"reset": positions(-40), "play": positions(-50)}
         after = {"reset": positions(-40), "play": positions(-45)}

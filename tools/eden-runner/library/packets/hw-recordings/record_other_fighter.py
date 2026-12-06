@@ -26,6 +26,36 @@ def check_attempt(identifier, kinds, before, hit, drill):
         raise RuntimeError("The two physical jabs did not damage the CPU")
 
 
+def jab_contact(before, after, kinds):
+    a, b = (before["positions"][i] for i in (0, 1))
+    c, d = (after["positions"][i] for i in (0, 1))
+    dx = float(b["x"]) - float(a["x"])
+    if (tuple(int(v["kind"]) for v in (a, b)) != kinds or tuple(int(v["kind"]) for v in (c, d)) != kinds
+            or int(c["frame"]) <= int(a["frame"]) or c["frame"] != d["frame"] or a["frame"] != b["frame"]
+            or a["y"] != b["y"] or dx * float(a["lr"]) <= 0 or dx * float(b["lr"]) >= 0
+            or any(int(v["status"]) or int(v["situation"]) for v in (a, b))
+            or float(d["dmg"]) <= float(b["dmg"])):
+        return None
+    return abs(dx)
+
+
+def calibrate_jab(ctx, characters):
+    kinds = tuple(routes.fighter_entry(name)["kind"] for name in characters)
+    stage = routes.wait_native(ctx, lambda state: state.get("stage") == 0, fresh=("fighters",))["stage"]
+    def probe(before, until):
+        ctx.press(controls(ctx)["attack"], 133)
+        while True:
+            after = pair(ctx)
+            reach = jab_contact(before, after, kinds)
+            if reach is not None:
+                return save(ctx, "foreign-jab-calibration", {"characters": characters, "stage_id": stage,
+                            "build": ctx.runner.plan["target"]["plugin"], "before": before, "hit": after,
+                            "separation": reach, "attack_ms": 133})
+            if time.monotonic() >= until or int(after["positions"][0]["status"]) == 0:
+                return None
+    return contact_setup(ctx, characters, face_target=True, probe=probe)["separation"]
+
+
 def restore_fighter(ctx, original, cpu, trial):
     current = pair(ctx)["positions"]
     kinds = tuple(int(current[seat]["kind"]) for seat in (0, 1))
@@ -72,7 +102,9 @@ def other_fighter(ctx, identifier=None, sha256=None):
             cleanup.callback(restore_fighter, ctx, p1, cpu, luigi)
             change(ctx, 0, "Luigi", cpu["kind"])
         # Set up contact before accepting the drill. A reset afterwards can reset the grade state.
-        ready = contact_setup(ctx, ("Luigi", cpu["name"]), face_target=True)
+        characters = ("Luigi", cpu["name"])
+        reach = calibrate_jab(ctx, characters)
+        ready = contact_setup(ctx, characters, face_target=True, measured_reach=reach)
         header(ctx, "before-foreign-drill", False)
         focused = focus_combo(ctx, identifier)
         menu(ctx, **{"list":"recording/page/9/1", "list.count":focused["list.count"],

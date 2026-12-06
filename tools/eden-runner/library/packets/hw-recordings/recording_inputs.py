@@ -25,7 +25,7 @@ def combo_approach_step(bodies):
     return "ready", 0
 
 
-def contact_setup(ctx, characters, *, face_target=False):
+def contact_setup(ctx, characters, *, face_target=False, probe=None, measured_reach=None):
     ctx.play("quick-reset")
     until = time.monotonic() + 8
     while True:
@@ -52,6 +52,18 @@ def contact_setup(ctx, characters, *, face_target=False):
             for p in (p1, cpu))
         if settled:
             action, direction = combo_approach_step(result["positions"]) if face_target else ("ready", 0)
+            if p1["y"] == cpu["y"] and (probe is not None or measured_reach is not None):
+                direction = 1 if dx > 0 else -1
+                if dx * float(p1["lr"]) < 0:
+                    action = "turn"
+                elif dx * float(cpu["lr"]) < 0:
+                    if probe is not None:
+                        hit = probe(result, until)
+                        if hit is not None:
+                            return hit
+                        action = "walk"
+                    else:
+                        action = "ready" if abs(dx) <= measured_reach else "walk"
             if action == "walk":
                 ctx.stick(direction * .55, 0, ms=240)
             elif action == "jump":
