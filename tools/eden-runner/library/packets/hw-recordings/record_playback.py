@@ -114,7 +114,7 @@ def playback_boot(ctx):
     import routes
     io = routes.BridgePickerIO(ctx)
     try:
-        return io.read("tr.menu", 8).clock[0]
+        return io.read("tr.menu", 8).block["boot"]
     finally:
         io.cursor.close()
 

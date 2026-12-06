@@ -24,6 +24,17 @@ class RecordedSaveTests(unittest.TestCase):
                          "situation": a["situation_kind"], "frame": 65}
                      for i, a in enumerate((self.new["player"], self.new["cpu"]))}
 
+    def test_tr_menu_boot_does_not_require_native_picker_observation(self):
+        from types import SimpleNamespace
+        import routes
+        from record_playback import playback_boot
+        from native_picker import Sample
+        sample = Sample({"name":"tr.menu", "boot":"0x1234", "rev":1, "values":{"scene":"training"}}, 0)
+        with patch.object(routes, "BridgePickerIO") as observer:
+            observer.return_value.read.return_value = sample
+            self.assertEqual(playback_boot(SimpleNamespace()), "0x1234")
+            observer.return_value.cursor.close.assert_called_once()
+
     def test_first_pass_is_bound_to_boot_both_files_and_contact(self):
         from record_playback import verify_single
         target = {"id": "macro-2", "sha256": "a", "start": "macro-2-start", "start_sha256": "b", "frames": 15}
