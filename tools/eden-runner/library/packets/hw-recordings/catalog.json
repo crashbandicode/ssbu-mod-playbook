@@ -165,6 +165,13 @@
       "coverage": "With Player Swapping Off, Keep leaves Luigi in play and Switch replaces Luigi with the Mario recorded in combo-1. Restore the original player and CPU.",
       "review": "In drill-fighter-choices at keep-answer and switch-answer confirm the native question and its highlighted answer; compare the two native-pair cues with the measured identities in drill-fighter-choice-proof.json. Submit the original film name and cue time with record-read.",
       "remaining": "Flight and signed film read required."
+    },
+    {
+      "procedure": "#30",
+      "row": "recording-hot-five",
+      "coverage": "Promote Macro 1 into a full hot five. Check both active roles, complete insertion and eviction, unchanged native focus and recording-index bytes after Y, and restoration of Place first and both active roles.",
+      "review": "In recording-hot-five read the cold name at cold-recording-before-use. At new-first-row-before-y and same-first-row-after-y confirm the same name is first and the visible hot entries retain their order while Place first changes. Read the complete hot five and eviction from recording-hot-proof.json. Submit the original film basename and actual cue time with record-read.",
+      "remaining": "Read the visible name and separator at the three cues in the original movie. The plain-popup provider publishes its focus index and count."
     }
   ]
 }

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -297,11 +298,10 @@ class PlacementSetupCheckout(unittest.TestCase):
 class PlacementClaim(unittest.TestCase):
     def test_changed_last_member_or_failed_take_validation_leaves_both_ledgers_untouched(self):
         batch = placement.batch
-        ctx = Mock()
         good = {MACRO: b"macro", TRACK: b"track", START: ORIGINAL}
         changed = {**good, START: b"substituted save"}
         with TemporaryDirectory() as directory:
-            ctx.runner.session_checks.directory = Path(directory)
+            ctx = SimpleNamespace(runner=SimpleNamespace(boot_directory=Path(directory)))
             batch.write(ctx, {"files": {path: {"row": placement.ROW, "state": "reserved"} for path in good}})
             batch.mark_shared(ctx, {MACRO: "admitted-hash"})
             journals = (batch.journal(ctx), Path(directory) / "parity-owned-files.json")

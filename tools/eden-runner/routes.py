@@ -2837,6 +2837,71 @@ def wait_native(ctx, test, cap=10.0, fresh=(), every=0.25, *, roster_entries=())
         time.sleep(every)
 
 
+def fenced_room_fighters(ctx, boot, after_frame, cap=8, *, stage=0):
+    """Read the native host and practice CPU from one current room fighter snapshot."""
+    capture = _effect_capture_start(ctx)
+    if capture[3] != boot:
+        raise RuntimeError('Solo-room fighter read crossed a bridge boot')
+    io = BridgePickerIO(ctx)
+    fenced = False
+    scene = reply_frame = None
+    bodies = {}
+    start = re.compile(r'\[Bridge\] req fighters result=ok frame=(\d+) wall=\d+$')
+    end = re.compile(r'\[Bridge\] fighters entries=0x([0-9a-f]+) ')
+    cpu_flag = re.compile(r'\bcpu=([01])(?: |$)')
+
+    def consume(line, boundary):
+        nonlocal fenced, scene, reply_frame
+        if boundary and fenced:
+            raise RuntimeError('Bridge continuity changed during the solo-room fighter read')
+        if match := native_picker_io.PROVIDERS_FENCE.search(line):
+            if match[1] != boot:
+                raise RuntimeError('Solo-room fighter read crossed a bridge boot')
+            if fenced:
+                raise RuntimeError('Ambiguous providers fence in solo-room fighter read')
+            fenced = True
+            return None
+        if not fenced:
+            return None
+        if reply_frame is None and switch_hw.SCENE.search(line):
+            scene = switch_hw.parse_bridge_state([line])['scene']
+        elif match := start.search(line):
+            if reply_frame is not None:
+                raise RuntimeError('Ambiguous fighters reply in solo-room fighter read')
+            reply_frame = int(match[1])
+        elif reply_frame is not None and (match := switch_hw.FIGHTER.search(line)):
+            entry = int(match[1])
+            if entry in (0, 4):
+                body = switch_hw.parse_bridge_state([line])['fighters'][entry]
+                cpu = cpu_flag.search(line)
+                bodies[entry] = {**body, 'cpu': int(cpu[1]) if cpu else None}
+        elif reply_frame is not None and (match := end.search(line)):
+            tail = switch_hw.SUFFIX.search(line)
+            frame = int(tail[1]) if tail else -1
+            mask = int(match[1], 16)
+            if (scene is None or scene.get('class') != 'local_wireless'
+                    or scene.get('ldn') != 'access_point_created' or not scene.get('init')
+                    or scene.get('battle') is not True or scene.get('netplay') is not False
+                    or type(scene.get('frame')) is not int
+                    or not after_frame <= scene['frame'] <= reply_frame <= frame):
+                raise RuntimeError(f'No current native local-wireless host battle: {scene}')
+            if mask & 0x11 != 0x11 or bodies.keys() != {0, 4} or any(
+                body['frame'] != frame or body['kind'] < 0 or body['status'] < 0 or body['dead'] != 0
+                or body['cpu'] != (entry == 4) or (entry == 0 and body['situation'] != 0)
+                or not all(math.isfinite(body[key]) for key in ('x', 'y'))
+                for entry, body in bodies.items()
+            ):
+                raise RuntimeError(f'No same-frame live P1 human and practice CPU: {bodies} (mask=0x{mask:x})')
+            return {'scene': scene, 'fighters': bodies, 'frame': frame}
+        return None
+
+    native = io._request(('providers', 'scene', 'fighters'), cap, consume)
+    observed_stage = switch_hw.parse_bridge_state(_effect_capture_stages(capture)).get('stage')
+    if observed_stage != stage:
+        raise RuntimeError(f'Solo-room native stage reads {observed_stage!r}, expected {stage}')
+    return {**native, 'stage': observed_stage}
+
+
 def wait_scene(ctx, cls, cap=30.0):
     """Wait on the bridge's own scene class (protocol v2: training, local_vs, menu, local_wireless, internet_online,
     unknown) instead of blind pad timing; returns the scene (mode, melee, init, ldn, class, frame)."""
@@ -3032,7 +3097,7 @@ def select_screen(ctx, cap=2.5):
 _PLACED_IDENTITY = ('placed.at', 'placed.kind', 'placed.name', 'placed.form')
 
 
-def _take_back_training_token(io, state):
+def _take_back_training_token(io, state, *, direct_main=()):
     until = time.monotonic() + 9
     tile = native_picker.wait_sample(io, native_picker.TILE, until)
     native_picker.same_epoch(state, tile, in_flight=True)
@@ -3089,7 +3154,7 @@ def _take_back_training_token(io, state):
             ui = native_picker.wait_scene_transition(
                 io, before, until, TRAINING_CSS, TRAINING_SSS, label='Training return',
                 pending_destinations=(*_TRAINING_SSS_SETTLING, _GAMES_TRAINING_SETTLING),
-                additional_targets=(GAMES_TRAINING,), accept_source=True,
+                additional_targets=(GAMES_TRAINING, *direct_main), accept_source=True,
             )
             io.finish()
             return ('css-token-back' if _fields_match(ui, TRAINING_CSS) else 'css'), ui
@@ -3100,37 +3165,49 @@ def _take_back_training_token(io, state):
     ui = native_picker.wait_scene_transition(
         io, before, until, TRAINING_CSS, TRAINING_SSS, label='Training return',
         pending_destinations=(*_TRAINING_SSS_SETTLING, _GAMES_TRAINING_SETTLING),
-        additional_targets=(GAMES_TRAINING,),
+        additional_targets=(GAMES_TRAINING, *direct_main),
     )
     io.finish()
     return 'css', ui
 
 
-def back_to_main(ctx, presses=10):
+def back_to_main(ctx, presses=10, *, solo_room=False):
     """Return through fenced Training owners, taking back a placed CSS token first."""
     looks = []
     io = BridgePickerIO(ctx)
     state = native_picker.wait_sample(io, native_picker.UI, time.monotonic() + 4)
-    if _fields_match(state, TRAINING_SCREEN):
+    quit_here = _fields_match(state, TRAINING_SCREEN)
+    if quit_here:
         quit_training(ctx)
         looks.append('training-quit')
         next_state = native_picker.wait_sample(io, native_picker.UI, time.monotonic() + 9)
         native_picker.same_epoch(state, next_state, in_flight=True)
         state = next_state
 
+    # This landing is specific to returning from our own Training quit for a solo room.
+    shell = {**_UNOWNED_FOCUS, 'screen': 'main_menu', 'focus': 'main_menu', 'screen.tab': 'unknown',
+             'screen.layer': 'unknown', 'screen.context': 'unknown', 'dashboard': 'unknown', 'input.ready': 'unknown'}
+    direct_main = (shell,) if quit_here and solo_room else ()
     # With Instant Back the CSS hold can return directly to Games & More.
-    # Its unowned shell grants no further input until the Training row qualifies.
+    # Existing returns still require the native Training row.
     return_edges = (
         (TRAINING_CSS, TRAINING_SSS, 'leave-css', 'css',
-         (*_TRAINING_SSS_SETTLING, _GAMES_TRAINING_SETTLING), (GAMES_TRAINING,)),
-        (TRAINING_SSS, GAMES_TRAINING, 'tap-b1', 'sss', (_GAMES_TRAINING_SETTLING,), ()),
+         (*_TRAINING_SSS_SETTLING, _GAMES_TRAINING_SETTLING), (GAMES_TRAINING, *direct_main)),
+        (TRAINING_SSS, GAMES_TRAINING, 'tap-b1', 'sss', (_GAMES_TRAINING_SETTLING,), direct_main),
         (GAMES_TRAINING, MAIN_TOP, 'tap-b1', 'games_and_more', (), ()),
     )
     for _ in range(presses):
         if _main_top(state):
             return _save(ctx, 'routes-back-to-main', {'looks': looks, **_navigation_receipt(state)})
+        if direct_main and _fields_match(state, shell):
+            known = tuple(_main_tab(tab) for tab in MAIN_TABS)
+            _, state = _watched_native_input(io, state, shell, known[0], 'tap-b1', time.monotonic() + 9,
+                                             route='solo room return', scene_change=True, additional_targets=known[1:])
+            io.finish()
+            return _save(ctx, 'routes-back-to-main', {'looks': [*looks, 'games_and_more'],
+                                                       **_navigation_receipt(state)})
         if _fields_match(state, TRAINING_CSS):
-            after_token = _take_back_training_token(io, state)
+            after_token = _take_back_training_token(io, state, direct_main=direct_main)
             if after_token is not None:
                 label, state = after_token
                 looks.append(label)
@@ -4268,23 +4345,43 @@ def _control_observer(ctx):
     return observer
 
 
-def waiting_speed_popup(ctx, direction, steps, opening, selected):
-    """Operate the existing R + Up speed control and release both buttons after each change."""
+@contextmanager
+def waiting_speed_chord(ctx):
     held = []
     try:
         for button in ("r", "up"):
-            ctx.call("input.button", {"button":button, "state":"press", "duration_ms":9000, "lease_ms":9000})
+            ctx.call("input.button", {"button": button, "state": "press", "duration_ms": 9000, "lease_ms": 9000})
             held.append(button)
         time.sleep(.240)
+        yield
+        time.sleep(.35)
+    finally:
+        failures = []
+        for button in reversed(held):
+            try:
+                ctx.call("input.button", {"button": button, "state": "release", "duration_ms": 1, "lease_ms": 150})
+            except Exception as error:
+                failures.append(f"{button}: {error}")
+        if failures:
+            raise RuntimeError(f"Could not release the room speed chord: {failures}")
+    time.sleep(.30)
+
+
+def waiting_speed_popup(ctx, direction, steps, opening, selected):
+    """Operate the existing R + Up speed control and release both buttons after each change."""
+    with waiting_speed_chord(ctx):
         opening()
         for _ in range(steps):
             ctx.press(direction, 108)
         selected()
-        time.sleep(.35)
-    finally:
-        for button in reversed(held):
-            ctx.call("input.button", {"button":button, "state":"release", "duration_ms":1, "lease_ms":150})
-    time.sleep(.30)
+
+
+def speed_choice(block):
+    body = block["values"].get("notice.body", "").strip()
+    for left, right in (("\ue07b", "\ue07c"), ("\ue20b", "\ue20c"), ("<", ">")):
+        if body.startswith(left) and body.endswith(right):
+            return body[1:-1].strip()
+    return body
 
 
 def verify_room_speed_series(series, restored):

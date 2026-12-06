@@ -23,6 +23,34 @@ The four timing and tether rows below ran on Eden with the v0.5.3 release file (
 | 97 · `dodge-staling-reset` | Not repaired after two rounds | Not yet run | First 155.62 s, 50.16 FPS. Repair 147.28 s, 57.83 FPS. Confirmation 150.58 s, 49.98 FPS. Zero encoder drops. | Every Off sample showed Spot Dodge (73 in the repair, 72 in confirmation). No transition was available to time. The On comparison and return to the native reset positions remain unverified. The final Off cue reported 42.98 guest FPS. |
 | 103 · `samus-tether-lifetime` | Not repaired after two rounds | Not yet run | First 195.24 s, 59.45 FPS. Repair 188.55 s, 59.78 FPS. Confirmation 145.66 s, 53.27 FPS. Zero encoder drops. | The earlier film showed the displayed tether disappearing between two captured images. In confirmation the row could not verify the mash trigger setting after closing the menu. It recorded no grab or pull, so removal on the first advanced game pose is unverified. No game-speed cue preceded the setup failure. |
 
+### Displays and Grid CPU on v0.5.3
+
+The XPS ran these seven rows in one Training session on published v0.5.3 with 21 plugins. Four display comparisons were graded from their registered Eden recordings. Air Dodge was graded from the native fighter samples. All seven await a shared Switch run.
+
+| Row | Eden | Wall time | Captured FPS | Encoder drops | Observation |
+| --- | --- | ---: | ---: | ---: | --- |
+| `display-hud` | PASS (graded) | 24.72 s | 59.93 | 0 | The portraits, percentages and pointers are visible at 1.0 s, absent at 7.4 s and back at 13.5 s. The Training panel and top strip stay visible. |
+| `display-reset` | PASS (graded) | 48.68 s | 54.3 | 0 | Link has 1.7% damage beside Pikachu at 22.2 s. At 25.8 s both fighters are back on their platforms at zero damage and both strip lanes are empty. |
+| `display-hit-hurt-grab` | PASS (graded) | 170.01 s | 56.54 | 0 | Grey hurtboxes and a pink-red jab appear at 29.78 s, a violet grab with grey own-body hurtboxes at 33.68 s, and ordinary fighter colours at 48.15 s. The grab whiffs. A successful hold and the exact first and last active frames remain untested. |
+| `display-fireball` | PASS (graded) | 157.43 s | 55.58 | 0 | At 24.05 and 24.15 s a pink disc travels with Mario’s fireball. At 35.11 s the Off trial shows the stock orange projectile. |
+| `display-ganondorf` | Not repaired | 211.31 s | 59.94 | 2 | Both Up Tilts whiffed from the same settled positions. Four sky-blue discs are visible with the display On at 29.95–31.25 s and absent at 49.95 s with it Off. The separate olive area and white direction marker remain unverified. |
+| `cpu-air-dodge` | PASS (machine) | 298.19 s | 59.96 | 0 | The matching Up Smashes raised CPU damage from 40% to 57.64% in both trials. The first sampled Up Air Dodge was 7.79 world units higher than Neutral. The row restored stock damage to zero. |
+| `cpu-di` | Not repaired | 252.10 s | 59.97 | 0 | The first Default and Up launches both took Mario from 80% to 98.64548%. The last sampled damage-flight positions differed by 10.14 horizontal units. The matched-progress check stopped the row before pairs two and three. The blue marker received no grade. |
+
+The reset recording captured 54.30 FPS while both game-speed reads were about 60 FPS. The cause of that capture-rate difference was not isolated.
+
+Packet `c9e98a6` used manifest SHA-256 `b0598b99e4f4b77652b0a0a04a11a71e5ee1647bf334ab8cf2df28f98abbeb0f`. The receipt digests below refer to the final row records.
+
+| Row | Original MP4 SHA-256 | Row receipt SHA-256 |
+| --- | --- | --- |
+| `display-hud` | `0980a54846290a05d99a58747da53384a2e09c51001db262313eee96476d7275` | `b359172bf03bd93982fe4da1221d4d64945724aa0e24c10fb47bbf8d4cb53e45` |
+| `display-reset` | `9475e49a9a9e3dc850fa18bed941865b86a497c275a5ef9e07ff8c854f88d556` | `50af0dd0d2933d7e2d6e7aeb5d50df10e93695625129f258346146f95122d003` |
+| `display-hit-hurt-grab` | `c90a7e2bb07d4057dab229bf9cba9d2bf0b02ffaf740b09a17a7c1e81a9b0a16` | `d6f5d622f58fa2e652f70bcd9bf63b2c24b88c0665288b74def724bc42d83155` |
+| `display-fireball` | `282d89a7b3a6977d864ac67d4982fae319035dba5bde9ca3ee46d5b8f1a750f5` | `a1b9b9f4ce1855f68fb438ab26ac5a3096a549eda6d6d1f761dff0b42d28c940` |
+| `display-ganondorf` | `d73549ec90db1bc93daf70caaf0e325ba7273d3b54ae9f59e43dccf4394b7eb8` | `b1b6c1dd2ea88dde8f2cabb4739f1a681bf06efb766532d77f9d068fcf42372b` |
+| `cpu-air-dodge` | `7a14c7eb021a2dfe5e19b583072fee725512e3b463ad63a13ab833f6812b568e` | `226a1b32df56dd2f3a491ab2dc9c276b71fff8f1f2ec72a87cbfa64b87f99433` |
+| `cpu-di` | `fb9967983c410f68ee07d44333860620b8a6b97bebdf48361564717b5023ea69` | `f3eb40f439dbde7b478266f6bd1d9b89c5018c1012f82a7017c5ac8d00126b4f` |
+
 ### CPU behaviour on v0.5.3
 
 The seven `hw-cpu-vis` rows ran on Ally on 2026-12-06 with published TrainingRooms v0.5.3 (`a0ce2f68`), published Windows Eden (`c651c88f`) and Bridge `45d142da` (NRO SHA-256 `82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b`). The run used the full lineup of 21 plugins and 599 assets. All seven first attempts cleared the native gates, the independent reader graded six original MP4s and the runner decided Throw. Every recording reported zero encoder drops. The run restored its baseline when it stopped.
@@ -48,6 +76,15 @@ The SHA-256 of the exact materialized `rows.json` was `93a1e247171b9b4a38c2ef5d4
 | `cpu-throw` | `aaf4f4336de0ebfb01aac0d70f741b3dda46571fe7b9d56870c75dae98f36e26` | `79b8806e4e664bb7c16c8dc3347c8851c051f5257a52ed59786b14d02fbbf1dc` |
 | `cpu-falling-aerial` | `0b285ed319400af51a5e17d0a40fce99fde3573d873e8434c338197e06e72101` | `48676c2f4253e6ddbaf6a2199d5e26b833d12addcc9e4770b4fea2beb0cd3539` |
 | `cpu-in-drift` | `92143de7d102ffbb365fea16a92bcc69b697c0fa4b232a10696042770357520b` | `b889f928a387b4333afd40729fa8bdfb49ca5d67631feeb2fd6d706529b09812` |
+
+### Training speed and stopwatch
+
+The speed packet ran on the v0.5.3 release file (`a0ce2f68`). [Training speed packet](../tools/eden-runner/library/packets/hw-training-speed/README.md)
+
+| Feature and row | Eden | Switch | Row wall time, captured FPS, encoder drops | Observation |
+| --- | --- | --- | --- | --- |
+| 81 · `training-speed-rates` | PASS (machine) | Not yet run | 17.28 s, 60.00 FPS, 0 drops | With Pikachu and Link on Battlefield and the speed popup closed, the CPU counter advanced by 152 in 2.473 s at x1 (61.46 callbacks/s), 96 in 2.411 s at 2/3 (39.82/s) and 74 in 2.415 s at 1/2 (30.64/s). The two slowed rates were 64.8% and 49.9% of x1. These intervals use the timestamps on the original counter replies. A low-priority test suite overlapped the measurement. At x1 the game reported 60.04 FPS, within 2.4% of the measured callback cadence. The original x1 choice was restored. `training-speed-rates-1080p-capture.mp4` |
+| 83 · `training-speed-stopwatch` | PASS (graded) | Not yet run | 14.37 s, 59.91 FPS, 0 drops | The six registered stills and matching closed-popup film cues show the stopwatch at 2/3 (2.284 s), 1/2 (3.546 s), 1/4 (4.779 s), 1 Frame (Press ZL, 6.012 s) and x1.5 (8.363 s). At x1 (9.579 s), the damage HUD remains visible and the stopwatch is absent. The original x1 choice was restored. `training-speed-stopwatch-1080p-capture.mp4` |
 
 ## TrainingRooms v0.5.2
 
@@ -117,12 +154,13 @@ Packet `hw-hitbox-choice` · 13 rows
 
 ## Recordings, playback and drills
 
-Packet `hw-recordings` · 11 rows
+Packet `hw-recordings` · 11 rows and one optional hot-list check
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
 | `recordings-training` | PASS (machine) | not yet run | Enter Training for the recording tests. |
 | `recording-popup-roles` | PASS (machine) | not yet run | The popup opened, switched from player to CPU and back, closed and restored the starting role. |
+| `recording-hot-five` (#30, optional) | PASS (graded) | not yet run | On v0.5.3, cold Macro 1 moved to the first row. The native hot list changed from 6, 5, 4, 3, 2 to 1, 6, 5, 4, 3. Y changed Place first from Off to On and kept the same selection and index bytes. The original flight restored the settings at title close. Live restoration in the revised row awaits confirmation. |
 | `recording-player-take` | PASS (graded) | not yet run | The player recording indicator appears. The reopened player tab lists the Pikachu recording and its matching start. `record-player-1080p-capture.mp4` |
 | `recording-player-replay` | PASS (machine) | not yet run | The early stop interrupted loop one and the second completed pass increased damage beyond the first. |
 | `recording-cpu-take` | PASS (graded) | not yet run | The CPU recording tint appears. The CPU tab lists the new Link recording and matching start and the player entry remains. `record-cpu-1080p-capture.mp4` |
@@ -135,7 +173,13 @@ Packet `hw-recordings` · 11 rows
 
 ## Solo room admission and return
 
-The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Waiting was never established. The four dependent rows (`solo-room-speed`, `solo-room-items`, `solo-room-panel` and `solo-room-return`) received no gameplay verdict.
+The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Those two boots ended before Waiting.
+
+The first follow-up reached top-level Main, Local Wireless and a single-host Waiting room. `solo-room-entry` passed. The old `solo-room-speed` check still required the fighter-manager values from the loading phase after the room had settled. The bridge returned 85 replies in 14.47 seconds, showing the same Waiting host with one member, no join request, and a live practice CPU. The final request timed out. The runner stopped before any speed change.
+
+The settled-room follow-up on Yoga used TrainingRooms v0.5.3 and playbook `66dd777a`. Entry and Speed passed from native reads and reviewed pictures. The six Game speed cues in `solo-room-five-game-speeds-1080p-capture.mp4` show x1, 2/3, 1/2, 1/4, 1 Frame and restored x1 in one Waiting room. Practice CPU callbacks were 60.31, 40.67, 30.42, 15.07, 0 and 61.41 per second. Eden reported median game FPS of 59.97 and 59.99 in the two x1 windows. The native MP4 captured at 60.00 FPS with zero drops, and no compiler was observed during the timed speed windows.
+
+`solo-room-items` enabled Lobby Items and confirmed the saved On setting. All 87 native item-manager samples in the 65-second window were empty. The runner restored Off and stopped before the partner panel, the motion and Leave dependency, and the return to Training. The earlier graded motion and Leave result remains in the console row table.
 
 On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
 

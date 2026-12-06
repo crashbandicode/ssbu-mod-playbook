@@ -7,7 +7,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from film import NATIVE_MP4_MAX_SECONDS
-from native import action_button, action_positions, approach, observe, play, restoring, roles, select_train, state, taking
+from native import action_button, action_positions, approach, observe, play, restoring, roles, training_fixture, state, taking
 from rows_cpu import mash, quiet_options
 import predicates as p
 import routes
@@ -116,9 +116,8 @@ def gap_is_smash_ready(pair):
 def grid_cpu(ctx, comparator):
     pair = ("Mario", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
     recording_seconds = NATIVE_MP4_MAX_SECONDS if comparator == "di" else 400
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "cpu-grid-" + comparator, recording_seconds) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             baseline = read()[1]["dmg"]
@@ -146,8 +145,6 @@ def grid_cpu(ctx, comparator):
                 play(ctx, "reset-lra")
                 time.sleep(.55)
                 proof["stock_damage_restore"] = stock_cpu_damage(ctx, read, round(baseline))
-    finally:
-        select_train(ctx)
     return proof
 
 
