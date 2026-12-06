@@ -14,7 +14,11 @@ import routes
 
 def observed_file(ctx, name, allow_absent=False):
     log = routes.instance_path(ctx, "bridge_log")
-    boot = routes.BridgePickerIO(ctx).read("ssbu.ui", 6).block["boot"]
+    io = routes.BridgePickerIO(ctx)
+    try:
+        boot = io.read("ssbu.ui", 6).block["boot"]
+    finally:
+        io.cursor.close()
     obs = Observations(log.parent, boot)
     obs.log = log
     digest = obs.file_digest(name, allow_absent=allow_absent)
@@ -44,8 +48,24 @@ def reserve(ctx, name, *, transaction_files=False):
     intent = {"row": Path(ctx.row_dir).name, "was_absent": True}
     paths = (name, name + ".tmp", name + ".bak") if transaction_files else (name,)
     owners = ledger(ctx, "parity-owned-files.json")
+    recordings = ledger(ctx, "recording-footprint.json").get("files", {})
+    occupied = {path.casefold() for path in (*original, *owners, *recordings)}
+    checks = getattr(ctx.runner, "session_checks", None)
+    closed = getattr(checks, "baseline", None)
+    if closed is None and isinstance(getattr(checks, "session", None), (str, Path)):
+        closed = Path(checks.session) / "data"
+    if isinstance(closed, (str, Path)):
+        manifest = json.loads((Path(closed) / "baseline.json").read_bytes())
+        if {path: item["sha256"] for path, item in manifest["files"].items()} != original:
+            raise RuntimeError("Save inventory differs from the admitted checkout")
+        dirs = manifest["directories"]
+        if parts[0] in occupied or any(path != parts[0] and path.casefold() == parts[0] for path in dirs):
+            raise RuntimeError("Save directory is occupied or has an ambiguous spelling")
+        occupied.update(path.casefold() for path in dirs)
     for path in paths:
-        if (path in original or (path in reserved and reserved[path] != intent) or path in owners
+        conflicts = any(prior.casefold() == path.casefold() and (prior != path or value != intent)
+                        for prior, value in reserved.items())
+        if (path.casefold() in occupied or conflicts
                 or observed_file(ctx, path, allow_absent=True) is not None):
             raise RuntimeError("name is already occupied: " + path)
     if any(path not in reserved for path in paths):

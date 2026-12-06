@@ -11,48 +11,22 @@ import cloud
 import native
 import routes
 from predicates import require
-from save_support import claim, near_pose, observed_file, reserve
+from save_support import near_pose
 
 MIRROR = ("None", "Alternate", "Random")
 DAMAGE = ("Default", "Save State", "Random Value")
 LOAD_EVENT = re.compile(r"^\[TrainingRooms\] save_state loaded .*?\bframe=(\d+)\b")
+DEAD = 181
+REBIRTH = 182
 
 
 @contextmanager
 def disposable(ctx, proof):
     records = cloud.saves(ctx)
     old = cloud.index(ctx).get("bound_save")
-    name = cloud.next_save(records)
-    path = "saves/" + name + ".json"
-    reserve(ctx, path)
-    attempted_input = False
-    try:
-        if old is not None:
-            attempted_input = True
-            cloud.binding(ctx, records, old, False)
-        require(cloud.index(ctx).get("bound_save") is None, "a numbered Save is still bound")
-        ctx.check_stop()
-        attempted_input = True
-        cloud.chord(ctx, "down")
-        end = time.monotonic() + 8
-        while (bound := cloud.index(ctx).get("bound_save")) is None and time.monotonic() < end:
-            ctx.check_stop()
-            time.sleep(.08)
-        require(bound == name, "native Save did not bind the reserved name")
-        raw = observed_file(ctx, path)
-        proof["numbered_save"] = {"path":path, "sha256":claim(ctx, path, raw), "before_binding":old}
-        records[name] = json.loads(raw)
+    with cloud.numbered_save(ctx, records, old) as (name, digest):
+        proof["numbered_save"] = {"path": f"saves/{name}.json", "sha256": digest, "before_binding": old}
         yield name, records
-        require(observed_file(ctx, path) == raw, "disposable Save bytes changed after Load")
-    finally:
-        if attempted_input:
-            bound = cloud.index(ctx).get("bound_save")
-            require(bound in (None, old, name), "another Save owns the binding during checkout")
-            if bound == name and name in records:
-                cloud.binding(ctx, records, name, False)
-            if old is not None and bound != old:
-                cloud.binding(ctx, records, old, True)
-            require(cloud.index(ctx).get("bound_save") == old, "original binding did not return")
 
 
 def expected_pair(saved, flip):
@@ -250,16 +224,20 @@ def ko_effect(pairs, saved, bound, loads=()):
     require(low["y"] < 0 and settled["situation"] == 0 and settled["status"] == 0,
             "P1 did not fall below the stage and settle")
     if bound:
-        require(len(loads) == 1 and loads[0] <= settled["frame"],
+        require(len(loads) == 1 and loads[0] < settled["frame"],
                 "the fall did not trigger one native load before P1 settled")
+        load = loads[0]
         falling = [body for body in bodies if body["y"] < 0 and body["situation"] == 2
-                   and body["status"] not in (181, 182) and body["frame"] < loads[0]]
+                   and body["status"] not in (DEAD, REBIRTH) and body["frame"] < load]
         require(falling, "no airborne fall was seen before the native load")
-        return {"lowest":low, "fall": min(falling, key=lambda body: body["y"]),
-                "loaded_frame":loads[0], "settled":settled,
+        first_fall = min(body["frame"] for body in falling)
+        dead = next((body for body in bodies if body["status"] == DEAD and first_fall < body["frame"] < load), None)
+        require(dead is not None, "no native DEAD transition followed the airborne fall before Load")
+        fall = min((body for body in falling if body["frame"] < dead["frame"]), key=lambda body: body["y"])
+        return {"lowest":low, "fall":fall, "dead":dead, "loaded_frame":load, "settled":settled,
                 "residuals":[near_pose(a,b) for a,b in zip(pairs[-1],expected_pair(saved,False))]}
     require(not loads, "a native load occurred without a bound Save")
-    respawn = next((i for i, a in enumerate(bodies) if i >= lowest and a["status"] in (181,182)), None)
+    respawn = next((i for i, a in enumerate(bodies) if i >= lowest and a["status"] in (DEAD, REBIRTH)), None)
     require(respawn is not None and respawn < len(bodies)-1, "stock KO and respawn were not observed")
     after = bodies[respawn+1:]
     require(all(a["x"] != saved["player"]["x"] for a in after) and after[-1]["x"] == 0,

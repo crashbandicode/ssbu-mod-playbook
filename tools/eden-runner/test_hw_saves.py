@@ -1,4 +1,6 @@
 import copy
+from contextlib import ExitStack, nullcontext
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -11,6 +13,7 @@ PACKETS = Path(__file__).resolve().parent / "library/packets"
 sys.path[:0] = [str(PACKETS/p) for p in ("hw-saves","hw-cpu-vis","tr-smoke")]
 import cloud
 import console_rows
+import named_setup
 from runner import StepContext
 import save_controls as controls
 import save_support
@@ -126,7 +129,8 @@ class StockSaves(unittest.TestCase):
             original = "saves/operator.json"
             disposable = "saves/save-1.json"
             inventory = {original: "original-digest"}
-            (baseline / "baseline.json").write_text(json.dumps({"files": inventory}))
+            (baseline / "baseline.json").write_text(json.dumps(
+                {"files": {original: {"sha256": inventory[original], "bytes": 64}}, "directories": {"": ["saves"], "saves": ["operator.json"]}}))
             (directory / "parity-session.json").write_text(json.dumps({"file_inventory": inventory}))
             checks = console_rows.RowChecks(baseline, directory, Mock())
             out = root / "packets/hw-saves/out"
@@ -148,12 +152,329 @@ class StockSaves(unittest.TestCase):
         ctx = Mock()
         with (patch.object(controls.cloud, "saves", return_value={}),
               patch.object(controls.cloud, "index", side_effect=[{}, {"bound_save": "operator"}]),
-              patch.object(controls, "reserve"), patch.object(controls.cloud, "chord") as chord,
+              patch.object(cloud, "reserve"), patch.object(controls.cloud, "chord") as chord,
               patch.object(controls.cloud, "binding") as binding):
             with self.assertRaisesRegex(ValueError, "still bound"), controls.disposable(ctx, {}):
                 self.fail("numbered Save accepted a live binding")
         chord.assert_not_called()
         binding.assert_not_called()
+
+    def test_unread_scratch_restores_original_or_empty_binding_after_save(self):
+        for entry in ("controls", "named", "cloud"):
+            for initially_bound in ((False,) if entry == "named" else (False, True)):
+                for failure in ("read", "claim", "parse"):
+                    with self.subTest(entry=entry, initially_bound=initially_bound, failure=failure):
+                        self.unfinished_save(entry, failure, initially_bound=initially_bound)
+
+    def test_foreign_native_binding_is_never_toggled_after_the_save_chord(self):
+        for entry in ("controls", "named", "cloud"):
+            with self.subTest(entry=entry):
+                self.unfinished_save(entry, "foreign", initially_bound=False)
+
+    def test_native_save_order_deduplicates_hot_and_sorts_cold_by_visible_case(self):
+        records = {key: {"name": name} for key, name in (
+            ("top", "Zebra"), ("b", "apple"), ("a", "apple"), ("upper", "Apple"), ("middle", "Lime"))}
+        self.assertEqual(cloud.order(records, ["missing", "top", "top"]),
+                         ["top", "upper", "middle", "a", "b"])
+
+    def test_duplicate_original_title_refuses_before_unbinding_or_saving(self):
+        records = {"old": {"name": "My Save"}, "other": {"name": "my  save"}}
+        with (patch.object(cloud, "reserve"), patch.object(cloud, "index", return_value={"bound_save":"old"}),
+              patch.object(cloud, "numbered_target", return_value=("test", 0, None)),
+              patch.object(cloud, "binding") as bind, patch.object(cloud, "chord") as chord):
+            with self.assertRaisesRegex(ValueError, "identify the original Save"), cloud.numbered_save(Mock(), records, "old"):
+                self.fail("Ambiguous original acquired a scratch Save")
+        bind.assert_not_called()
+        chord.assert_not_called()
+
+    def test_reserved_save_refuses_occupied_parent_or_transaction_sidecar_before_pad(self):
+        for extension in ("", ".bak", ".tmp"):
+            for known in (False, True):
+                with self.subTest(extension=extension, known=known), TemporaryDirectory() as base:
+                    root = Path(base)
+                    occupied = "saves/save-1.json" + extension
+                    session = {"file_inventory": {occupied: "original-digest"} if known else {}}
+                    (root / "parity-session.json").write_text(json.dumps(session))
+                    ctx = SimpleNamespace(row_dir=root / "out/save-row", runner=SimpleNamespace(out=root / "out"))
+                    with (patch.object(save_support, "observed_file", side_effect=lambda _, path, **kw:
+                                       b"prior" if not known and path == occupied else None),
+                          patch.object(cloud, "index") as index, patch.object(cloud, "chord") as chord):
+                        with self.assertRaisesRegex(RuntimeError, "already occupied"), cloud.numbered_save(ctx, {}, None):
+                            self.fail("Occupied slot acquired a scratch Save")
+                    index.assert_not_called()
+                    chord.assert_not_called()
+                    self.assertFalse((root / "parity-file-intents.json").exists())
+
+    def test_reserved_save_checks_closed_directory_and_other_recording_intents_case_insensitively(self):
+        for source in ("directory", "recording", "alias"):
+            with self.subTest(source=source), TemporaryDirectory() as base:
+                root = Path(base)
+                original = {}
+                (root / "parity-session.json").write_text(json.dumps({"file_inventory": original}))
+                dirs = {"": []}
+                name = "saves/save-1.json"
+                if source == "directory":
+                    dirs[name.upper() + ".TMP"] = []
+                elif source == "recording":
+                    (root / "recording-footprint.json").write_text(json.dumps(
+                        {"files": {name.upper() + ".BAK": {"state": "reserved", "row": "peer"}}}))
+                else:
+                    (root / "parity-file-intents.json").write_text(json.dumps(
+                        {name.upper(): {"was_absent": True, "row": "own"}}))
+                (root / "baseline.json").write_text(json.dumps({"files": {}, "directories": dirs}))
+                checks = SimpleNamespace(baseline=root, directory=root)
+                ctx = SimpleNamespace(row_dir=root / "out/own", runner=SimpleNamespace(session_checks=checks))
+                with patch.object(save_support, "observed_file", return_value=None):
+                    with self.assertRaisesRegex(RuntimeError, "already occupied"):
+                        save_support.reserve(ctx, name, transaction_files=True)
+                self.assertNotIn(name, save_support.ledger(ctx, "parity-file-intents.json"))
+
+    @staticmethod
+    def legacy_settings(slot):
+        return {"save_state_slot": [int(i == slot) for i in range(5)],
+                "save_state_save": [int(i in (6, 9)) for i in range(16)],
+                "save_state_load": [int(i in (6, 8)) for i in range(16)]}
+
+    def test_numbered_save_refuses_an_inherited_occupied_slot_for_either_role(self):
+        for role in cloud.NUMBERED_ROLES:
+            with self.subTest(role=role):
+                slot = 2
+                table = {seat: [{"fighter_kind": -1} for _ in range(5)] for seat in cloud.NUMBERED_ROLES}
+                table[role][slot] = {"fighter_kind": 8}
+                raw = json.dumps(table).encode()
+                admitted = {cloud.NUMBERED_PATH: hashlib.sha256(raw).hexdigest()}
+                with (patch.object(cloud, "index", return_value={}), patch.object(cloud, "reserve"),
+                      patch.object(cloud, "chord") as chord,
+                      patch.object(cloud.native, "menu", return_value=SimpleNamespace(block={"boot": "boot"})),
+                      patch.object(cloud.native, "settings", return_value=self.legacy_settings(slot)),
+                      patch.object(cloud, "observed_file", return_value=raw),
+                      patch.object(cloud, "ledger", side_effect=lambda _, name:
+                                   {"file_inventory": admitted} if name == "parity-session.json" else {})):
+                    with self.assertRaisesRegex(RuntimeError, f"slot 3 is occupied for {role}"):
+                        with cloud.numbered_save(Mock(), {}, None):
+                            self.fail("An inherited slot was overwritten")
+                chord.assert_not_called()
+
+    def test_numbered_save_reuses_only_current_same_boot_captures(self):
+        with TemporaryDirectory() as base:
+            root = Path(base)
+            (root / "parity-session.json").write_text('{"file_inventory":{}}')
+            ctx = Mock(instance={}, runner=SimpleNamespace(out=root / "out"))
+            table = {role: [{"fighter_kind": -1} for _ in range(5)] for role in cloud.NUMBERED_ROLES}
+            named = {}
+            records = {}
+            active = {"bound_save": None}
+            boot = "boot-1"
+            present = False
+            created = 0
+            slot = 2
+
+            def raw_table():
+                return json.dumps(table).encode()
+
+            def observed(_, path, **_options):
+                if path == cloud.NUMBERED_PATH:
+                    return raw_table() if present else None
+                return named[path]
+
+            def send(_, direction):
+                nonlocal created, present
+                self.assertEqual(direction, "down")
+                created += 1
+                present = True
+                key = f"save-{created}"
+                named_roles = {role: {"fighter_kind": kind, "x": created}
+                               for role, kind in (("player", 8), ("cpu", 2))}
+                named[f"saves/{key}.json"] = json.dumps({"name": f"Save {created}", **named_roles}).encode()
+                for role, record in named_roles.items():
+                    table[role][slot] = record
+                active["bound_save"] = key
+
+            def unbind(_, _records, key, enable, **_options):
+                self.assertFalse(enable)
+                self.assertEqual(active["bound_save"], key)
+                active["bound_save"] = None
+
+            with (patch.object(cloud, "index", side_effect=lambda _: dict(active)),
+                  patch.object(cloud, "reserve"), patch.object(cloud, "binding", side_effect=unbind),
+                  patch.object(cloud, "observed_file", side_effect=observed),
+                  patch.object(cloud, "claim", side_effect=lambda _ctx, _path, raw: hashlib.sha256(raw).hexdigest()),
+                  patch.object(cloud.native, "menu", side_effect=lambda _: SimpleNamespace(block={"boot": boot})),
+                  patch.object(cloud.native, "settings", return_value=self.legacy_settings(slot)),
+                  patch.object(cloud, "chord", side_effect=send) as chord):
+                for i in (1, 2):
+                    with cloud.numbered_save(ctx, records, None) as (name, digest):
+                        self.assertEqual(name, f"save-{i}")
+                        self.assertEqual(digest, hashlib.sha256(named[f"saves/{name}.json"]).hexdigest())
+                    self.assertIsNone(active["bound_save"])
+                    self.assertEqual(cloud.ledger(ctx, cloud.NUMBERED_RECEIPT),
+                                     {"boot": boot, "slot": slot, "sha256": hashlib.sha256(raw_table()).hexdigest()})
+                original = table["cpu"][slot]
+                table["cpu"][slot] = {**original, "x": 99}
+
+                with self.assertRaisesRegex(RuntimeError, "changed outside this boot"):
+                    with cloud.numbered_save(ctx, records, None):
+                        self.fail("A changed numbered slot was overwritten")
+                table["cpu"][slot] = original
+                present = False
+                with self.assertRaisesRegex(RuntimeError, "changed outside this boot"):
+                    with cloud.numbered_save(ctx, records, None):
+                        self.fail("A missing post-capture slot table was accepted as the empty baseline")
+                present = True
+                boot = "boot-2"
+                with self.assertRaisesRegex(RuntimeError, "changed outside this boot"):
+                    with cloud.numbered_save(ctx, records, None):
+                        self.fail("A prior boot's occupied slot was overwritten")
+                self.assertEqual(chord.call_count, 2)
+                self.assertEqual(set(records), {"save-1", "save-2"})
+
+    def test_mismatching_native_breadcrumb_never_rebinds_an_off_file(self):
+        self.unfinished_save("controls", "wrong-title", initially_bound=True)
+
+    def unfinished_save(self, entry, failure, *, initially_bound):
+        ctx = Mock()
+        prior = "operator" if initially_bound else None
+        names = {"operator": "Operator", "kiwi": "Kiwi", "zebra": "Zebra", "apple": "apple", "crab": "Crab",
+                 "date": "date", "acorn": "acorn", "mango": "Mango"}
+        records = {identifier: {"name": title} for identifier, title in names.items()}
+        live = {"bound_save": prior, "hot": {"save": ["zebra", "date", "crab", "kiwi", "apple"]}}
+        scratch = "save-1"
+        layer = "closed"
+        cursor = ack = 0
+        selected = None
+        actions = []
+
+        def ids():
+            hot = live["hot"]["save"]
+            titles = {**names, scratch: "Save 1", "foreign": "Foreign"}
+            tail = set(names) - set(hot)
+            return hot + sorted(tail, key=titles.__getitem__)
+
+        def state(_):
+            value = {"ack": str(ack), "open": str(int(layer != "closed"))}
+            if layer == "page":
+                value.update({"list": "recording/page/8/0", "list.count": str(len(ids())),
+                              "list.index": str(cursor)})
+            if layer == "file":
+                value.update({"list": "recording/file", "list.index": "0", "list.count": "5",
+                              "list.value": "On" if live["bound_save"] == selected else "Off"})
+            return SimpleNamespace(values=value, block={"boot": "boot-1"})
+
+        def open_menu(_, page):
+            nonlocal layer, cursor
+            self.assertEqual((page, layer), ("recording", "closed"))
+            layer, cursor = "page", 0
+
+        def close_menu(_):
+            nonlocal layer
+            self.assertEqual(layer, "file")
+            layer = "closed"
+
+        def tap(_, before, button):
+            nonlocal layer, cursor, selected, ack
+            self.assertEqual(before.values, state(ctx).values)
+            ack += 1
+            if button == "tap-a1":
+                selected = ids()[cursor]
+                layer = "file"
+            elif button == "main-menu-down":
+                cursor += 1
+            elif button == "main-menu-left":
+                self.assertEqual((layer, selected), ("file", live["bound_save"]))
+                actions.append(("unbind", selected))
+                live["bound_save"] = None
+            elif button == "main-menu-right":
+                self.assertEqual((layer, selected, live["bound_save"]), ("file", prior, None))
+                actions.append(("bind", selected))
+                live["bound_save"] = selected
+            else:
+                self.fail(f"Unexpected native input {button}")
+            return state(ctx)
+
+        def send(_, direction):
+            self.assertEqual(direction, "down")
+            self.assertEqual(actions[0], ("reserve", f"saves/{scratch}.json"))
+            self.assertIsNone(live["bound_save"])
+            actions.append(("save", scratch))
+            live["bound_save"] = "foreign" if failure == "foreign" else scratch
+            live["hot"]["save"] = [live["bound_save"], *live["hot"]["save"][:4]]
+
+        def read(_, path):
+            self.assertEqual(path, f"saves/{scratch}.json")
+            if failure in ("read", "wrong-title"):
+                raise RuntimeError("lost file reply")
+            return b"partial" if failure == "parse" else b'{"name":"Save 1"}'
+
+        def claim(_, path, raw):
+            if failure == "claim":
+                raise RuntimeError("lost claim reply")
+            return "digest"
+
+        def crumb(_, menu, label):
+            if label == "original-save-before-rebind" and failure == "wrong-title":
+                return ["Wrong Save"]
+            self.assertEqual(selected, prior)
+            self.assertEqual(menu.values["list.value"], "On" if label == "original-bound-save-title" else "Off")
+            return [names[selected]]
+
+        def reserve(_, path, *, transaction_files):
+            self.assertTrue(transaction_files)
+            actions.append(("reserve", path))
+
+        with ExitStack() as stack:
+            for obj, key, options in (
+                (cloud, "saves", {"return_value": records}),
+                (named_setup, "saves", {"return_value": records}),
+                (cloud, "index", {"side_effect": lambda _: copy.deepcopy(live)}),
+                (cloud, "reserve", {"side_effect": reserve}),
+                (cloud, "numbered_target", {"return_value": ("boot-1", 0, None)}),
+                (cloud, "chord", {"side_effect": send}),
+                (cloud, "save_crumb", {"side_effect": crumb}),
+                (cloud, "observed_file", {"side_effect": read}),
+                (cloud, "claim", {"side_effect": claim}),
+                (cloud.native, "menu", {"side_effect": state}),
+                (cloud.native, "tap_menu", {"side_effect": tap}),
+                (cloud.routes, "tr_open", {"side_effect": open_menu}),
+                (cloud.routes, "tr_close", {"side_effect": close_menu}),
+            ):
+                stack.enter_context(patch.object(obj, key, **options))
+            if entry == "cloud":
+                for key in ("roles", "state", "set_option"):
+                    stack.enter_context(patch.object(cloud.native, key))
+                stack.enter_context(patch.object(cloud.native, "settings", return_value={
+                    "player_character": [], "save_state_enable": [1, 0], "save_state_mirroring": [1, 0, 0],
+                }))
+                stack.enter_context(patch.object(cloud.native, "taking", return_value=nullcontext(({}, Mock()))))
+                stack.enter_context(patch.object(cloud, "cloud_value"))
+                stack.enter_context(patch.object(cloud.routes, "reach_training"))
+                stack.enter_context(patch.object(cloud.routes, "_roster_value"))
+
+            message = {"read": "lost file reply", "claim": "lost claim reply", "parse": "Expecting value",
+                       "foreign": "did not bind the reserved name", "wrong-title": "lost file reply"}[failure]
+            with self.assertRaisesRegex((ValueError, RuntimeError), message) as error:
+                if entry == "cloud":
+                    cloud.run(ctx)
+                else:
+                    control = controls.disposable(ctx, {}) if entry == "controls" else (
+                        named_setup.binding_control(ctx, None, {}, Mock()))
+                    with control:
+                        self.fail("An unfinished Save reached the row body")
+            if failure == "foreign":
+                self.assertIn("another Save owns", error.exception.__notes__[0])
+            elif failure == "wrong-title":
+                self.assertIn("identify the original Save", error.exception.__notes__[0])
+
+        expected = [("reserve", f"saves/{scratch}.json")]
+        if prior is not None:
+            expected.append(("unbind", prior))
+        expected.append(("save", scratch))
+        if failure != "foreign":
+            expected.append(("unbind", scratch))
+            if prior is not None and failure != "wrong-title":
+                expected.append(("bind", prior))
+        self.assertEqual(actions, expected)
+        self.assertEqual(live["bound_save"], {"foreign": "foreign", "wrong-title": None}.get(failure, prior))
+        self.assertNotIn(scratch, records)
 
     def test_load_damage_ignores_matching_positions_from_before_the_load(self):
         player = {"kind": 8, "x": 10., "y": 0., "lr": 1., "situation": 0, "dmg": 0.}
@@ -288,11 +609,12 @@ class StockSaves(unittest.TestCase):
         trace = [(dict(p,x=-168.39375,y=-145.30588,status=181),cpu),(dict(p,x=0,y=170,status=182),cpu)]
         fall = dict(p, x=-158.00078, y=-126.70585, frame=60351, situation=2, status=14)
         recovered = dict(p, frame=60378)
-        bound_trace = [(fall,cpu),(recovered,cpu)]
-        self.assertEqual(controls.ko_effect(bound_trace,saved,True,[60369])["settled"],recovered)
         dead = dict(fall, y=-145.30588, frame=60364, situation=0, status=181)
-        proof = controls.ko_effect([(fall, cpu), (dead, cpu), (recovered, cpu)], saved, True, [60369])
-        self.assertEqual((proof["fall"], proof["lowest"]), (fall, dead))
+        bound_trace = [(fall,cpu),(dead,cpu),(recovered,cpu)]
+        proof = controls.ko_effect(bound_trace, saved, True, [60369])
+        self.assertEqual((proof["fall"], proof["dead"], proof["settled"]), (fall, dead, recovered))
+        with self.assertRaisesRegex(ValueError, "no native DEAD"):
+            controls.ko_effect([(fall, cpu), (recovered, cpu)], saved, True, [60369])
         with self.assertRaisesRegex(ValueError, "no airborne fall"):
             controls.ko_effect([(dead, cpu), (recovered, cpu)], saved, True, [60369])
         for loads in ([], [60350], [60379], [60369,60370]):
@@ -303,3 +625,16 @@ class StockSaves(unittest.TestCase):
             controls.ko_effect(trace+[(p,cpu)],saved,False)
         with self.assertRaises(ValueError):
             controls.ko_effect([(p,cpu)],saved,True)
+
+    def test_auto_load_requires_dead_strictly_before_the_selected_load(self):
+        player = {"kind": 8, "x": 31., "y": 24., "lr": 1., "situation": 0, "status": 0, "frame": 125}
+        cpu = dict(player, kind=2, x=40., lr=-1.)
+        saved = {role: {"fighter_kind": actor["kind"], "situation_kind": 0, "lr": actor["lr"],
+                        "x": actor["x"], "y": actor["y"]} for role, actor in (("player", player), ("cpu", cpu))}
+        airborne = dict(player, y=-10., situation=2, status=14, frame=90)
+        for dead_frame in (100, 110):
+            with self.subTest(dead_frame=dead_frame), self.assertRaisesRegex(ValueError, "DEAD.*before Load"):
+                trace = [(airborne, cpu), (dict(airborne, status=181, frame=dead_frame), cpu), (player, cpu)]
+                controls.ko_effect(trace, saved, True, [100])
+        trace = [(airborne, cpu), (dict(airborne, status=181, frame=95), cpu), (player, cpu)]
+        self.assertEqual(controls.ko_effect(trace, saved, True, [100])["dead"]["frame"], 95)

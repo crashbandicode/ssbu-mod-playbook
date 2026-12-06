@@ -35,7 +35,10 @@ class SessionGatePacketTests(unittest.TestCase):
                     runner.session_checks = SimpleNamespace(directory=boot)
                 else:
                     runner.boot_directory = boot
-                    runner.session_checks = SimpleNamespace(session=base / "cold-baseline")
+                    baseline = base / "cold-baseline"
+                    (baseline / "data").mkdir(parents=True)
+                    (baseline / "data/baseline.json").write_text('{"files":{},"directories":{"":[]}}')
+                    runner.session_checks = SimpleNamespace(session=baseline)
                 ctx = SimpleNamespace(runner=runner, row_dir=output / "new-save")
                 with patch.object(save_support, "observed_file", return_value=None):
                     save_support.reserve(ctx, "saves/save-1.json")
@@ -105,17 +108,25 @@ class SessionGatePacketTests(unittest.TestCase):
             with self.subTest(enable=enable):
                 index = {"bound_save": "scratch" if enable else "old"}
                 records = {"old": {}, "scratch": {}}
-                page = SimpleNamespace(values={"list":"recording/page/8/0","list.count":"2","list.index":"0"})
-                opened = SimpleNamespace(values={"list":"recording/file","list.count":"5","list.index":"0",
-                                                  "list.value":"Off" if enable else "On"})
+                boot = {"boot": "boot-1"}
+                page = SimpleNamespace(block=boot, values={
+                    "list":"recording/page/8/0","list.count":"2","list.index":"0","ack":"1"})
+                opened = SimpleNamespace(block=boot, values={
+                    "list":"recording/file","list.count":"5","list.index":"0","ack":"2",
+                    "list.value":"Off" if enable else "On"})
+                current = page
+
                 def tap(ctx, menu, action):
+                    nonlocal current
                     if action == "tap-a1":
+                        current = opened
                         return opened
+                    self.assertIs(menu, opened)
                     self.assertEqual(action, "main-menu-right" if enable else "main-menu-left")
                     index["bound_save"] = "old" if enable else None
                 records["old"]["name"], records["scratch"]["name"] = "A", "Z"
                 with patch.object(fixture, "section"), patch.object(cloud, "index", return_value=index), patch.object(
-                        cloud.routes, "tr_open"), patch.object(cloud.native, "menu", return_value=page), patch.object(
+                        cloud.routes, "tr_open"), patch.object(cloud.native, "menu", side_effect=lambda _: current), patch.object(
                         cloud.native, "tap_menu", side_effect=tap), patch.object(cloud.routes, "tr_close"):
                     fixture.set_binding(Mock(), records, "old", enable)
                     self.assertEqual(index["bound_save"], "old" if enable else None)
