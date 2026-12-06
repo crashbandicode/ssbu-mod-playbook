@@ -332,6 +332,34 @@ class SetupReworkTests(unittest.TestCase):
                 self.assertEqual(result.values['open'], str(int(opened)))
                 self.assertEqual(io.actions, [macro])
 
+    def test_handled_menu_press_requires_fresh_scene_without_resending(self):
+        for final in ('training', '', 'lobby'):
+            with self.subTest(final=final):
+                io = menu_replay(self.clock)
+                before = io.read('tr.menu', .2)
+                read = io.read
+                calls = 0
+
+                def sample(provider, cap):
+                    nonlocal calls
+                    calls += 1
+                    io.menu['scene'] = '' if calls == 1 else final
+                    return read(provider, cap)
+
+                io.read = sample
+                with patch.object(routes, 'INPUT_LAG_S', .002):
+                    until = self.clock.monotonic() + .01
+                    if final == 'training':
+                        self.assertEqual(routes._tr_input(io, before, 'tap-a1', until).values['scene'], final)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'scene') as caught:
+                            routes._tr_input(io, before, 'tap-a1', until)
+                        if not final:
+                            import harness
+                            self.assertEqual(harness.classify_failure(caught.exception, {}),
+                                             ('harness-suspect', 'bridge-state:tr.menu.scene'))
+                self.assertEqual(io.actions, ['tap-a1'])
+
     def test_tr_input_rejects_ack_gap_ignored_and_timeout(self):
         for fault in ('gap', 'ignored', 'timeout'):
             with self.subTest(fault=fault):

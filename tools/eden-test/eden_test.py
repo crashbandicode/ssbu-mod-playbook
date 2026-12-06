@@ -342,7 +342,7 @@ def probe_target(commit, runs=RUNS):
         return False
 
 
-def stage_target(commit, label, pack=None, runs=RUNS):
+def stage_target(commit, label, pack=None, runs=RUNS, *, cache_only=False):
     _target_commit(commit)
     _target_label(label)
     runs = Path(runs)
@@ -361,10 +361,14 @@ def stage_target(commit, label, pack=None, runs=RUNS):
     if cache.exists() or cache.is_symlink():
         try:
             _strict_target(cache, commit)
-        except ValueError:
+        except ValueError as error:
+            if cache_only:
+                raise ValueError(f'cached tree {cache} {error}') from error
             suffix = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + f'-{time.time_ns()}'
             cache.rename(cache_parent / f'.rejected-{commit}-{suffix}')
     if not cache.exists():
+        if cache_only:
+            raise ValueError(f'cached tree {cache} is missing')
         if pack is None:
             raise ValueError(f'no valid cache or pack for target {commit}')
         temporary = cache_parent / f'.tmp-{commit}-{os.getpid()}'
@@ -427,6 +431,11 @@ def _read_eden_base(path):
 
 def cmd_new(args):
     previous = _read_eden_base(Path(args.from_config))
+    if args.mode == 'all' and previous.get('staged_targets'):
+        try:
+            _target_label(args.label)
+        except ValueError as error:
+            raise SystemExit(f'target staging failed: {error}') from error
     run = RUNS / args.label
     if run.exists():
         raise SystemExit(f'{run} exists; pick a new label')
@@ -457,7 +466,25 @@ def cmd_new(args):
             actual = sha256(pin['path'])
             if actual != pin['sha256']:
                 raise SystemExit(f'pin changed: {pin["path"]} is {actual[:12]}…, config says {pin["sha256"][:12]}…')
-    return _finish_new(run, config, Path(args.rows))
+    _finish_new(run, config, Path(args.rows))
+    if args.mode == 'all':
+        _stage_all_targets(run, config.get('staged_targets', []))
+    return run
+
+
+def _stage_all_targets(run, commits):
+    try:
+        if not isinstance(commits, list):
+            raise ValueError('staged_targets must be a list of target commits')
+        for commit in commits:
+            _target_commit(commit)
+        for commit in dict.fromkeys(commits):
+            stage_target(commit, run.name, runs=run.parent, cache_only=True)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        message = f'target staging failed: {error}'
+        log = run / 'dry-run.log'
+        log.write_text(message + '\n', encoding='utf-8')
+        raise SystemExit(f'{message}; see {log}') from error
 
 
 def _finish_new(run, config, rows_src, *, block_https=False, local_wireless_host=None):

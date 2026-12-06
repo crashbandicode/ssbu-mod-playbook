@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 
 import closed_loop
+import harness
 import macro_gate
 import native_picker
 import native_picker_io
@@ -5447,6 +5448,7 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
 
     def wait(deadline):
         nonlocal latest
+        acknowledged = None
         while (remaining := deadline - time.monotonic()) > 0:
             after = _remember(io, io.read('tr.menu', remaining))
             block = after.block
@@ -5459,6 +5461,8 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
                 continue
             latest = after
             ack = native_picker.number(after, 'ack')
+            if acknowledged is not None and (ack != old_ack + 1 or after.values.get('focus') != acknowledged):
+                raise RuntimeError(f'{macro}: acknowledged menu input changed while proving its scene')
             if ack == old_ack:
                 if (scene == 'lobby' or source) and any(
                     after.values.get(key) != before.values.get(key)
@@ -5473,11 +5477,18 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
             if ack != old_ack + 1 or after.values.get('ack.result') != 'handled':
                 raise RuntimeError(f'expected one handled ACK {old_ack + 1}; saw {ack} {after.values.get("ack.result")}')
             wanted = {'scene': scene, 'keyboard': '0'} | ({} if opened is None else {'open': str(int(opened))})
+            if (scene == 'training' and after.values.get('scene') == ''
+                    and _fields_match(after, {k: v for k, v in wanted.items() if k != 'scene'})):
+                # The handled ACK and the HUD scene stamp have separate producers. Only read
+                # after an ACK; never press again while waiting for a fresh scene publication.
+                acknowledged = after.values['focus']
+                deadline = until
+                continue
             if not _fields_match(after, wanted):
-                if scene == 'training':
-                    raise RuntimeError(f'expected Training Mod open={int(opened)}; saw {after.values}')
                 raise RuntimeError(f'expected the TrainingRooms menu in scene {scene} with {wanted}; saw {after.values}')
             return after
+        if acknowledged is not None:
+            raise harness.UnconfirmedBridgeState('tr.menu.scene', f'{macro}: handled ACK {old_ack + 1}, scene still empty')
         return None
 
     after = _send_with_retry(io, macro, until, wait)
@@ -5557,7 +5568,7 @@ def _with_setup_metrics(ctx, action):
 def _remember(io, state):
     metrics = getattr(getattr(getattr(io, 'ctx', None), 'runner', None), 'setup_metrics', None)
     if isinstance(metrics, dict) and 'last_seen' in metrics:
-        fields = ('open', 'page', 'depth', 'focus', 'action', 'row', 'game', 'game.running',
+        fields = ('scene', 'open', 'page', 'depth', 'focus', 'action', 'row', 'game', 'game.running',
                   'notice.header', 'notice.body', 'editor', 'editor.sel')
         if state.block['name'] == 'tr.menu':
             metrics['last_seen'].update({key: state.values[key] for key in fields if key in state.values})

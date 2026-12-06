@@ -15,6 +15,12 @@ ASSERTS = ('screen', 'effect', 'card', 'trace')
 SCREEN_KINDS = ('image', 'ui', 'status', 'change')
 
 
+class UnconfirmedBridgeState(RuntimeError):
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
 class EarlyStop(RuntimeError):
     """The same cause has failed often enough that continuing would repeat it."""
 
@@ -106,6 +112,11 @@ def classify_failure(error, facts):
 
     kind is harness-suspect, product-suspect, or unknown.
     """
+    cause = error
+    while cause is not None:
+        if isinstance(cause, UnconfirmedBridgeState):
+            return ('harness-suspect', 'bridge-state:' + cause.field)
+        cause = cause.__cause__
     facts = facts or {}
     if facts.get('start_expected') is not None:
         return ('harness-suspect', f'start-state:{facts["start_expected"]}!={facts.get("start_actual")}')
