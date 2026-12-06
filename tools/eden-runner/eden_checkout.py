@@ -151,7 +151,7 @@ class EdenRowChecks:
         from console_observe import Observations
         from console_rows import read
         import routes
-        if ctx.on != self.instance or receipt["reused"]:
+        if ctx.on != self.instance or receipt["reused"] or receipt["chord"].get("chord") == "already on":
             return
         data = self.session / "data"
         if (data / fixtures.RECORDING_STARTUP).exists() or not fixtures.recording_baseline_absent(data):

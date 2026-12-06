@@ -215,8 +215,13 @@ def observe_recording_startup(out, run, log, first, observe, last):
         raise RuntimeError("Recording startup requires a native boot identity")
     context = {"boot": boot, "run": str(run), "log": str(log)}
     atomic_json(receipt, {**context, "state": "observing"})
-    digest = observe(RECORDING_INDEX, allow_absent=True)
+    from console_observe import FileEvidenceConflict
     from native_picker import same_epoch
+    try:
+        digest = observe(RECORDING_INDEX, allow_absent=True)
+    except FileEvidenceConflict as error:
+        protect_collision(run, RECORDING_INDEX, error.native_sha256)
+        raise
     try:
         same_epoch(first, last(), in_flight=True)
     except BaseException:

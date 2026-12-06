@@ -186,6 +186,29 @@ class RecordingStartup(unittest.TestCase):
                 self.assertFalse(batch.journal(p.ctx).exists())
                 self.collision(p, VIRGIN)
 
+    def test_positive_native_file_receipt_with_corrupt_mirror_is_protected(self):
+        from console_observe import Observations
+
+        p = self.profile()
+        (p.card / INDEX).write_bytes(VIRGIN)
+        obs = Observations(p.log.parent, BOOT)
+        mirror = p.log.parent / "bridge" / "files" / INDEX
+        mirror.parent.mkdir(parents=True)
+        mirror.write_bytes(b"contradicts native file_end")
+        positive = (f"[Bridge] file_end name={INDEX} bytes={len(VIRGIN)} "
+                    f"sha256={sha(VIRGIN)} result=ok mirrored=true")
+
+        def reply(command, consume):
+            self.assertEqual(command, "file " + INDEX)
+            return consume(positive)
+
+        with patch.object(obs, "request", side_effect=reply):
+            with self.assertRaisesRegex(RuntimeError, "mirrored file changed"):
+                fixtures.observe_recording_startup(p.data, p.run, p.log, sample(BOOT),
+                                                   obs.file_digest, lambda: sample(BOOT))
+        self.assertFalse(batch.journal(p.ctx).exists())
+        self.collision(p, VIRGIN)
+
     def test_cold_start_cannot_replace_absent_first_observation(self):
         p = self.profile()
         self.publish(p, None)
@@ -239,7 +262,8 @@ class RecordingStartup(unittest.TestCase):
 
     def test_eden_exclusive_first_load_and_owned_capture_are_required(self):
         from console_observe import Observations
-        for case in ("first", "already-loaded", "two-loads", "bad-spool", "resume-reused", "other-native-boot"):
+        for case in ("first", "already-loaded", "two-loads", "bad-spool", "resume-reused",
+                     "trace-already-on", "other-native-boot"):
             with self.subTest(case=case):
                 p, control, receipt = self.eden_profile(prior_load=case == "already-loaded")
                 (p.card / INDEX).write_bytes(VIRGIN)
@@ -251,6 +275,11 @@ class RecordingStartup(unittest.TestCase):
                     receipt["capture"]["bridge_log"] += ".other"
                 if case == "resume-reused":
                     receipt["reused"] = True
+                if case == "trace-already-on":
+                    receipt["witness"] = "trace"
+                    receipt["chord"].update(chord="already on", requalified=True, stock={"opening": True})
+                    self.assertEqual(routes._bridge_on_receipt_qualifies(
+                        receipt, receipt["chord"]["event"], receipt["capture"]["port"]), BOOT)
                 boot = COLD_BOOT if case == "other-native-boot" else BOOT
                 io = SimpleNamespace(read=lambda *_: sample(boot))
                 with patch.object(routes, "BridgePickerIO", return_value=io), patch.object(
