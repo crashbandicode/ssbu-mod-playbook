@@ -262,12 +262,15 @@ class EmptySavesTests(unittest.TestCase):
             self.assertEqual(proof["viewport"], (0, 0, 1920, 1080))
             self.assertEqual(proof["reference_sha256"],
                              "5f53518df3fbac70b13ea16f0762ea009443056ca30f792513b91ac98a2f2fb2")
-            for change in ("wrong-count", "blank", "wrong-viewport", "ambiguous-viewport"):
+            for change in ("wrong-count", "eight", "blank", "wrong-viewport", "ambiguous-viewport"):
                 with self.subTest(change=change):
                     negative = frame.copy()
                     if change == "wrong-count":
                         negative.paste("#0d0d0d", (711, 217, 729, 241))
                         negative.paste("white", (718, 220, 721, 237))  # A one in the number cell.
+                    elif change == "eight":
+                        # A crossbar in the original zero still has ink distance 0.286.
+                        negative.paste((183, 186, 193), (714, 229, 725, 231))
                     elif change == "blank":
                         negative.paste("#0d0d0d", (530, 210, 744, 250))
                     elif change == "wrong-viewport":

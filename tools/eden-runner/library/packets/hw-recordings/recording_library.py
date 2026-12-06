@@ -70,7 +70,13 @@ def empty_saves_heading(path):
     for key, (box, rows) in reference.items():
         width = box[2] - box[0]
         expected = [bit == "1" for row in rows for bit in f"{int(row, 16):0{width}b}"]
-        distances[key] = routes.ink_mismatch(expected, routes._ink(game.crop(box)))
+        ink = routes._ink(game.crop(box))
+        distances[key] = routes.ink_mismatch(expected, ink)
+        if key == "zero" and len(ink) == len(expected):
+            # Both registered zeros have an open center through these seven scanlines.
+            # A central bar can turn the zero into an eight within the .30 pixel limit.
+            if not any(all(not ink[y * width + x] for y in range(4, 11)) for x in (4, 5)):
+                raise RuntimeError(f"Native zero was not uniquely qualified in {path}: closed center")
     if not all(distance <= .30 for distance in distances.values()):
         raise RuntimeError(f"Native SAVE STATES (0) was not uniquely qualified in {path}: {viewport}, {distances}")
     return {"viewport": viewport, "divider": divider, "distances": distances, "reference_sha256": digest}
