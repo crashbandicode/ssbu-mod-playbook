@@ -100,16 +100,43 @@ class ReviewedRoute(stock.LocalSmashRoute):
         if name == "original-preset-for-stage":
             self.roster_before = self._walk_rulesets("before")
         elif name == "reopen-restored-preset":
-            try:
-                self.roster_after = self._walk_rulesets("after")
-            except RuntimeError as failure:
-                # A changed/ambiguous roster must reach the reviewed durable recovery
-                # failure path before any new editor or delete input.
-                record = {"boot": self.boot, "error": str(failure), "focus": self.rules_focus}
-                _write_once(self.refusal_path, record)
-                stock.routes._save(self.ctx, "ruleset-custody-stop", record)
-                raise
+            self.roster_after = self._check_restore_roster("after")
+        elif name == "restore-preset":
+            screens, actions, expected = args
+            edited = self._read_ruleset_receipt()["edited"]
+            expected = {**expected, **{k: edited[k] for k in ("preset", "style", "stocks", "clock")}}
+            with self._record_refusal("written-card-values"):
+                return super()._challenge(name, screens, actions, expected, **kwargs)
+        elif name == "restore-hazards":
+            edited = self._read_ruleset_receipt()["edited"]
+            observer = bind(stock.LocalSmashRoute._challenge, confirm_answer=self._confirm_inspection)
+            with self._record_refusal("written-hazards"):
+                observer(self, "inspect-written-hazards", ("rules",), ("observe",), {"hazards": edited["hazards"]},
+                         navigation=("up", "down", "a", "observe"), rule_editor=True)
         return super()._challenge(name, *args, **kwargs)
+
+    @staticmethod
+    def _confirm_inspection(request, answer, actions, witness, expected):
+        facts = stock.confirm_answer(request, answer, actions, witness, expected)
+        if answer["press"] == "a" and answer["facts"].get("focus") not in ("Edit", "Advanced Rules"):
+            raise RuntimeError("Rules inspection can open only Edit or Advanced Rules")
+        return facts
+
+    def _check_restore_roster(self, phase):
+        with self._record_refusal(phase):
+            current = self._read("rules", qualified_menu=True)
+            self._walk_to_top(current)
+            return self._walk_rulesets(phase)
+
+    @contextmanager
+    def _record_refusal(self, phase):
+        try:
+            yield
+        except RuntimeError as failure:
+            record = {"boot": self.boot, "phase": phase, "error": str(failure), "focus": self.rules_focus}
+            _write_once(self.refusal_path, record)
+            stock.routes._save(self.ctx, "ruleset-custody-stop", record)
+            raise
 
     def _ui(self, io, screens, *, after=None, ready=False, rule_editor=False, qualified_menu=False):
         if self.roster_index is None:
@@ -133,7 +160,7 @@ class ReviewedRoute(stock.LocalSmashRoute):
 
     def _walk_rulesets(self, phase):
         baseline = self.roster_before
-        if phase == "after" and baseline is None:
+        if phase != "before" and baseline is None:
             raise RuntimeError("ruleset NOT restored: missing complete native baseline roster")
         proof = {"cards": [], "walk": [], "return": []}
         walk = bind(stock.LocalSmashRoute._challenge, confirm_answer=self._confirm_card_answer)
@@ -143,13 +170,13 @@ class ReviewedRoute(stock.LocalSmashRoute):
             self.roster_index = len(proof["cards"]) + 1
             try:
                 step = self.roster_index
-                preset = first["label"] if step == 1 else None
+                preset = first["label"] if step == 1 and phase == "before" else None
                 facts = walk(self, f"ruleset-roster-{phase}-{step:02d}", ("rules",),
                              ("down", "observe"), {"preset": preset, "edge": "top" if step == 1 else None},
                              navigation=("observe",), preset_focus=False)
                 at = self.roster_observed
                 card = rules.native_rule_card(at.values)
-                if step == 1 and card != first:
+                if step == 1 and phase == "before" and card != first:
                     raise RuntimeError("ruleset NOT restored: selected original card changed")
                 proof["cards"].append(card)
                 proof["walk"].append({"card": card, "edge": facts["edge"], "ui": stock.sample(at)})
@@ -161,9 +188,25 @@ class ReviewedRoute(stock.LocalSmashRoute):
                 break
         proof["terminal_index"] = proof["cards"][-1]["index"]
         stock.routes._save(self.ctx, "ruleset-observed-roster-" + phase, proof)
-        rules.qualified_roster(proof["cards"])
-        if baseline is not None:
-            rules.match_roster(baseline["cards"], proof["cards"])
+        if baseline is None:
+            rules.qualified_roster(proof["cards"])
+        else:
+            old = baseline["cards"]
+            live = proof["cards"]
+            differences = []
+            for i in range(max(len(old), len(live))):
+                before = old[i] if i < len(old) else None
+                now = live[i] if i < len(live) else None
+                if before != now:
+                    differences.append({"index": i + 1, "before": before, "live": now})
+            if differences:
+                stock.routes._save(self.ctx, "ruleset-roster-differences-" + phase, differences)
+            owned = [card for card in live if card["label"].casefold() == first["label"].casefold()
+                     or card["focus"] == first["focus"]]
+            if owned != [first]:
+                raise RuntimeError("ruleset NOT restored: owned card missing, moved, renamed or duplicated")
+            if phase == "after" and differences:
+                raise RuntimeError(f"ruleset NOT restored: other Rules cards changed: {differences!r}")
 
         io = stock.routes.BridgePickerIO(self.ctx)
         try:
@@ -197,11 +240,7 @@ class ReviewedRoute(stock.LocalSmashRoute):
     def _confirm_card_answer(self, request, answer, actions, witness, expected):
         facts = stock.confirm_answer(request, answer, actions, witness, expected)
         if witness is not None:
-            step = rules.walk_step(request["ui"]["values"], facts, answer["press"], self.roster_index)
-            if self.roster_index == 1 and step["card"] != {
-                    "focus": self.rules_focus["id"], "index": int(self.rules_focus["index"]),
-                    "label": self.rules_focus["label"]}:
-                raise RuntimeError("ruleset NOT restored: selected original card changed")
+            rules.walk_step(request["ui"]["values"], facts, answer["press"], self.roster_index)
         return facts
 
     def _reserve_ruleset(self):
@@ -222,7 +261,38 @@ class ReviewedRoute(stock.LocalSmashRoute):
             raise RuntimeError("ruleset NOT restored: durable native roster belongs to a different boot or card")
         self.roster_before = baseline["roster"]
         rules.qualified_roster(self.roster_before["cards"])
-        super()._restore_rules(current, recovery=recovery)
+        if current.values["screen"] == "stage_select":
+            expected = {"clock": self.original["clock"]}
+            if not recovery:
+                expected["stocks"] = 1
+            self._challenge("back-to-rules", ("stage_select",), ("b",), expected, navigation=("observe",))
+        self._check_restore_roster("before-restore")
+        super()._restore_rules(self._read("rules", qualified_menu=True), recovery=recovery)
+
+    def _walk_to_top(self, current):
+        card = rules.native_rule_card(current.values)
+        if card is None:
+            raise RuntimeError("ruleset NOT restored: expected a native Rules chooser card")
+        io = stock.routes.BridgePickerIO(self.ctx)
+        try:
+            while card["index"] > 1:
+                self.ctx.check_stop()
+                if time.monotonic() >= self.end:
+                    raise RuntimeError("Rules census expired before the top of the roster")
+                self.ctx.press("up", 105)
+                while time.monotonic() < self.end:
+                    current = self._ui(io, ("rules",), after=current, qualified_menu=True)
+                    seen = rules.native_rule_card(current.values)
+                    if seen == card or seen is None:
+                        continue
+                    if seen["index"] != card["index"] - 1:
+                        raise RuntimeError("Rules census skipped a card on its way to the top")
+                    card = seen
+                    break
+                else:
+                    raise RuntimeError("Rules census could not reach the preceding native card")
+        finally:
+            io.cursor.close()
 
     def _mark_ruleset_restored(self, banner, hazards):
         if self.roster_after is None:

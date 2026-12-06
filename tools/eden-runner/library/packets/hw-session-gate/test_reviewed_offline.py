@@ -178,7 +178,7 @@ class StockControls(unittest.TestCase):
 
     def restoration(self):
         # The banner and hazards belong to separate attended checkpoints. Keep
-        # both roster walks, their pad acknowledgements and the custody files real.
+        # the native roster walks, their pad acknowledgements and the custody files real.
         base = gate.ReviewedRoute._challenge
         def checkpoint(nav, name, screens, actions, expected, **options):
             if name in ("restored-three-stock-banner", "restored-persisted-hazards"):
@@ -207,28 +207,126 @@ class StockControls(unittest.TestCase):
         self.assertEqual(edit.call_args.kwargs, {"recovery": True})
         restored = json.loads(nav.ruleset_path.read_bytes())
         self.assertEqual(restored["status"], "restored")
-        self.assertEqual(self.presses, (["down"] * 3 + ["up"] * 3) * 2 + ["x"])
+        self.assertEqual(self.presses, (["down"] * 3 + ["up"] * 3) * 3 + ["x"])
         qualify.assert_not_called()
         inventory.assert_not_called()
 
-    def refuse_tail(self, replacement):
+    def refuse_foreign_identity(self, change):
         nav = self.baseline()
-        self.cards[-1] = replacement
+        change(self.cards)
         edit = self.restoration()
         qualify = Mock()
         for _ in range(2):
             with self.assertRaisesRegex(RuntimeError, "ruleset NOT restored"):
                 gate.run(self.ctx, qualify_main=qualify)
-        observed = json.loads((self.ctx.row_dir / "ruleset-observed-roster-after.json").read_bytes())
-        self.assertEqual(observed["cards"][-1], {"index": 4, "focus": replacement[0], "label": replacement[1]})
+        observed = json.loads((self.ctx.row_dir / "ruleset-observed-roster-before-restore.json").read_bytes())
+        self.assertEqual([(c["focus"], c["label"]) for c in observed["cards"]], self.cards)
         self.assertTrue(nav.refusal_path.is_file())
         self.assertEqual(json.loads(nav.ruleset_path.read_bytes())["status"], "not_restored")
-        self.assertEqual(self.presses, ["down"] * 3 + ["up"] * 3 + ["down"] * 3)
-        self.assertEqual(edit.call_count, 1)
+        self.assertNotIn("x", self.presses)
+        edit.assert_not_called()
         qualify.assert_not_called()
 
-    def test_hidden_duplicate_stops_without_reopening_or_retrying_edit(self):
-        self.refuse_tail(("ruleset_home", "Home"))
+    def test_duplicate_owned_card_stops_before_any_restore_edit(self):
+        self.refuse_foreign_identity(lambda cards: cards.__setitem__(-1, ("ruleset_home", "Home")))
 
-    def test_same_visible_title_with_changed_native_id_stops_without_another_edit(self):
-        self.refuse_tail(("ruleset_changed", "Hidden"))
+    def test_moved_owned_card_keeps_both_inventories_without_edit(self):
+        self.refuse_foreign_identity(lambda cards: cards.reverse())
+
+    def test_renamed_owned_card_keeps_both_inventories_without_edit(self):
+        self.refuse_foreign_identity(lambda cards: cards.__setitem__(0, ("ruleset_renamed", "Renamed")))
+
+    def test_foreign_fourth_card_is_reported_and_only_owned_card_can_be_restored(self):
+        nav = self.baseline()
+        self.cards[-1] = ("ruleset_changed", "Hidden")
+        self.cursor = 2
+        edit = self.restoration()
+        def restore_owned(route, first, *, recovery):
+            self.assertTrue(recovery)
+            self.assertFalse(first)
+            self.assertEqual(self.ui().values["focus.id"], PRESET["id"])
+            proof = json.loads((self.ctx.row_dir / "ruleset-full-roster-before-restore.json").read_bytes())
+            self.assertEqual(proof["cards"][-1]["focus"], "ruleset_changed")
+        edit.side_effect = restore_owned
+        with self.assertRaisesRegex(RuntimeError, "other Rules cards changed"):
+            gate.run(self.ctx, qualify_main=Mock())
+        with self.assertRaisesRegex(RuntimeError, "retain original native roster refusal"):
+            gate.run(self.ctx, qualify_main=Mock())
+        edit.assert_called_once()
+        diff = json.loads((self.ctx.row_dir / "ruleset-roster-differences-after.json").read_bytes())
+        self.assertEqual([(d["index"], d["before"]["focus"], d["live"]["focus"]) for d in diff],
+                         [(4, "ruleset_last", "ruleset_changed")])
+        self.assertEqual(self.cards[-1], ("ruleset_changed", "Hidden"))
+        self.assertTrue(nav.refusal_path.is_file())
+
+    def refuse_wrong_setting(self, checkpoint, field, value, expected_edit_openings):
+        nav = self.baseline()
+        self.enterContext(patch.object(gate.ReviewedRoute, "_read", side_effect=self.ui))
+        def changed_picture(ctx, name, data):
+            result = self.attended(ctx, name, data)
+            if name.startswith("stock-observation-") and data["witness"] == checkpoint:
+                path = ctx.row_dir / (name.replace("stock-observation-", "stock-response-") + ".json")
+                response = json.loads(path.read_bytes())
+                response["facts"][field] = value
+                path.write_text(json.dumps(response))
+            return result
+        self.enterContext(patch.object(gate.stock.routes, "_save", side_effect=changed_picture))
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "ruleset NOT restored"):
+                gate.run(self.ctx, qualify_main=Mock())
+        self.assertEqual(self.presses.count("x"), expected_edit_openings)
+        self.assertFalse(set(self.presses) - {"up", "down", "x"})
+        self.assertTrue(nav.refusal_path.is_file())
+        self.assertFalse((self.ctx.row_dir / "ruleset-restoration.json").exists())
+
+    def test_written_settings_are_witnessed_before_one_owned_save(self):
+        nav = self.baseline()
+        real_rules = gate.stock.LocalSmashRoute._rules
+        edit = self.restoration()
+        edit.side_effect = real_rules
+        self.enterContext(patch.object(gate.ReviewedRoute, "_keyboard"))
+        with self.assertRaisesRegex(RuntimeError, "interrupted row remains failed"):
+            gate.run(self.ctx, qualify_main=Mock())
+        observations = [json.loads(path.read_bytes()) for path in self.ctx.row_dir.glob("stock-observation-*.json")]
+        observations.sort(key=lambda entry: entry["index"])
+        names = [entry["witness"] for entry in observations]
+        self.assertLess(names.index("ruleset-roster-before-restore-04"), names.index("restore-preset"))
+        self.assertLess(names.index("restore-preset"), names.index("inspect-written-hazards"))
+        self.assertLess(names.index("inspect-written-hazards"), names.index("restore-hazards"))
+        self.assertLess(names.index("restore-save"), names.index("ruleset-roster-after-01"))
+        self.assertEqual(names.count("restore-save"), 1)
+        self.assertEqual(json.loads(nav.ruleset_path.read_bytes())["status"], "restored")
+
+    def test_wrong_saved_count_withholds_even_opening_the_editor(self):
+        self.refuse_wrong_setting("restore-preset", "stocks", 2, 0)
+
+    def test_wrong_written_hazards_withhold_changes_and_save(self):
+        self.refuse_wrong_setting("inspect-written-hazards", "hazards", "Off", 1)
+
+    def test_inspection_cannot_activate_save_or_a_setting(self):
+        req = {"id": "request", "sha256": "hash"}
+        answer = {**req, "press": "a", "description": "Current Rules editor",
+                  "witness": None, "facts": {"screen": "Rules editor"}}
+        for focus in ("Save", "Stage Hazards", None, "Advanced Rules", "Edit"):
+            reply = {**answer, "facts": {**answer["facts"], "focus": focus}}
+            if focus in ("Advanced Rules", "Edit"):
+                gate.ReviewedRoute._confirm_inspection(req, reply, ("a",), None, answer["facts"])
+            else:
+                with self.assertRaisesRegex(RuntimeError, "only Edit or Advanced Rules"):
+                    gate.ReviewedRoute._confirm_inspection(req, reply, ("a",), None, answer["facts"])
+
+    def test_changed_roster_after_the_restore_edit_blocks_the_restored_marker(self):
+        nav = self.baseline()
+        edit = self.restoration()
+        def replace_tail(*args, **kwargs):
+            self.cards[-1] = ("ruleset_other", "Hidden")
+        edit.side_effect = replace_tail
+        with self.assertRaisesRegex(RuntimeError, "ruleset NOT restored"):
+            nav._restore_rules(self.ui())
+        edit.assert_called_once_with(nav, False)
+        before = json.loads((self.ctx.row_dir / "ruleset-full-roster-before-restore.json").read_bytes())
+        after = json.loads((self.ctx.row_dir / "ruleset-observed-roster-after.json").read_bytes())
+        self.assertEqual(before["cards"][-1]["focus"], "ruleset_last")
+        self.assertEqual(after["cards"][-1]["focus"], "ruleset_other")
+        self.assertTrue(nav.refusal_path.is_file())
+        self.assertNotEqual(json.loads(nav.ruleset_path.read_bytes())["status"], "restored")
