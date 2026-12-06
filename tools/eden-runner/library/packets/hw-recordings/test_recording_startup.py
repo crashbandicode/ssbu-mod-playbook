@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parents[2]), str(HERE.parent / "tr-smoke")]
+sys.path[:0] = [str(HERE), str(HERE.parents[2]), str(HERE.parent / "tr-smoke"), str(HERE.parent / "hw-roster")]
 import console_fixtures as fixtures
 from console_rows import RowChecks, terminal_footprint
 from eden_checkout import EdenRowChecks, ProfileFiles, closed_recording_start
