@@ -37,7 +37,7 @@ def callback_count(ctx, owner):
     return row
 
 
-def measured_rate(ctx, owner):
+def measured_rate(ctx, owner, *, x1=False):
     before_room = identity(ctx, owner)
     before = callback_count(ctx, owner)
     time.sleep(2.4)
@@ -45,17 +45,43 @@ def measured_rate(ctx, owner):
     after_room = identity(ctx, owner)
     key = "cpu.4.ai_thinks"
     delta = int(after["values"][key]) - int(before["values"][key])
+    if before.get("wall") is None or after.get("wall") is None:
+        raise RuntimeError("frame-rate anchor missing: native counter reply lacks its device clock")
     elapsed = (after["wall"] - before["wall"]) / 1000
     if elapsed <= 0:
-        raise RuntimeError("The native CPU counter clock did not advance")
-    rate = delta / elapsed
-    return {"first": before, "second": after, "delta": delta,
-            "elapsed_s": elapsed, "callbacks_per_second": rate,
-            "before_room": before_room, "after_room": after_room}
+        raise RuntimeError("frame-rate anchor missing: native CPU counter clock did not advance")
+    sample = {"first": before, "second": after, "delta": delta, "elapsed_s": elapsed,
+              "callbacks_per_second": delta / elapsed, "before_room": before_room, "after_room": after_room}
+    if x1:
+        if routes.on_switch(ctx):
+            first_frame, last_frame = before.get("frame"), after.get("frame")
+            if first_frame is None or last_frame is None or last_frame <= first_frame:
+                raise RuntimeError("frame-rate anchor missing: native game frames did not advance")
+            sample["game_fps"] = (last_frame - first_frame) / elapsed
+            sample["game_fps_source"] = "device game frames and reply clocks"
+        else:
+            sample["game_fps"] = ctx.call("status", {}).get("game_fps")
+            sample["game_fps_source"] = "Eden status"
+    return sample
 
 
 def verify_speed_series(series, restored):
     routes.verify_room_speed_series(series, restored)
+    normal = series[0]["callbacks_per_second"]
+    for sample in (series[0], restored):
+        sighted = sample.get("game_fps")
+        if not isinstance(sighted, (int, float)) or not sighted > 0:
+            raise RuntimeError("frame-rate anchor missing: x1 needs a sighted game FPS")
+        cadence = sample["callbacks_per_second"]
+        if not abs(cadence / sighted - 1) < routes.SPEED_RATE_TOLERANCE:
+            raise RuntimeError(f"Solo-room x1 cadence {cadence:.3f} does not agree with sighted game FPS {sighted}")
+    ratios = {}
+    for (label, nominal), sample in zip(reversed(RATES), series, strict=True):
+        ratio = sample["callbacks_per_second"] / normal
+        if not abs(ratio - nominal / 60) < routes.SPEED_RATE_TOLERANCE:
+            raise RuntimeError(f"Solo-room {label} measured {ratio:.3f} of the same-boot x1 cadence")
+        ratios[label] = ratio
+    return ratios
 
 
 def speed_notice(ctx, owner, labels, prior=None, *, cap=3):
@@ -115,14 +141,15 @@ def speed(ctx):
                 if label != "x1":
                     recheck_x1 = True
                 select_speed(ctx, owner, label, sample["popup"], initial=previous, label=f"room-speed-{index}")
-                sample["measurement"] = measured_rate(ctx, owner)
+                sample["measurement"] = measured_rate(ctx, owner, x1=label == "x1")
                 previous = label
             data["restore_popup"] = {}
             select_speed(ctx, owner, "x1", data["restore_popup"], initial=previous, label="room-restored-x1")
             recheck_x1 = False
-            data["restored_measurement"] = measured_rate(ctx, owner)
-            verify_speed_series([sample["measurement"] for sample in data["series"]],
-                                data["restored_measurement"])
+            data["restored_measurement"] = measured_rate(ctx, owner, x1=True)
+            data["ratios_to_measured_x1"] = verify_speed_series(
+                [sample["measurement"] for sample in data["series"]],
+                data["restored_measurement"])
             data["after"] = idle(ctx, owner)
             data["visual_to_verify"] = ["Native popup names before each measured CPU-rate window.",
                                          "Same one-host Waiting after restored ×1."]
