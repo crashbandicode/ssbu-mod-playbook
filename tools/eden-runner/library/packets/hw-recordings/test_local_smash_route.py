@@ -13,10 +13,10 @@ import local_smash_route as route
 
 class LocalSmashTests(unittest.TestCase):
     def test_one_stock_requires_both_live_fighters_and_same_picks(self):
-        scene = {"class":"local_vs", "ldn":"none", "netplay":False, "battle":True, "init":True}
+        scene = {"class":"local_vs", "ldn":"none", "netplay":False, "battle":True, "init":True, "stage":9}
         fighters = {i:{"stock":1, "dead":0, "kind":k} for i,k in enumerate((0,2))}
         self.assertTrue(route.one_stock({"scene":scene, "fighters":fighters, "stage":9}, 9, (0,2)))
-        self.assertFalse(route.one_stock({"stage": 0,"scene":scene, "fighters":fighters}, 9, (0,2)))
+        self.assertFalse(route.one_stock({"stage": 9, "scene":{**scene,"stage":0}, "fighters":fighters}, 9, (0,2)))
         for altered in ({**scene,"netplay":True}, {**scene,"ldn":"connected"}):
             self.assertFalse(route.one_stock({"scene":altered, "fighters":fighters, "stage":9}, 9, (0,2)))
         for field, value in (("stock", 2), ("dead", 1), ("kind", 9)):
@@ -79,17 +79,75 @@ class LocalSmashTests(unittest.TestCase):
             self.assertEqual(wanted["restored-three-stock-banner"], {"stocks":3,"clock":"7:00","stage":"Battlefield","form":"normal"})
             self.assertEqual(wanted["restored-persisted-hazards"], {"hazards":"Off"})
 
+    def test_passive_read_deadline_is_distinct_from_an_ambiguous_reply(self):
+        for message, eligible in [
+            ("no fenced bridge reply for state ssbu.ui: taken from the spool; no bridge log lines observed in 2.0 s", True),
+            ("no fenced bridge reply for state ssbu.ui: 9 bridge log lines arrived, none a providers fence", True),
+            ("no fenced bridge reply for state ssbu.ui: answered (1 fenced reply), but no usable state", False),
+            ("bridge boot changed", False)]:
+            with self.subTest(message=message):
+                io = Mock()
+                io.read.side_effect = RuntimeError(message)
+                with self.assertRaises(RuntimeError) as failure:
+                    route.provider_read(io, "ssbu.ui", 2, ready=True)
+                self.assertEqual(isinstance(failure.exception, route.ReadyReadTimeout), eligible)
+
+    def test_only_one_attended_retry_on_the_same_named_seats_with_full_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ctx = Mock(row_dir=Path(directory))
+            ctx.runner.boot_directory = Path(directory)
+            ctx.runner.session_checks = None
+            nav = route.LocalSmashRoute(ctx, Mock())
+            nav.boot = "0x31"
+            nav.original = {"cpu":"Link","p1":"Pikachu","cpu_level":"3"}
+            callback = Mock(return_value=True)
+            with patch.object(nav, "_challenge", side_effect=[
+                    route.ReadyReadTimeout("no tile"), {"p1":"Pikachu","cpu":"Link","cpu_level":"3"}]) as challenge:
+                nav._ready(None,callback)
+                request = challenge.call_args
+                self.assertEqual(request.args[3],{**nav.original,"stocks":1,"hazards":"On"})
+                self.assertEqual(request.kwargs["navigation"],())
+                self.assertEqual(request.kwargs["tile_use"],"ready-retry")
+                self.assertTrue(list(Path(directory).glob("stock-ready-failure-*.json")))
+            with patch.object(nav,"_challenge",side_effect=RuntimeError("ownership denied")):
+                with self.assertRaisesRegex(RuntimeError,"ownership denied"):
+                    nav._ready(None,callback)
+            self.assertEqual(callback.call_count,1)
+
+    def test_retry_refuses_missing_cpu_or_unconfirmed_seat(self):
+        for body in ({"local.token":"placed"}, {"local.token":"placed","cpu.token":"carried"}):
+            with self.subTest(body=body), self.assertRaises(RuntimeError):
+                route.check_tile(body,"ready-retry",{})
+        with tempfile.TemporaryDirectory() as directory:
+            ctx=Mock(row_dir=Path(directory)); ctx.runner.boot_directory=Path(directory); ctx.runner.session_checks=None
+            nav=route.LocalSmashRoute(ctx, Mock()); nav.boot="0x100"; nav.original={"cpu_level":"3"}
+            callback=Mock(return_value=True)
+            with patch.object(nav,"_challenge",side_effect=route.ReadyReadTimeout("no native Ready")) as probe:
+                with self.assertRaises(RuntimeError):
+                    nav._ready(None,callback)
+                self.assertEqual(probe.call_count,1)
+                callback.assert_not_called()
+
     def test_pre_start_observer_gets_rechecked_css_before_plus_and_can_stop_input(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             ctx = Mock(row_dir=folder)
+            ctx.runner.boot_directory = folder
+            ctx.runner.session_checks = None
             still = folder / "ready.png"
             still.write_bytes(b"synthetic foreground")
             ctx.shot.return_value = still
             ctx.runner.still_records = {str(still): {"status":"fresh"}}
             route_instance = route.LocalSmashRoute(ctx, Mock())
             seen = []
-            ctx.press.side_effect = lambda button, ms: seen.append(button)
+            def interrupted_plus(button, ms):
+                seen.append(button)
+                intent = json.loads(next(folder.glob("stock-*-start.json")).read_text())
+                reply = json.loads((folder / f"stock-response-{intent['request']['index']:02d}.json").read_text())
+                self.assertEqual(intent["id"], reply["id"])
+                self.assertEqual((intent["boot"], intent["bout"], intent["milliseconds"]), ("0x123", 1, ms))
+                raise OSError("lost input acknowledgement")
+            ctx.press.side_effect = interrupted_plus
             def respond(ctx, name, request):
                 if name.startswith("stock-observation-"):
                     reply = {k: request[k] for k in ("id","sha256")}
@@ -101,12 +159,27 @@ class LocalSmashTests(unittest.TestCase):
             first = Mock(values={"screen":"css.smash"}, clock=("0x123", 2, 2))
             rechecked = Mock(values=first.values, clock=("0x123", 3, 3))
             with patch.object(route.routes, "BridgePickerIO"), patch.object(route.routes, "_save", side_effect=respond), \
-                    patch.object(route_instance, "_ui", side_effect=[first,rechecked,first,rechecked]), \
+                    patch.object(route_instance, "_ui", side_effect=[first,rechecked]*3), \
                     patch.object(route_instance, "_tile", return_value={"cpu.token":"placed","local.token":"placed"}):
                 route_instance._begin()
                 args = ("ready-local-seats", ("css.smash",), ("plus",), {})
-                route_instance._challenge(*args, tile_use="css", on_pre_start=observe)
-                self.assertEqual(seen, ["sample","plus"])
                 with self.assertRaisesRegex(RuntimeError, "stop before start"):
                     route_instance._challenge(*args, tile_use="css", on_pre_start=Mock(side_effect=RuntimeError("stop before start")))
-                self.assertEqual(seen, ["sample","plus"])
+                self.assertEqual(seen, [])
+                self.assertFalse(list(folder.glob("stock-*-start.json")))
+                with self.assertRaisesRegex(OSError, "lost input acknowledgement"):
+                    route_instance._challenge(*args, tile_use="css", on_pre_start=observe)
+                with self.assertRaisesRegex(RuntimeError, "already reserved"):
+                    route_instance._challenge(*args, tile_use="css")
+                self.assertEqual(seen, ["sample", "plus"])
+                sibling = folder / "other-output"
+                sibling.mkdir()
+                other = Mock(row_dir=sibling)
+                other.runner.session_checks = None
+                other.runner.boot_directory = folder
+                reopened = route.LocalSmashRoute(other, Mock())
+                reopened.boot = "0x123"
+                with patch.object(reopened, "_challenge") as prompt:
+                    with self.assertRaisesRegex(RuntimeError, "already reserved"):
+                        reopened._ready(None, Mock(return_value=True))
+                    prompt.assert_not_called()

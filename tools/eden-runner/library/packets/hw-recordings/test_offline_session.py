@@ -89,7 +89,10 @@ class StockTests(unittest.TestCase):
             fence = replace("post_ko_landing", return_value="native positions")
             replace("save", side_effect=lambda ctx, name, result: result)
             ctx.call.return_value = {"points":[point], "boot_error":""}
-            result = row.run(ctx, load_proof=proof)
+            attended_retry = Mock()
+            result = row.run(ctx, load_proof=proof, on_ready_timeout=attended_retry)
+            self.assertEqual([c.kwargs["on_ready_timeout"] for c in route.enter.call_args_list],
+                             [attended_retry, attended_retry])
             self.assertEqual([b["results"] for b in result["bouts"]], ["cpu won", "p1 won"])
             self.assertEqual([call.args[2] for call in attack.call_args_list], [0, 1])
             self.assertEqual([call.args[0] for call in route.results.call_args_list], [1, 0])

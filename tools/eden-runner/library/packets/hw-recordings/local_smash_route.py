@@ -1,10 +1,13 @@
 """Attended stock Smash navigation for the session-gate row; the runner drives the pad."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import time
 import uuid
 
+from console_fixtures import session_root
+from ldn_admission import _write_once
 import native_picker
 import routes
 
@@ -22,7 +25,7 @@ def one_stock(state, stage, pair=None):
     scene, fighters = state.get("scene", {}), state.get("fighters", {})
     return (scene.get("class") == "local_vs" and scene.get("ldn") in ("none", "off")
             and scene.get("netplay") is False and scene.get("battle") is True and scene.get("init") is True
-            and state.get("stage") == stage and set(fighters) == {0, 1}
+            and scene.get("stage") == stage and set(fighters) == {0, 1}
             and all(fighters[i].get("stock") == 1 and fighters[i].get("dead") == 0
                     and type(fighters[i].get("kind")) is int for i in (0, 1))
             and (pair is None or tuple(fighters[i]["kind"] for i in (0, 1)) == pair))
@@ -47,7 +50,30 @@ def confirm_answer(challenge, answer, actions, witness, expected):
     return facts
 
 
+class ReadyReadTimeout(RuntimeError):
+    """The passive Ready request expired without receiving a provider fence."""
+
+
+def provider_read(io, provider, cap, *, ready=False):
+    connection = io.connection
+    try:
+        return io.read(provider, cap)
+    except (TimeoutError, RuntimeError) as error:
+        reason = (rf"no fenced bridge reply for state {re.escape(provider)}: "
+                  r"(?:(?:taken from the spool; )?no bridge log lines observed in [0-9.]+ s"
+                  r"|[0-9]+ bridge log lines arrived, none a providers fence)")
+        if ready and io.connection == connection and (
+                isinstance(error, TimeoutError) or re.fullmatch(reason, str(error))):
+            raise ReadyReadTimeout(str(error)) from error
+        raise
+
+
 def check_tile(fields, use, facts):
+    if use == "ready-retry":
+        if any(fields.get(key) != value for key, value in (
+                ("screen", "css"), ("local.token", "placed"), ("cpu.token", "placed"))):
+            raise RuntimeError("Ready retry requires native CSS and both tokens placed")
+        return
     if use == "stage":
         expected = {"name": facts["stage"], "form": facts["form"], "settled": "1"}
     elif use == "css":
@@ -79,11 +105,11 @@ class LocalSmashRoute:
         self.end = time.monotonic() + 400
         self.limit = self.n + 40
 
-    def _ui(self, io, screens, *, after=None):
+    def _ui(self, io, screens, *, after=None, ready=False):
         until = min(self.end, time.monotonic() + 15)
         while time.monotonic() < until:
             self.ctx.check_stop()
-            data = io.read(native_picker.UI, until - time.monotonic())
+            data = provider_read(io, native_picker.UI, until - time.monotonic(), ready=ready)
             if self.boot is None:
                 self.boot = data.clock[0]
             if (data.clock[0] != self.boot or data.block["filtered"] or data.block["schema"] != "ssbu.ui/1"):
@@ -105,11 +131,11 @@ class LocalSmashRoute:
             return data
         raise RuntimeError(f"Did not observe {screens} on this boot")
 
-    def _tile(self, io, ui):
+    def _tile(self, io, ui, *, ready=False):
         if ui.values["screen"] not in ("stage_select", "css.smash"):
             return {}
         try:
-            tile = io.read(native_picker.TILE, 2)
+            tile = provider_read(io, native_picker.TILE, 2, ready=ready)
         except TimeoutError:
             if io.connection != ui.connection:
                 raise RuntimeError("Tile observation lost the native UI connection")
@@ -124,15 +150,22 @@ class LocalSmashRoute:
 
     def _challenge(self, name, screens, actions, expected, *, navigation=(), tile_use=None, on_pre_start=None):
         """A reply with no witness permits one listed movement; a witness resolves the checkpoint."""
+        ready = name == "ready-local-seats"
+        retry = tile_use == "ready-retry"
         io = routes.BridgePickerIO(self.ctx)
         try:
             while self.n < self.limit and time.monotonic() < self.end:
                 self.n += 1
-                before = self._ui(io, screens)
-                tiles = self._tile(io, before)
+                before = self._ui(io, screens, ready=ready)
+                tiles = self._tile(io, before, ready=ready)
+                if retry:
+                    if (before.values.get("screen.context") != "smash" or before.values.get("input.owner") != "native"
+                            or before.values.get("dialog") != "none"):
+                        raise RuntimeError("Ready retry requires the current native local CSS without a dialog")
+                    check_tile(tiles, tile_use, {})
                 shot = self.ctx.shot(f"stock-step-{self.n:02d}")
-                if shot.parent != self.folder or self.ctx.runner.still_records.get(str(shot), {}).get("status") not in (
-                        "fresh", "same", "unverified"):
+                statuses = ("fresh", "same") if retry else ("fresh", "same", "unverified")
+                if shot.parent != self.folder or self.ctx.runner.still_records.get(str(shot), {}).get("status") not in statuses:
                     raise RuntimeError("No current native still in this row")
                 with shot.open("rb") as stream:
                     sha = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -151,10 +184,12 @@ class LocalSmashRoute:
                 witnessed = answer.get("witness") == name
                 facts = confirm_answer(request, answer, actions if witnessed else navigation,
                                        name if witnessed else None, expected if witnessed else {})
-                recheck = self._ui(io, screens, after=before)
+                if ready and witnessed:
+                    self.ready_seats = {key: facts[key] for key in ("p1", "cpu", "cpu_level") if key in facts}
+                recheck = self._ui(io, screens, after=before, ready=ready)
                 if any(before.values.get(k) != recheck.values.get(k) for k in FIELDS):
                     raise RuntimeError("Stock UI changed after the still; input withheld")
-                fresh_tiles = self._tile(io, recheck)
+                fresh_tiles = self._tile(io, recheck, ready=ready)
                 if any(fresh_tiles.get(k) != v for k,v in tiles.items()):
                     raise RuntimeError("Picker moved after the still; input withheld")
                 if witnessed:
@@ -168,7 +203,10 @@ class LocalSmashRoute:
                 self.ctx.check_stop()
                 key = answer["press"]
                 if witnessed and name == "ready-local-seats" and on_pre_start is not None:
-                    on_pre_start(recheck)
+                    try:
+                        on_pre_start(recheck)
+                    except ReadyReadTimeout as error:
+                        raise RuntimeError("Pre-Start observer failed") from error
                     self.ctx.check_stop()
                     if time.monotonic() >= until:
                         raise RuntimeError("Ready confirmation expired during the pre-Start observation")
@@ -176,6 +214,11 @@ class LocalSmashRoute:
                     x, y, duration = STICKS[key]
                     self.ctx.stick(x, y, ms=duration)
                 elif key != "observe":
+                    if ready and key == "plus":
+                        intent = {"id": request["id"], "boot": recheck.clock[0], "bout": len(self.winners) + 1,
+                                  "press": key, "milliseconds": 105, "request": request, "answer": answer,
+                                  "before_press": sample(recheck), "tile_before_press": fresh_tiles}
+                        self._reserve(recheck.clock[0], "start", intent)
                     self.ctx.press(key, 105)
                 if witnessed:
                     return facts
@@ -274,7 +317,40 @@ class LocalSmashRoute:
             self._challenge(phase+"-select-saved-preset", ("rules",), ("a",),
                             {"preset":preset["preset"],"stocks":count,"clock":preset["clock"]}, navigation=("observe",))
 
-    def enter(self, first=True, *, on_pre_start=None):
+    def _marker(self, boot, action):
+        # A different row output can still address this same claimed guest and bout.
+        identity = hashlib.sha256(str(boot).encode()).hexdigest()
+        return session_root(self.ctx.runner) / f"stock-{identity}-bout-{len(self.winners)+1}-{action}.json"
+
+    def _reserve(self, boot, action, record):
+        try:
+            _write_once(self._marker(boot, action), record)
+        except FileExistsError as error:
+            raise RuntimeError(f"Stock {action} already reserved for this boot and bout") from error
+
+    def _ready(self, on_pre_start, on_ready_timeout):
+        required = {key: self.original.get(key) for key in ("p1", "cpu", "cpu_level")}
+        if self.boot and self._marker(self.boot, "start").exists():
+            raise RuntimeError("Stock start already reserved for this boot and bout")
+        self.ready_seats = {}
+        args = ("ready-local-seats", ("css.smash",), ("plus",))
+        try:
+            return self._challenge(*args, required, navigation=("up", "down", "left", "right", "a", "b",
+                                   "observe", *STICKS), tile_use="css", on_pre_start=on_pre_start)
+        except ReadyReadTimeout as error:
+            failure = {"id": uuid.uuid4().hex, "boot": self.boot, "bout": len(self.winners)+1,
+                       "step": self.n, "error": str(error)}
+            _write_once(self.folder / f"stock-ready-failure-{failure['id']}.json", failure)
+            seats = {**required, **self.ready_seats}
+            if (not self.boot or not all(seats.values()) or on_ready_timeout is None
+                    or self._marker(self.boot, "start").exists() or self._marker(self.boot, "retry").exists()
+                    or on_ready_timeout(failure.copy()) is not True):
+                raise
+        self._reserve(self.boot, "retry", failure)
+        return self._challenge(*args, {**seats, "stocks": 1, "hazards": "On"}, navigation=(),
+                               tile_use="ready-retry", on_pre_start=on_pre_start)
+
+    def enter(self, first=True, *, on_pre_start=None, on_ready_timeout=None):
         if (first and self.pair is not None) or (not first and self.winners != [1]):
             raise RuntimeError("Expected first entry from Main or second entry after the CPU win")
         self._begin()
@@ -293,10 +369,7 @@ class LocalSmashRoute:
             css_initial = self._challenge("initial-cpu-level", ("css.smash",), ("observe",),
                                           {"cpu_level":None}, navigation=("observe",))
             self.original.update(css_initial)
-        css = self._challenge("ready-local-seats", ("css.smash",), ("plus",),
-                              {"p1":self.original.get("p1"),"cpu":self.original.get("cpu"),
-                               "cpu_level":self.original.get("cpu_level")}, navigation=("up","down","left","right","a","b",
-                               "observe",*STICKS.keys()), tile_use="css", on_pre_start=on_pre_start)
+        css = self._ready(on_pre_start, on_ready_timeout)
         kinds = tuple(routes.fighter_entry(css[seat])["kind"] for seat in ("p1","cpu"))
         if first:
             self.original.update(css)
@@ -304,7 +377,7 @@ class LocalSmashRoute:
             raise RuntimeError("The two confirmed CSS slots differ from the original match")
         stage = routes.stage_entry("Smashville")["id"]
         entry = routes.wait_native(self.ctx, lambda s: one_stock(s, stage, kinds), cap=60,
-                                   fresh=("scene","fighters","pos"), every=.08)
+                                   fresh=("scene","fighters"), every=.08)
         self.pair = kinds
         self.cue("live-local-one-stock")
         routes._save(self.ctx, "local-smash-entry-" + str(len(self.winners)+1), entry)

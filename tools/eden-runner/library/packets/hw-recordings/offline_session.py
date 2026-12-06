@@ -129,7 +129,8 @@ def first_guard(ctx, start, cue, observer):
     return current
 
 
-def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inventory=None, load_proof=None, load_counter=None):
+def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inventory=None, load_proof=None, load_counter=None,
+        on_ready_timeout=None):
     original = inventory(ctx) if callable(inventory) else inventory
     paths = take_paths(ctx, index_state(ctx), original)
     before = armed_library(ctx, paths)
@@ -162,7 +163,7 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
             def before_plus(css):
                 if on_pre_start:
                     on_pre_start(ctx, bout, css, cue)
-            initial = route.enter(first=bout == 1, on_pre_start=before_plus)
+            initial = route.enter(first=bout == 1, on_pre_start=before_plus, on_ready_timeout=on_ready_timeout)
             quiet = observe(ctx, "tr.menu", {}, previous)
             require_quiet(quiet.values)
             if on_match_start:
