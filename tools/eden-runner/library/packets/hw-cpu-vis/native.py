@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import film
 from console_fixtures import session_root
 import routes
-from routes import speed_choice
+from routes import SPEED_RATE_TOLERANCE, speed_choice
 from predicates import gap, require
 
 CPU = "cpu"
@@ -301,7 +301,6 @@ def speed_sample(ctx, boot):
 
 
 SPEED_LABELS = ("1 Frame", "1/4", "1/2", "2/3", "x1", "x1.5")
-SPEED_RATE_TOLERANCE = .08
 
 
 def speed_chord(ctx):

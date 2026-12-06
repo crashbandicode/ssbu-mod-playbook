@@ -4373,6 +4373,9 @@ def waiting_speed_popup(ctx, direction, steps, opening, selected):
         selected()
 
 
+SPEED_RATE_TOLERANCE = .08
+
+
 def speed_choice(block):
     body = block["values"].get("notice.body", "").strip()
     for left, right in (("\ue07b", "\ue07c"), ("\ue20b", "\ue20c"), ("<", ">")):
