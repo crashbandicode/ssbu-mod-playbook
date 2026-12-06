@@ -30,6 +30,34 @@ class RecorderWithheld(RuntimeError):
     pass
 
 
+def _visible_guest_without_keyboard(nodes):
+    """Check the untargeted visible tree, including the renderer and its window."""
+    if not isinstance(nodes, list):
+        return False
+    objects = {}
+    windows = set()
+    guest_visible = False
+    for node in nodes:
+        if not isinstance(node, dict):
+            return False
+        ident, kind, visible = node.get("id"), node.get("class"), node.get("visible")
+        if (not isinstance(ident, str) or not ident.strip() or ident in objects
+                or not isinstance(kind, str) or not kind.strip() or kind != kind.strip()
+                or not isinstance(visible, bool) or kind == "QtSoftwareKeyboardDialog"):
+            return False
+        objects[ident] = node
+        if visible and ("window" in node or kind == "GRenderWindow"):
+            window = node.get("window")
+            if not isinstance(window, str) or not window:
+                return False
+            windows.add(window)
+            if kind == "GRenderWindow":
+                guest_visible = True
+    # A visible widget whose window is missing could belong to an omitted dialog.
+    return guest_visible and all(window in objects and objects[window]["visible"]
+                                 and objects[window].get("window") == window for window in windows)
+
+
 class StockRecorder:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -39,15 +67,13 @@ class StockRecorder:
 
     def call(self, method, params, *args, **kwargs):
         if method.startswith("recording."):
-            status = self.ctx.call("status", {})
             try:
+                status = self.ctx.call("status", {})
                 nodes = self.ctx.call("ui.tree", {"visible_only": True})
-            except (RuntimeError, OSError) as error:
-                raise RecorderWithheld(f"{method} withheld: cannot read the visible Qt tree") from error
-            if (status.get("modal") is not False or not isinstance(nodes, list)
-                    or any(not isinstance(node, dict) or not isinstance(node.get("class"), str)
-                           or (node["class"] == "QtSoftwareKeyboardDialog" and node.get("visible") is not False)
-                           for node in nodes)):
+            except (RuntimeError, OSError, ValueError) as error:
+                raise RecorderWithheld(f"{method} withheld: cannot read Qt status or visible tree") from error
+            if (not isinstance(status, dict) or status.get("modal") is not False
+                    or not _visible_guest_without_keyboard(nodes)):
                 raise RecorderWithheld(f"{method} withheld without a verified non-modal stock guest")
         return self.ctx.call(method, params, *args, **kwargs)
 
