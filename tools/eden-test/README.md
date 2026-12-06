@@ -45,6 +45,10 @@ Once the base is set up, use a fresh label for each batch. This command stages t
 python3 -I -B tools/eden-test/eden_test.py go --down --no-lobby --host PROFILE_ID --owner "Codex local/batch" --label batch --nro PLUGIN.nro --card-lineup STAMP --rows PACKET
 ```
 
+For a release trace, declare the matching release ELF and module-relative trace points in the private lifecycle configuration passed to `--from`.
+For an offline Training release trace, save and read back `core.lan_online=false`, `core.volume=0` and `core.use_gdbstub=false` before loading.
+Check that the lifecycle published `trace_jsonl` in the instance metadata and that `trace.list` contains the requested IDs. The bridge uses that path at entry.
+
 For `all`, use a prepared config with a verified lineup. Keep its pinned inputs and lineup manifest in durable storage (an underscore-prefixed directory under the runs root is allowed). Update paths such as `card_lineup.asset_manifest` when you move them. The base template alone has no staged lineup.
 
 Check `staged_targets` in `CONFIG.json`. If it is nonempty, **stage every packet target before `all`**. Repeat the first command with the plugin, bridge and any extra source commits in the packet. Each must appear in the list as a full 40-character commit. Use the same label for staging and this batch. If this machine has no cached copy, supply the packet author’s Git pack with `--pack TARGET.pack`. With no required staged targets, the gate can use the packet’s local source checkouts.
