@@ -1,4 +1,5 @@
 """Synthetic custody checks for the two cold BTT rows."""
+from contextlib import ExitStack, contextmanager
 import importlib.util
 import json
 from pathlib import Path
@@ -178,9 +179,142 @@ class ColdBttCustody(unittest.TestCase):
         with (patch.object(cold_btt.menu_steps, "action"), patch.object(cold_btt.menu_steps, "go_menu", return_value=focus),
               patch.object(cold_btt.routes, "play") as play):
             with self.assertRaisesRegex(RuntimeError, "empty native Hitboxes draft"):
-                cold_btt.first_choice(self.ctx, "current")
+                cold_btt.first_choice(self.ctx, "current", {})
         play.assert_not_called()
         self.ctx.play.assert_not_called()
+
+    def trace_setter(self, interruption, *, observe_boot="current", lose_journal=False, lose_capture=False):
+        import runner
+
+        self.flow.cloud.numbered_target.return_value = ("current", 2, None)
+        menu = {cold_btt.KEY: [1, 0], "save_state_enable": [1, 0], "save_state_mirroring": [1, 0, 0],
+                "save_state_save": [int(i in (6, 9)) for i in range(16)]}
+        focus = SimpleNamespace(values={"list.count": "2", "action": "btt_record_trace"}, block={"boot": "current"})
+        advanced = Mock(side_effect=RuntimeError("trace completed; stop before binding"))
+        source_error = TimeoutError(f"Lost Cold BTT acknowledgement at {interruption}")
+        attempted = []
+
+        def press(stage, result=None):
+            attempted.append(stage)
+            if interruption == stage:
+                raise source_error
+            return result
+
+        self.ctx.play.side_effect = press
+
+        def play(_ctx, segment):
+            self.assertEqual(segment, "tap-a1")
+            press("arm-trace" if not attempted else "select-hitbox")
+
+        def report(_ctx, provider, *args, **kwargs):
+            self.assertEqual(provider, "tr.menu")
+            return {"boot": observe_boot, "values": {"open": "0", "game": "", "notice.header": "Trace armed"}}
+
+        @contextmanager
+        def capture(*_args, **_kwargs):
+            try:
+                yield Mock()
+            finally:
+                if lose_capture:
+                    raise RuntimeError("capture witness could not be written")
+
+        spec = importlib.util.spec_from_file_location("cold_btt_trace_materialize", BTT / "materialize.py")
+        packet = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(packet)
+        with TemporaryDirectory() as temp:
+            directory = Path(temp) / "packet"
+            plan = packet.materialize(directory, "sw", Path(temp), hardware=True, cold="set")
+            row = next(row for row in plan["rows"] if row["id"] == "cold-btt-set")
+            step = next(step for step in row["steps"] if step.get("run") == "cold_btt.py:set_course")
+            implementation = runner.load_step(directory, step["run"])
+            scope = implementation.__globals__
+            common, trace, editor, routes, steps = (scope[key] for key in (
+                "common", "trace", "editor", "routes", "menu_steps"))
+            recovery = Mock()
+            with ExitStack() as stack:
+                stack.enter_context(patch.dict(scope, {
+                    "idle_training": Mock(), "boot": Mock(return_value="current"),
+                    "ColdSaves": Mock(return_value=self.flow), "cleanup": recovery,
+                }))
+                stack.enter_context(patch.object(routes, "_current_settings", return_value={"menu": menu}))
+                stack.enter_context(patch.object(scope["course_io"], "predict_save", return_value=step["args"]["layout_path"]))
+                stack.enter_context(patch.object(common, "take", side_effect=capture))
+                stack.enter_context(patch.object(common, "place_editor"))
+                stack.enter_context(patch.object(editor, "placement"))
+                stop = stack.enter_context(patch.object(common, "stop"))
+                journal_error = OSError("row directory unavailable") if lose_journal else None
+                receipt = stack.enter_context(patch.object(common, "save", side_effect=journal_error))
+                stack.enter_context(patch.object(steps, "action"))
+                stack.enter_context(patch.object(steps, "go_menu", return_value=focus))
+                stack.enter_context(patch.object(steps, "walk_menu", return_value=({}, focus)))
+                stack.enter_context(patch.object(steps, "press", return_value=focus))
+                stack.enter_context(patch.object(routes, "play", side_effect=play))
+                owner = {"boot": "current", "menu": {"open": "0"}}
+                stack.enter_context(patch.object(common, "native_owner", return_value=owner))
+                stack.enter_context(patch.object(common, "attack_jab", side_effect=lambda _: press("jab")))
+                stack.enter_context(patch.object(trace, "qualified_scan", side_effect=lambda _: press("scan-review", {"frame": 7})))
+                stack.enter_context(patch.object(common, "still", side_effect=lambda *_: press("review-still", "selected.png")))
+                stack.enter_context(patch.object(trace, "close_review", side_effect=lambda _: press("close-review", focus)))
+                passive = stack.enter_context(patch.object(editor, "state", side_effect=report))
+                same_boot = stack.enter_context(patch.object(self.flow, "same_boot"))
+                stack.enter_context(patch.object(self.flow, "switch", advanced))
+                with self.assertRaises((TimeoutError, RuntimeError)) as failed:
+                    implementation(self.ctx, **step["args"])
+
+        stop.assert_called_once_with(self.ctx)
+        receipt.assert_called_once()
+        self.assertEqual(receipt.call_args.args[1], "cold-btt-set")
+        data = receipt.call_args.args[2]
+        if interruption is None:
+            advanced.assert_called_once_with(None, None)
+            recovery.assert_called_once()
+            self.assertFalse(recovery.call_args.kwargs["stop"])
+            same_boot.assert_not_called()
+            passive.assert_not_called()
+            self.assertEqual(data["chosen_jab"]["trace"], {"frame": 7})
+            self.assertTrue(data["trace_attempt"]["review_closed"])
+            self.assertNotIn("terminal_checkout_required", data)
+        else:
+            self.assertIs(failed.exception, source_error)
+            self.assertEqual(attempted[-1], interruption)
+            advanced.assert_not_called()
+            recovery.assert_not_called()
+            same_boot.assert_called_once_with()
+            passive.assert_called_once()
+            self.assertTrue(any("terminal checkout" in note for note in failed.exception.__notes__))
+            self.assertTrue(data["terminal_checkout_required"])
+            self.assertEqual(data["trace_handback"]["status"], "terminal-checkout")
+            self.assertEqual(data["trace_handback"]["boot"], "current")
+            self.assertFalse(data["trace_attempt"].get("review_closed", False))
+            if observe_boot == "current":
+                self.assertEqual(data["trace_handback"]["same_boot_menu"]["open"], "0")
+            else:
+                self.assertIn("crossed its original boot", data["trace_handback"]["observation_error"])
+                self.assertNotIn("same_boot_menu", data["trace_handback"])
+            if lose_capture:
+                self.assertTrue(any("capture witness could not be written" in note for note in failed.exception.__notes__))
+            if lose_journal:
+                self.assertIn("row directory unavailable", failed.exception.__notes__[-1])
+        return data
+
+    def test_registered_setter_hands_back_lost_record_start_without_recovery_input(self):
+        data = self.trace_setter("record-start")
+        self.assertEqual(data["trace_attempt"]["attempted_inputs"], ["arm-trace", "record-start"])
+        self.assertEqual(data["trace_handback"]["last_attempted_input"], "record-start")
+
+    def test_registered_setter_hands_back_each_uncertain_trace_phase(self):
+        for stage, last_attempted_input in (("arm-trace", "arm-trace"), ("jab", "jab"), ("record-stop", "record-stop"),
+                                     ("scan-review", "record-stop"), ("select-hitbox", "select-hitbox"),
+                                     ("review-still", "select-hitbox"), ("close-review", "close-review")):
+            with self.subTest(stage=stage):
+                data = self.trace_setter(stage)
+                self.assertEqual(data["trace_handback"]["last_attempted_input"], last_attempted_input)
+
+    def test_registered_setter_preserves_original_error_during_failed_teardown(self):
+        self.trace_setter("record-start", observe_boot="foreign", lose_journal=True, lose_capture=True)
+
+    def test_registered_setter_continues_after_same_boot_review_close(self):
+        self.trace_setter(None)
 
     def test_reader_needs_distinct_setter_boot_and_exact_preclose_receipts(self):
         with TemporaryDirectory() as temp:

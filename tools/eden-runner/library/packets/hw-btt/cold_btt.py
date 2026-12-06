@@ -377,7 +377,7 @@ def target_options(ctx, anchor, taps, *, label):
     return {"before": before, "after": after, "buttons": taps}
 
 
-def first_choice(ctx, boot_id):
+def first_choice(ctx, boot_id, attempt):
     menu_steps.action(ctx, "btt_hitboxes", "btt_record_trace")
     active = menu_steps.go_menu(ctx)
     if active.block["boot"] != boot_id or active.values.get("list.count") != "2":
@@ -387,16 +387,53 @@ def first_choice(ctx, boot_id):
     if (focused.block["boot"] != boot_id or focused.values.get("action") != "btt_record_trace"
             or focused.values.get("list.count") != "2"):
         raise RuntimeError("The empty Hitboxes draft changed before Record Trace")
+    actions = attempt["attempted_inputs"] = ["arm-trace"]
+    attempt["boot"] = boot_id
     routes.play(ctx, "tap-a1")
-    common.native_owner(ctx, "native")
+    owner = common.native_owner(ctx, "native")
+    if owner["boot"] != boot_id or owner["menu"].get("open") != "0":
+        raise RuntimeError("Cold BTT Record Trace did not hand back its original native Training boot")
+    actions.append("record-start")
     ctx.play("record-start")
+    actions.append("jab")
     common.attack_jab(ctx)
+    actions.append("record-stop")
     ctx.play("record-stop")
     active = trace.qualified_scan(ctx)
+    attempt["review_frame"] = active["frame"]
+    if boot(ctx) != boot_id:
+        raise RuntimeError("Cold BTT Review crossed its original native Training boot")
+    actions.append("select-hitbox")
     routes.play(ctx, "tap-a1")
     still = common.still(ctx, "cold-exact-selected-pikachu-jab")
-    trace.close_review(ctx)
+    if boot(ctx) != boot_id:
+        raise RuntimeError("Cold BTT Review crossed its original native Training boot")
+    actions.append("close-review")
+    closed = trace.close_review(ctx)
+    if closed.block["boot"] != boot_id:
+        raise RuntimeError("Cold BTT did not close its Review on the original boot")
+    attempt["review_closed"] = True
     return {"empty_hitboxes": group, "trace": active, "still": still}
+
+
+def trace_handback(ctx, flow, data, attempt):
+    data["terminal_checkout_required"] = True
+    handback = data["trace_handback"] = {
+        "boot": attempt["boot"], "last_attempted_input": attempt["attempted_inputs"][-1],
+        "status": "terminal-checkout", "trace_identity": "unconfirmed",
+    }
+    # The pinned bridge does not expose Target Trace's epoch or capture phase.
+    # Menu ownership and a notice cannot qualify a second Record chord or Review Back.
+    try:
+        ctx.check_stop()
+        flow.same_boot()
+        sample = editor.state(ctx, "tr.menu", {"scene": "training"}, fields=("open",), cap=5)
+        if sample["boot"] != attempt["boot"]:
+            raise RuntimeError("Cold BTT trace observation crossed its original boot")
+        values = sample["values"]
+        handback["same_boot_menu"] = {key: values.get(key) for key in ("open", "game", "notice.header")}
+    except Exception as error:
+        handback["observation_error"] = str(error)
 
 
 def restore_options(ctx, flow, original, wanted):
@@ -452,6 +489,8 @@ def set_course(ctx, layout_path, save_id, control_id):
     if course_io.predict_save(ctx) != layout_path:
         raise RuntimeError("The declared course pathname is not the next absent native fixture slot")
     changes = {}
+    trace_attempt = {}
+    trace_failure = None
     binding_started = placement_started = False
     try:
         with common.take(ctx, "cold-btt-set-two-native-colors-and-a-jab", data, cap=240) as cue:
@@ -461,7 +500,12 @@ def set_course(ctx, layout_path, save_id, control_id):
             editor.placement(ctx, 0)
             common.stop(ctx)
             placement_started = False
-            data["chosen_jab"] = first_choice(ctx, flow.boot)
+            data["trace_attempt"] = trace_attempt
+            try:
+                data["chosen_jab"] = first_choice(ctx, flow.boot, trace_attempt)
+            except BaseException as error:
+                trace_failure = error
+                raise
             binding_started = True
             flow.switch(original, None)
             data["save_a"] = flow.capture(save_id, target_a)
@@ -518,14 +562,25 @@ def set_course(ctx, layout_path, save_id, control_id):
                                          "First active Pikachu Jab selected.",
                                          "Red half-speed turning, purple double-speed one-way."]
     except BaseException as failure:
-        if binding_started or placement_started:
+        original = trace_failure if trace_failure is not None else failure
+        if original is not failure:
+            original.add_note(f"Cold BTT capture ended with a second error: {failure}")
+        if trace_attempt.get("attempted_inputs") and not trace_attempt.get("review_closed"):
+            trace_handback(ctx, flow, data, trace_attempt)
+            original.add_note("Cold BTT Target Trace awaits stopped terminal checkout; live trace identity was not confirmed.")
+        elif binding_started or placement_started:
             try:
                 cleanup(ctx, flow, data, settings, changes, stop=placement_started)
             except Exception as error:
-                failure.add_note(f"Cold BTT state awaits terminal checkout: {error}")
+                original.add_note(f"Cold BTT state awaits terminal checkout: {error}")
+        try:
+            common.save(ctx, "cold-btt-set", data)
+        except Exception as error:
+            original.add_note(f"Could not write the Cold BTT handback receipt: {error}")
+        if original is not failure:
+            raise original from None
         raise
-    finally:
-        common.save(ctx, "cold-btt-set", data)
+    common.save(ctx, "cold-btt-set", data)
     return data
 
 
