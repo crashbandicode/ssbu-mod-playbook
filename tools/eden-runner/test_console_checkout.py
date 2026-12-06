@@ -914,7 +914,9 @@ class SessionTests(unittest.TestCase):
             stack = __import__("contextlib").ExitStack()
             for name in ("claim","start_obs","open_dbi","launch","admit","down","close_to_dbi","finish_home","stop_obs","release"):
                 getattr(self.rig,name).side_effect = lambda *a,n=name: timeline.append(n)
-            for name in ("checkout","startup_files","preclose","restore"):
+            startup = stack.enter_context(patch.object(self.session, "startup_files",
+                                                       side_effect=lambda **kwargs: timeline.append("startup_files")))
+            for name in ("checkout","preclose","restore"):
                 stack.enter_context(patch.object(self.session,name,side_effect=lambda n=name: timeline.append(n)))
             stack.enter_context(patch.object(self.session,"transaction",side_effect=lambda mode: timeline.append(mode)))
             stack.enter_context(patch.object(self.session,"admission_config",return_value={}))
@@ -929,6 +931,7 @@ class SessionTests(unittest.TestCase):
                         self.session.run()
                 else:
                     self.session.run()
+            startup.assert_called_once_with(first_launch=True)
             self.assertEqual(timeline, ["claim","start_obs","open_dbi","checkout","add","launch","admit","startup_files","rows",
                                         "down","close_to_dbi","restore","remove","finish_home","stop_obs","release"])
 

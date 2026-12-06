@@ -616,7 +616,11 @@ class ParityRows(unittest.TestCase):
         self.assertEqual(json.loads(intent.read_bytes()), entries)
         self.assertEqual(support.console_fixtures.terminal_collisions(admitted),
                          {late: [course_io.digest(b"late backup")]})
-        self.assertTrue(all(item == {"was_absent": True, "row": self.ctx.row_dir.name} for item in entries.values()))
+        for path, item in entries.items():
+            expected = {"was_absent": True, "row": self.ctx.row_dir.name}
+            if path in support.NUMBERED_COMPANIONS:
+                expected["boot"] = "boot"
+            self.assertEqual(item, expected, path)
         self.assertFalse((admitted.parent / intent.name).exists())
 
     def test_layout_menu_orders_hot_five_then_remaining_names(self):
