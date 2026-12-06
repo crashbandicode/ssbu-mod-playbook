@@ -104,6 +104,8 @@ To include a variant, pass `--variant ROW-ID` when materializing its family, or 
 | `original-climbers-visible` | variant, not in the default run | `original-climbers-owned` |
 | `eggs-random` | variant, not in the default run | `eggs-reset` shows the initial assignment, the next scored disc and the live reset. |
 
+On TrainingRooms v0.5.3, the optional `recording-hot-five` row (#30) earned a visual PASS on Eden at row commit `6c5510f`. It took 27.65 s. The 16.600 s take recorded 60.0 FPS with zero drops. At 3.250 s Macro 1 was below the hot group. At 5.250 s and 5.843 s it was first. The native index confirmed Macro 2 was evicted. Y changed Place first from Off to On while preserving the selection and index bytes. Terminal checkout restored all 13 original files and removed the newly created settings file. Switch is not yet run.
+
 ## Record a picture verdict
 
 Use the row ID to select the matching output directory. Start with the row’s native receipt. A failed setup or gameplay check keeps its failure. A successful check with a picture still to review reads `RAN-UNVERIFIED`. Open the film named in the row, follow its marked action, and check every part of the claim. The cue times in the table refer to the reviewed take. For a new take, use that take’s cue times.

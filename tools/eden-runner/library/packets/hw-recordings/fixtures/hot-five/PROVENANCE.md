@@ -1,0 +1,7 @@
+# Six-recording library
+
+These 13 originals came from the project's Yoga run `filmx1-aa6a5ad0-yoga-b2ba-4`. In Super Smash Bros. Ultimate 13.0.5 the operator's fixture route recorded and stopped six Mario takes with the controller. Their native names are Macro 1 through Macro 6 and their lengths are 41, 44, 42, 44, 47 and 43 polls. The run reported its six files in `S-b2b-fixtures.json` and `b2b-recorded-fixtures.json`. The build was `aa6a5ad07532e8715dd48be6d10b09fa82fc1d00`, release NRO SHA-256 `5175a45a6ec32a7ea12ba95ad663b003fa8811fc7e8fa805bd4ee0738af5b3c1`, row manifest SHA-256 `42478cd06afbc0c5394b1f1b52cee83b1466124bad85400f31ca7d8a39beff44`.
+
+The game's saved index selects Macro 6 for Player and orders its hot five as 6, 5, 4, 3, 2. Each recording refers to its matching native start. The fixture includes the index, six recording JSON files and six matching Save JSON files. Their combined size is 28,163 bytes. Each relative path, byte length and SHA-256 appears in [originals.json](originals.json).
+
+A structured review of the 13 originals found generated names and IDs, game build/version fields, controller polls, fighter and stage state, native use stamps and settings. All twelve fighter-side Mii fields in the six saves are null. The string fields contain game data and generated names. Review found no account names, profile identifiers or host paths. The files preserve the original encoding, including escapes in the saved material data.
