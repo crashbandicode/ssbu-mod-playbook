@@ -433,6 +433,11 @@ def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pendi
     original_dirs, current_dirs = set(baseline["directories"]), set(live["directories"])
     changed = {p for p in original.keys() | current.keys() if original.get(p) != current.get(p)}
     changed_dirs = original_dirs ^ current_dirs
+    startup = out / RECORDING_STARTUP
+    if (RECORDING_INDEX not in original and RECORDING_INDEX in current and startup.exists()
+            and json.loads(startup.read_bytes()).get("state") == "observing"):
+        mark("interrupted-recording-startup", RECORDING_INDEX, closed=current[RECORDING_INDEX])
+        raise RuntimeError("closed recording index has an interrupted startup observation")
     protected = sorted(set(collisions or {}) & (changed | changed_dirs))
     if protected:
         entries = [{"path": p, "observed_sha256": collisions[p],

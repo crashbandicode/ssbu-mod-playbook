@@ -132,6 +132,23 @@ class RecordingStartup(unittest.TestCase):
         self.assertFalse((p.card / INDEX).exists())
         self.assertEqual((p.data / "terminal-removed" / INDEX).read_bytes(), VIRGIN)
 
+    def test_stopped_checkout_preserves_a_file_when_the_startup_observer_died(self):
+        p = self.profile()
+        raw = b'{"active":{"player":"foreign"}}'
+        def interrupted(*_args, **_kwargs):
+            (p.card / INDEX).write_bytes(raw)
+            raise SystemExit("lost observation process")
+        with self.assertRaises(SystemExit):
+            fixtures.observe_recording_startup(p.data, p.run, p.log, sample(BOOT), interrupted,
+                                               lambda: sample(BOOT))
+        (p.card / "settings.json").write_bytes(b"also requires checkout")
+        before = fixtures.inventory(p.disk)
+        with self.assertRaisesRegex(RuntimeError, "interrupted startup observation"):
+            fixtures.restore(p.disk, p.data, terminal_footprint(p.data, p.run),
+                             collisions=fixtures.terminal_collisions(p.run))
+        self.assertEqual(fixtures.inventory(p.disk), before)
+        self.assertFalse((p.data / "terminal-removed").exists())
+
     def test_default_shaped_bytes_without_boot_creation_or_with_repackaged_proof_refuse(self):
         for repackage in (False, True):
             with self.subTest(repackage=repackage):
