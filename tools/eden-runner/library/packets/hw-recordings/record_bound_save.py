@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
 from hw_recordings import file_bytes, index, menu, pair, save, take, training
 from record_notices import bind_open_save, open_save, owned_bytes, restore_binding, save_names, save_order
-from record_playback import same_f32
+from record_playback import playback_boot, same_f32, take_identity, verify_single
 from recording_inputs import contact_setup, controls
 from recording_library import at
 
@@ -108,17 +108,10 @@ def qualified_controls(ctx):
 
 def active_take(ctx):
     key = batch.load(ctx)["roles"]["player"]
-    raw = owned_bytes(ctx, f"macros/{key}.json")
-    macro = json.loads(raw)
-    proof = json.loads((Path(ctx.runner.out) / "recording-player-replay/player-replay-samples.json").read_bytes())
-    if (index(ctx)["active"]["player"] != key or proof["id"] != key or
-            not macro["frames"] or not macro["start_save"] or
-            not any(float(p["positions"]["1"]["dmg"]) > float(proof["once"]["displaced"]["positions"]["1"]["dmg"])
-                    for p in proof["once"]["samples"])):
-        raise RuntimeError("The active Player macro lacks its successful same-run playback control")
-    linked = owned_bytes(ctx, f"saves/{macro['start_save']}.json")
-    return {"id": key, "sha256": digest(raw), "start": macro["start_save"],
-            "start_sha256": digest(linked), "frames": len(macro["frames"])}
+    identity, start = take_identity(ctx, key)
+    proof = json.loads((Path(ctx.runner.out) / "recording-player-replay/player-single-pass.json").read_bytes())
+    verify_single(proof, playback_boot(ctx), identity, start)
+    return identity
 
 
 def neighbors(ctx, except_name):
@@ -363,6 +356,8 @@ def bind_and_load(ctx):
     with take(ctx, label, 150) as cue:
         try:
             require_clear_siblings(ctx, "recording-index.json")
+            if active_take(ctx) != macro:
+                raise RuntimeError("Active playback control changed before the first binding input")
             restore_binding(ctx, names, first)
             if index(ctx).get("bound_save") != first:
                 raise RuntimeError("Could not bind the first control Save")
@@ -400,7 +395,7 @@ def run_update(ctx):
     import course_io
     import routes
     training(ctx)
-    active_take(ctx)
+    macro = active_take(ctx)
     slot = empty_numbered_slot(json.loads(routes._fetch_settings(ctx))["menu"],
                                course_io.file_bytes(ctx, "save_states.json", missing_ok=True))
     target = named_fixture_save(ctx, observed_file, ledger)
@@ -409,6 +404,8 @@ def run_update(ctx):
     initial = save_names(ctx)
     save(ctx, "binding-before-preparation", {"binding": prior, "names": initial, "slot": slot + 1})
     try:
+        if active_take(ctx) != macro:
+            raise RuntimeError("Active playback control changed before the first Save setup input")
         restore_binding(ctx, initial, None)
         ctx.play("quick-reset")
         pose(ctx)

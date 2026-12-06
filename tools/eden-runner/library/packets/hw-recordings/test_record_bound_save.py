@@ -24,6 +24,49 @@ class RecordedSaveTests(unittest.TestCase):
                          "situation": a["situation_kind"], "frame": 65}
                      for i, a in enumerate((self.new["player"], self.new["cpu"]))}
 
+    def test_first_pass_is_bound_to_boot_both_files_and_contact(self):
+        from record_playback import verify_single
+        target = {"id": "macro-2", "sha256": "a", "start": "macro-2-start", "start_sha256": "b", "frames": 15}
+        start = {"player": {**actor(8, 9)}, "cpu": {**actor(2, 40), "percent": 0}}
+        def sample(x, dmg, play):
+            return {"positions": {"0": {"x": x, "y": 0, "kind": 8, "dmg": 0},
+                                  "1": {"x": 40, "y": 0, "kind": 2, "dmg": dmg}}, "playback": play}
+        proof = {"boot": "boot-A", "take": target, "displaced": sample(-40, 0, ""),
+                 "samples": [sample(9, 0, "player"), sample(11, 5, "")]}
+        self.assertEqual(5, verify_single(proof, "boot-A", target, start))
+        for boot, identity in (("boot-B", target), ("boot-A", {**target, "sha256": "x"}),
+                               ("boot-A", {**target, "start_sha256": "x"})):
+            with self.subTest(boot=boot, identity=identity), self.assertRaises(RuntimeError):
+                verify_single(proof, boot, identity, start)
+        for samples in ([sample(9, 0, "player"), sample(11, 0, "")],
+                        [sample(9, 0, ""), sample(11, 5, "")],
+                        [sample(7, 0, "player"), sample(11, 5, "")]):
+            with self.subTest(samples=samples), self.assertRaises(RuntimeError):
+                verify_single({**proof, "samples": samples}, "boot-A", target, start)
+
+    def test_first_pass_survives_separate_interruption_and_is_write_once(self):
+        import tempfile
+        from types import SimpleNamespace
+        from contextlib import nullcontext
+        import record_playback as replay
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "player-single-pass.json"
+            ctx = SimpleNamespace(row_dir=folder)
+            with patch.object(replay, "training"), patch.object(replay.batch, "load", return_value={"roles":{"player":"id"}}), \
+                    patch.object(replay, "index", return_value={"active":{"player":"id"}}), \
+                    patch.object(replay, "take_identity", return_value=({"id":"id"}, {})), \
+                    patch.object(replay, "playback_boot", return_value="boot-A"), patch.object(replay, "loop"), \
+                    patch.object(replay, "take", return_value=nullcontext(lambda *a, **kw: None)), \
+                    patch.object(replay, "sample_play", side_effect=[{"samples":[]}, RuntimeError("interrupt leg")]), \
+                    patch.object(replay, "verify_single", return_value=5), patch.object(replay.batch, "write"), \
+                    patch.object(replay.batch, "index_receipt"), self.assertRaisesRegex(RuntimeError, "interrupt leg"):
+                replay.replay(ctx)
+            original = path.read_bytes()
+            self.assertEqual(json.loads(original)["take"], {"id":"id"})
+            with self.assertRaises(FileExistsError):
+                replay.write_single(path, {"boot":"another"})
+            self.assertEqual(path.read_bytes(), original)
+
     def test_both_new_native_bodies_and_unchanged_file_identity(self):
         row.verify_write(self.old, self.new, self.pair)
         for bad in (self.old, {**self.new, "name": "foreign"},

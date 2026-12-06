@@ -1,5 +1,6 @@
 
 """P1 warp, repeat and explicit stop use the same short, pad-authored take."""
+import hashlib
 import json
 import struct
 import threading
@@ -10,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import recording_batch as batch
-from hw_recordings import file_bytes, index, menu, pair, save, set_role, take, training
+from hw_recordings import index, menu, pair, save, set_role, take, training
 
 
 def same_f32(left, right):
@@ -109,24 +110,75 @@ def sample_play(ctx, start, cue, stop_at_move=False):
     return {"displaced": before, "samples": samples, "pressed_stop": stop_at_move}
 
 
+def playback_boot(ctx):
+    import routes
+    io = routes.BridgePickerIO(ctx)
+    try:
+        return io.read("tr.menu", 8).clock[0]
+    finally:
+        io.cursor.close()
+
+
+def take_identity(ctx, key):
+    from record_notices import owned_bytes
+    raw = owned_bytes(ctx, f"macros/{key}.json")
+    recording = json.loads(raw)
+    linked = recording["start_save"]
+    start_raw = owned_bytes(ctx, f"saves/{linked}.json")
+    if not recording["frames"] or index(ctx)["active"]["player"] != key:
+        raise RuntimeError("Owned Player take is empty or no longer active")
+    identity = {"id": key, "sha256": hashlib.sha256(raw).hexdigest(), "start": linked,
+                "start_sha256": hashlib.sha256(start_raw).hexdigest(), "frames": len(recording["frames"])}
+    return identity, json.loads(start_raw)
+
+
+def verify_single(proof, boot, identity, start):
+    if not boot or proof["boot"] != boot or proof["take"] != identity:
+        raise RuntimeError("The first playback belongs to another boot, macro or linked start")
+    before = proof["displaced"]
+    samples = proof["samples"]
+    def seat(sample, n):
+        return sample["positions"][str(n)] if str(n) in sample["positions"] else sample["positions"][n]
+    def actors_match(sample):
+        return all(int(seat(sample, n)["kind"]) == start[role]["fighter_kind"]
+                   for n, role in enumerate(("player", "cpu")))
+    if not actors_match(before) or same_f32(seat(before, 0)["x"], start["player"]["x"]):
+        raise RuntimeError("The first playback lacks the displaced native fighter pair")
+    if not samples or samples[-1]["playback"] != "" or not all(actors_match(s) for s in samples):
+        raise RuntimeError("The first playback lacks its native completion or fighter identity")
+    active = [i for i, sample in enumerate(samples) if sample["playback"] == "player"]
+    if not active or not any(all(same_f32(seat(s, n)[k], start[r][k]) for n, r in enumerate(("player", "cpu"))
+                                 for k in ("x", "y")) for s in samples[active[0]:]):
+        raise RuntimeError("The selected Player take did not warp to the linked pair")
+    damage = float(seat(samples[-1], 1)["dmg"])
+    if damage <= max(float(seat(before, 1)["dmg"]), float(start["cpu"]["percent"])):
+        raise RuntimeError("First pass did not damage CPU")
+    return damage
+
+
+def write_single(path, proof):
+    with Path(path).open("x", encoding="utf-8") as output:
+        json.dump(proof, output, sort_keys=True)
+
+
 def replay(ctx):
     training(ctx)
     key = batch.load(ctx)["roles"]["player"]
     if index(ctx)["active"]["player"] != key:
         raise RuntimeError(f"Owned player fixture {key} is no longer selected")
-    recording = json.loads(file_bytes(ctx, f"macros/{key}.json"))
-    start = json.loads(file_bytes(ctx, "saves/" + recording["start_save"] + ".json"))
+    identity, start = take_identity(ctx, key)
+    boot = playback_boot(ctx)
     prior = loop(ctx, "player", 1)
     try:
         with take(ctx, "player-replay", 85) as cue:
             once = sample_play(ctx, start, cue)
             cue("one-pass-complete", still=True)
-            single = float(once["samples"][-1]["positions"][1]["dmg"])
+            proof = {"boot": boot, "take": identity, **once}
+            single = verify_single(proof, playback_boot(ctx), take_identity(ctx, key)[0], start)
+            write_single(Path(ctx.row_dir) / "player-single-pass.json", proof)
             fixture = batch.load(ctx)
             fixture["player_single_damage"] = single
             batch.write(ctx, fixture)
-            if single <= float(start["cpu"]["percent"]):
-                raise RuntimeError("First pass did not damage CPU")
             stopped = sample_play(ctx, start, cue, stop_at_move=True)
             if float(stopped["samples"][-1]["positions"][1]["dmg"]) >= single:
                 raise RuntimeError("Second Play did not interrupt the take before its complete damage")
