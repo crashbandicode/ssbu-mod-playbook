@@ -1,6 +1,6 @@
 # Practice and roster row status
 
-These 67 rows include setup and restore. Results are from TrainingRooms `22126d5dd` except for the combined Eggs reset, verified on v0.5.2 (`8023a6f1`). Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 39 graded passes. Four rows require a console, four hit known product defects and two remain unrepaired. All 67 await the shared Switch session.
+The original 67 rows include setup and restore. The v0.5.2 additions have their own table below. Results are from TrainingRooms `22126d5dd` except for the combined Eggs reset, verified on v0.5.2 (`8023a6f1`). Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 39 graded passes. Four rows require a console, four hit known product defects and two remain unrepaired. All 67 await the shared Switch session.
 
 ### Record a visual verdict
 
@@ -14,9 +14,18 @@ python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACK
 
 ## TrainingRooms v0.5.2
 
+These Eden results and times come from the original v0.5.2 runs. The revised row checks await their next live run.
+
 | Ledger feature | Row | Eden | Switch | Wall time | What to look for |
 | --- | --- | --- | --- | ---: | --- |
-| 109 | `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | With two Ready Fighters, the Swap groups help gives Trainer three free fighters and Aegis two (32.888 s). Opening the list puts the cursor on PT / Aegis groups after four Down presses (35.853 s). |
+| 5 | `strip-held-direction` | Graded PASS | Not yet run | 8.86 s | The 14-frame action and Down marks hold their columns at 2.35 and 3.35 s. Right shifts the action left and appears in the newest columns at 3.64 s. |
+| 27 | `recording-file-indicators` | Graded PASS | Not yet run | 13.35 s | The library shows its save and macro counts, the linked-start marker and the open macro’s name and controls. |
+| 28 | `recording-file-active` | Machine PASS | Not yet run | 21.15 s | Left and Right change the open file’s Player 1 assignment. Cleanup restores the original active IDs. |
+| 35 | `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Player 1 stays at the displaced position throughout the sampled playback. The CPU stays at its original position. |
+| 36 | `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
+| 74 | `cpu-level-entry` | Not repaired after two rounds | Not yet run | 66.82 s | The fixture reached level 9 with stock level 3, but stock CPU Behavior returned to Stop on Training re-entry. The row did not establish the entry notice or its once-per-session behavior. |
+| 86 | `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
+| 109 | `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | With two Ready Fighters, the Swap groups help says Trainer needs three free fighters and Aegis needs two (32.888 s). Opening the list puts the cursor on PT / Aegis groups after four Down presses (35.853 s). |
 
 ## Eggs-ercise and Juggler
 

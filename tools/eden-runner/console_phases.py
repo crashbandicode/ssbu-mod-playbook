@@ -13,6 +13,7 @@ import traceback
 import uuid
 
 import host_os
+from parity_admission import require_switch_session_targets
 from portable_lock import lock_exclusive
 
 
@@ -204,6 +205,7 @@ def execute(mode, out):
     run = Path(out).resolve()
     if not _child(run, 'session.json').is_file():
         raise RuntimeError('prepare the Switch session with new before running ' + mode)
+    require_switch_session_targets(_read(_child(run, 'session.json')), run)
     directory = _child(run, 'console-owner')
     directory.mkdir(mode=0o700, exist_ok=True)
     with _lock(_child(directory, 'command.lock')) as held:

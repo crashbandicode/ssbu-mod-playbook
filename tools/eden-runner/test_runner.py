@@ -703,6 +703,51 @@ class ReviewAdmissionTests(unittest.TestCase):
         with mock.patch.object(runner, 'dry_run', return_value={'errors': ['invalid NRO hash'], 'result': 'BROKEN'}):
             self.assertEqual(runner.up_check(self.manifest, config)['result'], 'BROKEN')
 
+    def test_up_check_verifies_external_release_bytes_per_guest(self):
+        plugin = self.dir / 'release.nro'
+        plugin.write_bytes(b'packaged binary')
+        digest = sha(plugin)
+        self.plan['target'] = {'kind': 'external-release', 'name': 'Example', 'version': 'v1',
+                               'source': 'https://example.org/releases/v1', 'files': {'release.nro': digest}}
+        self.manifest.write_text(json.dumps(self.plan))
+        config = {'instances': [{'plugins': [{'path': str(plugin), 'sha256': digest}]}]}
+        def check(config=None):
+            with mock.patch.object(runner, 'dry_run', return_value={'errors': [], 'result': 'READY',
+                                                                   'packet_gate': {}}):
+                return runner.up_check(self.manifest, config)
+        self.assertEqual(check()['result'], 'BROKEN')
+        proven = check(config)
+        self.assertEqual(proven['result'], 'READY')
+        self.assertEqual(proven['packet_gate']['target_label'], 'external release, pinned by digest: Example v1')
+        plugin.write_bytes(b'different binary')
+        self.assertEqual(check(config)['result'], 'BROKEN')
+
+    def test_managed_release_up_check_writes_verified_receipt(self):
+        rows = self.dir / 'rows'
+        rows.mkdir()
+        manifest = rows / 'rows.json'
+        binary = self.dir / 'artifact'
+        binary.write_bytes(b'published payload')
+        digest = sha(binary)
+        target = {'kind': 'external-release', 'name': 'Example', 'version': 'v1',
+                  'source': 'https://example.org/releases/v1', 'files': {'example.nro': digest}}
+        plan = {'start': 'menu', 'segments': {}, 'gates': {}, 'target': target,
+                'rows': [{'id': 'probe', 'role': 'setup', 'start': 'menu', 'end': 'menu', 'steps': [{'call': 'status'}]}]}
+        manifest.write_text(json.dumps(plan))
+        pin = {'name': 'example.nro', 'path': str(binary), 'sha256': digest}
+        (self.dir / 'config.json').write_text(json.dumps({'instances': [{'key': 'a', 'plugins': [pin]}]}))
+        out = self.dir / 'out'
+        args = [sys.executable, '-I', '-B', runner.__file__, 'up-check', str(manifest), '--out', str(out)]
+        result = subprocess.run(args, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        receipt = json.loads((out / 'packet-gate.json').read_bytes())
+        self.assertEqual(receipt['target_label'], 'external release, pinned by digest: Example v1')
+        self.assertEqual(receipt['target'], target)
+        binary.write_bytes(b'changed')
+        result = subprocess.run(args, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(json.loads((out / 'packet-gate.json').read_bytes())['result'], 'BROKEN')
+
     def test_up_check_mode_refuses_a_missing_target_without_instances(self):
         self.manifest.write_text(json.dumps(self.plan))
         result = subprocess.run([sys.executable, '-I', '-B', str(Path(runner.__file__)), 'up-check',

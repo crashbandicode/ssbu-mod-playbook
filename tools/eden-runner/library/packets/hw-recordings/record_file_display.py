@@ -6,8 +6,9 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
+import routes
 from hw_recordings import file_bytes, save, take, training
-from record_file import close_file, enter_macro, focus_macro
+from record_file import enter_macro, focus_macro
 from recording_library import at, section
 
 
@@ -28,16 +29,16 @@ def file_display(ctx):
     counts = {folder: sum(path.parent == PurePosixPath(folder) and path.suffix == ".json" for path in paths)
               for folder in ("saves", "macros")}
     with take(ctx, "recording-file-indicators", 90) as cue:
-        saves = section(ctx, 8, 0)
-        cue("saves-count", still=True)
-        files, original_role = focus_macro(ctx, identifier, role="player")
-        cue("macros-count-footer", still=True)
-        enter_macro(ctx)
         try:
-            first = at(ctx, "recording/file", 0)
-            cue("file-start-footer", still=True)
+            saves = section(ctx, 8, 0)
+            cue("saves-count", still=True)
+            with focus_macro(ctx, identifier, role="player") as files:
+                cue("macros-count-footer", still=True)
+                enter_macro(ctx)
+                first = at(ctx, "recording/file", 0)
+                cue("file-start-footer", still=True)
         finally:
-            close_file(ctx, original_role)
+            routes.tr_close(ctx)
         if int(saves["list.count"]) != counts["saves"] or int(files["list.count"]) != counts["macros"] + 2:
             raise RuntimeError(f"Library count mismatch: expected {counts}, native rows {saves}, {files}")
         if first["list.value"] != start["name"] + " · On":

@@ -233,7 +233,7 @@
       "row": "swap-capacity-help",
       "description": "Read the shared Trainer and Aegis loading hint with two ready fighter slots.",
       "review": [
-        "The help gives three free fighters for Trainer and two for Pyra/Mythra. The cursor then rests on PT / Aegis groups."
+        "The help says Trainer needs three free fighters and Pyra/Mythra needs two. The cursor then rests on PT / Aegis groups."
       ],
       "coverage": "full",
       "physical": "not yet run"

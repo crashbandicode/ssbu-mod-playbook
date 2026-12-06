@@ -1,9 +1,9 @@
 # CPU and visualization parity rows
 
-Use the canonical Eden runner for this packet. It binds one owned, offline Eden instance to TrainingRooms `ceea2a543` / `6ec21e7e` and bridge `45d142daa` / `82a50521`, with the 21-plugin full-card inventory. `catalog.json` maps physical procedure IDs to executable rows, names uncovered clauses, and links the original verdicts. `COVERAGE.md` includes the older ledger and visual procedures. Coverage describes the implemented procedure, independent of whether the new packet has flown.
+Use the canonical Eden runner for this packet. It binds one owned, offline Eden instance to TrainingRooms v0.5.2 build `8023a6f1` / `cc5728de` and bridge `45d142daa` / `82a50521`, with the 21-plugin full-card inventory. `catalog.json` maps physical procedure IDs to executable rows, names uncovered clauses, and links the original verdicts. `COVERAGE.md` includes the older ledger and visual procedures. Coverage describes the implemented procedure, independent of whether the new packet has flown.
 
 ```text
-python3 -B materialize.py /absolute/private/rows --instance offline --tree /absolute/TrainingRooms --bridge-tree /absolute/bridge --pins /absolute/hw-btt/card-pins.json
+python3 -B materialize.py /absolute/private/rows --instance offline --tree /absolute/TrainingRooms --bridge-tree /absolute/bridge --pins ../../card-pins-v052.json
 python3 -B ../../../runner.py dry-run /absolute/private/rows/rows.json
 python3 -B ../../../test_hw_cpu_vis.py
 ```
