@@ -1,10 +1,10 @@
 """Verify the native Layouts action pane before sending a persistent Load."""
 import io
-import json
 from pathlib import Path
 import re
 
 import course_io
+from console_fixtures import read_layout
 from harness import UnconfirmedBridgeState
 import routes
 
@@ -86,7 +86,7 @@ def select_owned_course(ctx, saved, data, cue, *, stage, scene, open_layouts, ob
     if owned is None:
         raise RuntimeError("Expected a run-owned native course")
     raw = course_io.confirmed_layout(ctx, target, owned)
-    current = course_io.console_fixtures.read_layout(raw)
+    current = read_layout(raw)
     original = saved["layout"]
     if (current["stage"] != stage or current["used"] < original["used"]
             or current != {**original, "used": current["used"]}
