@@ -86,39 +86,6 @@
       ]
     },
     {
-      "id": "fighters-queued-group-swap",
-      "on": "offline",
-      "role": "test",
-      "start": "roster-training-complete",
-      "end": "roster-training-complete",
-      "on_failure": "stop",
-      "budget_min": 10,
-      "reads": [
-        "tr.menu:open"
-      ],
-      "steps": [
-        {
-          "run": "queued_group_b4.py:queued_swap",
-          "check": true
-        }
-      ],
-      "footprint": [
-        {
-          "path": "settings.json",
-          "restore": "baseline"
-        },
-        {
-          "path": "cycle_preload.ini",
-          "restore": "baseline"
-        },
-        {
-          "path": "events.log",
-          "restore": "baseline"
-        }
-      ],
-      "outcome": "visual"
-    },
-    {
       "id": "fighters-cycle-warmup",
       "on": "offline",
       "role": "test",
@@ -1107,6 +1074,39 @@
           "restore": "baseline"
         }
       ]
+    },
+    {
+      "id": "fighters-queued-group-swap",
+      "on": "offline",
+      "role": "test",
+      "start": "original-climbers-owned-complete",
+      "end": "original-climbers-owned-complete",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [
+        "tr.menu:open"
+      ],
+      "steps": [
+        {
+          "run": "queued_group_b4.py:queued_swap",
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "cycle_preload.ini",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
     }
   ]
 }

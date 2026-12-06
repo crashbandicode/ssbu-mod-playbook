@@ -22,6 +22,13 @@ def signed(*events):
 
 
 class QueuedGroupTests(unittest.TestCase):
+    def test_group_swap_follows_the_other_default_rows(self):
+        plan = json.loads((packets / "hw-roster/rows.json").read_bytes())
+        defaults = [entry for entry in plan["rows"] if not entry.get("variant_of")]
+        prior, last = defaults[-2:]
+        self.assertEqual(last["id"], "fighters-queued-group-swap")
+        self.assertEqual(last["start"], prior["end"])
+
     def test_one_causally_ordered_request_on_the_built_pair(self):
         events = signed(START, QUEUE, BUILT, ATTACH, SWAP)
         result = row.causal_swap(events)
