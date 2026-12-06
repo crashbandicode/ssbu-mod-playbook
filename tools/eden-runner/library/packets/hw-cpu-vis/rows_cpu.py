@@ -1,4 +1,5 @@
 """Executable CPU rows. Only native role and effect observations qualify the run."""
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 import sys
@@ -7,6 +8,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from native import CPU, P1_CPU, settings, state, action_positions, approach, observe, reset, restoring, roles, select_train, speed, taking, tap_action
+import native
 import predicates as p
 import routes
 
@@ -57,7 +59,13 @@ def followup(ctx):
             start = approach(ctx, read)
             p.require(abs(p.gap(start) - p.gap(trial[0])) <= 1,
                       "quarter-speed control did not match the ordinary Jab spacing")
-            proof["quarter_speed"] = speed(ctx, "left", .25)
+            with ExitStack() as rollback:
+                def own_speed():
+                    rollback.callback(native.normal_speed, ctx, restore=True)
+
+                proof["quarter_speed"] = speed(ctx, "left", .25, on_open=own_speed)
+                # The measured quarter-speed trial below now owns restoration.
+                rollback.pop_all()
             try:
                 qualified = read()
                 fields = ("kind", "x", "y", "lr", "dmg", "status", "situation")

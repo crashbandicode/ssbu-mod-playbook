@@ -12,6 +12,8 @@ import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from console_fixtures import session_root
+
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -100,6 +102,20 @@ class NativeRecorder:
             time.sleep(0.05)
         self.ctx.call('recording.stop', {})
         raise RuntimeError(f'1080p capture exceeded its limit: {self.output}')
+
+
+def extract_still(path, seconds):
+    """Decode the original movie at one registered cue as a PNG."""
+    command = [str(ffmpeg_path()), '-nostdin', '-hide_banner', '-loglevel', 'error',
+               '-ss', str(seconds), '-i', str(path), '-map', '0:v:0', '-frames:v', '1',
+               '-threads', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1']
+    try:
+        result = subprocess.run(command, capture_output=True, check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f'ffmpeg could not decode the film cue: {error}') from error
+    if not result.stdout.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise RuntimeError('ffmpeg produced no PNG at the registered film cue')
+    return result.stdout
 
 
 def film_probe(path, ffmpeg=None, timeout=600):
@@ -302,7 +318,7 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
                          "Choose a host whose Eden has that recorder and runs at pace; never change the recorder.")
     if backend not in (None, 'native'):
         raise ValueError('film: backend must be native')
-    run = Path(ctx.runner.out).parent
+    run = session_root(ctx.runner)
     try:
         journal = json.loads((run / 'state' / f'run-{ctx.on}' / 'run.json').read_text())
         if not journal.get('owned_pids'):

@@ -12,6 +12,9 @@ import physical_bridge
 import routes
 
 
+REMINDER = ("Record, Play on Player 1, Play on CPU, and the recording pop-up "
+            "replace Input Record and Input Playback.")
+
 def save(ctx, name, value):
     return routes._save(ctx, name, value)
 
