@@ -173,14 +173,54 @@ class DeluxeInputTests(unittest.TestCase):
                 ctx.call.assert_not_called()
 
     def test_full_deluxe_course_requires_the_actual_hidden_control(self):
-        for expected in (True, False):
-            with self.subTest(hidden_opens=expected):
-                self.exercise_deluxe(expected)
+        for opens in (True, False):
+            with self.subTest(opens=opens):
+                self.exercise_deluxe(opens_when_hidden=opens)
 
-    def exercise_deluxe(self, opens_when_hidden):
+    def test_restores_first_deluxe_open_when_its_ack_is_lost(self):
+        self.exercise_deluxe(fault="first-open")
+
+    def test_restores_original_you_focus_when_its_ack_is_lost(self):
+        self.exercise_deluxe(fault="focus-right")
+
+    def test_restores_popup_even_when_the_terminal_open_ack_is_lost(self):
+        self.exercise_deluxe(fault="popup-open")
+
+    def test_restores_a_native_popup_after_the_open_read_fails(self):
+        self.exercise_deluxe(fault="popup-read")
+
+    def test_does_not_repeat_popup_close_when_its_ack_is_lost(self):
+        self.exercise_deluxe(fault="popup-close", expect_success=True)
+
+    def test_continues_from_verified_page_if_cleanup_ack_is_lost(self):
+        self.exercise_deluxe(fault="cleanup-step", expect_success=True)
+
+    def test_missing_qualified_observer_refuses_before_any_pad_input(self):
+        ctx = Mock()
+        ctx.runner.plan = {"gates": {}}
+        for switch in (False, True):
+            with (self.subTest(switch=switch),
+                  patch.object(rows.routes, "on_switch", return_value=switch),
+                  self.assertRaisesRegex(RuntimeError, "approved Deluxe picture")):
+                rows.deluxe_menu_input(ctx)
+        ctx.call.assert_not_called()
+        ctx.press.assert_not_called()
+
+    def test_unexpected_starting_view_is_never_advanced(self):
+        ctx = Mock()
+        with (patch.object(rows, "_deluxe_observer", return_value=lambda: ("window-options", None)),
+              patch.object(rows, "state", return_value=rows.TRAINING),
+              self.assertRaisesRegex(ValueError, "starts with native Deluxe Hidden")):
+            rows.deluxe_menu_input(ctx)
+        ctx.call.assert_not_called()
+        ctx.press.assert_not_called()
+
+    def exercise_deluxe(self, *, opens_when_hidden=True, fault=None, expect_success=False):
         ctx = Mock()
         events = []
-        view = -1
+        views = ["hidden", "settings", "plugins", "own-pilot", "window"]
+        index = 0
+        focus = "stealth"
         popup = False
 
         @contextmanager
@@ -189,42 +229,66 @@ class DeluxeInputTests(unittest.TestCase):
 
         @contextmanager
         def held(_ctx, *buttons):
-            events.append(("hold", buttons))
             yield
 
-        def cycle(_ctx):
-            nonlocal view
-            view += 1
-            events.append(("page", view))
+        def read():
+            return (views[index], focus if views[index] == "settings" else None)
 
-        def tap(_ctx, key, _duration=88):
-            nonlocal popup
-            if key == "right":
-                popup = view == 6 and opens_when_hidden
-            elif key == "b":
+        def cycle(_ctx):
+            nonlocal index
+            index = (index + 1) % len(views)
+            events.append(("page", views[index]))
+            if fault == "first-open" and views[index] == "settings":
+                raise RuntimeError("lost first open ACK")
+            if fault == "cleanup-step" and views[index] == "plugins":
+                raise RuntimeError("lost cleanup cycle ACK")
+
+        def press(key, _duration=88):
+            nonlocal popup, focus
+            if key == "b":
+                self.assertTrue(popup, "B cannot be pressed on an unowned popup")
                 popup = False
+                if fault == "popup-close":
+                    events.append(("tap", key))
+                    raise RuntimeError("lost close ACK")
+            elif key == "right" and views[index] == "hidden" and opens_when_hidden:
+                popup = True
+                if fault == "popup-open":
+                    raise RuntimeError("lost final popup ACK")
+            elif views[index] == "settings" and key in ("left", "right"):
+                focus = "streamer" if focus == "stealth" else "stealth"
+                if fault == "focus-right" and key == "right":
+                    raise RuntimeError("lost focus ACK")
             events.append(("tap", key))
 
-        ctx.press.side_effect = lambda key, duration: tap(ctx, key, duration)
+        ctx.press.side_effect = press
 
-        def state(_ctx, provider, wanted):
+        def state(_ctx, provider, wanted, **_kw):
+            if fault == "popup-read" and wanted.get(rows.POPUP) == "1":
+                raise ValueError("Recorded provider never reached the expected state")
             current = {**rows.MENU, rows.POPUP: str(int(popup))} if provider == "tr.menu" else rows.TRAINING
             if any(current.get(k) != v for k, v in wanted.items()):
                 raise ValueError("Recorded provider never reached the expected state")
             return current
 
-        with (patch.object(rows, "taking", taking), patch.object(rows, "state", state),
-              patch.object(rows, "held", held), patch.object(rows, "tap", tap),
-              patch.object(rows, "deluxe_toggle", cycle), patch.object(rows.time, "sleep"),
+        with (patch.object(rows, "_deluxe_observer", return_value=read),
+              patch.object(rows, "taking", taking), patch.object(rows, "state", state),
+              patch.object(rows, "held", held), patch.object(rows, "deluxe_toggle", cycle),
+              patch.object(rows.time, "sleep"),
               patch.object(rows, "settings", return_value={"recording_popup": [int(i in (7, 11)) for i in range(16)]})):
-            if not opens_when_hidden:
-                with self.assertRaisesRegex(ValueError, "expected state"):
+            if not opens_when_hidden or (fault and not expect_success):
+                with self.assertRaisesRegex((ValueError, RuntimeError), "expected state|lost .* ACK"):
                     rows.deluxe_menu_input(ctx)
-                return
-            proof = rows.deluxe_menu_input(ctx)
-        self.assertEqual(proof["while_deluxe"][rows.POPUP], "0")
-        self.assertEqual(proof["after_deluxe_chord"][rows.POPUP], "0")
-        self.assertEqual(proof["hidden_control"][rows.POPUP], "1")
-        self.assertEqual(proof["closed"][rows.POPUP], "0")
-        self.assertEqual([value for action, value in events if action == "tap"],
-                         ["right", "left", "left", "right", "b"])
+            else:
+                proof = rows.deluxe_menu_input(ctx)
+                self.assertEqual(proof["while_deluxe"][rows.POPUP], "0")
+                self.assertEqual(proof["hidden_control"][rows.POPUP], "1")
+                self.assertEqual(proof["closed"][rows.POPUP], "0")
+                self.assertEqual(proof["deluxe_restored"], ("hidden", None))
+        self.assertEqual(read(), ("hidden", None))
+        self.assertEqual(focus, "stealth")
+        self.assertFalse(popup)
+        self.assertEqual([name for action, name in events if action == "page"],
+                         ["settings", "plugins", "own-pilot", "window", "hidden"])
+        self.assertEqual([key for action, key in events if action == "tap"].count("b"),
+                         int(opens_when_hidden and fault not in ("first-open", "focus-right")))
