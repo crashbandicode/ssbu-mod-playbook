@@ -242,7 +242,7 @@ class PilotCustodyTests(TestCase):
         with self.assertRaisesRegex(RuntimeError, "out-of-profile"):
             rows._sd_file(self.profile, "../elsewhere")
 
-    def exercise(self, *, body_fails=False, deny_cpu_page=False, deny_player_page=False):
+    def exercise(self, *, body_fails=False, deny_cpu_page=False, deny_player_page=False, receipt_error=None):
         ctx, cue = MagicMock(), MagicMock()
         events = []
         cpu_page_reads = 0
@@ -272,7 +272,7 @@ class PilotCustodyTests(TestCase):
                 patch.object(rows, "_closed_play"), patch.object(rows, "menu"), \
                 patch.object(rows, "pair", side_effect=positions), patch.object(rows.time, "sleep"), \
                 patch.object(rows.pilot_picture_b4, "require_page", side_effect=page), \
-                patch.object(rows, "save") as save:
+                patch.object(rows, "save", side_effect=receipt_error) as save:
             if deny_player_page:
                 expect = self.assertRaisesRegex(RuntimeError, "wrong native Player focus")
             elif deny_cpu_page:
@@ -313,6 +313,11 @@ class PilotCustodyTests(TestCase):
         self.assertEqual(receipt["restored"], receipt["original"])
         self.assertIn("wrong native CPU focus", receipt["restoration_errors"][0])
         ctx.runner.stop_input.assert_called_once()
+
+    def test_failed_handback_stops_input_even_when_the_receipt_cannot_be_written(self):
+        ctx, _, _, _ = self.exercise(deny_cpu_page=True, receipt_error=OSError("disk full"))
+        ctx.runner.stop_input.assert_called_once()
+        self.assertEqual(self.ini.read_bytes(), self.initial)
 
     def test_preserves_verified_absence_after_successful_live_handback(self):
         self.ini.unlink()

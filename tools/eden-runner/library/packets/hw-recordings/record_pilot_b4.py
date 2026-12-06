@@ -262,11 +262,15 @@ def _pilot_control(ctx, cue, profile, token, label, boot):
         except Exception as error:
             errors.append(f"original config restore failed: {error}")
         receipt["restoration_errors"] = errors
-        save(ctx, label + "-pilot-custody", receipt)
         if errors:
             reason = "CPU PILOT RESTORATION FAILED; require canonical Down verification: " + " | ".join(errors)
             ctx.runner.stop_input(label, reason)
+            try:
+                save(ctx, label + "-pilot-custody", receipt)
+            except OSError as error:
+                raise RuntimeError(reason) from error
             raise RuntimeError(reason)
+        save(ctx, label + "-pilot-custody", receipt)
 
 
 def _admit(ctx):
