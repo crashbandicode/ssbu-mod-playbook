@@ -153,7 +153,8 @@ def ordinary(ctx):
         before = course_io.events(ctx)
         cue("Neutral B reaches moving T1, then the farther static spare")
         d["contact"] = timed_strike(ctx, "b", 90, 530, "ordinary-jolt-at-t1")
-        d["done"] = common.observe(ctx, game="btt", phase="done", score=2, **{"target.count":2})
+        d["done"] = common.observe(ctx, game="btt", phase="done", score=2,
+                                   fields=("attempt.frames",), **{"target.count": 2})
         if int(d["done"]["attempt.frames"]) <= 0:
             raise RuntimeError("Ordinary two-target completion requires advancing attempt frames")
         d["ordinary_event"] = terrain.event(ctx, before, "path_break", r" rule=any")

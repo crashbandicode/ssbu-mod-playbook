@@ -18,12 +18,12 @@ import item_ram
 
 
 
-def observe(ctx, **expected):
-    return editor.state(ctx, "tr.practice", expected)["values"]
+def observe(ctx, *, fields=(), cap=5, **expected):
+    return editor.state(ctx, "tr.practice", expected, cap=cap, fields=fields)["values"]
 
 
-def menu_state(ctx, **expected):
-    return editor.state(ctx, "tr.menu", expected)["values"]
+def menu_state(ctx, *, fields=(), cap=5, **expected):
+    return editor.state(ctx, "tr.menu", expected, cap=cap, fields=fields)["values"]
 
 
 def still(ctx, label):
@@ -129,8 +129,8 @@ def choose(ctx, *keys):
 
 
 def stop(ctx):
-    state = observe(ctx)
-    if state.get("game") == "btt":
+    state = observe(ctx, fields=("game",))
+    if state["game"] == "btt":
         menu.action(ctx, "start.2")
         menu_state(ctx, open=1, action="start.2", **{"game.running": 1})
         routes.play(ctx, "tap-a1")
@@ -139,8 +139,8 @@ def stop(ctx):
 
 
 def place_editor(ctx):
-    result = observe(ctx)
-    if (result.get("game"), result.get("phase")) != ("btt", "placing"):
+    result = observe(ctx, fields=("game", "phase"))
+    if (result["game"], result["phase"]) != ("btt", "placing"):
         choose(ctx, "btt_place")
     return editor.placement(ctx)["values"]
 
@@ -246,7 +246,7 @@ def controls(ctx, held_menu=False):
         ctx.press("minus", 66)
         data["minus_placement"] = menu_state(ctx, open=1)
         menu.action(ctx, "start.2")
-        data["placement_status"] = menu_state(ctx, open=1, action="start.2")
+        data["placement_status"] = menu_state(ctx, open=1, action="start.2", fields=("list.value",))
         if not data["placement_status"]["list.value"].startswith("Placing targets"):
             raise RuntimeError(f"Wrong native placement status: {data['placement_status']}")
         data["placing_still"] = still(ctx, "placing-targets-status")

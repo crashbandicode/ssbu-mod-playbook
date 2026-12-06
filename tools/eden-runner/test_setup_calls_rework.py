@@ -332,6 +332,73 @@ class SetupReworkTests(unittest.TestCase):
                 self.assertEqual(result.values['open'], str(int(opened)))
                 self.assertEqual(io.actions, [macro])
 
+    def test_handled_menu_press_requires_fresh_scene_without_resending(self):
+        for final in ('training', '', 'lobby'):
+            with self.subTest(final=final):
+                io = menu_replay(self.clock)
+                before = io.read('tr.menu', .2)
+                read = io.read
+                calls = 0
+
+                def sample(provider, cap):
+                    nonlocal calls
+                    calls += 1
+                    io.menu['scene'] = '' if calls == 1 else final
+                    return read(provider, cap)
+
+                io.read = sample
+                with patch.object(routes, 'INPUT_LAG_S', .002):
+                    until = self.clock.monotonic() + .01
+                    if final == 'training':
+                        self.assertEqual(routes._tr_input(io, before, 'tap-a1', until).values['scene'], final)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'scene') as caught:
+                            routes._tr_input(io, before, 'tap-a1', until)
+                        if not final:
+                            import harness
+                            self.assertEqual(harness.classify_failure(caught.exception, {}),
+                                             ('harness-suspect', 'bridge-state:tr.menu.scene'))
+                self.assertEqual(io.actions, ['tap-a1'])
+
+    def test_handled_input_requires_same_focus_and_timely_scene_after_ack(self):
+        import harness
+        for fault in ('silence', 'changed-row', 'late-scene'):
+            with self.subTest(fault=fault):
+                io = menu_replay(self.clock)
+                before = io.read('tr.menu', .2)
+                read = io.read
+                calls = 0
+
+                def sample(provider, cap):
+                    nonlocal calls
+                    calls += 1
+                    io.menu['scene'] = '' if calls == 1 else 'training'
+                    if calls > 1:
+                        if fault == 'silence':
+                            self.clock.spend(cap)
+                            raise RuntimeError('no fenced bridge reply for state tr.menu')
+                        if fault == 'changed-row':
+                            io.menu['row_id'] = 'different'
+                        if fault == 'late-scene':
+                            self.clock.spend(cap + .001)
+                    return read(provider, cap)
+
+                io.read = sample
+                with self.assertRaises(RuntimeError) as caught:
+                    routes._tr_input(io, before, 'tap-a1', self.clock.monotonic() + .02)
+                if fault == 'changed-row':
+                    self.assertIn('changed', str(caught.exception))
+                else:
+                    self.assertEqual(harness.classify_failure(caught.exception, {}),
+                                     ('harness-suspect', 'bridge-state:tr.menu.scene'))
+                self.assertEqual(io.actions, ['tap-a1'])
+
+    def test_cyclic_exception_cause_keeps_the_original_failure(self):
+        import harness
+        error = RuntimeError('unconfirmed source')
+        error.__cause__ = error
+        self.assertEqual(harness.classify_failure(error, {}), ('unknown', 'unclassified:RuntimeError'))
+
     def test_tr_input_rejects_ack_gap_ignored_and_timeout(self):
         for fault in ('gap', 'ignored', 'timeout'):
             with self.subTest(fault=fault):

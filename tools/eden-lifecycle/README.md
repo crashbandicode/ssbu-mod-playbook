@@ -475,7 +475,7 @@ readback, retained-claim failure and stop → restore → separate verify → re
 
 Use `lifecycle.py {up,down,status} config.json --ssh intpa@dreamland-ally`
 (`--execute` for up/down). The cmd-default SSH host receives the explicit MSI
-PowerShell7 executable with a UTF-16LE EncodedCommand, then Python312. The
+PowerShell 7 executable with a UTF-16LE EncodedCommand. Pass `--windows-python` with the absolute path to the runner environment on the Ally for both Up and Down. The
 Linux controller services only token-bound read/claim/release requests against
 the configured authoritative ledger; no ledger copy or Windows SSH credential
 is needed. Keep that controller running until Up/Down returns. If transport is

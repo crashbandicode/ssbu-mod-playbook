@@ -201,16 +201,34 @@ def _target_git(tree, *args, timeout=600, env=None):
     return result.stdout.strip()
 
 
+def _directory_link(path):
+    return path.is_symlink() or getattr(path, 'is_junction', lambda: False)()
+
+
 def _strict_target(tree, commit):
     tree = Path(tree)
     try:
-        if tree.is_symlink() or not tree.is_dir() or not (tree / '.git').is_dir() or (tree / '.git').is_symlink():
+        if _directory_link(tree) or not tree.is_dir() or not (tree / '.git').is_dir() or _directory_link(tree / '.git'):
             raise ValueError('not a checkout directory')
         env = _target_build_environment()
-        head = _target_git(tree, 'rev-parse', 'HEAD', timeout=120, env=env)
+        checkout, common, head = _target_git(
+            tree, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', 'HEAD',
+            timeout=120, env=env).splitlines()
+        if not tree.samefile(checkout) or not (tree / '.git').samefile(common):
+            raise ValueError('not a self-contained checkout directory')
+        if host_os.WINDOWS and hasattr(Path, 'is_junction'):
+            for directory, names, _ in os.walk(tree, followlinks=False):
+                if any(Path(directory, name).is_junction() for name in names):
+                    raise ValueError(f'junction in target directory: {directory}')
         if head != commit:
             raise ValueError(f'is at {head}, not {commit}')
-        status = _target_git(tree, 'status', '--porcelain', '--untracked-files=all', '--ignored', timeout=120, env=env)
+        # Git status can omit tracked paths carrying either index flag.
+        entries = _target_git(tree, 'ls-files', '-v', '-z', timeout=120, env=env)
+        if any(entry.startswith('S ') or entry[:1].islower() for entry in entries.split('\0')):
+            raise ValueError('checkout has skip-worktree or assume-unchanged index entries')
+        status = _target_git(tree, '-c', 'core.fsmonitor=false', 'status', '--porcelain',
+                             '--untracked-files=all', '--ignored', '--ignore-submodules=none',
+                             timeout=120, env=env)
         if status:
             raise ValueError(f'changed after staging: {status.splitlines()[0]}')
         _target_git(tree, 'cat-file', '-e', f'{commit}^{{commit}}', timeout=120, env=env)
@@ -267,8 +285,9 @@ def _owned_target_directory(runs, parts, create=False):
         path.mkdir(parents=True, exist_ok=True)
     for part in parts:
         path = path / part
-        if path.is_symlink():
-            raise ValueError(f'symlink in target directory: {path}')
+        if _directory_link(path):
+            kind = 'symlink' if path.is_symlink() else 'junction'
+            raise ValueError(f'{kind} in target directory: {path}')
         if create:
             path.mkdir(exist_ok=True)
         elif not path.exists():
@@ -342,7 +361,7 @@ def probe_target(commit, runs=RUNS):
         return False
 
 
-def stage_target(commit, label, pack=None, runs=RUNS):
+def stage_target(commit, label, pack=None, runs=RUNS, *, cache_only=False, created_stages=None):
     _target_commit(commit)
     _target_label(label)
     runs = Path(runs)
@@ -361,10 +380,14 @@ def stage_target(commit, label, pack=None, runs=RUNS):
     if cache.exists() or cache.is_symlink():
         try:
             _strict_target(cache, commit)
-        except ValueError:
+        except ValueError as error:
+            if cache_only:
+                raise ValueError(f'cached tree {cache} {error}') from error
             suffix = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + f'-{time.time_ns()}'
             cache.rename(cache_parent / f'.rejected-{commit}-{suffix}')
     if not cache.exists():
+        if cache_only:
+            raise ValueError(f'cached tree {cache} is missing')
         if pack is None:
             raise ValueError(f'no valid cache or pack for target {commit}')
         temporary = cache_parent / f'.tmp-{commit}-{os.getpid()}'
@@ -395,6 +418,8 @@ def stage_target(commit, label, pack=None, runs=RUNS):
             _readonly_target(temporary)
             _strict_target(temporary, commit)
             temporary.rename(staged)
+            if created_stages is not None:
+                created_stages.append(staged)
         finally:
             if temporary.exists():
                 _remove_target_tree(temporary)
@@ -427,6 +452,16 @@ def _read_eden_base(path):
 
 def cmd_new(args):
     previous = _read_eden_base(Path(args.from_config))
+    if args.mode == 'all':
+        if _directory_link(RUNS):
+            raise SystemExit(f'linked run root: {RUNS}')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.label):
+            raise SystemExit('invalid target stage label')
+    if args.mode == 'all' and previous.get('staged_targets'):
+        try:
+            _target_label(args.label)
+        except ValueError as error:
+            raise SystemExit(f'target staging failed: {error}') from error
     run = RUNS / args.label
     if run.exists():
         raise SystemExit(f'{run} exists; pick a new label')
@@ -457,7 +492,33 @@ def cmd_new(args):
             actual = sha256(pin['path'])
             if actual != pin['sha256']:
                 raise SystemExit(f'pin changed: {pin["path"]} is {actual[:12]}…, config says {pin["sha256"][:12]}…')
-    return _finish_new(run, config, Path(args.rows))
+    if args.mode == 'all':
+        try:
+            run.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            raise SystemExit(f'{run} exists; pick a new label') from None
+    _finish_new(run, config, Path(args.rows))
+    if args.mode == 'all':
+        _stage_all_targets(run, config.get('staged_targets', []))
+    return run
+
+
+def _stage_all_targets(run, commits):
+    created = []
+    try:
+        if not isinstance(commits, list):
+            raise ValueError('staged_targets must be a list of target commits')
+        for commit in commits:
+            _target_commit(commit)
+        for commit in dict.fromkeys(commits):
+            stage_target(commit, run.name, runs=run.parent, cache_only=True, created_stages=created)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        message = f'target staging failed: {error}'
+        log = run / 'dry-run.log'
+        log.write_text(message + '\n', encoding='utf-8')
+        for staged in reversed(created):
+            _remove_target_tree(staged)
+        raise SystemExit(f'{message}; see {log}') from error
 
 
 def _finish_new(run, config, rows_src, *, block_https=False, local_wireless_host=None):
@@ -2276,7 +2337,7 @@ def report_md(run):
 
     host, me = config.get('host', '?'), f'/usr/bin/python3 -I -B {Path(__file__).resolve()}'
     if host in WINDOWS_HOSTS:
-        me = f'eden_test.py remote --host {host} --label {config.get("label", run.name)}'
+        me = _windows_followup(host, config.get('label', run.name), sys.executable if host_os.WINDOWS else None)
     if 'down_done' in timing:
         journal_path = run / 'state' / 'lifecycle.json'
         journal = json.loads(journal_path.read_text()) if journal_path.exists() else {}
@@ -2358,17 +2419,26 @@ def _go_suffix(diagnosis):
     return '; ' + _lifecycle_module.ssh_diagnosis_with_receipt(diagnosis) if diagnosis else ''
 
 
-def _pwsh_arg(value):
+def _pwsh_arg(value, *, windows=True):
     value = str(value)
     if re.fullmatch(r'[A-Za-z0-9_./:@!=+-]+', value):
         return value
-    return "'" + value.replace("'", "''") + "'"
+    return _lifecycle_module.WindowsHost.quote(value) if windows else "'" + value.replace("'", "''") + "'"
 
 
-def _remote_kind(host_name):
+def _windows_followup(host, label, python):
+    command = f'eden_test.py remote --host {host} --label {label}'
+    if python:
+        command += ' --windows-python ' + _pwsh_arg(python)
+    return command
+
+
+def _remote_kind(host_name, windows_python=None):
     if host_name in WINDOWS_HOSTS:
         return {'windows': True, 'root': 'C:/home/intpa/eden-runs',
-                'python': [r'C:\Program Files\Python312\python.exe', '-u', '-X', 'utf8', '-B']}
+                'python': [_lifecycle_module.windows_runner_python(windows_python), '-u', '-X', 'utf8', '-B']}
+    if windows_python is not None:
+        raise SystemExit('--windows-python needs a remote Windows host')
     return {'windows': False, 'root': '/home/intpa/eden-runs', 'python': ['/usr/bin/python3', '-I', '-B']}
 
 
@@ -2382,9 +2452,10 @@ def _windows_ssh(host, mux, script):
 
 def _remote_command(host, mux, remote, windows):
     if windows:
-        script = "$env:EDEN_TEST_RELAY='1'; & " + ' '.join(_pwsh_arg(x) for x in remote) + '; exit $LASTEXITCODE'
+        script = (_lifecycle_module.windows_python_check(remote[0]) + "$env:EDEN_TEST_RELAY='1'; & "
+                  + ' '.join(_pwsh_arg(x) for x in remote) + '; exit $LASTEXITCODE')
         return _windows_ssh(host, mux, script)
-    return ['ssh', *mux.rider_args, host, *(_pwsh_arg(x) for x in remote)]
+    return ['ssh', *mux.rider_args, host, *(_pwsh_arg(x, windows=False) for x in remote)]
 
 
 def _python_source_args(kind, source, *arguments):
@@ -2394,6 +2465,7 @@ def _python_source_args(kind, source, *arguments):
 
 def _windows_python_source_script(argv):
     packed = base64.b64encode(gzip.compress(base64.b64decode(argv[-1]), mtime=0)).decode('ascii')
+    # The prune query requires a parsed JSON inventory before apply can run.
     return (f"$packed=[IO.MemoryStream]::new([Convert]::FromBase64String('{packed}')); "
             "$inflate=[IO.Compression.GzipStream]::new($packed,[IO.Compression.CompressionMode]::Decompress); "
             "$buffer=[IO.MemoryStream]::new(); $inflate.CopyTo($buffer); "
@@ -2560,7 +2632,8 @@ def _relay_run(command, host, args, popen=subprocess.Popen, forward=None, claims
                     raise ValueError('relay: invalid lifecycle mode')
                 result = (forward or _lifecycle_module.forward_windows)(
                     host, mode, config, mode not in ('status', 'preflight'),
-                    keep_state=bool(request.get('keep_state')), evidence_dir=request.get('evidence_dir'))
+                    keep_state=bool(request.get('keep_state')), evidence_dir=request.get('evidence_dir'),
+                    **({'windows_python': args.windows_python} if getattr(args, 'windows_python', None) else {}))
             elif kind == 'claims':
                 result = (claims or _relay_claims)(config)
             else:
@@ -2773,7 +2846,7 @@ def _go_remote(args, lineup):
         raise SystemExit(str(error)) from error
     _go_remote_base(args)
     targets = _go_targets(args.rows)
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     _complete_pending_prunes(args, kind, host)
     options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes') if args.host in WINDOWS_HOSTS else ()
     receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
@@ -2800,7 +2873,7 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
         with _big_temp(args.host, args.label, 'stage') as directory:
             return _go_remote_with_mux(args, lineup, host, mux, targets, directory)
     mux.receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     windows = kind['windows']
     stage = f'{kind["root"]}/_eden-test/stage/{args.label}'
     archive = None
@@ -2962,13 +3035,14 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
         diagnosis = _go_diagnosis(mux, 'ssh', _ExitCode(255, getattr(ssh_code, 'stderr', '')), 'remote go')
         raise SystemExit(f'remote go failed (ssh exit {ssh_code}); the remote go may be running; '
                          f'check the host before starting another{_go_suffix(diagnosis)}')
+    followup = _windows_followup(args.host, args.label, getattr(args, 'windows_python', None))
     if getattr(args, 'prepare', False):
         if not ssh_code:
-            print(f'Continue: eden_test.py remote --host {args.host} --label {args.label} fly'
+            print(f'Continue: {followup} fly'
                   f'{" --down" if getattr(args, "down", False) else ""}')
         return ssh_code
     run = f'{kind["root"]}/{args.label}'
-    prefix = (f'eden_test.py remote --host {args.host} --label {args.label}' if windows else
+    prefix = (followup if windows else
               f'on {host}: /usr/bin/python3 -I -B {script}')
     suffix = '' if windows else f' {run}'
     with tempfile.TemporaryDirectory(prefix='eden-go-') as directory:
@@ -3005,7 +3079,7 @@ def cmd_remote(args):
         _target_label(args.label)
     except ValueError as error:
         raise SystemExit(str(error)) from error
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     stage = f'{kind["root"]}/_eden-test/stage/{args.label}'
     run = f'{kind["root"]}/{args.label}'
     command = [*kind['python'], f'{stage}/tools/eden-test/eden_test.py', args.remote_mode, run, *args.remote_args]
@@ -3124,7 +3198,7 @@ def _remote_mux(args):
 
 def cmd_stop(args):
     host, context = _remote_mux(args)
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     stop = f'{kind["root"]}/{args.label}/out/STOP'
     with context as mux:
         mux.ensure()
@@ -3260,7 +3334,7 @@ def _windows_collect_script(script):
 def _collect_receipt_command(kind, run, host, mux):
     argv = _python_source_args(kind, _RECEIPT_SCRIPT, run, json.dumps(_RECEIPTS, separators=(',', ':')))
     if kind['windows']:
-        script = '& ' + ' '.join(_pwsh_arg(a) for a in argv) + '; exit $LASTEXITCODE'
+        script = _lifecycle_module.windows_python_check(argv[0]) + '& ' + ' '.join(_pwsh_arg(a) for a in argv) + '; exit $LASTEXITCODE'
         return _windows_ssh(host, mux, _windows_collect_script(script))
     return _remote_command(host, mux, argv, False)
 
@@ -3289,7 +3363,7 @@ def _collect_receipts(kind, run, host, mux, dest):
 
 def cmd_collect(args):
     host, context = _remote_mux(args)
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     run = f'{kind["root"]}/{args.label}'
     dest = Path(args.to) / args.label
     if dest.exists():
@@ -4239,6 +4313,7 @@ def main(argv=None):
                         'Claude, Cursor — e.g. "Claude devin-<lane>/<label>"')
     p.add_argument('--from', dest='from_config')
     p.add_argument('--ssh')
+    p.add_argument('--windows-python', help='absolute Python executable for the remote Windows runner')
     p.add_argument('--token', help=argparse.SUPPRESS)
     p.add_argument('--staged-target', action='append', type=_staged_target_arg, default=[], help=argparse.SUPPRESS)
     p.add_argument('--prepare', action='store_true')
@@ -4250,6 +4325,7 @@ def main(argv=None):
     p = sub.add_parser('remote', help='run a follow-up command on a remote host')
     p.add_argument('--host', required=True)
     p.add_argument('--ssh')
+    p.add_argument('--windows-python', help='absolute Python executable for the remote Windows runner')
     p.add_argument('--label', required=True)
     p.add_argument('--detach', action='store_true')
     p.add_argument('--go-log', help=argparse.SUPPRESS)
@@ -4266,6 +4342,7 @@ def main(argv=None):
         p = sub.add_parser(name)
         p.add_argument('--host', required=True)
         p.add_argument('--ssh')
+        p.add_argument('--windows-python', help='absolute Python executable for the remote Windows runner')
         p.add_argument('--label', required=True)
         if name == 'collect':
             p.add_argument('--to', required=True)
