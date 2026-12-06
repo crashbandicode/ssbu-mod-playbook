@@ -109,10 +109,12 @@ The #74 result comes from the confirming flight of the revised procedure. Two ea
 
 | Ledger feature | Row | Eden | Switch | Wall time | What to check |
 | --- | --- | --- | --- | ---: | --- |
+| 9 | `recording-bound-save-update` | Not repaired | Not yet run | 1.93 s / 50.55 s | The first check stopped before input. In the same guest, the row created slot 1 and its paired named Save and verified a load. Pikachu and Link then stopped 9.06912 units apart, outside the 8.19296-unit reach used by this setup. The row stopped before the bound overwrite and restored the original binding. |
+| 29 | `recording-popup-page-save` | Not repaired (missing #9 receipt) | Not yet run | 2.00 s | The row verified its guest and active macro, then stopped before opening the popup because #9 had no receipt for the two destinations. The popup and page selections still need a comparison. |
 | 44 | `recording-combo-connections` | Visual PASS | Not yet run | 16.83 s | The Kirby link showed release, ↑→ A and release. Its ↑→ drift appeared separately. |
 | 46 | `recording-other-fighter` | Not repaired after two rounds | Not yet run | 76.63 s / 98.54 s | Luigi hit Link at 9.867194 units. Drill selected the Mario combo with Ask On. With no intervening input, the file page was still open 872 frames later and B returned to the list. Product finding, fix in progress: the expected question did not appear. The row sampled a single immediate still. It did not reach Keep or the two-jab grade. |
 | 49 | `recording-drill-footer` | Visual PASS | Not yet run | 15.56 s | The footer changed from the Mario jab link to “Recorded on Kirby” and the complete Kirby jab-to-side-tilt link. |
-| 70 | `recording-edit-placement` | Not repaired after two rounds | Not yet run | 43.07 s / 55.18 s | The first run stopped on a closed-menu role read. On the repaired row, one left step moved P1 from (−40, 24.129) to (−41, 24.119). The grounded Y change stopped the row before writing the Save. |
+| 70 | `recording-edit-placement` | Not repaired (product finding) | Not yet run | 43.07 s / 55.18 s / 59.06 s | In the confirming run, one left step moved P1 from (−40, 24.129) to (−41, 24.119) before Write. The left Battlefield platform (`COL_00_Platform01_through`) is flat at 24.119 under both positions. The first horizontal step changed the saved height by 0.010. |
 
 ## Eggs-ercise and Juggler
 
