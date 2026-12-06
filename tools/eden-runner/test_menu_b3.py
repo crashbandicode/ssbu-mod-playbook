@@ -143,12 +143,16 @@ class DeluxeInputTests(unittest.TestCase):
     def test_negative_observation_checks_closed_popup_before_and_after_release(self):
         ctx = Mock()
         closed = {"scene": "training", "open": "0", "recording.popup.open": "0"}
-        with patch.object(rows, "state", return_value={**closed, "recording.popup.open": "1"}):
-            with self.assertRaisesRegex(ValueError, "Recording"):
-                rows.deluxe_closed(ctx)
-        with patch.object(rows, "state", return_value=closed) as state:
-            self.assertEqual(rows.deluxe_closed(ctx), closed)
-            state.assert_called_once_with(ctx, "tr.menu", {"scene": "training"})
+        boot = "native-seat"
+        for flag in ("1", "0"):
+            native = Mock(block={"boot": boot}, values={**closed, "recording.popup.open": flag})
+            with patch.object(rows, "_deluxe_bridge", return_value=native) as bridge:
+                if flag == "1":
+                    with self.assertRaisesRegex(ValueError, "Recording"):
+                        rows.deluxe_closed(ctx, boot)
+                else:
+                    self.assertEqual(rows.deluxe_closed(ctx, boot), closed)
+                bridge.assert_called_once_with(ctx, "tr.menu")
 
     def test_deluxe_chords_keep_shoulders_held_through_the_full_direction_pulse(self):
         for action, shoulders, direction in ((rows.deluxe_toggle, ("l", "r"), "down"),
