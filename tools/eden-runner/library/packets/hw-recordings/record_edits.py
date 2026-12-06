@@ -97,6 +97,20 @@ def player_source(ctx):
     return key, path, raw
 
 
+def same_control(ctx, expected):
+    """Re-read the native focus after transfers or filming; a new ack also retires an identical-looking row."""
+    fields = ("scene", "open", "ack", "ack.result", "page", "keyboard", "editor", "list",
+              "list.count", "list.index", "list.value", "recording.page.role")
+    current = menu(ctx)
+    if not expected.get("ack") or any(key not in expected or current.get(key) != expected[key] for key in fields):
+        raise RuntimeError("The witnessed native Recording control changed before input")
+
+
+def confirm_control(ctx, expected, button):
+    same_control(ctx, expected)
+    ctx.press(button, 88)
+
+
 def macro_action(ctx, key, expected, offset):
     """Identify the still-open ordinary Player file before traversing its fixed action suffix."""
     lib = macros(ctx)
@@ -106,11 +120,13 @@ def macro_action(ctx, key, expected, offset):
     if active["list.value"] != "On · Player 1" or lib[key].get("kind") == "chain":
         raise RuntimeError("Open file must be the active ordinary Player take")
     count = int(active["list.count"])
-    control = at(ctx, "recording/file", count - offset)
-    if (control["recording.page.role"] != "player" or int(control["list.count"]) != count
-            or index(ctx)["active"]["player"] != key or owned_bytes(ctx, f"macros/{key}.json") != expected):
+    if index(ctx)["active"]["player"] != key or owned_bytes(ctx, f"macros/{key}.json") != expected:
         raise RuntimeError("Recording or native role changed before its file action")
-    return page["recording.page.role"]
+    same_control(ctx, active)
+    control = at(ctx, "recording/file", count - offset)
+    if control["recording.page.role"] != "player" or int(control["list.count"]) != count:
+        raise RuntimeError("Recording or native role changed before its file action")
+    return page["recording.page.role"], control
 
 
 def replace_draft(ctx, original, requested, before_submit):
@@ -149,9 +165,9 @@ def rename(ctx):
         raise RuntimeError("Source position track is not the owned track")
     (Path(ctx.row_dir) / "original-macro.json").write_bytes(raw)
     with take(ctx, "recording-rename", 120) as cue:
-        role = macro_action(ctx, key, raw, 5)
+        role, control = macro_action(ctx, key, raw, 5)
         cue("rename-action")
-        ctx.press("a", 88)
+        confirm_control(ctx, control, "a")
         replace_draft(ctx, doc["name"], name, lambda: unchanged_owned(ctx, path, raw))
         renamed = wait_doc(ctx, path, lambda value: value.get("name") == name)
         check_rename(doc, json.loads(renamed), name)
@@ -202,10 +218,10 @@ def crop(ctx):
             raise RuntimeError("A position track appeared at the reserved crop destination")
 
     with take(ctx, "recording-crop-copy", 150) as cue:
-        role = macro_action(ctx, key, raw, 3)
+        role, control = macro_action(ctx, key, raw, 3)
         cursor = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
         try:
-            ctx.press("a", 88)
+            confirm_control(ctx, control, "a")
             _, start, end = clip_state(ctx, cursor, "playhead", frames)
             if (start, end) != (0, frames):
                 raise RuntimeError("The Player editor did not open the full recording")
@@ -278,12 +294,12 @@ def make_combo(ctx):
     clear_sidecars(ctx, new_path)
     before = index(ctx)
     with take(ctx, "recording-make-combo", 120) as cue:
-        role = macro_action(ctx, key, raw, 2)
+        role, control = macro_action(ctx, key, raw, 2)
         cue("make-combo-action")
         absent_output(ctx, new_path)
         if index(ctx)["active"]["player"] != key:
             raise RuntimeError("The active Player changed before Make combo")
-        ctx.press("a", 88)
+        confirm_control(ctx, control, "a")
         playing = menu(ctx, **{"playback.indicator":"player"})
         cue("player-pass")
         during = pair(ctx)
@@ -366,19 +382,19 @@ def sequence(ctx):
         ctx.press("a", 88)
         wait_doc(ctx, "recording-index.json", lambda doc: doc.get("drill") == {"kind":"sequence","id":name})
         cue("saved-sequence-order")
-        at(ctx, "recording/file", 1 + len(order))
+        edit_action = at(ctx, "recording/file", 1 + len(order))
         if owned_bytes(ctx, path) != raw or index(ctx)["drill"] != {"kind":"sequence","id":name}:
             raise RuntimeError("Open sequence identity or bytes changed before Edit combos")
-        ctx.press("a", 88)
+        confirm_control(ctx, edit_action, "a")
         (Path(ctx.row_dir) / "sequence-before-edit.json").write_bytes(raw)
         items = show_picker(ctx, order, combos)
         at(ctx, "recording/picker", items.index(order[0]))
         ctx.press("r", 88)
         ctx.press("a", 88)
-        menu(ctx, **{"list":"recording/picker", "list.index":str(items.index(order[0])), "list.count":str(len(items))})
+        selection = menu(ctx, **{"list":"recording/picker", "list.index":str(items.index(order[0])), "list.count":str(len(items))})
         if owned_bytes(ctx, path) != raw or index(ctx)["drill"] != {"kind":"sequence","id":name}:
             raise RuntimeError("Owned sequence changed while editing the picker")
-        ctx.press("x", 88)
+        confirm_control(ctx, selection, "x")
         changed = wait_doc(ctx, path, lambda d: d.get("combos") != order)
         check_sequence_edit(created, json.loads(changed), order[::-1])
         publish_readback(ctx, path, changed)

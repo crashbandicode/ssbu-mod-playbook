@@ -77,16 +77,37 @@ class RecordingEdits(TestCase):
                 stub("section", {"recording.page.role":"cpu"})
                 stub("point_macro", {})
                 stub("open_active_control", {"list.count":"10","list.value":"On · Player 1"})
+                stub("same_control", None)
                 button = stub("at", {"list.count":"10","recording.page.role":live_role})
                 stub("index", {"active":{"player":live_id}})
                 stub("owned_bytes", b"payload")
                 if live_role == "player" and live_id == "p":
-                    self.assertEqual(edit.macro_action(ctx,"p",b"payload",3), "cpu")
+                    self.assertEqual(edit.macro_action(ctx,"p",b"payload",3), ("cpu", button.return_value))
                 else:
                     with self.assertRaises(RuntimeError):
                         edit.macro_action(ctx,"p",b"payload",3)
-                button.assert_called_once_with(ctx, "recording/file", 7)
+                if live_id == "p":
+                    button.assert_called_once_with(ctx, "recording/file", 7)
+                else:
+                    button.assert_not_called()
                 ctx.press.assert_not_called()
+
+    def test_change_after_file_transfer_or_cue_does_not_confirm(self):
+        control = {"scene": "training", "open": "1", "ack": "13", "ack.result": "handled",
+                   "page": "recording", "keyboard": "0", "editor": "", "list": "recording/file",
+                   "list.count": "10", "list.index": "5", "list.value": "", "recording.page.role": "player"}
+        for change in ({"ack": "15"}, {"list.index": "9"}, {"recording.page.role": "cpu"},
+                       {"list": "recording/picker"}, {"editor": "different"}, {}):
+            with self.subTest(change=change):
+                ctx = Mock()
+                with patch.object(edit, "menu", return_value={**control, **change}):
+                    if change:
+                        with self.assertRaisesRegex(RuntimeError, "changed"):
+                            edit.confirm_control(ctx, control, "a")
+                        ctx.press.assert_not_called()
+                    else:
+                        edit.confirm_control(ctx, control, "a")
+                        ctx.press.assert_called_once_with("a", 88)
 
     def test_wrong_identity_at_confirmation_never_submits_the_keyboard(self):
         import recording_library as lib
