@@ -154,10 +154,78 @@
       ]
     },
     {
-      "id": "recording-first-reminder",
+      "id": "recording-shared-combo",
       "on": "offline",
       "role": "test",
       "start": "battlefield-training",
+      "end": "shared-kirby-graded",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/kirby-tilt-up-2.json",
+          "restore": "baseline"
+        }
+      ],
+      "variant_of": [
+        "recording-combo-grade"
+      ],
+      "steps": [
+        {
+          "run": "record_shared_combo.py:shared_combo",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-shared-combo-save",
+      "on": "offline",
+      "role": "test",
+      "start": "shared-kirby-graded",
+      "end": "shared-kirby-mario-saved",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/kirby-tilt-up-2.json",
+          "restore": "baseline"
+        }
+      ],
+      "variant_of": [
+        "recording-live-combo"
+      ],
+      "steps": [
+        {
+          "run": "record_shared_combo.py:shared_combo_save",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-first-reminder",
+      "on": "offline",
+      "role": "test",
+      "start": "shared-kirby-mario-saved",
       "end": "player-library-fixture",
       "on_failure": "stop",
       "budget_min": 5,

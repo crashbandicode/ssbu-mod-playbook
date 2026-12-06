@@ -14,17 +14,20 @@ ORIGINALS = {
     KIRBY: "e01404ee61bdb215e82bc5d823168622d0bf3c9b152d604e7086095fac032a39",
 }
 ROW_INPUTS = {
+    "recording-shared-combo": (KIRBY,),
+    "recording-shared-combo-save": (KIRBY,),
     "recording-other-fighter": (MARIO,),
     "recording-combo-connections": (KIRBY,),
     "recording-drill-footer": (MARIO, KIRBY),
 }
 
 
-def verify_inventory(inventory):
-    for relative, digest in ORIGINALS.items():
+def verify_inventory(inventory, paths=ORIGINALS):
+    for relative in paths:
+        digest = ORIGINALS[relative]
         if inventory.get(relative) != digest:
             raise ValueError(f"Session baseline lacks the original {relative} ({digest})")
-    return dict(ORIGINALS)
+    return {relative: ORIGINALS[relative] for relative in paths}
 
 
 def bind(run, instance):
@@ -42,9 +45,15 @@ def bind(run, instance):
             hashlib.sha256(plan_bytes).hexdigest() != config["rows"]["sha256"]):
         raise ValueError("The prepared run has a different row plan")
     rows = {row["id"]: row for row in json.loads(plan_bytes)["rows"]}
-    for row_id, paths in ROW_INPUTS.items():
-        row = rows.get(row_id)
-        if not row or row["on"] != instance:
+    selected = set(rows) & ROW_INPUTS.keys()
+    if not selected:
+        raise ValueError("The plan contains no declared combo fixture consumers")
+    required = set()
+    for row_id in sorted(selected):
+        paths = ROW_INPUTS[row_id]
+        required.update(paths)
+        row = rows[row_id]
+        if row["on"] != instance:
             raise ValueError(f"Expected {row_id} on {instance}")
         footprint = {item["path"]: item.get("restore") for item in row["footprint"]}
         if any(footprint.get(path) != "baseline" for path in paths):
@@ -53,6 +62,8 @@ def bind(run, instance):
     files = seats[0].setdefault("files", [])
     report = []
     for relative, digest in ORIGINALS.items():
+        if relative not in required:
+            continue
         source = plan_file.parent / "fixtures" / relative
         raw = source.read_bytes()
         if hashlib.sha256(raw).hexdigest() != digest:
@@ -82,10 +93,17 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--instance", help="Eden instance in the prepared run")
     mode.add_argument("--baseline", action="store_true", help="only verify the canonical closed-title file inventory")
+    parser.add_argument("--plan", type=Path, help="materialized row plan for checking a fixture subset at baseline")
     args = parser.parse_args()
     if args.baseline:
         snapshot = json.loads((args.run / "parity-session.json").read_bytes())
-        result = verify_inventory(snapshot["file_inventory"])
+        required = ORIGINALS
+        if args.plan:
+            rows = json.loads(args.plan.read_bytes())["rows"]
+            required = {path for row in rows for path in ROW_INPUTS.get(row["id"], ())}
+            if not required:
+                raise ValueError("The materialized plan contains no declared combo fixture consumers")
+        result = verify_inventory(snapshot["file_inventory"], required)
     else:
         result = bind(args.run, args.instance)
     print(json.dumps(result, indent=2))

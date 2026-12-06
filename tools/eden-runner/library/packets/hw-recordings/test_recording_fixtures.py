@@ -50,6 +50,14 @@ class ComboInputs(unittest.TestCase):
         fixtures.bind(self.run, "offline")
         self.assertEqual(json.loads((self.run / "config.json").read_bytes()), configured)
 
+    def test_shared_combo_subset_installs_only_its_genuine_donor(self):
+        self.plan["rows"] = [row for row in self.plan["rows"] if row["id"].startswith("recording-shared-combo")]
+        self.write()
+        pins = fixtures.bind(self.run, "offline")
+        self.assertEqual([p["sha256"] for p in pins], [fixtures.ORIGINALS[fixtures.KIRBY]])
+        self.assertEqual(fixtures.verify_inventory({fixtures.KIRBY: pins[0]["sha256"]}, [fixtures.KIRBY]),
+                         {fixtures.KIRBY: pins[0]["sha256"]})
+
     def test_wrong_original_or_undeclared_restoration_leaves_all_pins_untouched(self):
         for bad in ("hash", "footprint", "conflict", "alias", "live"):
             with self.subTest(bad=bad):

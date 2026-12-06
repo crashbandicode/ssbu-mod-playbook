@@ -144,6 +144,24 @@
       "row": "recording-drill-footer",
       "coverage": "The drill footer identifies the recorded fighter and shows the entire focused link.",
       "review": "Compare both focused files and read the complete events and drift for the Kirby link."
+    },
+    {
+      "procedure": "TR-31",
+      "row": "recording-shared-combo",
+      "coverage": "Start a shared combo drill from the Recording page.",
+      "review": "In shared-combo at listed-kirby-drill verify the selected file and Drill action. At shared-helper-ready read the same target below the timing strip."
+    },
+    {
+      "procedure": "TR-42",
+      "row": "recording-shared-combo",
+      "coverage": "Combo helper is On on first Training in this private profile and the bar grades a real attempt.",
+      "review": "Check fresh-combo-helper.json for the absent settings baseline and On native option. Compare shared-helper-ready and shared-helper-grade in shared-combo; record the actual link grade and bar position."
+    },
+    {
+      "procedure": "TR-45",
+      "row": "recording-shared-combo-save",
+      "coverage": "A shared Kirby combo appears in Recording and becomes the drill. A newly named save from a current Mario exchange records Mario.",
+      "review": "Check the signed shared-combo film and shared-combo-attempt.json, then named-current-player-combo in shared-combo-save. Match the new focused name and Recorded on Mario to the actual file name, selected ID and SHA in shared-combo-name.json. If the keyboard refuses, the new-file clause stays unconfirmed."
     }
   ]
 }
