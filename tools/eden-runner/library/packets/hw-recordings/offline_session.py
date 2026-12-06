@@ -33,12 +33,15 @@ def live(state):
             and set(state.get("fighters", {})) == {0, 1})
 
 
+def same_match(first, last):
+    return (live(first) and live(last) and first.get("stage") == last.get("stage")
+            and all(first["scene"].get(k) == last["scene"].get(k) for k in ("mode", "melee", "stage")))
+
+
 def prove_ko(first, last, loser):
     if loser not in (0, 1) or not live(first) or not live(last):
         raise RuntimeError("A KO needs two native offline local Smash observations")
-    if any(first["scene"].get(k) != last["scene"].get(k) for k in ("mode", "melee", "stage")):
-        raise RuntimeError("Native match changed before its KO")
-    if first.get("stage") != last.get("stage") or last["scene"]["frame"] <= first["scene"]["frame"]:
+    if not same_match(first, last) or last["scene"]["frame"] <= first["scene"]["frame"]:
         raise RuntimeError("Native stage or frame continuity was lost")
     for i in (0, 1):
         a, b = first["fighters"][i], last["fighters"][i]
@@ -65,8 +68,8 @@ def armed_library(ctx, paths):
 
 def post_ko_landing(ctx, finish, expected):
     state = battle_state(ctx, cap=8)
-    if set(state["fighters"]) != {0, 1} or state["scene"]["class"] != "local_vs":
-        raise RuntimeError("Missing complete local Smash fighter response after KO")
+    if not same_match(finish, state) or state["scene"]["frame"] <= finish["scene"]["frame"]:
+        raise RuntimeError("Post-KO positions do not belong to the terminal offline match")
     observation = {"scene": state["scene"], "positions": state["fighters"]}
     actual = []
     for i in (0, 1):
@@ -125,7 +128,9 @@ def first_guard(ctx, start, cue, observer):
         while time.monotonic() < end and all(body["stock"] == 1 for body in current["fighters"].values()):
             ctx.check_stop()
             observed = battle_state(ctx, cap=4)
-            if not live(observed):
+            if time.monotonic() >= end:
+                break
+            if not same_match(start, observed):
                 raise RuntimeError("Local match changed during the eight-second guard")
             if observed["scene"]["frame"] > current["scene"]["frame"]:
                 current = observed
@@ -166,17 +171,16 @@ def guard_trials(ctx, start, cue, observer, predicate, boot, next_film):
     if shield_proved(outcome):
         return cue
 
-    def same_match(state):
-        return (live(state) and all(state["scene"][k] == start["scene"][k] for k in ("mode", "melee"))
-                and state["stage"] == start["stage"]
+    def same_one_stock_pair(state):
+        return (same_match(start, state)
                 and all(state["fighters"][i]["kind"] == start["fighters"][i]["kind"]
                         and (state["fighters"][i]["stock"], state["fighters"][i]["dead"]) == (1, 0) for i in (0,1)))
 
-    if not same_match(finish):
+    if not same_one_stock_pair(finish):
         raise RuntimeError("No second guard after a stock, fighter or match change")
     cue = next_film()
     again = battle_state(ctx)
-    if (not same_match(again) or again["scene"]["frame"] <= finish["scene"]["frame"]
+    if (not same_one_stock_pair(again) or again["scene"]["frame"] <= finish["scene"]["frame"]
             or any(again["fighters"][i]["frame"] <= finish["fighters"][i]["frame"] for i in (0,1))):
         raise RuntimeError("Second guard needs a fresh, stable one-stock pair in the same bout")
     rechecked = shield_sample(ctx, predicate, again, boot, actors)

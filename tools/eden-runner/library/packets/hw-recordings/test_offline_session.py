@@ -48,11 +48,16 @@ class StockTests(unittest.TestCase):
         bodies = {i: {"frame": "9", "kind": str(kind), "x": str(x), "y": str(y)}
                   for i, (kind, (x, y)) in enumerate(zip((0, 60), expected))}
         ctx = Mock()
-        with patch.object(row, "battle_state", return_value={"scene":{"class":"local_vs"}, "fighters":bodies}):
+        post = {**frame(9, (0, 1)), "fighters": bodies}
+        with patch.object(row, "battle_state", return_value=post):
             with self.assertRaisesRegex(RuntimeError, "returned"):
                 row.post_ko_landing(ctx, finish, expected)
             bodies[0]["x"] = "-120"
             row.post_ko_landing(ctx, finish, expected)
+            for field, value in (("netplay", True), ("stage", 99), ("melee", 999), ("frame", 8)):
+                with self.subTest(field=field), patch.dict(post["scene"], {field: value}):
+                    with self.assertRaisesRegex(RuntimeError, "match"):
+                        row.post_ko_landing(ctx, finish, expected)
             for field, value in (("frame", "7"), ("frame", "8"), ("kind", "99")):
                 with self.subTest(field=field), patch.dict(bodies[0], {field: value}):
                     with self.assertRaisesRegex(RuntimeError, "fresh position"):
@@ -111,10 +116,18 @@ class StockTests(unittest.TestCase):
 
     def test_guard_lease_ends_at_the_eight_second_boundary_even_if_reads_finish_late(self):
         ctx = Mock()
+        now = [0.]
+        arrivals = iter([(7.95, frame(13)), (8.20, frame(18))])
+        def read(ctx, cap):
+            now[0], state = next(arrivals)
+            return state
         with (patch.object(row.routes, "gameplay_button", return_value="zr"),
-              patch.object(row.time, "monotonic", side_effect=[0, 0, 8.2]),
-              patch.object(row, "battle_state", return_value=frame(18))):
-            row.first_guard(ctx, frame(10), Mock(), Mock())
+              patch.object(row.time, "monotonic", side_effect=lambda: now[0]),
+              patch.object(row, "battle_state", side_effect=read)):
+            observer = Mock()
+            finish = row.first_guard(ctx, frame(10), Mock(), observer)
+            self.assertEqual(finish["scene"]["frame"], 13)
+            self.assertEqual([call.args[2]["scene"]["frame"] for call in observer.call_args_list], [13])
         pressed, released = [x.args[1] for x in ctx.call.call_args_list]
         self.assertEqual((pressed["duration_ms"], pressed["lease_ms"]), (8000, 8000))
         self.assertEqual(released["state"], "release")
