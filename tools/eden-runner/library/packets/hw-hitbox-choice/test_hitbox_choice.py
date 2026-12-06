@@ -125,6 +125,7 @@ class ThunderControls(unittest.TestCase):
         ctx = Mock()
         inherited = {"targets": [[1.5, 1.5]]}
         with (patch.object(choice.common, "place_editor"),
+              patch.object(choice.editor, "placement", return_value={"boot": "boot"}),
               patch.object(choice, "save_placement", return_value={"layout": inherited}),
               patch.object(choice.editor, "steer") as steer):
             with self.assertRaisesRegex(RuntimeError, "geometry changed before clear"):
@@ -132,26 +133,127 @@ class ThunderControls(unittest.TestCase):
         steer.assert_not_called()
         ctx.press.assert_not_called()
 
-    def test_refused_empty_draft_snapshot_removes_only_its_temporary_anchor(self):
-        ctx = Mock()
-        empty = {"boot": "boot", "values": {"target.count": "0"}}
-        added = {"boot": "boot", "values": {"target.count": "1"}}
-        raw = json.dumps({"menu": {"input_record": choice.RECORD}}).encode()
-        inherited = {"layout": {"precision": {"selections": [bolt(8, choice.EARLY)]}}}
-        with (patch.object(choice.routes, "_fetch_settings", return_value=raw),
-              patch.object(choice, "player", return_value={"x": 1, "y": 2}),
-              patch.object(choice.common, "place_editor"),
-              patch.object(choice.common, "stop") as stop,
-              patch.object(choice.editor, "placement", side_effect=[empty, added, empty]),
-              patch.object(choice.editor, "place") as place,
-              patch.object(choice.editor, "steer") as steer,
-              patch.object(choice, "save_placement", return_value=inherited)):
-            with self.assertRaisesRegex(RuntimeError, "inherited selections"):
-                choice.original(ctx, {})
-        place.assert_called_once_with(ctx, (1, 76), 1)
-        steer.assert_called_once_with(ctx, (1, 76))
-        ctx.press.assert_called_once_with("b", 88)
-        stop.assert_called_once_with(ctx)
+    def test_clear_requalifies_course_and_cursor_after_steering_before_each_b(self):
+        anchor, neighbor = [1, 76], [32, -8]
+        path = {"slot": 0, "via": [[200, 760]]}
+        for variant in ("owned", "foreign-target", "moved-cursor", "wrong-boot"):
+            with self.subTest(variant=variant):
+                ctx = Mock()
+                targets = [anchor, neighbor]
+                cursor, saved, removed = [], [], []
+                layout = {"targets": targets.copy(), "paths": [path]}
+
+                def snapshot(_ctx, label, *, boot=None):
+                    saved.append((label, boot, targets.copy()))
+                    return {"layout": {"targets": targets.copy(), "paths": [path]}}
+
+                def placement(_ctx, count, *, fields=()):
+                    self.assertEqual(count, len(targets))
+                    boot = "other" if fields and variant == "wrong-boot" else "boot"
+                    return {"boot": boot, "values": dict(zip(fields, map(str, cursor)))}
+
+                def steer(_ctx, target):
+                    cursor[:] = target
+                    focused = cursor.copy()
+                    if variant == "foreign-target":
+                        targets[-1] = [12, 24]
+                    if variant == "moved-cursor":
+                        cursor[:] = anchor
+                    return {"xy": focused}
+
+                def press(button, hold):
+                    self.assertEqual((button, hold), ("b", 88))
+                    slot = targets.index(cursor) if cursor in targets else -1
+                    removed.append(targets.pop(slot))
+
+                ctx.press.side_effect = press
+                with (patch.object(choice.common, "place_editor"),
+                      patch.object(choice.editor, "placement", side_effect=placement),
+                      patch.object(choice.editor, "steer", side_effect=steer) as move,
+                      patch.object(choice.editor, "state", return_value={"boot": "boot"}),
+                      patch.object(choice, "save_placement", side_effect=snapshot)):
+                    if variant == "owned":
+                        choice.clear_course(ctx, layout)
+                        self.assertEqual(ctx.press.call_count, 2)
+                        self.assertEqual(targets, [])
+                        self.assertEqual(removed, [neighbor, anchor])
+                        self.assertEqual([points for _, _, points in saved],
+                                         [[anchor, neighbor], [anchor, neighbor], [anchor], [anchor]])
+                        self.assertTrue(all(boot == "boot" for _, boot, _ in saved))
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "geometry changed after steering|cursor no longer|boot changed") as stopped:
+                            choice.clear_course(ctx, layout)
+                        ctx.press.assert_not_called()
+                        self.assertEqual(move.call_count, 1)
+                        self.assertIn("stopped checkout", stopped.exception.__notes__[0])
+                        self.assertEqual(len(targets), 2)
+
+    def test_jab_does_not_rollback_a_temporary_anchor_without_current_native_geometry(self):
+        anchor, foreign = (1, 76), (32, -8)
+        for variant in ("foreign-tail", "unconfirmed-owned-anchor", "foreign-save",
+                        "inherited-selections", "qualified"):
+            with self.subTest(variant=variant):
+                ctx = Mock()
+                raw = json.dumps({"menu": {"input_record": choice.RECORD}}).encode()
+                targets = []
+                save_error = RuntimeError("layout reply lost")
+                reached_record = RuntimeError("reached qualified Jab recording")
+
+                def placement(_ctx, count=None):
+                    if count is not None:
+                        self.assertEqual(len(targets), count)
+                    return {"boot": "boot", "values": {"target.count": str(len(targets))}}
+
+                def place(_ctx, point, count):
+                    self.assertEqual(point, anchor)
+                    targets.append(point)
+                    return {"cursor": {"xy": list(point)}, "placement": placement(ctx, count)}
+
+                def snapshot(_ctx, _label, **kwargs):
+                    self.assertEqual(targets, [anchor])
+                    if variant in {"foreign-tail", "foreign-save"}:
+                        targets[:] = [foreign]
+                    if variant in {"foreign-tail", "unconfirmed-owned-anchor"}:
+                        raise save_error
+                    return {"layout": {"targets": [list(point) for point in targets], "precision": {
+                        "selections": [bolt(8, choice.EARLY)] if variant == "inherited-selections" else [],
+                    }}}
+
+                def press(button, hold):
+                    if button == "b":
+                        targets.pop()
+
+                ctx.press.side_effect = press
+                with (patch.object(choice, "take", return_value=nullcontext(Mock())),
+                      patch.object(choice.routes, "_fetch_settings", return_value=raw),
+                      patch.object(choice, "player", return_value={"x": 1, "y": 2}),
+                      patch.object(choice.common, "place_editor"),
+                      patch.object(choice.common, "stop") as stop,
+                      patch.object(choice.editor, "placement", side_effect=placement),
+                      patch.object(choice.editor, "place", side_effect=place),
+                      patch.object(choice.editor, "steer") as steer,
+                      patch.object(choice, "save_placement", side_effect=snapshot) as save,
+                      patch.object(choice, "record", side_effect=reached_record) as record):
+                    with self.assertRaises(RuntimeError) as stopped:
+                        choice.jab(ctx)
+                steer.assert_not_called()
+                ctx.press.assert_not_called()
+                self.assertEqual(save.call_count, 1)
+                if variant == "qualified":
+                    self.assertIs(stopped.exception, reached_record)
+                    record.assert_called_once()
+                    stop.assert_called_once_with(ctx)
+                else:
+                    if variant == "inherited-selections":
+                        self.assertRegex(str(stopped.exception), "inherited selections")
+                    elif variant == "foreign-save":
+                        self.assertRegex(str(stopped.exception), "did not confirm this run's temporary anchor")
+                    else:
+                        self.assertIs(stopped.exception, save_error)
+                    self.assertIn("stopped checkout", stopped.exception.__notes__[0])
+                    record.assert_not_called()
+                    stop.assert_not_called()
+                self.assertEqual(targets, [foreign if variant in {"foreign-tail", "foreign-save"} else anchor])
 
     def test_late_and_early_share_slot_but_have_distinct_lines(self):
         pair = [bolt(8, choice.EARLY), bolt(9, choice.LATE)]

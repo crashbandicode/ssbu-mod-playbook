@@ -3,6 +3,8 @@ from contextlib import contextmanager
 import datetime
 import hashlib
 import json
+import math
+import struct
 import sys
 import time
 from pathlib import Path
@@ -127,9 +129,11 @@ def clear(ctx, cue):
     trace.close_review(ctx)
 
 
-def save_placement(ctx, label):
+def save_placement(ctx, label, *, boot=None):
     """Reserve first, then freshly qualify the native consumer of the shared Save chord."""
     before = editor.placement(ctx)
+    if boot is not None and before["boot"] != boot:
+        raise RuntimeError("The placement boot changed before course Save")
     count = int(before["values"]["target.count"])
     target = course_io.prepare_save(ctx)
     settings = json.loads(routes._fetch_settings(ctx, cap=10))["menu"]
@@ -163,7 +167,8 @@ def selected(save):
 
 def same_geometry(left, right):
     return (left["targets"] == right["targets"]
-            and left.get("paths", []) == right.get("paths", []))
+            and left.get("paths", []) == right.get("paths", [])
+            and left.get("purple", []) == right.get("purple", []))
 
 
 def require_bolts(save, lines):
@@ -198,28 +203,28 @@ def original(ctx, data):
     if data["original_targets"]:
         data["original_course"] = save_placement(ctx, "original-course")
     else:
-        # A native Save needs one target. Remove the temporary target on refused admission.
+        # The native Save needs one red to carry the empty draft's rules.
         body = data["original_pose"]
-        anchor = (body["x"], body["y"] + 74)
+        anchor = data["temporary_anchor"] = (body["x"], body["y"] + 74)
         try:
-            editor.place(ctx, anchor, 1)
-            copied = data["original_course"] = save_placement(ctx, "original-empty-course-rules")
+            placed = editor.place(ctx, anchor, 1)
+            actual = placed["cursor"]["xy"]
+            if (placed["placement"]["boot"] != state["boot"]
+                    or not all(map(math.isfinite, actual)) or math.dist(anchor, actual) > 1.1):
+                raise RuntimeError("The temporary placement did not confirm this run's anchor")
+            copied = save_placement(ctx, "original-empty-course-rules", boot=state["boot"])
+            layout = copied["layout"]
+            if (len(layout["targets"]) != 1 or layout.get("paths") or layout.get("purple")
+                    or struct.pack("<2f", *layout["targets"][0]) != struct.pack("<2f", *actual)):
+                raise RuntimeError("The native Save did not confirm this run's temporary anchor")
             if selected(copied):
                 raise RuntimeError("The active draft has inherited selections. Use an empty selection list for the Jab exercise.")
+            data["original_course"] = copied
         except BaseException as failure:
-            try:
-                ctx.check_stop()
-                fresh = editor.placement(ctx)
-                count = int(fresh["values"]["target.count"])
-                if fresh["boot"] != state["boot"] or count not in (0, 1):
-                    raise RuntimeError("Unconfirmed temporary target ownership")
-                if count:
-                    editor.steer(ctx, anchor)
-                    ctx.press("b", 88)
-                    editor.placement(ctx, 0)
-                common.stop(ctx)
-            except Exception as cleanup:
-                failure.add_note(f"Temporary draft requires terminal checkout: {cleanup}")
+            # tr.practice publishes red count and cursor, but neither live geometry
+            # nor the B removal slot. A second Save after failure is unsafe.
+            data["terminal_checkout_required"] = True
+            failure.add_note("Temporary draft requires stopped checkout. No live rollback was attempted.")
             raise
     common.stop(ctx)
 
@@ -307,20 +312,40 @@ def require_same_cast(prior, floor, course, *, middle):
 
 
 def clear_course(ctx, layout):
-    """Remove each saved anchor under the native placement cursor."""
-    common.place_editor(ctx)
-    targets = layout["targets"]
-    if not targets:
-        editor.placement(ctx, 0)
-        return
-    before = save_placement(ctx, "before-clearing-course")["layout"]
-    if not same_geometry(before, layout):
-        raise RuntimeError("The live placement geometry changed before clear")
-    for index in reversed(range(len(targets))):
-        editor.placement(ctx, index + 1)
-        editor.steer(ctx, targets[index])
-        ctx.press("b", 88)
-        editor.placement(ctx, index)
+    """Remove only the last anchor of each freshly verified course prefix."""
+    try:
+        common.place_editor(ctx)
+        targets = layout["targets"]
+        boot = editor.placement(ctx, len(targets))["boot"]
+        for count in range(len(targets), 0, -1):
+            expected = {"targets": targets[:count],
+                        "paths": [path for path in layout.get("paths", []) if path["slot"] < count],
+                        "purple": [slot for slot in layout.get("purple", []) if slot < count]}
+            before = save_placement(ctx, f"before-clearing-course-{count}", boot=boot)["layout"]
+            if not same_geometry(before, expected):
+                raise RuntimeError("The live placement geometry changed before clear")
+            anchor = targets[count - 1]
+            focused = editor.steer(ctx, anchor)["xy"]
+            after = save_placement(ctx, f"after-steering-course-{count}", boot=boot)["layout"]
+            if not same_geometry(after, expected):
+                raise RuntimeError("The live placement geometry changed after steering")
+            owner = editor.state(ctx, "ssbu.ui", {**routes.TRAINING_SCREEN, "pause.open": "no",
+                                                   "input.owner": "native"})
+            current = editor.placement(ctx, count, fields=("wizard.x", "wizard.y"))
+            cursor = [float(current["values"][field]) for field in ("wizard.x", "wizard.y")]
+            if owner["boot"] != boot or current["boot"] != boot:
+                raise RuntimeError("The placement boot changed before B")
+            distance = math.dist(cursor, anchor)
+            if (cursor != focused or not math.isfinite(distance) or distance > 1.1
+                    or any(math.dist(cursor, target) <= distance for target in targets[:count - 1])):
+                raise RuntimeError("The native cursor no longer proves the intended target for B")
+            ctx.check_stop()
+            ctx.press("b", 88)
+            if editor.placement(ctx, count - 1)["boot"] != boot:
+                raise RuntimeError("The placement boot changed after B")
+    except BaseException as failure:
+        failure.add_note("Course clear requires stopped checkout. No further live cleanup was attempted.")
+        raise
 
 
 def observe_wrong_cast(ctx):
