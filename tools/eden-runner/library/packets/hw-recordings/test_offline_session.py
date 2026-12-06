@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import offline_session as row
+import film
 
 
 def frame(n, stocks=(1, 1), *, netplay=False, kinds=(0, 60)):
@@ -78,7 +79,7 @@ class StockTests(unittest.TestCase):
             replace("index_state", return_value=baseline["index"])
             armed = replace("armed_library", return_value=baseline)
             replace("observe", return_value=Mock(values=dict(row.QUIET), clock=("boot", 0, 7)))
-            replace("take", return_value=nullcontext(Mock()))
+            films = replace("take", side_effect=lambda *args: nullcontext(Mock()))
             route = replace("LocalSmashRoute").return_value
             route.enter.side_effect = [frame(10), frame(51)]
             route.results.side_effect = ["cpu won", "p1 won"]
@@ -96,6 +97,8 @@ class StockTests(unittest.TestCase):
             shield.assert_called_once()
             route.restore.assert_called_once()
             self.assertEqual(result["restored"], "main")
+            self.assertEqual(len(films.call_args_list), 5)
+            self.assertTrue(all(c.args[2] <= film.NATIVE_MP4_MAX_SECONDS for c in films.call_args_list))
             proof["before"]["bound_save"] = "other"
             with self.assertRaisesRegex(RuntimeError, "same bound save"):
                 row.run(ctx, load_proof=proof)

@@ -158,9 +158,12 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
     notes = []
     diagnostic_start = trace.offset if trace else None
     try:
-        with take(ctx, "ordinary-smash-session-gate", 1800) as cue:
-            route = LocalSmashRoute(ctx, cue)
-            for bout, loser in ((1, 0), (2, 1)):
+        route = None
+        for bout, loser in ((1, 0), (2, 1)):
+            with take(ctx, f"ordinary-smash-bout-{bout}", 595) as cue:
+                if route is None:
+                    route = LocalSmashRoute(ctx, cue)
+                route.cue = cue
                 def before_plus(css):
                     if on_pre_start:
                         on_pre_start(ctx, bout, css, cue)
@@ -181,6 +184,8 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
                 finish = fight(ctx, initial, loser, routes.gameplay_button(ctx, "attack"))
                 position = post_ko_landing(ctx, finish, landing)
                 cue("p1-lost-stock" if loser == 0 else "cpu-lost-stock", still=True)
+            with take(ctx, f"ordinary-smash-results-{bout}", 415) as cue:
+                route.cue = cue
                 result = route.results(1 - loser)
                 previous = observe(ctx, "tr.menu", {}, quiet)
                 require_quiet(previous.values)
@@ -199,6 +204,8 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
                     diagnostic_start = trace.offset
                 notes.append({"bout": bout, "start": initial, "finish": finish, "post_ko_positions": position, "results": result,
                               "quiet": previous.values, "boot": previous.clock[0], "diagnostic_window": window})
+        with take(ctx, "ordinary-smash-restore", 415) as cue:
+            route.cue = cue
             restored = route.restore()
     finally:
         if trace:
