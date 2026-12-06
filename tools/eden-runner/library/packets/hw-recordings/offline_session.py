@@ -119,16 +119,20 @@ def first_guard(ctx, start, cue, observer):
     button = routes.gameplay_button(ctx, "shield")
     cue("first-bout-guard")
     current = start
-    ctx.call("input.button", {"button": button, "state": "press", "duration_ms": 9000, "lease_ms": 9000})
+    end = time.monotonic() + 8
+    ctx.call("input.button", {"button": button, "state": "press", "duration_ms": 8000, "lease_ms": 8000})
     try:
-        end = time.monotonic() + 8
-        while time.monotonic() < end and current["fighters"][0]["dead"] == 0:
-            frame = current["scene"]["frame"]
-            current = wait_battle(ctx, lambda s: live(s) and s["scene"]["frame"] > frame,
-                                         cap=min(4, max(.1, end-time.monotonic())),
-                                         every=.08)
-            if observer is not None:
-                observer(ctx, 1, current, cue)
+        while time.monotonic() < end and all(body["stock"] == 1 for body in current["fighters"].values()):
+            ctx.check_stop()
+            observed = battle_state(ctx, cap=4)
+            if not live(observed):
+                raise RuntimeError("Local match changed during the eight-second guard")
+            if observed["scene"]["frame"] > current["scene"]["frame"]:
+                current = observed
+                if observer is not None:
+                    observer(ctx, 1, current, cue)
+        if current is start:
+            raise RuntimeError("No fresh native match frame during the eight-second guard")
     finally:
         ctx.call("input.button", {"button": button, "state": "release", "duration_ms": 1, "lease_ms": 150})
     return current

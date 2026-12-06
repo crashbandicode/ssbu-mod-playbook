@@ -109,6 +109,16 @@ class StockTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "same bound save"):
                 row.run(ctx, load_proof=proof)
 
+    def test_guard_lease_ends_at_the_eight_second_boundary_even_if_reads_finish_late(self):
+        ctx = Mock()
+        with (patch.object(row.routes, "gameplay_button", return_value="zr"),
+              patch.object(row.time, "monotonic", side_effect=[0, 0, 8.2]),
+              patch.object(row, "battle_state", return_value=frame(18))):
+            row.first_guard(ctx, frame(10), Mock(), Mock())
+        pressed, released = [x.args[1] for x in ctx.call.call_args_list]
+        self.assertEqual((pressed["duration_ms"], pressed["lease_ms"]), (8000, 8000))
+        self.assertEqual(released["state"], "release")
+
     def test_guard_extension_is_fresh_same_bout_separately_filmed_and_once_only(self):
         def match(n):
             return {**frame(n), "stage": 3}
