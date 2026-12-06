@@ -145,17 +145,17 @@ class RecordedSaveTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            folder = root / "bound-row"
-            folder.mkdir()
+            folder = root / "packets/recordings/bound-row"
+            folder.mkdir(parents=True)
             intent = {"saves/save-1.json": {"row": "bound-row", "was_absent": True}}
             (root / "parity-file-intents.json").write_text(json.dumps(intent))
-            ctx = SimpleNamespace(row_dir=folder)
+            ctx = SimpleNamespace(row_dir=folder, runner=SimpleNamespace(
+                out=folder.parent, session_checks=SimpleNamespace(directory=root)))
             path = folder / "bound-save-fixture.json"
-            with patch.object(row.batch, "directory", return_value=root):
-                for identifier, filename in (("save-2", "saves/save-1.json"), ("save-1", "saves\\save-1.json")):
-                    path.write_text(json.dumps({"warp":{"named_save":{"id":identifier,"path":filename}}}))
-                    with self.assertRaisesRegex(RuntimeError, "Malformed"):
-                        row.read_fixture(ctx)
-                warp = {"named_save":{"id":"save-1","path":"saves/save-1.json"}}
-                path.write_text(json.dumps({"warp":warp}))
-                self.assertEqual(row.read_fixture(ctx), warp)
+            for identifier, filename in (("save-2", "saves/save-1.json"), ("save-1", "saves\\save-1.json")):
+                path.write_text(json.dumps({"warp":{"named_save":{"id":identifier,"path":filename}}}))
+                with self.assertRaisesRegex(RuntimeError, "Malformed"):
+                    row.read_fixture(ctx)
+            warp = {"named_save":{"id":"save-1","path":"saves/save-1.json"}}
+            path.write_text(json.dumps({"warp":warp}))
+            self.assertEqual(row.read_fixture(ctx), warp)

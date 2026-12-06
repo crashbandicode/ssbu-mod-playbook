@@ -176,7 +176,8 @@ def read_fixture(ctx):
     identifier = warp["named_save"]["id"]
     if identifier != PurePosixPath(target).stem or target != f"saves/{identifier}.json":
         raise RuntimeError("Malformed disposable Save receipt")
-    intent_path = batch.directory(ctx) / "parity-file-intents.json"
+    import routes
+    intent_path = routes.fixture_directory(ctx) / "parity-file-intents.json"
     intent = json.loads(intent_path.read_bytes())[target]
     if intent != {"row": path.parent.name, "was_absent": True}:
         raise RuntimeError("The named Save creation intent does not identify this session's setup row")
