@@ -23,7 +23,7 @@ class ActiveFile(TestCase):
             actions.append((key, ms))
             assigned["player"] = "owned" if key == "right" else None
         def read_menu(ctx, **fields):
-            return {"open": "1", "list": "recording/file", "recording.page.role": "player", "list.index": "3",
+            return {"open": "1", "list": "recording/file", "recording.page.role": "player", "list.index": "3", "list.count": "10",
                     "list.value": "On · Player 1" if assigned["player"] else "Off"}
         def focused(ctx, page, position):
             return {"list.value": "Start · On"} if position == 0 else read_menu(ctx)

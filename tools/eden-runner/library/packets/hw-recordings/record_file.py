@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
 import routes
 from hw_recordings import file_bytes, index, menu, save, take, training
-from recording_library import at, page_order, section
+from recording_library import at, page_order, require_unique_name, section
 
 
 def macros(ctx):
@@ -101,7 +101,10 @@ def linked_label(ctx, library, doc, names):
 
 def open_active_control(ctx, identifier, role, library, *, must_reopen=False):
     """Tie the open macro to a bridge observation before touching Set active."""
-    opened = enter_macro(ctx)
+    return verify_active_control(ctx, identifier, role, library, enter_macro(ctx), must_reopen=must_reopen)
+
+
+def verify_active_control(ctx, identifier, role, library, opened, *, must_reopen=False):
     count = int(opened["list.count"])
     first = at(ctx, "recording/file", 0)
     is_chain = library[identifier].get("kind") == "chain"
@@ -120,6 +123,7 @@ def open_active_control(ctx, identifier, role, library, *, must_reopen=False):
     # An inactive file does not export its ID. On v0.5.2 a linked chain has 7
     # controls, a linked recording 10 or 11. Match the complete native start label
     # against every same-kind file read back from the admitted library.
+    require_unique_name(library, identifier)
     linked_counts = (7,) if is_chain else (10, 11)
     if count not in linked_counts or not first["list.value"].endswith(" · On"):
         raise RuntimeError("The inactive recording has no identifiable enabled start")
@@ -164,8 +168,10 @@ def file_active(ctx):
         assign = button == "right"
         before, selection = (off, original) if assign else (original, off)
         label = "On · Player 1" if assign else "Off"
-        menu(ctx, **{"open": "1", "list": "recording/file", "recording.page.role": "player",
-                     "list.index": control["list.index"], "list.value": "Off" if before["player"] is None else "On · Player 1"})
+        opened = menu(ctx, **{"open": "1", "list": "recording/file", "recording.page.role": "player",
+                              "list.index": control["list.index"], "list.value": "Off" if assign else "On · Player 1"})
+        # A film cue can separate the last observation from this press. Identify the still-open file again.
+        verify_active_control(ctx, identifier, "player", library, opened)
         if index(ctx)["active"] != before:
             raise RuntimeError("Active IDs changed before the file action")
         ctx.press(button, 88)

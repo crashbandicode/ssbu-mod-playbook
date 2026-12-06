@@ -194,12 +194,12 @@ class FileIdentity(TestCase):
                 self.assertEqual(actions, ["right"] if succeeds else [])
                 self.assertEqual(assigned, {"player": "own" if succeeds else None, "cpu": "prior"})
 
-    def test_chain_file_is_identified_after_equal_name_catalog_tie(self):
+    def test_chain_file_is_identified_by_shape_and_unique_linked_start(self):
         # Role activation uses the real chooser. Supply actual native order separately.
         for order, writes in ((["take", "chain"], ["right"]), (["chain", "take"], [])):
             with self.subTest(order=order), ExitStack() as stack:
-                lib = {"chain": {"name": "Twin", "kind": "chain", "recordings": ["take"]},
-                       "take": {"name": "Twin", "start_save": "landing"}}
+                lib = {"chain": {"name": "Zebra", "kind": "chain", "recordings": ["take"]},
+                       "take": {"name": "Beta", "start_save": "landing"}}
                 assigned = {"player": None, "cpu": "take"}
                 native = {}
                 actions = []
@@ -266,3 +266,69 @@ class FileIdentity(TestCase):
             with self.assertRaisesRegex(RuntimeError, "uniquely identify"):
                 record_file.open_active_control(ctx, "own", "player", library, must_reopen=True)
         ctx.press.assert_not_called()
+
+    def test_author_mixed_case_tie_and_hot_duplicate_refuse_restore_before_press(self):
+        lib = {"beta": {"name": "Beta"}, "a-chain": {"name": "Same", "kind": "chain", "recordings": ["z-normal"]},
+               "z-normal": {"name": "Same", "start_save": "normal"}, "alpha": {"name": "alpha"}}
+        for hot, expected_page in (([], ["beta", "z-normal", "a-chain", "alpha"]),
+                                   (["alpha", "alpha"], ["alpha", "beta", "z-normal", "a-chain"])):
+            for target in ("z-normal", "a-chain"):
+                with self.subTest(hot=hot, target=target), ExitStack() as stack:
+                    ctx = Mock()
+                    current = {"player": None, "cpu": "alpha"}
+                    focused = []
+                    def at(ctx, page, pos):
+                        if page == "recording/page/8/1":
+                            focused.append(expected_page[pos - 1])
+                        return {"list.value": "Start · On" if pos == 0 else "Off", "recording.page.role": "player"}
+                    def opened(ctx):
+                        return {"list.count": "7" if focused[-1] == "a-chain" else "10"}
+                    for name, fn in (
+                        ("macros", lambda ctx: lib),
+                        ("index", lambda ctx: {"hot": {"macro": hot}, "active": current.copy()}),
+                        ("section", lambda *args: {"list.count": "6", "recording.page.role": "player"}),
+                        ("at", at), ("close_file", Mock()), ("enter_macro", opened),
+                    ):
+                        stack.enter_context(patch.object(record_file, name, fn))
+                    with self.assertRaisesRegex(RuntimeError, "Ambiguous recording name 'Same'"):
+                        record_file.restore_active(ctx, {"player": target, "cpu": "alpha"})
+                    self.assertEqual(focused, [target])
+                    ctx.press.assert_not_called()
+                    self.assertEqual(current, {"player": None, "cpu": "alpha"})
+
+    def test_exact_active_role_id_is_available_even_with_duplicate_names(self):
+        ctx = Mock()
+        lib = {key: {"name": "Same"} for key in ("take", "other")}
+        with patch.object(record_file, "at", return_value={"list.value": "On · CPU", "recording.page.role": "cpu"}), \
+                patch.object(record_file, "index", return_value={"active": {"player": None, "cpu": "take"}}):
+            control = record_file.verify_active_control(ctx, "take", "cpu", lib, {"list.count": "7"})
+            self.assertEqual(control["list.value"], "On · CPU")
+            with self.assertRaisesRegex(RuntimeError, "disagrees"):
+                record_file.verify_active_control(ctx, "other", "cpu", lib, {"list.count": "7"})
+        ctx.press.assert_not_called()
+
+    def test_cannot_replace_role_when_its_previous_target_would_be_ambiguous(self):
+        ctx = Mock()
+        lib = {key: {"name": name} for key, name in (("own", "New"), ("prior", "Same"), ("other", "Same"))}
+        original = {"player": "prior", "cpu": "other"}
+        with patch.object(record_chain, "macros", return_value=lib), \
+                patch.object(record_chain, "index", return_value={"active": original}), \
+                patch.object(record_chain, "focus_macro", return_value=nullcontext()) as focus, \
+                patch.object(record_file, "index", return_value={"active": original}), \
+                patch.object(record_file, "at", return_value={"recording.page.role": "player", "list.value": "On · Player 1"}), \
+                patch.object(record_file, "enter_macro", return_value={"list.count": "7"}):
+            with self.assertRaisesRegex(RuntimeError, "Ambiguous recording name"):
+                record_chain.active(ctx, "own")
+        focus.assert_called_once_with(ctx, "prior", "player", lib)
+        ctx.press.assert_not_called()
+
+    def test_new_chain_and_combo_skip_renamed_display_label_and_backup(self):
+        for folder, prefix in (("macros", "chain"), ("combos", "combo")):
+            with self.subTest(folder=folder):
+                payload = ('{"name":"' + prefix + '-1"}').encode()
+                files = {f"{folder}/renamed.json": sha256(payload).hexdigest(), f"{folder}/{prefix}-2.json.bak": "backup"}
+                with patch.object(record_drills.batch, "originals", return_value=files), \
+                        patch.object(record_drills.batch, "shared_owners", return_value={}), \
+                        patch.object(record_drills, "file_bytes", return_value=payload) as read:
+                    self.assertEqual(record_drills.new_name(None, folder, prefix), prefix + "-3")
+                    read.assert_called_once_with(None, f"{folder}/renamed.json")
