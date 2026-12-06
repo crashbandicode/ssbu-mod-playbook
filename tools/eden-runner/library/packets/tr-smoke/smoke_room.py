@@ -57,9 +57,34 @@ def identity(block):
     return {"boot": block["boot"], **result}
 
 
+SOLO_HOST = {"screen": "ldn.waiting", "ldn.role": "host", "ldn.net.nodes": "1/8",
+             "ldn.request_pending": "no", "observation.active": "yes"}
+PRACTICE_HOST = {**SOLO_HOST, "input.owner": "native", "input.ready": "yes",
+                 "dialog": "none"}
+
+
+def entered_identity(ctx):
+    return common.read_prior(ctx, "solo-room-entry", "solo-room-entry")["entered"]["identity"]
+
+
+def practice_ready(ctx, owner):
+    """Qualify settled stock controls around a fresh native fighter read."""
+    def checked_screen():
+        screen = editor.state(ctx, "ssbu.ui", PRACTICE_HOST, cap=8, fields=("screen.gen",))
+        if identity(screen) != owner:
+            raise RuntimeError("Settled practice room or boot differs from the admitted host")
+        return screen
+
+    first = checked_screen()
+    native = routes.fenced_room_fighters(ctx, first["boot"], first["frame"])
+    last = checked_screen()
+    if first["values"]["screen.gen"] != last["values"]["screen.gen"] or last["frame"] < native["frame"]:
+        raise RuntimeError("Native Waiting changed during the settled room observation")
+    return {"identity": owner, "screen": last, "screen_before_fighters": first, "native": native}
+
+
 def waiting(ctx, owner=None, *, stock=False, stage=0):
-    expected = {"screen": "ldn.waiting", "ldn.role": "host", "ldn.net.nodes": "1/8",
-                "ldn.request_pending": "no", "observation.active": "yes"}
+    expected = dict(SOLO_HOST)
     if stock:
         expected.update({"room.go": "no", "room.fighters": "p,a,a,a"})
     screen = editor.state(ctx, "ssbu.ui", expected, cap=14)
@@ -99,7 +124,7 @@ def enter(ctx):
         if routes.on_switch(ctx) or ctx.runner.plan.get("native_settings_only"):
             import native_settings
             data["stage_selection"] = native_settings.lobby_battlefield(ctx)
-        data["training_quit"] = routes.back_to_main(ctx)
+        data["training_quit"] = routes.back_to_main(ctx, solo_room=True)
         routes.to_main(ctx)
         data["main"] = common.still(ctx, "stock-main-before-own-room")
         data["frontend"] = frontend(ctx)
@@ -120,11 +145,12 @@ def enter(ctx):
 def proof(ctx, after_controls=False):
     data = common.read_prior(ctx, "solo-room-entry", "solo-room-entry") if after_controls else enter(ctx)
     owner = data["entered"]["identity"]
-    waiting(ctx, owner)
+    admission = practice_ready if after_controls else waiting
+    data["before_motion"] = admission(ctx, owner)
     data["action"] = routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "btt_place"], then="press")
     editor.placement(ctx)
     data["motion"] = terrain.release_motion(ctx, scene="lobby")
-    data["after_motion"] = waiting(ctx, owner)
+    data["after_motion"] = admission(ctx, owner)
     # Return from the ordinary motion proof’s Ready state via the lobby menu.
     routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "start.2"], then="press")
     editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
@@ -132,12 +158,12 @@ def proof(ctx, after_controls=False):
     editor.placement(ctx)
     import smoke_snap
     data["snap"] = smoke_snap.prove_chain(ctx, room=True)
-    data["after_snap"] = waiting(ctx, owner)
-    data["departed"] = leave(ctx, owner)
+    data["after_snap"] = admission(ctx, owner)
+    data["departed"] = leave(ctx, owner, settled=after_controls)
     return common.save(ctx, "solo-room", data)
 
 
-def leave(ctx, owner, *, stage=0):
+def leave(ctx, owner, *, stage=0, settled=False):
     data = {}
     with common.take(ctx, "stock-room-exit", data, cap=90) as cue:
         cue("Stop placement and leave the native room")
@@ -145,7 +171,7 @@ def leave(ctx, owner, *, stage=0):
             routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "start.2"], then="press")
         editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
         routes.tr_menu_in_room(ctx, then="close")
-        data["before_leave"] = waiting(ctx, owner, stage=stage)
+        data["before_leave"] = practice_ready(ctx, owner) if settled else waiting(ctx, owner, stage=stage)
         if routes.on_switch(ctx):
             ordered_leave = getattr(ctx.runner, "ldn_ordered_leave", None)
             if ordered_leave is None:

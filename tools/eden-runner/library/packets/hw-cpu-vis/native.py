@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import film
 from console_fixtures import session_root
 import routes
+from routes import speed_choice
 from predicates import gap, require
 
 CPU = "cpu"
@@ -217,14 +218,6 @@ def held(ctx, *buttons, until=3500):
                 failures.append(f"{button}: {error}")
         if failures:
             raise RuntimeError(f"could not confirm chord release: {failures}")
-
-
-def speed_choice(block):
-    body = block["values"].get("notice.body", "").strip()
-    for left, right in (("\ue07b", "\ue07c"), ("\ue20b", "\ue20c"), ("<", ">")):
-        if body.startswith(left) and body.endswith(right):
-            return body[1:-1].strip()
-    return body
 
 
 def speed_popup(ctx, label, prior=None, *, boot=None):
