@@ -225,15 +225,19 @@ class ParityRows(unittest.TestCase):
                 course_io.save_native(self.ctx,"x")
             play.assert_not_called()
         self.admit_layout_inventory()
-        with patch.object(course_io,"file_bytes",return_value=b"{}"):
-            with self.assertRaisesRegex(RuntimeError,"already exists"):
+        name = "layouts/layout-1-battlefield.json"
+        with (patch.object(course_io, "file_bytes", side_effect=lambda _, path, **kw: b"{}" if path == name else None),
+              patch.object(course_io.console_fixtures, "protect_collision", create=True) as protect):
+            with self.assertRaisesRegex(RuntimeError, "already exists"):
                 course_io.prepare_save(self.ctx)
+        protect.assert_called_once_with(self.ctx.row_dir, name, course_io.digest(b"{}"))
 
     def test_native_layout_write_refuses_partial_inventory_inherited_alias_or_live_sidecar(self):
         name = "layouts/layout-1-battlefield.json"
         tmp, bak = course_io.companions(name)
         for files, directories, live, incomplete, reason in (
                 ({tmp.upper(): b"old"}, None, {}, False, "already exists"),
+                ({tmp.upper(): b"old"}, None, {bak: b"new backup"}, False, "already exists"),
                 ({"LAYOUTS/custom.json": b"old"}, {"": ["LAYOUTS"], "LAYOUTS": ["custom.json"]},
                  {}, False, "directory spelling"),
                 ({}, {"": ["layouts"], "layouts": [Path(tmp).name], tmp: []}, {}, False, "already exists"),
@@ -247,10 +251,16 @@ class ParityRows(unittest.TestCase):
                     spec["file_inventory"] = {}
                 with patch.object(course_io, "session", return_value=spec), \
                      patch.object(course_io, "file_bytes", side_effect=lambda ctx, path, **kw: live.get(path)), \
+                     patch.object(course_io.console_fixtures, "protect_collision", create=True) as protect, \
                      patch.object(course_io.routes, "play") as play:
                     with self.assertRaisesRegex(RuntimeError, reason):
                         course_io.save_native(self.ctx, "blocked")
                     play.assert_not_called()
+                    if live:
+                        [(path, raw)] = live.items()
+                        protect.assert_called_once_with(self.ctx.row_dir, path, course_io.digest(raw))
+                    else:
+                        protect.assert_not_called()
                 self.assertEqual(course_io.ledger(self.ctx), {})
                 self.assertFalse((self.ctx.row_dir / "parity-file-intents.json").exists())
 
@@ -337,6 +347,26 @@ class ParityRows(unittest.TestCase):
         archive = baseline / "terminal-removed" / "layouts"
         self.assertEqual((archive / tmp.name).read_bytes(), partial)
         self.assertEqual((archive / bak.name).read_bytes(), old)
+
+    def test_dispatched_layout_write_leaves_partial_companions_for_checkout(self):
+        path = "layouts/layout-1-battlefield.json"
+        previous = {"name": "Layout 1 · Battlefield", "stage": 0, "used": 1}
+        published = json.dumps({**previous, "used": 2}).encode()
+        before = course_io.digest(json.dumps(previous).encode())
+        for load in (False, True):
+            with self.subTest(load=load):
+                starting = before if load else "pending-native-save"
+                course_io.mark(self.ctx, path, starting)
+                with (patch.object(course_io, "file_bytes", side_effect=[published, b"partial"]) as obs,
+                      patch.object(course_io.console_fixtures, "protect_collision", create=True) as protect):
+                    with self.assertRaisesRegex(RuntimeError, "transaction path already exists"):
+                        if load:
+                            course_io.accept_used(self.ctx, path, previous)
+                        else:
+                            course_io.collected(self.ctx, path, "row")
+                self.assertEqual(obs.call_args.args[1], path + ".tmp")
+                protect.assert_not_called()
+                self.assertEqual(course_io.ledger(self.ctx), {path: starting})
 
     def test_load_refuses_geometry_change_and_non_owned_courses(self):
         name="layouts/u.json"
@@ -484,10 +514,12 @@ class ParityRows(unittest.TestCase):
         target = "saves/save-1.json"
         self.assertEqual(course_io.session(self.ctx), original)
         intent = admitted / "parity-file-intents.json"
-        with patch.object(support, "observed_file", side_effect=lambda _, path, **kw:
-                          b"foreign" if path == target + ".tmp" else None):
+        with (patch.object(support, "observed_file", side_effect=lambda _, path, **kw:
+                           b"foreign" if path == target + ".tmp" else None),
+              patch.object(support.console_fixtures, "protect_collision", create=True) as protect):
             with self.assertRaisesRegex(RuntimeError, "occupied"):
                 support.reserve(self.ctx, target, transaction_files=True)
+        protect.assert_called_once_with(admitted, target + ".tmp", course_io.digest(b"foreign"))
         self.assertFalse(intent.exists())
         with patch.object(support, "observed_file", return_value=None):
             support.reserve(self.ctx, target, transaction_files=True)
@@ -550,17 +582,20 @@ class ParityRows(unittest.TestCase):
                 session = {**base, "layout_load_refs": {scene: {layout["name"]: refs}}} if available else base
                 inherited = layout["name"] if duplicate else "Layout 2 · Battlefield"
                 docs = {target: layout, "layouts/inherited.json": {**layout, "name": inherited, "used": 2}}
-                tmp_reads = iter((None, b"new sidecar" if candidate == "late-sidecar" else None))
+                companions = course_io.companions(target)
+                late = {}
+                if candidate == "late-sidecar":
+                    late = dict(zip(companions, (b"new temporary", b"new backup"), strict=True))
+                companion_reads = {path: iter((None, late.get(path))) for path in companions}
 
                 def read(ctx, path, **kwargs):
-                    if path == target:
-                        return raw
-                    return next(tmp_reads) if path == target + ".tmp" else None
+                    return raw if path == target else next(companion_reads[path])
 
                 with patch.object(course_io, "ledger", return_value={target: sha}), \
                      patch.object(course_io, "file_bytes", side_effect=read), \
                      patch.object(course_io, "inventory", return_value=docs), \
                      patch.object(course_io, "session", return_value=session), \
+                     patch.object(course_io.console_fixtures, "protect_collision", create=True) as protect, \
                      patch.object(course_io, "accept_used") as accept:
                     def select():
                         layout_load.select_owned_course(
@@ -579,6 +614,8 @@ class ParityRows(unittest.TestCase):
                         with self.assertRaises(layout_load.UnconfirmedBridgeState):
                             select()
                         accept.assert_not_called()
+                self.assertEqual([call.args for call in protect.call_args_list],
+                                 [(self.ctx.row_dir, path, course_io.digest(body)) for path, body in late.items()])
                 self.assertEqual([sent.args[0] for sent in tap.call_args_list], expected)
 
     def test_eden_packet_imports_without_a_usb_driver(self):

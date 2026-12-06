@@ -115,9 +115,13 @@ class StockSaves(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "already occupied"):
                     save_support.reserve(ctx, file)
             ctx.row_dir = root / "out/original"
-            with patch.object(save_support, "observed_file", return_value=b"newly present"):
+            raw = b"newly present"
+            with (patch.object(save_support, "observed_file", return_value=raw),
+                  patch.object(save_support.console_fixtures, "protect_collision", create=True) as protect):
                 with self.assertRaisesRegex(RuntimeError, "already occupied"):
                     save_support.reserve(ctx, file)
+            protect.assert_called_once_with(root, file, hashlib.sha256(raw).hexdigest())
+            self.assertFalse((root / "parity-owned-files.json").exists())
 
     def test_physical_reservations_follow_the_active_custody_boot(self):
         with TemporaryDirectory() as base:
@@ -197,13 +201,56 @@ class StockSaves(unittest.TestCase):
                     (root / "parity-session.json").write_text(json.dumps(session))
                     ctx = SimpleNamespace(row_dir=root / "out/save-row", runner=SimpleNamespace(out=root / "out"))
                     with (patch.object(save_support, "observed_file", side_effect=lambda _, path, **kw:
-                                       b"prior" if not known and path == occupied else None),
+                                       b"" if not known and path == occupied else None),
+                          patch.object(save_support.console_fixtures, "protect_collision", create=True) as protect,
                           patch.object(cloud, "index") as index, patch.object(cloud, "chord") as chord):
                         with self.assertRaisesRegex(RuntimeError, "already occupied"), cloud.numbered_save(ctx, {}, None):
                             self.fail("Occupied slot acquired a scratch Save")
                     index.assert_not_called()
                     chord.assert_not_called()
                     self.assertFalse((root / "parity-file-intents.json").exists())
+                    if known:
+                        protect.assert_not_called()
+                    else:
+                        protect.assert_called_once_with(root, occupied, hashlib.sha256(b"").hexdigest())
+
+    def test_reserved_save_checks_again_after_native_preparation(self):
+        with TemporaryDirectory() as base:
+            root = Path(base)
+            (root / "parity-session.json").write_text('{"file_inventory": {}}')
+            ctx = SimpleNamespace(row_dir=root / "out/save-row", runner=SimpleNamespace(out=root / "out"))
+            target = "saves/save-1.json"
+            expected = (target, target + ".tmp", target + ".bak")
+            live = {}
+
+            tmp, bak = expected[1:]
+            new_tmp, new_bak = b"new foreign temporary", b"new foreign backup"
+
+            def prepare():
+                self.assertEqual(set(save_support.ledger(ctx, "parity-file-intents.json")), set(expected))
+                live.update({tmp: new_tmp, bak: new_bak})
+
+            def read(_, path, **kw):
+                if path == bak and live:
+                    protect.assert_called_once_with(root, tmp, hashlib.sha256(new_tmp).hexdigest())
+                    del live[tmp]
+                return live.get(path)
+
+            with (patch.object(save_support, "observed_file", side_effect=read) as observed,
+                  patch.object(save_support.console_fixtures, "protect_collision", create=True) as protect,
+                  patch.object(cloud, "index", return_value={"bound_save": None}),
+                  patch.object(cloud, "numbered_target", return_value=("same", 0, None)),
+                  patch.object(cloud, "chord") as chord, patch.object(cloud, "claim") as claim):
+                with self.assertRaisesRegex(RuntimeError, r"already occupied: .*\.tmp, .*\.bak"):
+                    with cloud.numbered_save(ctx, {}, None, prepare=prepare):
+                        self.fail("Newly occupied Save transaction paths reached dispatch")
+            self.assertEqual([call.args[1] for call in observed.call_args_list], list(expected) * 2)
+            self.assertEqual([call.args for call in protect.call_args_list], [
+                (root, tmp, hashlib.sha256(new_tmp).hexdigest()),
+                (root, bak, hashlib.sha256(new_bak).hexdigest()),
+            ])
+            chord.assert_not_called()
+            claim.assert_not_called()
 
     def test_reserved_save_checks_closed_directory_and_other_recording_intents_case_insensitively(self):
         for source in ("directory", "recording", "alias"):
@@ -255,6 +302,26 @@ class StockSaves(unittest.TestCase):
                             self.fail("An inherited slot was overwritten")
                 chord.assert_not_called()
 
+    def test_numbered_target_protects_unadmitted_root_bytes(self):
+        for original in (None, b"original"):
+            with self.subTest(original=original), TemporaryDirectory() as base:
+                root = Path(base)
+                boot = root / "boot"
+                boot.mkdir()
+                path = cloud.NUMBERED_PATH
+                inventory = {path: hashlib.sha256(original).hexdigest()} if original is not None else {}
+                (boot / "parity-session.json").write_text(json.dumps({"file_inventory": inventory}))
+                ctx = SimpleNamespace(runner=SimpleNamespace(out=root / "suite/out", boot_directory=boot))
+                raw = b""
+                with (patch.object(cloud.native, "menu", return_value=SimpleNamespace(block={"boot": "first"})),
+                      patch.object(cloud.native, "settings", return_value=self.legacy_settings(0)),
+                      patch.object(cloud, "observed_file", return_value=raw),
+                      patch.object(cloud.console_fixtures, "protect_collision", create=True) as protect):
+                    with self.assertRaisesRegex(RuntimeError, "changed outside this boot"):
+                        cloud.numbered_target(ctx)
+                protect.assert_called_once_with(boot, path, hashlib.sha256(raw).hexdigest())
+                self.assertFalse((boot / cloud.NUMBERED_RECEIPT).exists())
+
     def test_numbered_save_reuses_only_current_same_boot_captures(self):
         with TemporaryDirectory() as base:
             root = Path(base)
@@ -298,6 +365,7 @@ class StockSaves(unittest.TestCase):
             with (patch.object(cloud, "index", side_effect=lambda _: dict(active)),
                   patch.object(cloud, "reserve"), patch.object(cloud, "binding", side_effect=unbind),
                   patch.object(cloud, "observed_file", side_effect=observed),
+                  patch.object(cloud.console_fixtures, "protect_collision", create=True) as protect,
                   patch.object(cloud, "claim", side_effect=lambda _ctx, _path, raw: hashlib.sha256(raw).hexdigest()),
                   patch.object(cloud.native, "menu", side_effect=lambda _: SimpleNamespace(block={"boot": boot})),
                   patch.object(cloud.native, "settings", return_value=self.legacy_settings(slot)),
@@ -311,6 +379,7 @@ class StockSaves(unittest.TestCase):
                                      {"boot": boot, "slot": slot, "sha256": hashlib.sha256(raw_table()).hexdigest()})
                 original = table["cpu"][slot]
                 table["cpu"][slot] = {**original, "x": 99}
+                changed_digest = hashlib.sha256(raw_table()).hexdigest()
 
                 with self.assertRaisesRegex(RuntimeError, "changed outside this boot"):
                     with cloud.numbered_save(ctx, records, None):
@@ -327,6 +396,7 @@ class StockSaves(unittest.TestCase):
                         self.fail("A prior boot's occupied slot was overwritten")
                 self.assertEqual(chord.call_count, 2)
                 self.assertEqual(set(records), {"save-1", "save-2"})
+                protect.assert_called_once_with(root, cloud.NUMBERED_PATH, changed_digest)
 
     def test_mismatching_native_breadcrumb_never_rebinds_an_off_file(self):
         self.unfinished_save("controls", "wrong-title", initially_bound=True)

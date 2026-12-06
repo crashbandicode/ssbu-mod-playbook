@@ -6,6 +6,7 @@ import re
 import string
 import time
 
+import console_fixtures
 import physical_bridge
 import routes
 
@@ -126,12 +127,24 @@ def companions(path):
     return path + ".tmp", path + ".bak"
 
 
-def require_absent(ctx, paths, original=()):
+def require_absent(ctx, paths, original=(), *, after_dispatch=False):
     inherited = {path.casefold() for path in original}
+    blocked = []
     for path in paths:
         ctx.check_stop()
-        if path.casefold() in inherited or file_bytes(ctx, path, missing_ok=True) is not None:
-            raise RuntimeError(f"Native layout transaction path already exists: {path}")
+        raw = None
+        if path.casefold() not in inherited:
+            raw = file_bytes(ctx, path, missing_ok=True)
+            if raw is None:
+                continue
+        blocked.append(path)
+        # A post-dispatch companion may contain the interrupted writer's bytes.
+        if after_dispatch:
+            break
+        if raw is not None:
+            console_fixtures.protect_collision(routes.fixture_directory(ctx), path, digest(raw))
+    if blocked:
+        raise RuntimeError(f"Native layout transaction path already exists: {', '.join(blocked)}")
 
 
 def reserve_companions(ctx, paths):
@@ -271,7 +284,7 @@ def collected(ctx, path, label, *, cap=8):
             stage = 0 if expected[2] == "battlefield" else 2
             if doc.get("name") != f"Layout {expected[1]} · {STAGE_NAMES[stage]}" or doc.get("stage") != stage:
                 raise RuntimeError(f"Native Save did not publish the reserved layout identity: {path}")
-            require_absent(ctx, companions(path))
+            require_absent(ctx, companions(path), after_dispatch=True)
             sha = digest(raw)
             mark(ctx, path, sha)
             (Path(ctx.row_dir)/(label+"-course.json")).write_bytes(raw)
@@ -296,7 +309,7 @@ def accept_used(ctx, path, previous):
         if new["used"] > previous["used"]:
             if {**previous, "used":new["used"]} != new:
                 raise RuntimeError("Native Load changed course content")
-            require_absent(ctx, companions(path))
+            require_absent(ctx, companions(path), after_dispatch=True)
             mark(ctx, path, digest(raw))
             return new
         time.sleep(.1)

@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hashlib
 import json
 
-from console_fixtures import components
+import console_fixtures
 from console_observe import Observations
 from physical_bridge import atomic_json
 from c_predicates import f32, residual
@@ -40,7 +40,7 @@ def ledger(ctx, name):
 
 
 def reserve(ctx, name, *, transaction_files=False):
-    parts = components(name)
+    parts = console_fixtures.components(name)
     if len(parts) != 2 or parts[0] not in ("saves","setups") or not parts[1].endswith(".json"):
         raise ValueError("expected a named save or setup")
     original = json.loads(session_path(ctx, "parity-session.json").read_bytes())["file_inventory"]
@@ -62,12 +62,19 @@ def reserve(ctx, name, *, transaction_files=False):
         if parts[0] in occupied or any(path != parts[0] and path.casefold() == parts[0] for path in dirs):
             raise RuntimeError("Save directory is occupied or has an ambiguous spelling")
         occupied.update(path.casefold() for path in dirs)
+    blocked = []
     for path in paths:
         conflicts = any(prior.casefold() == path.casefold() and (prior != path or value != intent)
                         for prior, value in reserved.items())
-        if (path.casefold() in occupied or conflicts
-                or observed_file(ctx, path, allow_absent=True) is not None):
-            raise RuntimeError("name is already occupied: " + path)
+        if path.casefold() in occupied or conflicts:
+            blocked.append(path)
+            continue
+        raw = observed_file(ctx, path, allow_absent=True)
+        if raw is not None:
+            console_fixtures.protect_collision(routes.fixture_directory(ctx), path, hashlib.sha256(raw).hexdigest())
+            blocked.append(path)
+    if blocked:
+        raise RuntimeError("name is already occupied: " + ", ".join(blocked))
     if any(path not in reserved for path in paths):
         reserved.update({path: intent for path in paths})
         atomic_json(session_path(ctx, "parity-file-intents.json"), reserved)

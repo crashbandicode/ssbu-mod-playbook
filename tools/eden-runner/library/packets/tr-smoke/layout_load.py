@@ -121,6 +121,7 @@ def select_owned_course(ctx, saved, data, cue, *, stage, scene, open_layouts, ob
     cue("Confirm the run-owned native layout and its focused Load action")
     data["load_action_still"] = capture("native-load-action")
     witness = layout_load_witness(ctx, data["load_action_still"], action, name, scene)
+    # The second A can write recency. Record any newly observed companion before it.
     course_io.require_absent(ctx, course_io.companions(target))
     latest = observe_layouts()
     before, after = action["values"], latest["values"]

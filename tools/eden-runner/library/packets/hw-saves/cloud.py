@@ -12,6 +12,7 @@ import time
 
 from PIL import Image
 
+import console_fixtures
 import native
 import routes
 from physical_bridge import atomic_json
@@ -192,6 +193,9 @@ def numbered_target(ctx, *, chords=False):
     receipt = ledger(ctx, NUMBERED_RECEIPT)
     if receipt or digest != admitted:
         if digest is None or receipt != {"boot": boot, "slot": slot, "sha256": digest}:
+            accepted = receipt.get("sha256") if isinstance(receipt, dict) else None
+            if digest is not None and digest not in (admitted, accepted):
+                console_fixtures.protect_collision(routes.fixture_directory(ctx), NUMBERED_PATH, digest)
             raise RuntimeError(f"Numbered Save slot {slot + 1} changed outside this boot's owned capture")
     elif raw is not None:
         slots = numbered_slots(raw)
@@ -257,6 +261,8 @@ def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, a
             binding(ctx, records, original, False, boot=boot, remember=remember)
         if prepare is not None:
             prepare()
+        if original is not None or prepare is not None:
+            reserve(ctx, path, transaction_files=True)
         require(numbered_target(ctx, chords=True) == target, "Numbered Save target changed before dispatch")
         require(native.menu(ctx).block["boot"] == boot, "Training boot changed before numbered Save")
         require(index(ctx).get("bound_save") is None, "a numbered Save is still bound")
