@@ -20,6 +20,72 @@ spec.loader.exec_module(packet)
 
 
 class SoloRoomFinal(unittest.TestCase):
+    def test_exhaustive_pointer_scores_every_origin_with_shared_ink_mismatch(self):
+        from PIL import Image
+
+        plane = Image.frombytes("L", (5, 4), bytes((
+            0, 1, 0, 1, 1,
+            1, 0, 1, 1, 1,
+            1, 1, 0, 1, 1,
+            0, 0, 0, 1, 1,
+        )))
+        reference = {"box": [0, 0, 2, 2], "rows": ["3", "3"]}
+        packed = room_panel.packed_region(plane, reference, reference)
+        observed = list(room_panel.matching_origins([packed], plane.size, reference["box"]))
+        expected = []
+        for y in range(3):
+            for x in range(4):
+                sample = plane.crop((x, y, x + 2, y + 2)).tobytes()
+                mismatch = room_panel.routes.ink_mismatch([1, 1, 1, 1], sample)
+                if mismatch <= room_panel.LIMIT:
+                    expected.append((x, y, mismatch))
+        self.assertIn((3, 2, 0.), expected)
+        self.assertEqual(observed, expected)
+
+    def test_panel_refuses_two_pointer_objects_and_accepts_overlapping_origins_as_one(self):
+        from PIL import Image
+
+        reference = room_panel.GLYPHS["player_arrow"]
+        ref_x, ref_y, _, _ = reference["box"]
+        frame = Image.new("RGB", (425, 80), "white")
+        distances = {"leave": 1.0, "move_list": 1.0, "waiting_banner": 0.0}
+
+        def place(region, origin_x, origin_y, rgb):
+            offset_x, offset_y, _, _ = region["box"]
+            for y, row in enumerate(room_panel.glyph_rows(region)):
+                for x, ink in enumerate(row):
+                    if ink:
+                        frame.putpixel((origin_x + offset_x - ref_x + x,
+                                        origin_y + offset_y - ref_y + y), rgb)
+
+        def observe():
+            with (patch.object(room_panel, "picture", return_value=frame),
+                  patch.object(room_panel, "fixed_distances", return_value=distances),
+                  patch.object(room_controls.common, "still", return_value="frame.png")):
+                return room_panel.panel_state(Mock(), "panel-test")
+
+        self.assertEqual(observe()["visibility"], "unknown")
+        low, _ = reference["plate"]["brightness_extrema"]
+        place(reference["plate"], 2, 4, (low, low, low))
+        self.assertEqual(observe()["visibility"], "unknown")
+        place(reference["arrow"], 2, 4, (255, 0, 0))
+        one = observe()
+        self.assertEqual(one["visibility"], "closed")
+        self.assertEqual(len(one["player_arrow_objects"]), 1)
+        self.assertGreater(one["player_arrow"]["qualified_origins"], 1)
+
+        # Include the rightmost and lowest origin in the exhaustive search.
+        _, _, ref_right, ref_bottom = reference["box"]
+        far_x = frame.width - (ref_right - ref_x)
+        far_y = frame.height - (ref_bottom - ref_y)
+        place(reference["plate"], far_x, far_y, (low, low, low))
+        place(reference["arrow"], far_x, far_y, (255, 0, 0))
+        two = observe()
+        self.assertEqual(two["visibility"], "unknown")
+        self.assertNotIn("player_arrow", two)
+        self.assertEqual([item["box"][:2] for item in two["player_arrow_objects"]],
+                         [[2, 4], [far_x, far_y]])
+
     def test_actual_panel_run_rolls_back_stock_after_closed_exchange_failure(self):
         ctx, owner = Mock(), {"boot": "owned"}
         ctx.stick.side_effect = RuntimeError("exchange interrupted")

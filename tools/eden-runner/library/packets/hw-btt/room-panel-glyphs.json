@@ -726,28 +726,53 @@
   },
   "player_arrow": {
     "box": [
-      195,
-      222,
-      217,
+      142,
+      221,
+      270,
       237
     ],
-    "rows": [
-      "0",
-      "0",
-      "0",
-      "ffffc",
-      "1ffffe",
-      "ffffe",
-      "ffffc",
-      "7fff8",
-      "3fff0",
-      "1ffe0",
-      "ffc0",
-      "7f80",
-      "3f00",
-      "1e00",
-      "c00"
-    ],
-    "source_sha256": "a562f44a0561f78e8bb922c0e59b410f992fe48fc3514fd18a13d0226fa231e4"
+    "source_sha256": "a562f44a0561f78e8bb922c0e59b410f992fe48fc3514fd18a13d0226fa231e4",
+    "arrow": {
+      "box": [
+        195,
+        222,
+        217,
+        237
+      ],
+      "rows": [
+        "0",
+        "0",
+        "0",
+        "ffffc",
+        "1ffffe",
+        "ffffe",
+        "ffffc",
+        "7fff8",
+        "3fff0",
+        "1ffe0",
+        "ffc0",
+        "7f80",
+        "3f00",
+        "1e00",
+        "c00"
+      ]
+    },
+    "plate": {
+      "box": [
+        142,
+        221,
+        270,
+        224
+      ],
+      "brightness_extrema": [
+        186,
+        255
+      ],
+      "rows": [
+        "1ffffffffffffffffffffffffffff80",
+        "0",
+        "0"
+      ]
+    }
   }
 }

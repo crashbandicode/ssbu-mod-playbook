@@ -1,7 +1,7 @@
 """Native room stock panel: verify on-screen values before using D-pad."""
 import json
 import math
-import re
+import struct
 from pathlib import Path
 import sys
 import time
@@ -22,34 +22,84 @@ def glyph_rows(reference):
                  for row in reference["rows"])
 
 
+def packed_rows(plane):
+    """Store independent horizontal origin counts in 16-bit fields."""
+    width, _ = plane.size
+    pixels = memoryview(plane.tobytes())
+    row = bytearray(2 * width)
+    for start in range(0, len(pixels), width):
+        row[::2] = pixels[start:start + width]
+        yield int.from_bytes(row, "little")
+
+
+def packed_region(plane, region, reference):
+    left, top, right, bottom = region["box"]
+    origin_x, origin_y, _, _ = reference["box"]
+    span = range(left - origin_x, right - origin_x)
+    offsets = [16 * x for x in span]
+    rows = tuple(packed_rows(plane))
+    counts = [sum(row >> shift for shift in offsets) for row in rows]
+    first_y = top - origin_y
+    end_y = bottom - origin_y
+    ink = [(first_y + y, shift) for y, mask in enumerate(glyph_rows(region))
+           for shift, present in zip(offsets, mask) if present]
+    return rows, counts, first_y, end_y, ink
+
+
+def matching_origins(regions, frame_size, reference_box):
+    left, top, right, bottom = reference_box
+    ref_width, ref_height = right - left, bottom - top
+    width, height = frame_size
+    unpack_row = struct.Struct(f"<{width}H").unpack
+    ref_ink = sum(len(pixels) for _, _, _, _, pixels in regions)
+    for y in range(height - ref_height + 1):
+        actual = sum(sum(counts[y + lo:y + hi]) for _, counts, lo, hi, _ in regions)
+        common = sum(sum(rows[y + dy] >> shift for dy, shift in pixels)
+                     for rows, _, _, _, pixels in regions)
+        actual = unpack_row(actual.to_bytes(2 * width, "little"))
+        common = unpack_row(common.to_bytes(2 * width, "little"))
+        for x, (present, intersection) in enumerate(zip(actual[:width - ref_width + 1], common)):
+            # This is routes.ink_mismatch: XOR divided by OR, at every origin.
+            union = ref_ink + present - intersection
+            mismatch = (union - intersection) / union if union else 1.
+            if mismatch <= LIMIT:
+                yield (x, y, mismatch)
+
+
+def pointer_objects(matches, reference):
+    left, top, right, bottom = reference["box"]
+    width, height = right - left, bottom - top
+    pending = set(matches)
+    objects = []
+    while pending:
+        group = [pending.pop()]
+        for x, y, _ in group:
+            neighbors = {hit for hit in pending
+                         if abs(x - hit[0]) < width and abs(y - hit[1]) < height}
+            pending.difference_update(neighbors)
+            group.extend(neighbors)
+        x, y, mismatch = min(group, key=lambda hit: (hit[2], hit[1], hit[0]))
+        objects.append({"box": [x, y, x + width, y + height], "distance": mismatch,
+                        "reference": reference["source_sha256"], "qualified_origins": len(group)})
+    return sorted(objects, key=lambda item: item["box"])
+
+
 def player_arrow_matches(frame):
-    """Look for the stock red P1 marker; its screen position follows the fighter."""
+    """Find objects independently of the fighter position or player name."""
     from PIL import ImageChops
 
-    rows = glyph_rows(GLYPHS["player_arrow"])
-    mark = tuple(bit for row in rows for bit in row)
-    anchor = max(range(len(rows)), key=lambda row: rows[row].count(1))
-    offset = rows[anchor].index(1)
-    # The center of the broad top edge remains a red run after pixel rounding.
-    middle = rows[anchor].count(1) // 2
-    runs = re.compile(rb"\x01{%d,}" % middle)
+    reference = GLYPHS["player_arrow"]
     red, green, blue = frame.split()
     chroma = ImageChops.darker(ImageChops.subtract(red, green), ImageChops.subtract(red, blue))
-    pixels = chroma.point([0, *([1] * 255)]).tobytes()
-    width, height = frame.size
-    for top in range(height - len(rows) + 1):
-        start = (top + anchor) * width
-        for run in runs.finditer(pixels[start:start + width]):
-            left = run.start() - offset
-            if not 0 <= left <= width - len(rows[0]):
-                continue
-            actual = [bit for row in range(top, top + len(rows))
-                      for bit in pixels[row * width + left:row * width + left + len(rows[0])]]
-            distance = routes.ink_mismatch(mark, actual)
-            if distance <= LIMIT:
-                return {"box": [left, top, left + len(rows[0]), top + len(rows)], "distance": distance,
-                        "reference": GLYPHS["player_arrow"]["source_sha256"]}
-    return None
+    arrow = chroma.point([0, *([1] * 255)])
+    plate = reference["plate"]
+    # Use the same midpoint mask as the fixed captions, registered from the
+    # lower edge of the stock nameplate, below the mutable name.
+    lo, hi = plate["brightness_extrema"]
+    edge = frame.convert("L").point([int(2 * value <= lo + hi) for value in range(256)])
+    regions = (packed_region(arrow, reference["arrow"], reference), packed_region(edge, plate, reference))
+    matches = matching_origins(regions, frame.size, reference["box"])
+    return pointer_objects(matches, reference)
 
 
 def picture(path):
@@ -129,9 +179,10 @@ def panel_state(ctx, label):
         state["visibility"] = "open"
     elif (distances["leave"] > LIMIT and distances["move_list"] > LIMIT
           and distances["waiting_banner"] <= LIMIT):
-        arrow = player_arrow_matches(frame)
-        if arrow is not None:
-            state.update(visibility="closed", player_arrow=arrow)
+        arrows = player_arrow_matches(frame)
+        state["player_arrow_objects"] = arrows
+        if len(arrows) == 1:
+            state.update(visibility="closed", player_arrow=arrows[0])
     return state
 
 
