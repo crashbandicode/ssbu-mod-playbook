@@ -14,7 +14,7 @@ python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACK
 
 ## TrainingRooms v0.5.2
 
-These Eden results and times come from the original v0.5.2 runs. The revised row checks await their next live run.
+The #74 result comes from the confirming flight of the revised procedure. Its earlier 66.82 s take did not establish the notice. Other times in this table come from the original v0.5.2 runs.
 
 | Ledger feature | Row | Eden | Switch | Wall time | What to look for |
 | --- | --- | --- | --- | ---: | --- |
@@ -23,7 +23,7 @@ These Eden results and times come from the original v0.5.2 runs. The revised row
 | 28 | `recording-file-active` | Machine PASS | Not yet run | 21.15 s | Left and Right change the open file’s Player 1 assignment. Cleanup restores the original active IDs. |
 | 35 | `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Player 1 stays at the displaced position throughout the sampled playback. The CPU stays at its original position. |
 | 36 | `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
-| 74 | `cpu-level-entry` | Not repaired after two rounds | Not yet run | 66.82 s | The fixture reached level 9 with stock level 3, but stock CPU Behavior returned to Stop on Training re-entry. The row did not establish the entry notice or its once-per-session behavior. |
+| 74 | `cpu-level-entry` | Graded PASS | Not yet run | 81.85 s | The revised row on v0.5.2 shows stock Lv.3 at 24.929 s and the TrainingRooms Lv.9 notice at 32.137 s. The same mismatch produces no repeat in samples spanning 97 frames. |
 | 86 | `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
 | 109 | `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | With two Ready Fighters, the Swap groups help says Trainer needs three free fighters and Aegis needs two (32.888 s). Opening the list puts the cursor on PT / Aegis groups after four Down presses (35.853 s). |
 
