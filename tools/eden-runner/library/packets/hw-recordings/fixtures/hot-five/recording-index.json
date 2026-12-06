@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "migrated": true,
+  "last_used": {
+    "macro": {
+      "macro-1": 1796036783,
+      "macro-2": 1796036794,
+      "macro-3": 1796036805,
+      "macro-4": 1796037028,
+      "macro-5": 1796037035,
+      "macro-6": 1796037078
+    },
+    "save": {
+      "macro-1-start": 1796036781,
+      "macro-2-start": 1796036792,
+      "macro-3-start": 1796036803,
+      "macro-4-start": 1796036813,
+      "macro-5-start": 1796036824,
+      "macro-6-start": 1796036835
+    },
+    "sequence": {},
+    "combo": {}
+  },
+  "hot": {
+    "macro": [
+      "macro-6",
+      "macro-5",
+      "macro-4",
+      "macro-3",
+      "macro-2"
+    ],
+    "save": [
+      "macro-6-start",
+      "macro-5-start",
+      "macro-4-start",
+      "macro-3-start",
+      "macro-2-start"
+    ],
+    "sequence": [],
+    "combo": []
+  },
+  "loop": {
+    "player": 1,
+    "cpu": 1
+  },
+  "active": {
+    "player": "macro-6",
+    "cpu": null
+  },
+  "migration": {
+    "recordings": [],
+    "saves": [],
+    "loop_player": 1,
+    "loop_cpu": 1
+  },
+  "chord_notice_seen": true
+}
