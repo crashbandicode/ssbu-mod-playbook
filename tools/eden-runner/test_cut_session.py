@@ -66,6 +66,20 @@ class WithoutPyGObject(unittest.TestCase):
 
 
 class StillResources(unittest.TestCase):
+    def test_marks_past_duration_skip_a_decoder_that_returns_its_last_frame(self):
+        from unittest.mock import Mock
+        decoder = cs.Pipeline.__new__(cs.Pipeline)
+        decoder.Gst = Mock(SECOND=1_000_000_000)
+        decoder.pipe = Mock()
+        decoder.pipe.query_duration.return_value = (True, 6 * decoder.Gst.SECOND)
+        decoder.seek = Mock()
+        decoder.sink = Mock()
+        decoder.sink.emit.return_value.get_buffer.return_value.pts = 6 * decoder.Gst.SECOND
+        decoder._image = Mock()
+
+        self.assertIsNone(decoder.still(90 * decoder.Gst.SECOND))
+        decoder.seek.assert_not_called()
+
     def test_per_row_stills_keep_only_one_decoder_open(self):
         from unittest.mock import patch
         from PIL import Image
