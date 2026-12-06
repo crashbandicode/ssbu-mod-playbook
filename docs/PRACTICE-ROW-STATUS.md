@@ -154,12 +154,13 @@ Packet `hw-hitbox-choice` · 13 rows
 
 ## Recordings, playback and drills
 
-Packet `hw-recordings` · 11 rows
+Packet `hw-recordings` · 11 rows and one optional hot-list check
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
 | `recordings-training` | PASS (machine) | not yet run | Enter Training for the recording tests. |
 | `recording-popup-roles` | PASS (machine) | not yet run | The popup opened, switched from player to CPU and back, closed and restored the starting role. |
+| `recording-hot-five` (#30, optional) | PASS (graded) | not yet run | On v0.5.3, cold Macro 1 moved to the first row. The native hot list changed from 6, 5, 4, 3, 2 to 1, 6, 5, 4, 3. Y changed Place first from Off to On and kept the same selection and index bytes. The original flight restored the settings at title close. Live restoration in the revised row awaits confirmation. |
 | `recording-player-take` | PASS (graded) | not yet run | The player recording indicator appears. The reopened player tab lists the Pikachu recording and its matching start. `record-player-1080p-capture.mp4` |
 | `recording-player-replay` | PASS (machine) | not yet run | The early stop interrupted loop one and the second completed pass increased damage beyond the first. |
 | `recording-cpu-take` | PASS (graded) | not yet run | The CPU recording tint appears. The CPU tab lists the new Link recording and matching start and the player entry remains. `record-cpu-1080p-capture.mp4` |
