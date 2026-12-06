@@ -2253,7 +2253,8 @@ def release_report_lines(run):
     if not rows.is_file():
         return []
     try:
-        target = json.loads(rows.read_bytes()).get('target')
+        plan = json.loads(rows.read_bytes())
+        target = plan.get('target') if isinstance(plan, dict) else None
         if not isinstance(target, dict) or target.get('kind') != 'external-release':
             return []
         external_target.validate(target)
