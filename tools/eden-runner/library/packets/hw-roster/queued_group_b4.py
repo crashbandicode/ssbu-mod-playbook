@@ -164,6 +164,8 @@ def queued_swap(ctx):
         proof["leading"] = roster.pick(ctx, 0, LEAD)
         if roster.kinds(proof["leading"]) != leading:
             raise RuntimeError("The ordinary lead fighter and unchanged CPU did not settle")
+        if not film.physical_instance(ctx):
+            film.fullscreen(ctx)
         with film.take(ctx, ROW, cap=260, stop_after_body=True, sample_game=True) as cue:
             roster.roster_grid(ctx, 0)
             proof["target_tile"] = roster.cell(ctx, routes.fighter_entry(TARGET)["tile"])
