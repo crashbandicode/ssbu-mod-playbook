@@ -1,9 +1,10 @@
+from contextlib import nullcontext
 import json
 import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 PACKETS = Path(__file__).resolve().parent / "library" / "packets"
 sys.path[:0] = [str(PACKETS / packet) for packet in ("hw-roster", "tr-smoke")]
@@ -89,3 +90,79 @@ class WarmupNoticeTests(unittest.TestCase):
             with self.subTest(before=before, invalid=invalid):
                 with self.assertRaisesRegex(RuntimeError, "fresh pre-press"):
                     self.sample(5, True, before, [invalid])
+
+
+class WarmupCheckoutTests(unittest.TestCase):
+    def setUp(self):
+        self.ctx = Mock()
+        self.baseline_menu = {
+            "player_character": [0, 1],
+            "trio_practice": [0, 1],
+            "cycle_preload_slots": [0, 0, 0, 1],
+            "cycle_preload_ready_fighters": [0, 1],
+            "cycle_preload_sources": [0, 0, 1],
+        }
+        self.evidence = {}
+        catalog = [{"kind": 0}, {"kind": 8}]
+        table = patch.object(warmup_b3.routes, "tables", return_value={"roster_catalog": catalog})
+        self.start = Mock(side_effect=lambda _: (json.dumps({"menu": self.baseline_menu}).encode(), self.evidence))
+        calls = Mock()
+        self.calls = calls
+        self.controls = [
+            table,
+            patch.object(warmup_b3.routes, "fighter_entry", return_value={"kind": 8}),
+            patch.object(warmup_b3.routes, "tr_close", calls.close),
+            patch.object(warmup_b3.routes, "_save", calls.save),
+            patch.object(warmup_b3.preload, "slots", calls.slots),
+            patch.object(warmup_b3.preload, "loading_choice", calls.choice),
+            patch.object(warmup_b3.roster, "evidence_start", self.start),
+            patch.object(warmup_b3.roster, "evidence_end", calls.end),
+            patch.object(warmup_b3.roster, "set_list", calls.set_list),
+            patch.object(warmup_b3.roster, "swapping", calls.swapping),
+            patch.object(warmup_b3.roster, "cycle", calls.cycle),
+            patch.object(warmup_b3.roster, "pick", calls.pick),
+            patch.object(warmup_b3.roster, "restore_lists", calls.restore_lists),
+            patch.object(warmup_b3.film, "take", return_value=nullcontext(Mock())),
+            patch.object(warmup_b3, "_arm", calls.arm),
+        ]
+        for control in self.controls:
+            control.start()
+            self.addCleanup(control.stop)
+
+    def test_alternate_or_missing_saved_player_choice_refuses_before_mutation(self):
+        for selector in ([1, 0], None):
+            with self.subTest(selector=selector):
+                self.baseline_menu["player_character"] = selector
+                with self.assertRaisesRegex(RuntimeError, "saved ordinary Pikachu selector"):
+                    warmup_b3.cycle_warmup(self.ctx)
+        self.assertEqual(self.calls.mock_calls, [])
+
+    def test_write_failure_only_propagates_after_exact_checkout(self):
+        original = OSError("receipt write failed")
+        self.calls.save.side_effect = original
+        with self.assertRaises(OSError) as raised:
+            warmup_b3.cycle_warmup(self.ctx)
+        self.assertIs(raised.exception, original)
+        baseline = json.dumps({"menu": self.baseline_menu}).encode()
+        self.assertEqual(self.calls.mock_calls[-10:], [
+            call.close(self.ctx), call.slots(self.ctx, 0), call.pick(self.ctx, 0, "Pikachu"),
+            call.restore_lists(self.ctx, baseline),
+            call.choice(self.ctx, "cycle_preload_ready_fighters", 1),
+            call.choice(self.ctx, "cycle_preload_sources", 2),
+            call.choice(self.ctx, "cycle_preload_slots", 3), call.swapping(self.ctx, False),
+            call.end(self.ctx, baseline, self.evidence),
+            call.save(self.ctx, "fighters-cycle-warmup", self.evidence),
+        ])
+
+    def test_original_failure_keeps_checkout_and_evidence_errors(self):
+        original = RuntimeError("notice missing")
+        self.calls.arm.side_effect = original
+        self.calls.pick.side_effect = RuntimeError("native picker lost")
+        self.calls.save.side_effect = OSError("receipt write failed")
+        with self.assertRaises(RuntimeError) as raised:
+            warmup_b3.cycle_warmup(self.ctx)
+        self.assertIs(raised.exception, original)
+        self.assertIn("native picker lost", self.evidence["restore_failure"])
+        self.assertTrue(any("native picker lost" in note for note in original.__notes__))
+        self.assertTrue(any("receipt write failed" in note for note in original.__notes__))
+        self.calls.save.assert_called_once()
