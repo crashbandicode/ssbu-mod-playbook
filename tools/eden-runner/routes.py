@@ -5548,10 +5548,12 @@ def _apply_settings(ctx, data, cap=30):
 INPUT_LAG_S = 3.0
 
 
-def _send_with_retry(io, macro, until, wait):
+def _send_with_retry(io, macro, until, wait, *, requalify=None):
     io.send(macro, until=until)
     started = time.monotonic()
     result = wait(min(until, time.monotonic() + INPUT_LAG_S))
+    if result is None and requalify is not None and time.monotonic() < until:
+        result = requalify()
     if result is None and time.monotonic() < until:
         event = {'kind': 'resend', 'block': 'tr_input', 'step': macro, 'send': 2,
                  'seconds_on_source': time.monotonic() - started,
@@ -5819,11 +5821,37 @@ def _open_menu(io, until, page, *, after=None):
         native_picker.same_epoch(before, menu, in_flight=True)
         if time.monotonic() >= until:
             raise RuntimeError('Training Mod deadline expired before opening the menu')
+        native_before = before
         before = menu
-        menu = _send_with_retry(io, 'tr-menu-open', until,
-                                lambda deadline: _try_tr_condition(
-                                    io, before, deadline,
-                                    lambda state: _fields_match(state, {'scene': 'training', 'keyboard': '0', 'open': '1'})))
+
+        def wait_open(deadline):
+            try:
+                return _try_tr_condition(io, before, deadline, lambda state: state.values.get('open') == '1')
+            except RuntimeError as error:
+                if deadline >= until or not native_picker_io.no_reply(error, 'state tr.menu'):
+                    raise
+                # A read near the first wait's boundary can time out after fresh closed replies.
+                # Treat it as an unconfirmed input and require fresh ownership before resending.
+                return None
+
+        def requalify():
+            nonlocal before
+            current = _tr_current(io, until)
+            native_picker.same_epoch(before, current, in_flight=True)
+            if current.block['frame'] <= before.block['frame'] or current.block['rev'] < before.block['rev']:
+                raise RuntimeError('Training Mod menu open: no fresh tr.menu observation for retry')
+            if current.values['open'] == '1':
+                return current
+            if not _fields_match(current, {'recording.popup.open': '0', 'game.running': '0'}):
+                raise RuntimeError('Training Mod menu open: expected ordinary closed Training Mod menu for retry')
+            ui = native_picker.wait_sample(io, native_picker.UI, until, native_before, in_flight=True)
+            native_picker.same_epoch(current, ui, in_flight=True)
+            if not _fields_match(ui, {**TRAINING_SCREEN, 'pause.open': 'no'}):
+                raise RuntimeError('Training Mod menu open: expected native Training input owner for retry')
+            before = current
+            return None
+
+        menu = _send_with_retry(io, 'tr-menu-open', until, wait_open, requalify=requalify)
         if menu is None:
             raise RuntimeError('expected open Training Mod menu; saw no new open menu')
         _wait_training_owner(io, menu, until, 'tr.menu')
