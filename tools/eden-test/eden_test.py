@@ -2362,13 +2362,15 @@ def _pwsh_arg(value):
     value = str(value)
     if re.fullmatch(r'[A-Za-z0-9_./:@!=+-]+', value):
         return value
-    return "'" + value.replace("'", "''") + "'"
+    return _lifecycle_module.WindowsHost.quote(value)
 
 
-def _remote_kind(host_name):
+def _remote_kind(host_name, windows_python=None):
     if host_name in WINDOWS_HOSTS:
         return {'windows': True, 'root': 'C:/home/intpa/eden-runs',
-                'python': [r'C:\Program Files\Python312\python.exe', '-u', '-X', 'utf8', '-B']}
+                'python': [_lifecycle_module.windows_runner_python(windows_python), '-u', '-X', 'utf8', '-B']}
+    if windows_python is not None:
+        raise SystemExit('--windows-python needs a remote Windows host')
     return {'windows': False, 'root': '/home/intpa/eden-runs', 'python': ['/usr/bin/python3', '-I', '-B']}
 
 
@@ -2382,7 +2384,7 @@ def _windows_ssh(host, mux, script):
 
 def _remote_command(host, mux, remote, windows):
     if windows:
-        script = "$env:EDEN_TEST_RELAY='1'; & " + ' '.join(_pwsh_arg(x) for x in remote) + '; exit $LASTEXITCODE'
+        script = "$ErrorActionPreference='Stop'; $env:EDEN_TEST_RELAY='1'; & " + ' '.join(_pwsh_arg(x) for x in remote) + '; exit $LASTEXITCODE'
         return _windows_ssh(host, mux, script)
     return ['ssh', *mux.rider_args, host, *(_pwsh_arg(x) for x in remote)]
 
@@ -2560,7 +2562,8 @@ def _relay_run(command, host, args, popen=subprocess.Popen, forward=None, claims
                     raise ValueError('relay: invalid lifecycle mode')
                 result = (forward or _lifecycle_module.forward_windows)(
                     host, mode, config, mode not in ('status', 'preflight'),
-                    keep_state=bool(request.get('keep_state')), evidence_dir=request.get('evidence_dir'))
+                    keep_state=bool(request.get('keep_state')), evidence_dir=request.get('evidence_dir'),
+                    **({'windows_python': args.windows_python} if getattr(args, 'windows_python', None) else {}))
             elif kind == 'claims':
                 result = (claims or _relay_claims)(config)
             else:
@@ -2773,7 +2776,7 @@ def _go_remote(args, lineup):
         raise SystemExit(str(error)) from error
     _go_remote_base(args)
     targets = _go_targets(args.rows)
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     _complete_pending_prunes(args, kind, host)
     options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes') if args.host in WINDOWS_HOSTS else ()
     receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
@@ -2800,7 +2803,7 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
         with _big_temp(args.host, args.label, 'stage') as directory:
             return _go_remote_with_mux(args, lineup, host, mux, targets, directory)
     mux.receipt_dir = RUNS / '_eden-test' / 'ssh-diag' / args.label
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     windows = kind['windows']
     stage = f'{kind["root"]}/_eden-test/stage/{args.label}'
     archive = None
@@ -2962,13 +2965,16 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
         diagnosis = _go_diagnosis(mux, 'ssh', _ExitCode(255, getattr(ssh_code, 'stderr', '')), 'remote go')
         raise SystemExit(f'remote go failed (ssh exit {ssh_code}); the remote go may be running; '
                          f'check the host before starting another{_go_suffix(diagnosis)}')
+    followup = f'eden_test.py remote --host {args.host} --label {args.label}'
+    if getattr(args, 'windows_python', None):
+        followup += ' --windows-python ' + _pwsh_arg(args.windows_python)
     if getattr(args, 'prepare', False):
         if not ssh_code:
-            print(f'Continue: eden_test.py remote --host {args.host} --label {args.label} fly'
+            print(f'Continue: {followup} fly'
                   f'{" --down" if getattr(args, "down", False) else ""}')
         return ssh_code
     run = f'{kind["root"]}/{args.label}'
-    prefix = (f'eden_test.py remote --host {args.host} --label {args.label}' if windows else
+    prefix = (followup if windows else
               f'on {host}: /usr/bin/python3 -I -B {script}')
     suffix = '' if windows else f' {run}'
     with tempfile.TemporaryDirectory(prefix='eden-go-') as directory:
@@ -3005,7 +3011,7 @@ def cmd_remote(args):
         _target_label(args.label)
     except ValueError as error:
         raise SystemExit(str(error)) from error
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     stage = f'{kind["root"]}/_eden-test/stage/{args.label}'
     run = f'{kind["root"]}/{args.label}'
     command = [*kind['python'], f'{stage}/tools/eden-test/eden_test.py', args.remote_mode, run, *args.remote_args]
@@ -3124,7 +3130,7 @@ def _remote_mux(args):
 
 def cmd_stop(args):
     host, context = _remote_mux(args)
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     stop = f'{kind["root"]}/{args.label}/out/STOP'
     with context as mux:
         mux.ensure()
@@ -3289,7 +3295,7 @@ def _collect_receipts(kind, run, host, mux, dest):
 
 def cmd_collect(args):
     host, context = _remote_mux(args)
-    kind = _remote_kind(args.host)
+    kind = _remote_kind(args.host, getattr(args, 'windows_python', None))
     run = f'{kind["root"]}/{args.label}'
     dest = Path(args.to) / args.label
     if dest.exists():
@@ -4239,6 +4245,7 @@ def main(argv=None):
                         'Claude, Cursor — e.g. "Claude devin-<lane>/<label>"')
     p.add_argument('--from', dest='from_config')
     p.add_argument('--ssh')
+    p.add_argument('--windows-python', help='absolute Python executable for the remote Windows runner')
     p.add_argument('--token', help=argparse.SUPPRESS)
     p.add_argument('--staged-target', action='append', type=_staged_target_arg, default=[], help=argparse.SUPPRESS)
     p.add_argument('--prepare', action='store_true')
@@ -4250,6 +4257,7 @@ def main(argv=None):
     p = sub.add_parser('remote', help='run a follow-up command on a remote host')
     p.add_argument('--host', required=True)
     p.add_argument('--ssh')
+    p.add_argument('--windows-python', help='absolute Python executable for the remote Windows runner')
     p.add_argument('--label', required=True)
     p.add_argument('--detach', action='store_true')
     p.add_argument('--go-log', help=argparse.SUPPRESS)
@@ -4266,6 +4274,7 @@ def main(argv=None):
         p = sub.add_parser(name)
         p.add_argument('--host', required=True)
         p.add_argument('--ssh')
+        p.add_argument('--windows-python', help='absolute Python executable for the remote Windows runner')
         p.add_argument('--label', required=True)
         if name == 'collect':
             p.add_argument('--to', required=True)

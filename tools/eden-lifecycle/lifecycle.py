@@ -1552,7 +1552,9 @@ class WindowsHost(Host):
 
     @staticmethod
     def quote(value):
-        return "'" + str(value).replace("'", "''") + "'"
+        # PowerShell treats U+2018 through U+201B as single-quote delimiters too.
+        literal = re.sub(r"['\u2018-\u201b]", lambda match: match[0] * 2, str(value))
+        return "'" + literal + "'"
 
     @property
     def job(self):
@@ -4322,12 +4324,12 @@ def ssh_retry_info(mux):
 
 
 def forward(host, mode, config, execute, run=subprocess.run, watchdog_rounds=None, watchdog_pause=None,
-            keep_state=False, evidence_dir=None):
+            keep_state=False, evidence_dir=None, windows_python=None):
     """One bounded SSH request; remote account login shell must be pwsh."""
     require(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.@-]*', host), 'Unsafe SSH host')
     if config.get('host') == 'ally' and not mode.startswith('ledger-'):
         return forward_windows(host, mode, config, execute, watchdog_rounds=watchdog_rounds, watchdog_pause=watchdog_pause,
-                               keep_state=keep_state, evidence_dir=evidence_dir)
+                               keep_state=keep_state, evidence_dir=evidence_dir, windows_python=windows_python)
     bootstrap = ('import json,sys; p=json.load(sys.stdin); '
                  'n={"__name__":"eden_lifecycle_remote","__file__":"lifecycle.py",'
                  '"_FORWARDED_PORTABLE_LOCK_SOURCE":p["portable_lock_source"]}; '
@@ -4471,19 +4473,28 @@ def remote_main(packet):
                                   packet.get('keep_state', False), packet.get('evidence_dir'))))
 
 
+def windows_runner_python(path=None):
+    if path is None:
+        return r'C:\Program Files\Python312\python.exe'
+    require(PureWindowsPath(path).is_absolute(), '--windows-python needs an absolute Windows executable path')
+    return path
+
+
 def forward_windows(host, mode, config, execute, popen=subprocess.Popen, ledger_factory=Ledger,
-                    watchdog_rounds=None, watchdog_pause=None, keep_state=False, evidence_dir=None):
+                    watchdog_rounds=None, watchdog_pause=None, keep_state=False, evidence_dir=None, windows_python=None):
     # SSH exec is always non-login/noninteractive (-T, explicit MSI pwsh -NoProfile).
     options = ('-i', '/home/intpa/.ssh/id_rsa', '-o', 'IdentitiesOnly=yes')
     with SshMux(host, ssh_options=options, windows=True, evidence_dir=config.get('state_dir'),
                 receipt_dir=config.get('state_dir')) as mux:
         mux.ensure()
         return _forward_windows_once(host, mode, config, execute, popen, ledger_factory,
-                                     watchdog_rounds, watchdog_pause, keep_state, evidence_dir, mux=mux)
+                                     watchdog_rounds, watchdog_pause, keep_state, evidence_dir, mux=mux,
+                                     windows_python=windows_python)
 
 
 def _forward_windows_once(host, mode, config, execute, popen=subprocess.Popen, ledger_factory=Ledger,
-                          watchdog_rounds=None, watchdog_pause=None, keep_state=False, evidence_dir=None, mux=None):
+                          watchdog_rounds=None, watchdog_pause=None, keep_state=False, evidence_dir=None, mux=None,
+                          windows_python=None):
     """Windows cmd-default SSH transport, with Linux-authoritative ledger RPC.
 
     No Windows SSH keys or copied ledger. Both sides retain the same durable token.
@@ -4495,7 +4506,8 @@ def _forward_windows_once(host, mode, config, execute, popen=subprocess.Popen, l
                  'n={"__name__":"eden_lifecycle_remote","__file__":"lifecycle.py",'
                  '"_FORWARDED_PORTABLE_LOCK_SOURCE":p["portable_lock_source"]}; '
                  'exec(compile(p["source"],"lifecycle.py","exec"),n); n["remote_main"](p)')
-    script = ('& "C:\\Program Files\\Python312\\python.exe" -I -B -X utf8 -c ' +
+    executable = WindowsHost.quote(windows_runner_python(windows_python))
+    script = ("$ErrorActionPreference='Stop'; & " + executable + " -I -B -X utf8 -c " +
               "'" + bootstrap.replace("'", "''") + "'; exit $LASTEXITCODE")
     encoded = base64.b64encode(script.encode('utf-16-le')).decode()
     command = ['ssh', '-T', '-x', *mux.rider_args, host,
@@ -4616,6 +4628,7 @@ def main(argv=None):
     parser.add_argument('config', type=Path)
     parser.add_argument('--execute', action='store_true', help='explicit runtime authorization; NEVER used by offline tests')
     parser.add_argument('--ssh', help='executor host (remote login shell PowerShell 7)')
+    parser.add_argument('--windows-python', help='absolute Python executable for the remote Windows runner')
     parser.add_argument('--rounds', type=int, default=None, help='watchdog polls (default: the config, else 1)')
     parser.add_argument('--pause', type=float, default=None, help='seconds between watchdog polls')
     parser.add_argument('--minutes', type=float, default=None, help='settle deadline in minutes (default 30)')
@@ -4634,6 +4647,10 @@ def main(argv=None):
         require(args.mode == 'reserve' or args.approver is None, '--approver is a reserve option')
         require(args.mode == 'cancel' or args.reservation_token is None, '--reservation-token is a cancel option')
         require(args.mode == 'settle' or args.minutes is None, '--minutes is a settle option')
+        if args.windows_python is not None:
+            require(args.ssh and config.get('host') == 'ally' and args.mode in ('up', 'down', 'status', 'preflight'),
+                    '--windows-python applies to remote Windows up, down, status and preflight')
+            windows_runner_python(args.windows_python)
         if args.mode == 'reserve':
             require(args.approver, 'reserve requires --approver')
             validate(config)
@@ -4663,7 +4680,7 @@ def main(argv=None):
         options = {'keep_state': args.keep_state, 'evidence_dir': args.evidence_dir}
         rounds = args.minutes if args.mode == 'settle' else args.rounds
         value = (forward(args.ssh, args.mode, config, args.execute, watchdog_rounds=rounds, watchdog_pause=args.pause,
-                         **options)
+                         windows_python=args.windows_python, **options)
                  if args.ssh else dispatch(args.mode, config, args.execute, rounds, args.pause, **options))
         if isinstance(value, dict) and args.mode in ('preflight', 'watchdog', 'watchdog-serve'):
             for line in value.get('lines') or []:

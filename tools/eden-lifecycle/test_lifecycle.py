@@ -531,6 +531,37 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse((Path(self.config['state_dir']) / 'lifecycle.json').exists())
         self.assertNotIn('claim', self.order)
 
+    def test_isolated_runner_venv_without_pillow_refuses_before_claim(self):
+        import venv
+        environment = self.base / 'empty runner venv'
+        venv.EnvBuilder(with_pip=False).create(environment)
+        python = environment / 'bin/python'
+        hook = self.base / 'picture.py'
+        hook.write_text('from PIL import Image\ndef inspect(ctx): return True\n')
+        target = self.base / 'target'
+        subprocess.run(['git', 'init', '-q', str(target)], check=True)
+        subprocess.run(['git', '-C', str(target), '-c', 'user.name=test', '-c', 'user.email=test@example.org',
+                        'commit', '--allow-empty', '-qm', 'fixture'], check=True)
+        commit = subprocess.check_output(['git', '-C', str(target), 'rev-parse', 'HEAD'], text=True).strip()
+        self.plugin.write_bytes(commit.encode())
+        self.config['instances'][0]['plugins'][0]['sha256'] = life.digest(self.plugin)
+        plugin = {'tree': str(target), 'commit': commit, 'nro_sha256': life.digest(self.plugin)}
+        self.rows.write_text(json.dumps({'target': {'plugin': plugin}, 'start': 'main', 'rows': [
+            {'id': 'picture', 'on': 'a', 'role': 'setup', 'start': 'main', 'end': 'main',
+             'steps': [{'run': 'picture.py:inspect'}]}]}))
+        actual_runner = Path(__file__).resolve().parents[1] / 'eden-runner/runner.py'
+        self.config['runner'] = {'path': str(actual_runner), 'sha256': life.digest(actual_runner)}
+        self.config['rows']['sha256'] = life.digest(self.rows)
+        with patch.object(sys, 'executable', str(python)):
+            controller = self.controller()
+            report = controller.check_rows()
+            self.assertTrue(report['errors'])
+            self.assertTrue(all('PIL' in error for error in report['errors']), report['errors'])
+            with self.assertRaisesRegex(life.Refused, 'Shared runner dry-run failed'):
+                controller.up()
+        self.assertNotIn('claim', self.order)
+        self.assertFalse(controller.journal.exists())
+
     def test_the_lifecycle_passes_its_config_to_the_pinned_up_check(self):
         self.runner.write_text('def up_check(path, config=None):\n'
                                ' return {"result":"READY","rows":1,"errors":[], "has_config": config is not None}\n')
@@ -5834,6 +5865,29 @@ class WindowsTests(unittest.TestCase):
         with self.assertRaisesRegex(life.Refused, 'Foreign Windows'):
             host.force_stop({'unit': 'foreign-task'}, .1)
 
+    def test_explicit_windows_python_bootstrap_and_missing_executable_before_claim(self):
+        path = r"C:\Runner Work\O’Neill $tests\Pat's venv\Scripts\python.exe"
+        ledger = unittest.mock.Mock()
+        class Missing:
+            def __init__(self):
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO()
+                self.stderr = io.StringIO('The specified interpreter does not exist')
+            def poll(self):
+                return 1
+            def wait(self, timeout=None):
+                return 1
+        popen = unittest.mock.Mock(return_value=Missing())
+        with self.assertRaisesRegex(life.Refused, 'specified interpreter does not exist'):
+            life.forward_windows('fake-ally', 'up', self.config, True, popen, ledger, windows_python=path)
+        command = popen.call_args.args[0][-1]
+        encoded = command.rsplit(' ', 1)[1]
+        script = base64.b64decode(encoded).decode('utf-16le')
+        self.assertTrue(script.startswith("$ErrorActionPreference='Stop'; & 'C:\\Runner Work\\O’’Neill $tests\\Pat''s venv\\Scripts\\python.exe' -I -B -X utf8 -c "))
+        self.assertIn('n["remote_main"](p)', script)
+        ledger.assert_not_called()
+        self.assertFalse((Path(self.config['state_dir']) / 'lifecycle.json').exists())
+
     def test_windows_transport_keeps_authoritative_ledger_on_controller(self):
         token = 'b' * 32
         retry = {'phase': 'kex', 'cause': 'packet loss', 'receipt': '/tmp/fixture-ssh-diag.md'}
@@ -5869,6 +5923,8 @@ class WindowsTests(unittest.TestCase):
         self.assertTrue(commands[0][-1].startswith('"C:\\Program Files\\PowerShell\\7\\pwsh.exe"'))
         packet = json.loads(process.stdin.saved.splitlines()[0])
         self.assertTrue(packet['ledger_bridge'])
+        self.assertEqual(packet['source'], life.lifecycle_source())
+        self.assertEqual(packet['portable_lock_source'], life.portable_lock_source())
         self.assertEqual(json.loads(process.stdin.saved.splitlines()[1]),
                          {'result': {'line': 'FAKE claim', 'ssh_retry': retry}})
 
