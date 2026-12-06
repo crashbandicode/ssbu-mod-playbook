@@ -100,7 +100,9 @@ Packet `hw-recordings` · 11 rows
 
 ## Solo room admission and return
 
-The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Waiting was never established. The four dependent rows (`solo-room-speed`, `solo-room-items`, `solo-room-panel` and `solo-room-return`) received no gameplay verdict.
+The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Those two boots ended before Waiting.
+
+On the follow-up, the route backed out of Games & More and verified top-level Main before navigating to Local Wireless. The single-host Waiting room was graded from the registered still and same-boot bridge reads, with the native recording reviewed at 64.653 and 96.926 seconds. The next row, `solo-room-speed`, stopped on an unanswered bridge request before the rate comparison. The runner then withheld input. Items, the partner panel and the return to Training remain unflown on this route.
 
 On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
 
