@@ -265,6 +265,26 @@ class NativeGateTests(unittest.TestCase):
                     self.assertLessEqual(seconds, NATIVE_MP4_MAX_SECONDS)
                     self.assertGreaterEqual(seconds, .1)
 
+    def test_display_speed_setup_restores_only_a_witnessed_normal_start(self):
+        from rows_display import recorded_quarter
+
+        for opened in (False, True):
+            with self.subTest(opened=opened):
+                def partial_change(ctx, direction, expected, *, on_open):
+                    if opened:
+                        on_open()
+                    raise RuntimeError("popup changed during setup")
+
+                with (patch("rows_display.speed", side_effect=partial_change),
+                      patch("rows_display.normal_speed") as restore):
+                    with self.assertRaisesRegex(RuntimeError, "popup changed"):
+                        with recorded_quarter(None, {}, "normal"):
+                            self.fail("partial setup entered the gameplay trial")
+                    if opened:
+                        restore.assert_called_once_with(None, restore=True)
+                    else:
+                        restore.assert_not_called()
+
     def test_ganondorf_enables_saved_windbox_slot_then_clears_it(self):
         from contextlib import nullcontext
         from unittest.mock import Mock, call
@@ -278,10 +298,12 @@ class NativeGateTests(unittest.TestCase):
               patch("rows_display.quiet_options"),
               patch("rows_display.routes.native_state", return_value={"speed": {"ratio": 1}}),
               patch("rows_display.speed"), patch("rows_display.reset"),
-              patch("rows_display.roles"), patch("rows_display.time.sleep"),
+              patch("rows_display.roles"), patch("rows_display.idle", side_effect=["on-idle", "off-idle"]),
+              patch("rows_display.time.sleep"),
               patch("rows_display.tap_action"), patch("rows_display.observe"),
               patch("rows_display.p.wind_whiffs")):
             ganondorf_wind(ctx)
+        self.assertEqual(proof["samples"], {"Windboxes On": ["on-idle"], "Windboxes Off": ["off-idle"]})
         self.assertEqual(adjust.call_args_list, [
             call("hitbox_vis", (5,), "checklist", "display_controls"),
             call("hitbox_vis", (), "checklist", "display_controls"),
