@@ -128,14 +128,15 @@ def on_shield_timing(ctx):
 
 
 def deluxe_toggle(ctx):
+    # Keep the shoulders down until the runner finishes the direction pulse.
     with held(ctx, "l", "r"):
-        tap(ctx, "down", 100)
+        ctx.press("down", 100)
     time.sleep(.45)
 
 
 def recording_chord(ctx):
     with held(ctx, "zr"):
-        tap(ctx, "right", 100)
+        ctx.press("right", 100)
 
 
 def deluxe_closed(ctx):
@@ -168,7 +169,7 @@ def deluxe_menu_input(ctx):
             proof["after_deluxe_chord"] = deluxe_closed(ctx)
             mark("Review You icon focus and closed TrainingRooms Recording")
             with held(ctx, "zr"):
-                tap(ctx, "left", 100)
+                ctx.press("left", 100)
             proof["restored_icon_focus"] = deluxe_closed(ctx)
         finally:
             current = state(ctx, "tr.menu", {"scene": "training"})
@@ -181,7 +182,7 @@ def deluxe_menu_input(ctx):
 
         mark("Deluxe hidden: L+R+Left leaves TrainingRooms closed")
         with held(ctx, "l", "r"):
-            tap(ctx, "left", 100)
+            ctx.press("left", 100)
         proof["peer_chord"] = deluxe_closed(ctx)
 
         mark("Deluxe hidden: the same ZR+Right opens TrainingRooms Recording")

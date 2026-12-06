@@ -106,13 +106,28 @@ class DeluxeInputTests(unittest.TestCase):
             self.assertEqual(rows.deluxe_closed(ctx), closed)
             state.assert_called_once_with(ctx, "tr.menu", {"scene": "training"})
 
-    def test_deluxe_controls_never_send_file_shortcuts(self):
-        ctx = Mock()
-        with (patch.object(rows, "held") as held, patch.object(rows, "tap") as tap,
-              patch.object(rows.time, "sleep")):
-            rows.deluxe_toggle(ctx)
-            held.assert_called_once_with(ctx, "l", "r")
-            tap.assert_called_once_with(ctx, "down", 100)
+    def test_deluxe_chords_keep_shoulders_held_through_the_full_direction_pulse(self):
+        for action, shoulders, direction in ((rows.deluxe_toggle, ("l", "r"), "down"),
+                                              (rows.recording_chord, ("zr",), "right")):
+            with self.subTest(action=action.__name__):
+                events = []
+                ctx = Mock()
+
+                @contextmanager
+                def held(_ctx, *buttons):
+                    events.append(("press", buttons))
+                    try:
+                        yield
+                    finally:
+                        events.append(("release", buttons))
+
+                ctx.press.side_effect = lambda button, duration: events.append(("pulse", button, duration))
+                with patch.object(rows, "held", held), patch.object(rows.time, "sleep"):
+                    action(ctx)
+                self.assertEqual(events, [("press", shoulders),
+                                          ("pulse", direction, 100),
+                                          ("release", shoulders)])
+                ctx.call.assert_not_called()
 
     def test_full_deluxe_course_requires_the_actual_hidden_control(self):
         for expected in (True, False):
@@ -146,6 +161,8 @@ class DeluxeInputTests(unittest.TestCase):
             elif key == "b":
                 popup = False
             events.append(("tap", key))
+
+        ctx.press.side_effect = lambda key, duration: tap(ctx, key, duration)
 
         def state(_ctx, provider, wanted):
             current = {**rows.MENU, rows.POPUP: str(int(popup))} if provider == "tr.menu" else rows.TRAINING
