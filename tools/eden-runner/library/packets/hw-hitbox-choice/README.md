@@ -30,8 +30,8 @@ For a fullscreen Eden run on a dedicated display, set the documented instance op
 To prepare an Eden packet from this checkout, run this from the playbook root.
 Use a **new** output directory, the source tree and full commit for your release,
 its NRO SHA-256, and the matching 21-plugin card pins. `CARD-PINS.json` is
-the packet author's lineup file. Check that its `plugins` array pins the same
-files as the prepared Eden configuration. Use the instance key from that
+the packet author's lineup file. Check that its `plugins` object maps each NRO filename
+to the SHA-256 in the prepared Eden configuration. Use the instance key from that
 configuration in place of `offline` if it differs.
 
 ```text
