@@ -1,5 +1,5 @@
 """Offline checks for the shield readout and Deluxe shortcut procedures."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import sys
 import unittest
@@ -10,6 +10,7 @@ for name in ("tr-smoke", "hw-cpu-vis"):
     sys.path.insert(0, str(PACKETS / name))
 
 import rows_menu_b3 as rows
+import rows_timing
 
 
 class ShieldReadoutTests(unittest.TestCase):
@@ -46,6 +47,52 @@ class ShieldReadoutTests(unittest.TestCase):
                     binding.assert_called_once_with(ctx, "attack")
                 else:
                     binding.assert_not_called()
+
+    def test_partial_shield_roster_setup_returns_to_the_admitted_fixture(self):
+        ctx = Mock()
+        baseline = [1, 0]
+        with (patch.object(rows, "roles", return_value=[{}, {"kind": 6}]) as roles,
+              patch.object(rows, "settings", side_effect=[{"cpu_character": baseline},
+                                                         {"cpu_character": [0, 1]},
+                                                         {"cpu_character": baseline}]),
+              patch.object(rows.routes, "_roster_value", return_value=baseline) as admitted,
+              patch.object(rows, "select_train", side_effect=RuntimeError("lost CSS witness")) as start,
+              patch.object(rows.routes, "reach_training") as recover,
+              patch.object(rows.routes, "set_cpu") as restore,
+              self.assertRaisesRegex(RuntimeError, "lost CSS witness")):
+            rows.on_shield_timing(ctx)
+        admitted.assert_called_once_with({"menu": {"cpu_character": baseline}}, "cpu_character", 6)
+        start.assert_called_once_with(ctx, "Training", ("Mario", "Mario"))
+        recover.assert_called_once_with(ctx, p1="Pikachu", cpu="Link", stage="Battlefield", cap=210)
+        restore.assert_called_once_with(ctx, "Link")
+        self.assertEqual(roles.call_count, 3)
+
+    def test_partial_shield_speed_setup_recovers_before_returning_roster(self):
+        ctx = Mock()
+        baseline = [1, 0]
+        events = []
+
+        def partial_speed(_ctx, _direction, _expect, on_open=None):
+            if on_open:
+                on_open()
+            raise RuntimeError("lost speed witness")
+
+        with (patch.object(rows, "roles", return_value=[{}, {"kind": 6}]),
+              patch.object(rows, "settings", return_value={"cpu_character": baseline}),
+              patch.object(rows.routes, "_roster_value", return_value=baseline),
+              patch.object(rows, "select_train"),
+              patch.object(rows, "taking", return_value=nullcontext(({"samples": {}}, Mock()))),
+              patch.object(rows, "restoring", return_value=nullcontext(Mock())),
+              patch.object(rows_timing, "speed", side_effect=partial_speed),
+              patch.object(rows, "speed", side_effect=partial_speed, create=True),
+              patch.object(rows_timing, "normal_speed", side_effect=lambda *_a, **_kw: events.append("x1")) as normal,
+              patch.object(rows.routes, "reach_training", side_effect=lambda *_a, **_kw: events.append("roster")),
+              patch.object(rows, "reset") as start_move,
+              self.assertRaisesRegex(RuntimeError, "lost speed witness")):
+            rows.on_shield_timing(ctx)
+        normal.assert_called_once_with(ctx, restore=True)
+        self.assertEqual(events, ["x1", "roster"])
+        start_move.assert_not_called()
 
 
 class DeluxeInputTests(unittest.TestCase):

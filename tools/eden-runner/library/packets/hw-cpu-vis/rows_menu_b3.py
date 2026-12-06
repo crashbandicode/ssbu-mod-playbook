@@ -6,14 +6,15 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from native import (DISPLAY, action_button, action_positions, approach, held,
+from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, held,
                     observe, reset, restoring, roles, select_train, settings,
-                    speed, state, taking, tap, tap_action)
+                    state, taking, tap, tap_action)
 import predicates as p
 import routes
 from rows_cpu import quiet_options
 from rows_display import INPUT_DISPLAY, aimed
 from rows_grid import SMASH_SEGMENTS, smash_segment
+from rows_timing import quarter
 
 
 TRAINING = {"screen": "training", "pause.open": "no", "input.owner": "native"}
@@ -89,15 +90,18 @@ def on_shield_timing(ctx):
     """Capture three actual shield contacts for reading the numeric native strip."""
     fighters = ("Mario", "Mario")
     read = partial(roles, ctx, "Training", fighters)
-    select_train(ctx, "Training", fighters)
+    _, cpu = roles(ctx)
+    original = settings(ctx)
+    baseline_cpu = routes._roster_value({"menu": original}, "cpu_character", cpu["kind"])
+    p.require(sum(baseline_cpu) == 1, "the roster route cannot restore inherited CPU form or weights")
     try:
+        select_train(ctx, "Training", fighters)
         with taking(ctx, "frame-advantage-on-shield", 175) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             adjust("shield_state", (2,), "list", labels=("None", "Infinite", "Hold", "Constant"))
             adjust("input_display_strip", (1,), "list", DISPLAY, INPUT_DISPLAY)
             adjust("frame_advantage", (0,), "toggle", DISPLAY)
-            proof["quarter"] = speed(ctx, "left", .25)
-            try:
+            with quarter(ctx):
                 proof["shield_contacts"] = {}
                 for label, move in MOVES:
                     reset(ctx, read)
@@ -112,10 +116,14 @@ def on_shield_timing(ctx):
                     proof["shield_contacts"][label] = shield_contact(samples, move)
                     mark(f"{label} native on-shield readout")
                     time.sleep(.8)
-            finally:
-                proof["normal"] = speed(ctx, "right", 1)
     finally:
-        select_train(ctx)
+        # A partial roster change may leave the game on CSS.
+        routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=210)
+        roles(ctx)
+        if settings(ctx)["cpu_character"] != baseline_cpu:
+            routes.set_cpu(ctx, P1_CPU[1])
+        p.require(settings(ctx)["cpu_character"] == baseline_cpu, "CPU selection did not return to its saved baseline")
+        roles(ctx)
     return proof
 
 
