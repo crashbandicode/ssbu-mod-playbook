@@ -8,48 +8,59 @@ from PIL import Image
 from hw_recordings import save
 
 
-# Native 1280x720 Deluxe panel. Compare the title, the selected > P1, and its value.
-PAGE = (1016, 1, 1182, 35)
-TITLE = (2, 1, 48, 12)
-FOCUS = (8, 20, 17, 30)
-P1_LABEL = (20, 19, 36, 31)
-VALUE = (112, 19, 158, 31)
+STATES = ("Player", "CPU")
 REFERENCES = {
-    "Player": "2d72c4bf04266143d987b5793b59f1694127812409a4fa3d575ca1b4695ae1c2",
-    "CPU": "15bf572053e0d24575d385385360e78cedd3c3b9d7b729cd6f1bacc638eabca6",
+    (1280, 720): {
+        "panel": (1016, 1, 1182, 35),
+        "regions": {
+            "title": (2, 1, 48, 12),
+            "focus": (8, 20, 17, 30),
+            "p1": (20, 19, 36, 31),
+            "value": (112, 19, 158, 31),
+        },
+        "states": {
+            "Player": ("pilot-page-player.png", "2d72c4bf04266143d987b5793b59f1694127812409a4fa3d575ca1b4695ae1c2"),
+            "CPU": ("pilot-page-cpu.png", "15bf572053e0d24575d385385360e78cedd3c3b9d7b729cd6f1bacc638eabca6"),
+        },
+    },
 }
 
 
-def mismatch(left, right, box):
-    # Reuse the Pilot page classifier's luminance cutoff and per-region limits.
-    a = left.crop(box).tobytes()
-    b = right.crop(box).tobytes()
-    return sum((x >= 180) != (y >= 180) for x, y in zip(a, b)) / len(a)
+def regions(image, boxes):
+    return {name: image.crop(box).tobytes() for name, box in boxes.items()}
 
 
-def identify(frame, refs):
-    if frame.width * 9 != frame.height * 16:
-        raise ValueError("CPU Pilot requires a 16:9 game still")
-    panel = frame.convert("L").resize((1280, 720), Image.Resampling.BOX).crop(PAGE)
-    scores = {name: mismatch(panel, ref, VALUE) for name, ref in refs.items()}
-    best, other = sorted(scores, key=scores.get)
-    anchors = [mismatch(panel, refs[best], box) for box in (TITLE, FOCUS, P1_LABEL)]
-    if max(anchors) > 0.02 or scores[best] > 0.015 or scores[other] - scores[best] < 0.035:
-        return None, scores, anchors
-    return best, scores, anchors
+def identify(frame):
+    registration = REFERENCES.get(frame.size)
+    if registration is None:
+        width, height = frame.size
+        raise RuntimeError(f"No registered CPU Pilot references for game viewport {width}x{height}")
+
+    panel = frame.convert("RGB").crop(registration["panel"])
+    boxes = registration["regions"]
+    live = regions(panel, boxes)
+    refs = {}
+    for state in STATES:
+        filename, digest = registration["states"][state]
+        data = Path(__file__).with_name("refs").joinpath(filename).read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise RuntimeError(f"CPU Pilot {state} reference digest changed")
+        with Image.open(BytesIO(data)) as source:
+            if source.size != panel.size:
+                raise RuntimeError(f"CPU Pilot {state} reference has the wrong crop size")
+            refs[state] = regions(source.convert("RGB"), boxes)
+
+    if refs["Player"]["value"] == refs["CPU"]["value"]:
+        raise RuntimeError("CPU Pilot references do not distinguish Player from CPU")
+    matches = {name: {region: pixels == expected[region] for region, pixels in live.items()}
+               for name, expected in refs.items()}
+    exact = [name for name, result in matches.items() if all(result.values())]
+    return (exact[0] if len(exact) == 1 else None), matches
 
 
 def require_page(ctx, state, view):
-    if state not in REFERENCES:
+    if state not in STATES:
         raise ValueError(state)
-    refs = {}
-    for name, digest in REFERENCES.items():
-        path = Path(__file__).parent / "refs" / ("pilot-page-" + name.lower() + ".png")
-        data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise RuntimeError("CPU Pilot page reference changed: " + name)
-        with Image.open(BytesIO(data)) as source:
-            refs[name] = source.convert("L")
     if view.page != "cpu-pilot":
         raise RuntimeError(f"Expected the native CPU Pilot page, observed {view.page}")
     still, receipt = view.shot, view.still
@@ -57,9 +68,10 @@ def require_page(ctx, state, view):
     if receipt.get("sha256") != hashlib.sha256(data).hexdigest():
         raise RuntimeError("The owned CPU Pilot still changed after observation")
     with Image.open(BytesIO(data)) as image:
-        identity, scores, anchors = identify(image, refs)
+        viewport = image.size
+        identity, matches = identify(image)
     save(ctx, "focused-pilot-" + state.lower(), {"still": str(still), "observed": identity,
-         "state": state, "title_and_focus": anchors, "scores": scores, "receipt": receipt})
+         "state": state, "viewport": viewport, "exact_crops": matches, "receipt": receipt})
     if identity != state:
-        raise RuntimeError(f"Focused CPU Pilot P1 row required {state}, read {identity}: {scores}, {anchors}")
+        raise RuntimeError(f"Focused CPU Pilot P1 row required {state}, read {identity}: {matches}")
     return receipt
