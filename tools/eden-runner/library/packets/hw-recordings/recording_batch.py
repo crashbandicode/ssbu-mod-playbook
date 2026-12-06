@@ -85,8 +85,19 @@ def reserve(ctx, label, paths, originals):
     write(ctx, batch)
 
 
-def readback(ctx, paths):
+def readback(ctx, paths, *, expected=None, validate=None):
     batch = load(ctx)
+    paths = tuple(paths)
+    if expected is not None and expected.keys() != set(paths):
+        raise ValueError("Expected bytes must cover every recording output")
+    defer_claim = expected is not None or validate is not None
+
+    def claim(path, raw):
+        batch["files"][path].update(state="created", bytes=len(raw), preclose_sha=hashlib.sha256(raw).hexdigest())
+        if path != "recording-index.json":
+            mark_shared(ctx, {path: batch["files"][path]["preclose_sha"]})
+        write(ctx, batch)
+
     data = {}
     for path in paths:
         if path not in batch["files"]:
@@ -99,10 +110,17 @@ def readback(ctx, paths):
         if raw is None:
             raise RuntimeError(f"Native action did not create reserved {path}")
         data[path] = raw
-        batch["files"][path].update(state="created", bytes=len(raw), preclose_sha=hashlib.sha256(raw).hexdigest())
-        if path != "recording-index.json":
-            mark_shared(ctx, {path: batch["files"][path]["preclose_sha"]})
-        write(ctx, batch)
+        if not defer_claim:
+            claim(path, raw)
+    if expected is not None:
+        for path, raw in data.items():
+            if raw != expected[path]:
+                raise RuntimeError(f"Recording output changed before custody readback: {path}")
+    if validate is not None:
+        validate(data)
+    if defer_claim:
+        for path, raw in data.items():
+            claim(path, raw)
     files = batch["files"]
     if any(v.get("bytes", 0) > 256 * 1024 for v in files.values()) or sum(asset_sizes(files).values()) > 2 * 1024**2:
         raise RuntimeError("Recording size exceeded the batch limit; output hashes retained for cleanup")
