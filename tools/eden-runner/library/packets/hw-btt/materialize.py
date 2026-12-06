@@ -1,8 +1,11 @@
 """Bind the BTT subset of the shared native smoke to an admitted session."""
 import argparse
+from copy import deepcopy
+import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -16,6 +19,32 @@ TRAINING_ROOMS = "6ec21e7ecfe22ffcedef3c0bb9a78050063c7469964ec916cc6e9816096aba
 BRIDGE = "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b"
 BRIDGE_SOURCE = "45d142daaabc51596fdac8402fca1baed774867b"
 SOURCE = "ceea2a5432b5149a0671c0ad7818e8c949f73f55"
+
+
+PANEL_SOURCE = "a0ce2f68b8650428d9dc1a85772720808716477a"
+PANEL_NRO = "53e4e4746a234ba6407a8feb523229eb0581b6757ce042375b6d9bfdea4d6ba9"
+PANEL_ELF = "44d39d7691575977bc170a0be5bfd6ec47bc283ea29556920a4141d0681a5b51"
+PANEL_FILES = {
+    "card-pins.json": "c9710644ebc84fc463e06373d147f440520c18164068cef29fd5229d9e2123e5",
+    "room-item-trace-contract.json": "32cdb994ff8284986769e8ab38e1cb12337222fc15d10f899b9922fb5f599a4d",
+    "room-item-trace-samples.json": "f8a684e8731cec6e10b93fc8a2ace1d6e1324d5717a5edb06d0b1ea58e1725b6",
+}
+
+
+def panel_inputs(tree, bridge_tree, nro, elf):
+    for path, expected in ((tree, PANEL_SOURCE), (bridge_tree, BRIDGE_SOURCE)):
+        if path is None or not path.is_dir():
+            raise ValueError(f"Panel fixture requires the clean source checkout {expected}")
+        git = ["git", "-C", str(path)]
+        if (subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip() != expected
+                or subprocess.check_output([*git, "status", "--porcelain"])):
+            raise ValueError(f"Panel fixture needs clean source at {expected}: {path}")
+    assets = HERE / "solo-panel-v053"
+    inputs = [(assets / name, digest) for name, digest in PANEL_FILES.items()]
+    for path, digest in [*inputs, (nro, PANEL_NRO), (elf, PANEL_ELF)]:
+        if path is None or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Missing or mismatched registered panel fixture input: {path}")
+    return assets
 
 
 def supplemental(row_id, effect, state, minutes):
@@ -75,6 +104,66 @@ def project(plan, instance, *, hardware=False):
         state = row["end"]
     return {**plan, "native_settings_only": True, "about": "Native BTT parity, using the shared smoke controller and capture backend.",
             "rows": rows}
+
+
+def solo_final_project(plan, instance):
+    """One scoped solo follow-up, with read-only recovery gates between independent rows."""
+    by_id = {row["id"]: row for row in plan["rows"]}
+    training, entry, panel, motion, returning, items = (by_id[name] for name in (
+        "training", "solo-room-entry", "solo-room-panel", "solo-room-motion", "solo-room-return", "solo-room-items"))
+    leave = supplemental("solo-room-leave", "run", "stock-main-after-room", 6)
+    leave["steps"][0].update(run="smoke_room.py:depart", effect=True)
+    leave.pop("outcome")
+    reentry = supplemental("solo-room-items-entry", "run", "solo-room-items-idle", 6)
+    reentry["steps"][0].update(run="smoke_room.py:enter", args={"reenter": True})
+    panel["steps"][0]["args"] = {"qualified_chain": True}
+    motion["steps"][0]["args"].update(after_controls=True, separate_leave=True)
+    motion["end"] = "solo-room-motion-restored"
+    returning["steps"][0]["args"] = {"separate_leave": True}
+    items["steps"][0]["args"] = {"traced_reentry": True}
+    panel["on_failure"] = motion["on_failure"] = "continue"
+    motion["recover"] = [{"run": "smoke_room.py:after_panel", "check": True}]
+    leave["recover"] = [{"run": "smoke_room.py:after_motion", "check": True}]
+    for row, handback in ((motion, "after_panel"), (leave, "after_motion")):
+        row["start_gate"] = "settled-solo-host"
+        row["steps"].insert(0, {"run": f"smoke_room.py:{handback}", "check": True})
+    gates = {**plan.get("gates", {}), "settled-solo-host": {
+        "kind": "state", "provider": "ssbu.ui", "cap": 8, "where": {
+            "screen": "ldn.waiting", "ldn.role": "host", "ldn.net.nodes": "1/8",
+            "ldn.request_pending": "no", "observation.active": "yes",
+            "input.owner": "native", "input.ready": "yes", "dialog": "none",
+        },
+    }}
+    rows = [training, entry, panel, motion, leave, returning, reentry, items]
+    state = plan["start"]
+    for row in rows:
+        row.update(start=state, on=instance)
+        state = row["end"]
+    return {**plan, "rows": rows, "gates": gates}
+
+
+def solo_panel_fixture_project(plan, instance):
+    """Independently prove Return, then Panel and Items in the newly admitted room."""
+    projected = solo_final_project(deepcopy(plan), instance)
+    by_id = {row["id"]: row for row in projected["rows"]}
+    leave, panel, items = (by_id[name] for name in ("solo-room-leave", "solo-room-panel", "solo-room-items"))
+    leave.pop("recover")
+    leave["steps"][0] = {"run": "smoke_room.py:before_return", "check": True}
+    panel["steps"][0]["args"]["reenter"] = True
+    for row in (panel, items):
+        row["start_gate"] = "settled-solo-host"
+    handback = {"run": "smoke_room.py:after_panel", "check": True, "args": {"reenter": True}}
+    items["steps"].insert(0, handback.copy())
+    items["recover"] = [handback]
+
+    rows = [by_id[name] for name in (
+        "training", "solo-room-entry", "solo-room-leave", "solo-room-return",
+        "solo-room-items-entry", "solo-room-panel", "solo-room-items")]
+    state = plan["start"]
+    for row in rows:
+        row["start"] = state
+        state = row["end"]
+    return {**projected, "rows": rows}
 
 
 def cold_project(plan, instance, mode, layout_path, save_id, control_id):
@@ -149,12 +238,22 @@ def solo_project(plan, instance, mode, combo_path=None, follow_big=False, solo_e
             "segments": segments, "rows": selected}
 
 
-def materialize(out, instance, tree, *, commit=SOURCE, nro_sha256=TRAINING_ROOMS, pins=None,
+def materialize(out, instance, tree, *, commit=None, nro_sha256=None, pins=None,
                 release_nro=None, release_elf=None,
                 room_port=None, hardware=False, include_gamecube=False, cold=None,
                 cold_layout="layouts/layout-1-battlefield.json", cold_save="save-1", cold_control_save="save-2",
                 solo=None, solo_combo=None, solo_follow_big=False, solo_eggs=False,
-                bridge_tree=None, bridge_pin=None):
+                bridge_tree=None, bridge_pin=None, solo_panel_fixture=False):
+    if solo_panel_fixture:
+        if (hardware or solo or cold or include_gamecube or solo_eggs or solo_combo or solo_follow_big
+                or bridge_pin or pins or commit or nro_sha256 or room_port is None):
+            raise ValueError("The Eden panel fixture needs a room port and its registered release and lineup")
+        assets = panel_inputs(tree, bridge_tree, release_nro, release_elf)
+        commit, nro_sha256, pins = PANEL_SOURCE, PANEL_NRO, assets / "card-pins.json"
+    if commit is None:
+        commit = SOURCE
+    if nro_sha256 is None:
+        nro_sha256 = TRAINING_ROOMS
     if (solo and (cold or include_gamecube)) or (solo_combo is not None or solo_follow_big) and solo != "first" or solo_eggs and solo is None:
         raise ValueError("Solo room, cold BTT and GameCube selections are separate")
     if solo_eggs:
@@ -179,6 +278,14 @@ def materialize(out, instance, tree, *, commit=SOURCE, nro_sha256=TRAINING_ROOMS
         include_gamecube=include_gamecube,
     )
     plan = project(plan, instance, hardware=hardware)
+    if solo_panel_fixture:
+        plan = solo_panel_fixture_project(plan, instance)
+        plan["about"] = "Independent native Training Return before the same-boot re-entry, stock Panel and traced Items."
+        plan["target"].update(bridge={"tree": str(bridge_tree.resolve()), "commit": BRIDGE_SOURCE},
+                              bridge_sha256=BRIDGE)
+        for name in ("room-item-trace-contract.json", "room-item-trace-samples.json"):
+            (out / name).write_bytes((assets / name).read_bytes())
+        (out / "room_item_trace.py").write_bytes((HERE / "room_item_trace.py").read_bytes())
     if solo is not None:
         plan = solo_project(plan, instance, solo, solo_combo, solo_follow_big, solo_eggs)
         donors = {HERE: ("solo_room_effects.py",),
@@ -224,8 +331,8 @@ if __name__ == "__main__":
     cli.add_argument("out", type=Path)
     cli.add_argument("--instance", required=True)
     cli.add_argument("--tree", type=Path, required=True)
-    cli.add_argument("--commit", default=SOURCE, help="Full TrainingRooms source commit")
-    cli.add_argument("--nro-sha256", default=TRAINING_ROOMS, help="Matching release NRO SHA-256")
+    cli.add_argument("--commit", help="Full TrainingRooms source commit")
+    cli.add_argument("--nro-sha256", help="Matching release NRO SHA-256")
     cli.add_argument("--pins", type=Path, help="Staged card-pins.json for the common 21-plugin lineup")
     cli.add_argument("--release-nro", type=Path)
     cli.add_argument("--release-elf", type=Path)
@@ -236,10 +343,11 @@ if __name__ == "__main__":
     cli.add_argument("--cold-layout", default="layouts/layout-1-battlefield.json")
     cli.add_argument("--cold-save", default="save-1")
     cli.add_argument("--cold-control-save", default="save-2")
+    cli.add_argument("--solo-panel-fixture", action="store_true", help="Return-first Eden room fixture on v0.5.3")
     cli.add_argument("--solo", choices=("first", "big"))
     cli.add_argument("--solo-combo", help="Declared compatible Mario Combo, e.g. combos/combo-1.json")
     cli.add_argument("--solo-follow-big", action="store_true")
     cli.add_argument("--solo-eggs", action="store_true")
-    cli.add_argument("--bridge-tree", type=Path, help="pinned bridge source for solo Eggs")
+    cli.add_argument("--bridge-tree", type=Path, help="pinned bridge source for solo Eggs or the Return-first panel fixture")
     cli.add_argument("--bridge-pin", type=Path, help="optional exact bridge release override for solo Eggs")
     materialize(**vars(cli.parse_args()))
