@@ -159,10 +159,86 @@
       ]
     },
     {
+      "id": "recording-hot-five",
+      "variant_of": "recording-popup-roles",
+      "role": "test",
+      "on": "offline",
+      "start": "battlefield-training",
+      "end": "recording-hot-tested",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "macros/macro-1.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "macros/macro-2.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "macros/macro-3.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "macros/macro-4.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "macros/macro-5.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "macros/macro-6.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "saves/macro-1-start.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "saves/macro-2-start.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "saves/macro-3-start.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "saves/macro-4-start.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "saves/macro-5-start.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "saves/macro-6-start.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_hot.py:hot_five",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
       "id": "recording-first-reminder",
       "on": "offline",
       "role": "test",
-      "start": "battlefield-training",
+      "start": "recording-hot-tested",
       "end": "player-library-fixture",
       "on_failure": "stop",
       "budget_min": 5,
