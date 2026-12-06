@@ -10,7 +10,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
-from recording_batch import apply_index_uses, index_doc, selection_uses
+from recording_batch import index_doc, selection_uses
 from hw_recordings import file_bytes, index, menu, pair, save, set_role, take, training
 from record_file import macros, restore_active as restore_roles
 from record_notices import owned_bytes
@@ -80,8 +80,8 @@ def admitted_index(ctx):
 def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False, restore=None):
     raw = file_bytes(ctx, batch.INDEX, missing=True)
     if raw is None:
+        batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
         raise RuntimeError("No recording index after the native placement action")
-    current = index_doc(raw)
     expected = deepcopy(before)
     updates = {}
     if notice or recording is not None:
@@ -95,9 +95,8 @@ def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False,
     if restore is not None and restore != expected["active"]:
         expected["active"] = restore
         updates = selection_uses(expected, expected["bound_save"])
-    apply_index_uses(expected, current, updates)
-    if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
-        raise RuntimeError("Recording index changed outside the qualified placement action")
+    batch.verify_index_transition(ctx, raw, expected, "Recording index changed outside the qualified placement action",
+                                  uses=updates)
     batch.index_receipt(ctx, ROW, expected=raw)
 
 

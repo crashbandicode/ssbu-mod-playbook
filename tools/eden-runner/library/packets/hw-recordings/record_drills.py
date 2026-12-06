@@ -187,13 +187,12 @@ def saved(ctx):
 def confirm_grade_selection(ctx, before, observe):
     raw = file_bytes(ctx, batch.INDEX, missing=True)
     if raw is None:
+        batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
         raise RuntimeError("No recording index after the native Drill selection")
-    current = batch.index_doc(raw)
     expected = deepcopy(before)
     # Reselecting the existing Drill republishes the same active roles and binding.
-    batch.apply_index_uses(expected, current, batch.selection_uses(expected, expected["bound_save"]))
-    if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
-        raise RuntimeError("The recording index changed outside the qualified Drill selection")
+    batch.verify_index_transition(ctx, raw, expected, "The recording index changed outside the qualified Drill selection",
+                                  uses=batch.selection_uses(expected, expected["bound_save"]))
     observe()
     batch.index_receipt(ctx, "recording-combo-grade", expected=raw)
 

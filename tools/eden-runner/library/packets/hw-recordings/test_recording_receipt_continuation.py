@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -26,6 +27,7 @@ class FirstReminderReceipt(unittest.TestCase):
         for case in ("restored", "foreign", "repeat-failure"):
             with self.subTest(case=case), ExitStack() as stack:
                 ctx = Mock()
+                ctx.runner.session_checks.directory = Path(self.enterContext(TemporaryDirectory()))
                 initial = {"active": {"player": None, "cpu": None}, "loop": {"player": 3, "cpu": 5}}
                 recorded = {**initial, "active": {"player": "take", "cpu": None}, "chord_notice_seen": True,
                             "last_used": {"save": {"start": 10}, "macro": {"take": 12}},
@@ -77,6 +79,9 @@ class FirstReminderReceipt(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "outside the first-reminder Loop restoration"):
                         notices.first_reminder(ctx)
                     self.assertEqual(receipt.call_args_list, [recorded_receipt])
+                    collision = ctx.runner.session_checks.directory / "pre-dispatch-collisions.json"
+                    self.assertEqual(json.loads(collision.read_bytes())[notices.batch.INDEX],
+                                     [hashlib.sha256(restored).hexdigest()])
                 else:
                     with self.assertRaisesRegex(RuntimeError, "reminder appeared again") as error:
                         notices.first_reminder(ctx)
@@ -91,6 +96,7 @@ class ComboGradeReceipt(unittest.TestCase):
         for case in ("confirmed", "wrong-focus", "foreign-file", "foreign-index"):
             with self.subTest(case=case):
                 ctx, io, observe = Mock(), Mock(), Mock()
+                ctx.runner.session_checks.directory = Path(self.enterContext(TemporaryDirectory()))
                 key, path = "combo-1", "combos/combo-1.json"
                 combo = b'{"name":"Owned Combo"}'
                 sha = hashlib.sha256(combo).hexdigest()
@@ -138,6 +144,9 @@ class ComboGradeReceipt(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "lost its focus|changed before selection|outside the qualified"):
                             drills.activate_grade_drill(ctx, key, origin.values, sha, observe)
                         receipt.assert_not_called()
+                        if case == "foreign-index":
+                            collision = ctx.runner.session_checks.directory / "pre-dispatch-collisions.json"
+                            self.assertEqual(json.loads(collision.read_bytes())[drills.batch.INDEX], [hashlib.sha256(live_raw).hexdigest()])
                 expected_presses = 1 if case in ("wrong-focus", "foreign-file") else 2
                 self.assertEqual(ctx.press.call_args_list, [call("a", 88)] * expected_presses)
                 io.cursor.close.assert_called_once_with()

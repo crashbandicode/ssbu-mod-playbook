@@ -97,21 +97,27 @@ def apply_index_uses(expected, actual, updates):
         expected["hot"][kind] = sorted(uses, key=lambda item: (-uses[item], item))[:5]
 
 
-def recorded_index(ctx, before, raw, role, key, start):
-    """Require the native Record transition, including the other role and all untouched fields."""
+def verify_index_transition(ctx, raw, expected, reason, *, uses=None):
+    """Preserve a rejected native index so stopped checkout cannot overwrite it."""
     try:
         current = index_doc(raw)
-        expected = deepcopy(before)
-        expected["chord_notice_seen"] = True
-        expected["active"][role] = key
-        apply_index_uses(expected, current, {("save", start): 0, ("macro", key): 2})
+        if uses:
+            apply_index_uses(expected, current, uses)
         if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
-            raise RuntimeError("Recording index changed outside the qualified native Record action")
+            raise RuntimeError(reason)
     except Exception:
-        # A rejected native read must survive stopped checkout, including malformed payloads.
         protect_pre_dispatch(ctx, INDEX, raw)
         raise
     return current
+
+
+def recorded_index(ctx, before, raw, role, key, start):
+    """Require the native Record transition, including the other role and all untouched fields."""
+    expected = deepcopy(before)
+    expected["chord_notice_seen"] = True
+    expected["active"][role] = key
+    return verify_index_transition(ctx, raw, expected, "Recording index changed outside the qualified native Record action",
+                                   uses={("save", start): 0, ("macro", key): 2})
 
 
 def selection_uses(state, bound_save):

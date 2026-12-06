@@ -170,6 +170,21 @@ class RecordingNotices(unittest.TestCase):
         remember.assert_called_once_with(ctx, "player", "owned")
         self.assertEqual(result["original_popup_role"], original_role)
 
+    def test_missing_start_preserves_a_rejected_bound_save_clock(self):
+        from tempfile import TemporaryDirectory
+
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        ctx = Mock()
+        ctx.runner.session_checks.directory = directory
+        prior = rows.batch.index_doc(b'{"active":{"player":"take"}}')
+        raw = json.dumps({**prior, "last_used": {"macro": {"take": 100}, "save": {"start": 101}},
+                          "hot": {"macro": ["take"], "save": ["start"]}}).encode()
+        with (patch.object(rows, "file_bytes", return_value=raw),
+              self.assertRaisesRegex(RuntimeError, "native use timestamps")):
+            rows.verify_missing_start_index(ctx, prior, bound=None, player_loop=1, selected_save="start")
+        receipt = json.loads((directory / "pre-dispatch-collisions.json").read_bytes())
+        self.assertEqual(receipt, {rows.batch.INDEX: [hashlib.sha256(raw).hexdigest()]})
+
     def test_unowned_or_unselected_donor_stops_before_delete(self):
         ctx = Mock()
         with patch.object(rows, "training"), patch.object(rows, "training_epoch", return_value=nullcontext(Mock())), \

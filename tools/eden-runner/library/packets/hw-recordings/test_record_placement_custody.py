@@ -362,6 +362,7 @@ class PlacementIndex(unittest.TestCase):
 
     def test_record_receipt_requires_the_exact_native_role_and_two_recency_entries(self):
         ctx = Mock()
+        ctx.runner.session_checks.directory = Path(self.enterContext(TemporaryDirectory()))
         for source in (None, {"active": {"cpu": "held"}, "hot": {"combo": ["drill"]}, "bound_save": "old"}):
             prior = placement.index_doc(self.raw(source) if source is not None else None)
             written = deepcopy(prior)
@@ -403,6 +404,7 @@ class PlacementIndex(unittest.TestCase):
 
     def test_loop_play_and_cleanup_only_admit_the_native_delta(self):
         ctx = Mock()
+        ctx.runner.session_checks.directory = Path(self.enterContext(TemporaryDirectory()))
         prior = placement.index_doc(self.raw({
             "loop": {"player": 2, "cpu": 5}, "active": {"player": "take", "cpu": "held"},
             "bound_save": "old", "drill": {"kind": "combo", "id": "foreign-drill"},

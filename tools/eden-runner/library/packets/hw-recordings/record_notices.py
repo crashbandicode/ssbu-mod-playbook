@@ -103,15 +103,15 @@ def first_reminder(ctx):
                     if time.monotonic() >= end:
                         raise RuntimeError("The stationary single playback did not end")
                 observe()
-                playing = batch.index_doc(file_bytes(ctx, batch.INDEX))
+                raw = file_bytes(ctx, batch.INDEX)
                 expected = {**recorded, "loop": {**recorded["loop"], "player": 1}}
-                if json.dumps(playing, sort_keys=True) != json.dumps(expected, sort_keys=True):
-                    raise RuntimeError("The recording index changed outside the qualified repeat playback")
+                batch.verify_index_transition(ctx, raw, expected,
+                                              "The recording index changed outside the qualified repeat playback")
                 cue("repeat-complete")
             observe()
             raw = file_bytes(ctx, batch.INDEX)
-            if json.dumps(batch.index_doc(raw), sort_keys=True) != json.dumps(recorded, sort_keys=True):
-                raise RuntimeError("The recording index changed outside the first-reminder Loop restoration")
+            batch.verify_index_transition(ctx, raw, recorded,
+                                          "The recording index changed outside the first-reminder Loop restoration")
             observe()
             label = "first-reminder-loop-restored" if recorded["loop"]["player"] != 1 else "repeat-play"
             batch.index_receipt(ctx, label, expected=raw)
@@ -199,14 +199,12 @@ def restore_binding(ctx, names, original):
 
 def verify_missing_start_index(ctx, before, *, bound, player_loop, selected_save):
     raw = file_bytes(ctx, batch.INDEX)
-    actual = batch.index_doc(raw)
     expected = deepcopy(before)
     expected["bound_save"] = bound
     expected["loop"]["player"] = player_loop
-    if selected_save is not None:
-        batch.apply_index_uses(expected, actual, batch.selection_uses(expected, selected_save))
-    if json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):
-        raise RuntimeError("Recording index changed outside the qualified missing-start action")
+    uses = batch.selection_uses(expected, selected_save) if selected_save is not None else None
+    actual = batch.verify_index_transition(ctx, raw, expected,
+                                           "Recording index changed outside the qualified missing-start action", uses=uses)
     return raw, actual
 
 
