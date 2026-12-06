@@ -164,6 +164,7 @@ class ColdBttCustody(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "distinct boot"):
                 cold_btt.admit_cold_pair(self.ctx, self.flow, setter, layout, "save-1", "save-2")
             setter["boot"] = "earlier"
+            setter["authored_geometry"] = {"boot": "earlier"}
             history = {path: {"boot": "earlier", "preclose_sha": digest} for path, digest in expected.items()}
             history["saves/save-2.json"]["boot"] = "different-unowned-boot"
             (Path(temp) / "row-hashes.json").write_text(json.dumps({"cold-btt-set": history}))
@@ -180,13 +181,14 @@ class ColdBttCustody(unittest.TestCase):
                         "save-2": native_save("Save 2", x=20)}
         layout = "layouts/layout-1-battlefield.json"
         files = {cold_btt.save_path(name): json.dumps(doc).encode() for name, doc in flow.records.items()}
-        files.update({layout: b"cold layout bytes", "save_states.json": b"cold numbered bytes"})
+        files.update({layout: b'{"name":"Layout 1"}', "save_states.json": b"cold numbered bytes"})
         digests = {path: cold_btt.course_io.digest(raw) for path, raw in files.items()}
         flow.catalog = {path: digest for path, digest in digests.items() if path.startswith("saves/")}
         flow.io.observed_file.side_effect = lambda _, name, **kw: files.get(name)
         setter = {"boot": "earlier", "binding_before": "original", "binding_before_close": "save-2",
                   "save_digests": {name: digests[cold_btt.save_path(name)] for name in ("save-1", "save-2")},
-                  "owned_layout": {"sha256": digests[layout]},
+                  "authored_geometry": {"boot": "earlier"},
+                  "owned_layout": {"path": layout, "layout": json.loads(files[layout]), "sha256": digests[layout]},
                   "save_b": {"numbered": {"boot": "earlier", "sha256": digests["save_states.json"]}}}
         with TemporaryDirectory() as temp:
             flow.checkout = Path(temp)

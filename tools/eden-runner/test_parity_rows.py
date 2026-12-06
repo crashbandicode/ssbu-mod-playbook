@@ -334,7 +334,7 @@ class ParityRows(unittest.TestCase):
         name = "layouts/layout-1-battlefield.json"
         primary = disk.root / name
         primary.parent.mkdir(parents=True)
-        old, partial = b"earlier accepted layout", b"partial recency write"
+        old, partial = b'{"used":2,"stage":0}', b"partial recency write"
         primary.write_bytes(old)
         course_io.mark(self.ctx, name, course_io.digest(old))
         with patch.object(course_io, "file_bytes", return_value=None):
@@ -342,7 +342,14 @@ class ParityRows(unittest.TestCase):
         tmp, bak = (disk.root / path for path in course_io.companions(name))
         tmp.write_bytes(partial)
         primary.rename(bak)
-        restore(disk, baseline, terminal_footprint(baseline, root))
+        from console_rows import terminal_file_claims, terminal_layout_loads
+        claims = terminal_file_claims(root)
+        with self.assertRaisesRegex(RuntimeError, "missing for claimed Layout"):
+            restore(disk, baseline, terminal_footprint(baseline, root), claimed_files=claims)
+        course_io.arm_layout_load(self.ctx, name, old)
+        for _ in range(2):
+            restore(disk, baseline, terminal_footprint(baseline, root), claimed_files=claims,
+                    pending_loads=terminal_layout_loads(root))
         self.assertEqual(inventory(disk), original)
         archive = baseline / "terminal-removed" / "layouts"
         self.assertEqual((archive / tmp.name).read_bytes(), partial)

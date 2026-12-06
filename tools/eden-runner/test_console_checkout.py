@@ -471,10 +471,15 @@ class BaselineTests(unittest.TestCase):
             fixtures.restore(self.disk, self.data, {})
         self.assertEqual((self.sd / "settings.json").read_bytes(), b"changed")
 
-    def test_declared_original_and_closed_new_bytes_restore_without_matching_bridge_receipt(self):
-        (self.sd / "layouts/b.json").write_bytes(b"closed bytes")
-        fixtures.record_owned(self.data, "save", "layouts/b.json", sha(b"prior bridge read"))
+    def test_declared_layout_requires_its_last_confirmed_digest_before_any_write(self):
+        (self.sd / "layouts/b.json").write_bytes(b"replacement")
+        fixtures.record_owned(self.data, "save", "layouts/b.json", sha(b"closed bytes"))
         (self.sd / "layouts/a.json").unlink()
+        before = fixtures.inventory(self.disk)
+        with self.assertRaisesRegex(RuntimeError, "claimed Layout digest"):
+            fixtures.restore(self.disk, self.data, {"layouts/a.json", "layouts/b.json"})
+        self.assertEqual(fixtures.inventory(self.disk), before)
+        (self.sd / "layouts/b.json").write_bytes(b"closed bytes")
         fixtures.restore(self.disk, self.data, {"layouts/a.json", "layouts/b.json"})
         self.assertEqual(fixtures.inventory(self.disk), self.baseline)
         self.assertEqual((self.data / "terminal-removed/layouts/b.json").read_bytes(), b"closed bytes")

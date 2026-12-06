@@ -149,12 +149,13 @@ class JoinedPanelTests(unittest.TestCase):
                                   ("screen",joined_panel.ONE), ("tap","b")])
 
     def test_unrecognized_initial_partner_values_suppress_mutating_input(self):
+        guest = MagicMock()
         with (patch.object(joined_panel, "admit"), patch.object(joined_panel.routes, "_fetch_settings"),
               patch.object(joined_panel.panel, "tap") as tap,
               patch.object(joined_panel.panel, "screen", side_effect=RuntimeError("unknown focus")),
               self.assertRaisesRegex(RuntimeError,"unknown focus")):
-            joined_panel.before({"guest":"owned"}, {}, MagicMock())
-        tap.assert_called_once_with("owned","plus")
+            joined_panel.before({"guest": guest}, {}, MagicMock())
+        tap.assert_called_once_with(guest, "plus")
 
 
 if __name__ == "__main__":

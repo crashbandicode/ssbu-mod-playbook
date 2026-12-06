@@ -471,6 +471,7 @@ class BttPacket(unittest.TestCase):
     def test_cold_set_witnesses_the_bounded_stroke_before_and_after_release(self):
         path, saved, geometry = self.cold_layout_fixture()
         red = geometry["strokes"][0]
+        anchor = cold_btt.one.represented_anchors([red["start"]])[0]
         ctx = Mock()
         transitions = []
 
@@ -484,8 +485,8 @@ class BttPacket(unittest.TestCase):
         with (patch.object(cold_btt.editor, "steer") as move,
               patch.object(cold_btt.editor, "hold_r", return_value=nullcontext()),
               patch.object(cold_btt.editor, "placement", side_effect=point)):
-            stroke = cold_btt.draw_right(ctx, red["start"], "warm")
-        move.assert_called_once_with(ctx, red["start"])
+            stroke = cold_btt.draw_right(ctx, anchor, "warm")
+        move.assert_called_once_with(ctx, anchor)
         ctx.stick.assert_called_once_with(1, 0, 270)
         self.assertEqual(transitions, ["start", "held", "released"])
         geometry["strokes"][0] = stroke
@@ -821,7 +822,7 @@ class BttPacket(unittest.TestCase):
             (original | {"used": 17}, True, False),
         ):
             raw = json.dumps(current).encode()
-            with self.subTest(current=current, good_hash=good_hash), patch.object(
+            with self.subTest(current=current, good_hash=good_hash), TemporaryDirectory() as directory, patch.object(
                     course_io, "file_bytes", side_effect=lambda ctx, name, **kwargs: raw if name == path else None), patch.object(
                     course_io, "ledger", return_value={path: course_io.digest(raw) if good_hash else "unknown"}), patch.object(
                     course_io, "inventory", return_value={path: current}), patch.object(course_io, "prepare_load") as prepare, patch.object(
@@ -833,6 +834,7 @@ class BttPacket(unittest.TestCase):
                     smoke_terrain.common, "still"), patch.object(smoke_terrain.routes, "play"), patch.object(
                     smoke_terrain.routes, "tr_close"):
                 ctx = Mock()
+                ctx.runner.session_checks.directory = Path(directory)
                 data = {}
                 if allowed:
                     smoke_terrain.load_saved_course(ctx, saved, data, Mock())

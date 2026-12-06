@@ -404,6 +404,7 @@ def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pendi
         claims[name] = digest
 
     removing = {op["path"] for op in journal if op["operation"] == "removing"}
+    archives = {op["path"]: (op["bytes"], op["sha256"]) for op in journal if op["operation"] == "archived"}
     accepted_loads = {(op["path"], op["before"]): op["after"] for op in journal
                       if op["operation"] == "qualified-layout-load"}
     for relative, digest in claims.items():
@@ -427,7 +428,8 @@ def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pendi
             raise RuntimeError(f"closed file differs from claimed {kind} digest: {relative}")
         if (kind == "Layout" and relative not in current and relative not in removing
                 and not (pending and pending["before"] == digest
-                         and current.get(relative + ".bak", {}).get("sha256") == digest)):
+                         and (current.get(relative + ".bak", {}).get("sha256") == digest
+                              or (relative + ".bak" in removing and archives.get(relative + ".bak", (0, None))[1] == digest)))):
             raise RuntimeError("closed file is missing for claimed Layout digest: " + relative)
         if kind == "recording" and relative not in current and relative not in removing:
             raise RuntimeError(f"closed file is missing for claimed {kind} digest: {relative}")
@@ -438,7 +440,6 @@ def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pendi
                 raise RuntimeError("local baseline changed: " + relative)
 
     # Validate retained copies even if an interrupted delete already completed.
-    archives = {op["path"]: (op["bytes"], op["sha256"]) for op in journal if op["operation"] == "archived"}
     removed = out / "terminal-removed"
     omitted = removing - archives.keys() - current.keys()
     if omitted:
