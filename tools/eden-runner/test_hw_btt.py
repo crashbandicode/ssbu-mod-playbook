@@ -474,13 +474,49 @@ class BttPacket(unittest.TestCase):
                 room_controls.measured_rate(ctx, {})
         def measurement(rate):
             return {"callbacks_per_second": rate, "delta": rate * 2.4}
-        ordered = [measurement(rate) for rate in (60.05, 40.07, 29.45, 14.67, 0)]
-        room_controls.verify_speed_series(ordered, measurement(58))
-        slower = [measurement(rate) for rate in (44, 29, 21, 11, 0)]
-        room_controls.verify_speed_series(slower, measurement(43))
+
+        ordered = [measurement(rate) for rate in (60.31, 40.67, 30.42, 15.07, 0)]
+        ordered[0]["game_fps"] = 59.97
+        restored = measurement(61.41) | {"game_fps": 59.99}
+        ratios = room_controls.verify_speed_series(ordered, restored)
+        self.assertAlmostEqual(ratios["1/2"], 30.42 / 60.31)
+        for index, value in ((1, 48), (2, 24), (3, 9)):
+            wrong = list(ordered)
+            wrong[index] = measurement(value)
+            with self.subTest(index=index), self.assertRaisesRegex(RuntimeError, "same-boot x1"):
+                room_controls.verify_speed_series(wrong, restored)
+        for sighted in (44, None, 0):
+            with self.subTest(sighted=sighted), self.assertRaisesRegex(RuntimeError, "sighted game FPS"):
+                room_controls.verify_speed_series([ordered[0] | {"game_fps": sighted}, *ordered[1:]], restored)
+        with self.assertRaisesRegex(RuntimeError, "sighted game FPS"):
+            room_controls.verify_speed_series(ordered, restored | {"game_fps": 44})
         for wrong in (ordered[:-1] + [measurement(.4)], [ordered[0], ordered[0], *ordered[2:]]):
             with self.assertRaisesRegex(RuntimeError, "Expected ordered live CPU rates"):
-                room_controls.verify_speed_series(wrong, measurement(58))
+                room_controls.verify_speed_series(wrong, restored)
+
+    def test_solo_x1_uses_eden_status_or_the_console_frame_and_clock_replies(self):
+        ctx = Mock()
+        ctx.call.return_value = {"game_fps": 59.97}
+        first = {"frame": 100, "wall": 1000, "values": {"cpu.4.ai_thinks": "7"}}
+        last = {"frame": 250, "wall": 3500, "values": {"cpu.4.ai_thinks": "157"}}
+        for physical, fps in ((False, 59.97), (True, 60)):
+            ctx.call.reset_mock()
+            with (self.subTest(physical=physical), patch.object(room_controls, "identity"),
+                  patch.object(room_controls.time, "sleep"), patch.object(room_controls.routes, "on_switch", return_value=physical),
+                  patch.object(room_controls, "callback_count", side_effect=[first, last])):
+                self.assertEqual(room_controls.measured_rate(ctx, {}, x1=True)["game_fps"], fps)
+            if physical:
+                ctx.call.assert_not_called()
+            else:
+                ctx.call.assert_called_once_with("status", {})
+        for absent in ("wall", "frame"):
+            incomplete = dict(last)
+            del incomplete[absent]
+            with (self.subTest(absent=absent), patch.object(room_controls, "identity"),
+                  patch.object(room_controls.time, "sleep"), patch.object(room_controls.routes, "on_switch", return_value=True),
+                  patch.object(room_controls, "callback_count", side_effect=[first, incomplete]),
+                  self.assertRaisesRegex(RuntimeError, "frame-rate anchor missing")):
+                room_controls.measured_rate(ctx, {}, x1=True)
 
     def test_solo_items_restore_setting_after_speed_failure(self):
         owner = {"boot": "first"}
