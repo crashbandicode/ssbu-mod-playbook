@@ -4,6 +4,7 @@ from contextlib import ExitStack, nullcontext
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -115,6 +116,8 @@ class PlacementDrill(unittest.TestCase):
 
     def test_target_checks_popup_active_macro_link_and_save_backup(self):
         ctx = Mock()
+        ctx.runner.session_checks = None
+        ctx.runner.boot_directory = Path(self.enterContext(TemporaryDirectory()))
         for role, active, link, backup, allowed in (("player", "mine", "start", None, True),
                 ("cpu", "mine", "start", None, False), ("player", "other", "start", None, False),
                 ("player", "mine", "unrelated", None, False), ("player", "mine", "start", b"recovery", False)):
@@ -130,6 +133,8 @@ class PlacementDrill(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError):
                         place.placement_target(ctx, "mine", "saves/start.json")
+        collisions = json.loads((ctx.runner.boot_directory / "pre-dispatch-collisions.json").read_bytes())
+        self.assertEqual(set(collisions), {"saves/start.json.tmp", "saves/start.json.bak"})
 
     def test_activation_restore_only_changes_the_scratch_player_slot(self):
         ctx, io, anchor = Mock(), Mock(), Mock()
