@@ -77,6 +77,7 @@ def keep_with_ab(ctx, io, asked, cue):
 
 
 def choose(ctx, io, anchor, identifier, answer, cue):
+    batch.reserve(ctx, "recording-v054-drill-smoke", (batch.INDEX,), batch.originals(ctx))
     raw, previous = admitted_index(ctx)
     combo = calibrated_combo(ctx, identifier, LABELS[identifier][0])
     target = {"kind": "combo", "id": identifier}
