@@ -167,8 +167,8 @@ class BaselineTests(unittest.TestCase):
     def test_interrupted_root_write_restores_original_and_archives_exact_sidecars(self):
         baseline = self.root / "prior-to-launch"
         original = fixtures.checkout(self.disk, baseline, before_launch=True)
-        output = {"recording-index.json.tmp": b"partial", "settings.json.bak": b"original",
-                  "cycle_preload.ini.previous": b"prior cache", "button_config.ini": b"new defaults"}
+        output = {"settings.json.bak": b"original", "cycle_preload.ini.previous": b"prior cache",
+                  "button_config.ini": b"new defaults"}
         (self.sd / "settings.json").unlink()
         for name, data in output.items():
             (self.sd / name).write_bytes(data)
@@ -216,7 +216,7 @@ class BaselineTests(unittest.TestCase):
         output.mkdir(parents=True)
         (output / "settings.json").write_bytes(b"edited in game")
         outputs = ("cycle_preload.ini", "events.log", "practice-diagnostics.log", "practice-gates.log",
-                   "recording-index.json", "replay_capture.ini", "practice-diagnostics.previous.log")
+                   "replay_capture.ini", "practice-diagnostics.previous.log")
         for name in outputs:
             (output / name).write_bytes(name.encode())
         session = self.root / "fixture"
@@ -407,7 +407,7 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual({e["path"] for e in journal[-1]["entries"]}, {"layouts/a.json", "outside.json"})
 
     def test_terminal_restore_resumes_after_delete_ack_is_lost(self):
-        for name in ("events.log", "recording-index.json", "replay_capture.ini"):
+        for name in ("events.log", "save_states.json", "replay_capture.ini"):
             (self.sd / name).write_bytes(name.encode())
         delete = self.disk.delete
 
@@ -418,12 +418,12 @@ class BaselineTests(unittest.TestCase):
         with patch.object(self.disk, "delete", side_effect=lost_ack), \
              self.assertRaisesRegex(OSError, "lost delete"):
             fixtures.restore(self.disk, self.data, {})
-        self.assertFalse((self.sd / "recording-index.json").exists())
-        self.assertEqual((self.data / "terminal-removed/recording-index.json").read_bytes(),
-                         b"recording-index.json")
+        self.assertFalse((self.sd / "replay_capture.ini").exists())
+        self.assertEqual((self.data / "terminal-removed/replay_capture.ini").read_bytes(),
+                         b"replay_capture.ini")
         fixtures.restore(self.disk, self.data, {})
         self.assertEqual(fixtures.inventory(self.disk), self.baseline)
-        self.assertEqual((self.data / "terminal-removed/replay_capture.ini").read_bytes(), b"replay_capture.ini")
+        self.assertEqual((self.data / "terminal-removed/save_states.json").read_bytes(), b"save_states.json")
 
     def test_terminal_restore_resumes_after_a_partial_original_write(self):
         (self.sd / "settings.json").write_bytes(b"new settings")
@@ -549,7 +549,6 @@ class BaselineTests(unittest.TestCase):
         for name in paths:
             (self.sd / name).parent.mkdir(exist_ok=True)
             (self.sd / name).write_bytes(b"native partial output")
-        (self.sd / "recording-index.json").write_bytes(b"changed index")
         atomic_json(rig / "recording-footprint.json", {"files": {
             **{name: {"row": "record", "state": "reserved", "restore": "remove-owned"} for name in paths},
             "recording-index.json": {"row": "record", "state": "reserved", "restore": "baseline",
@@ -643,11 +642,11 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual((self.data / "terminal-removed" / claimed).read_bytes(), b"accepted Save")
         self.assertEqual((self.data / "terminal-removed" / reserved).read_bytes(), b"output from an interrupted row")
 
-    def test_run_created_index_and_directory_restored_to_absence(self):
+    def test_run_created_recording_and_directory_restored_to_absence(self):
         (self.sd / "macros").mkdir()
-        for name in ("macros/first.json", "recording-index.json"):
-            (self.sd / name).write_bytes(b"owned")
-            fixtures.record_owned(self.data, "first", name, sha(b"owned"))
+        name = "macros/first.json"
+        (self.sd / name).write_bytes(b"owned")
+        fixtures.record_owned(self.data, "first", name, sha(b"owned"))
         (self.sd / "macros/foreign.json").touch()
         owned = {"macros/first.json"}
         with self.assertRaisesRegex(RuntimeError, "outside the declared footprint"):
@@ -963,7 +962,7 @@ class SessionTests(unittest.TestCase):
         disk = ProfileFiles(sd)
         original = fixtures.checkout(disk, self.session.baseline)
         names = ("cycle_preload.ini", "events.log", "practice-diagnostics.log",
-                 "practice-gates.log", "recording-index.json", "replay_capture.ini")
+                 "practice-gates.log", "replay_capture.ini")
         for name in names:
             (sd / name).write_bytes(name.encode())
         (sd / "settings.json").write_bytes(b"title writer")

@@ -35,6 +35,7 @@ RECORDING_INDEX_COMPANIONS = {RECORDING_INDEX + suffix for suffix in (".tmp", ".
 # v0.5.3 hot.rs write_locked + migrate.rs empty import, including the final LF.
 VIRGIN_RECORDING_INDEX_SHA = "8fa068872193d11971a5f3c617b3d329bc90c60b457a391976b4d51fc4a71c1b"
 RECORDING_STARTUP = "recording-index-startup.json"
+RECORDING_INDEX_QUALIFIED = "recording-index-qualified.json"
 
 # Native replace_file uses .bak; the preload cache names its previous copy .previous.
 ROOT_TRANSACTIONS = RECORDING_INDEX_COMPANIONS | {
@@ -209,6 +210,9 @@ def observe_recording_startup(out, run, log, first, observe, last):
     receipt = out / RECORDING_STARTUP
     if receipt.exists() or not recording_baseline_absent(out):
         return
+    # The startup interval ends before recording rows can create this journal.
+    if (run / "recording-footprint.json").exists():
+        return
     # A failed observation consumes this startup. A restart or later read cannot relabel it.
     boot = first.block["boot"]
     if not re.fullmatch(r"0x[0-9a-f]{16}", boot):
@@ -231,7 +235,8 @@ def observe_recording_startup(out, run, log, first, observe, last):
     if digest != VIRGIN_RECORDING_INDEX_SHA:
         if digest is not None:
             protect_collision(run, RECORDING_INDEX, digest)
-        atomic_json(receipt, {**context, "state": "refused", "sha256": digest})
+        atomic_json(receipt, {**context, "state": "absent" if digest is None else "refused",
+                              "sha256": digest})
         return
     baseline_sha = hashlib.sha256((out / "baseline.json").read_bytes()).hexdigest()
     record_owned(out, "startup-" + boot, RECORDING_INDEX, digest)
@@ -413,7 +418,47 @@ def protect_collision(boot_directory, relative, observed_sha):
         atomic_json(Path(boot_directory) / COLLISION_JOURNAL, collisions)
 
 
-def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pending_loads=None):
+def qualify_recording_index(boot_directory, row, digest):
+    """Persist the exact result of a caller's verified native index transition."""
+    if not isinstance(row, str) or not row or digest is None:
+        raise ValueError("incomplete recording index transition receipt")
+    _collision_digest(digest)
+    atomic_json(Path(boot_directory) / RECORDING_INDEX_QUALIFIED, {"row": row, "sha256": digest})
+
+
+def qualified_recording_index(boot_directory):
+    path = Path(boot_directory) / RECORDING_INDEX_QUALIFIED
+    if not path.exists():
+        return None
+    receipt = json.loads(path.read_bytes())
+    digest = receipt["sha256"]
+    if not isinstance(receipt["row"], str) or not receipt["row"] or digest is None:
+        raise ValueError("incomplete recording index transition receipt")
+    _collision_digest(digest)
+    return digest
+
+
+def terminal_recording_index(out, boot_directories):
+    """Use startup and the last qualified transition from the admitted boot order."""
+    expected = None
+    path = out / RECORDING_STARTUP
+    startup = json.loads(path.read_bytes()) if path.exists() else {}
+    if startup.get("state") == "verified":
+        run, log = Path(startup["run"]), Path(startup["log"])
+        if run in boot_directories and recording_startup(out, run, log):
+            expected = startup["sha256"]
+    for directory in boot_directories:
+        digest = qualified_recording_index(directory)
+        if digest is not None:
+            expected = digest
+    state = startup.get("state")
+    if state == "refused" and startup.get("sha256") is None:
+        state = "absent"  # The original startup receipt encoded a witnessed absence this way.
+    return expected, state
+
+
+def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pending_loads=None,
+            recording_index_boots=()):
     """Return a stopped, exclusively claimed fixture to its pre-title baseline."""
     from tempfile import TemporaryDirectory
 
@@ -440,11 +485,22 @@ def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pendi
                     "closed": current.get(p, "directory" if p in current_dirs else None)} for p in protected]
         mark("pre-dispatch-collision", entries=entries)
         raise RuntimeError("closed TrainingRooms pre-dispatch collision: " + ", ".join(protected))
-    startup = out / RECORDING_STARTUP
-    if (RECORDING_INDEX not in original and RECORDING_INDEX in current and startup.exists()
-            and json.loads(startup.read_bytes()).get("state") == "observing"):
-        mark("interrupted-recording-startup", RECORDING_INDEX, closed=current[RECORDING_INDEX])
-        raise RuntimeError("closed recording index has an interrupted startup observation")
+    fresh_index = RECORDING_INDEX not in original
+    expected_index = None
+    if fresh_index:
+        expected_index, startup_state = terminal_recording_index(
+            out, tuple(Path(directory).resolve() for directory in recording_index_boots))
+        unqualified = {name for name in RECORDING_INDEX_COMPANIONS & current.keys() if name not in original}
+        if RECORDING_INDEX in current and current[RECORDING_INDEX]["sha256"] != expected_index:
+            if startup_state == "observing" and expected_index is None and not unqualified:
+                mark("interrupted-recording-startup", RECORDING_INDEX, closed=current[RECORDING_INDEX])
+                raise RuntimeError("closed recording index has an interrupted startup observation")
+            unqualified.add(RECORDING_INDEX)
+        if unqualified:
+            names = sorted(unqualified)
+            mark("unqualified-recording-index", entries={name: current[name] for name in names},
+                 qualified_sha256=expected_index, startup_state=startup_state)
+            raise RuntimeError("unqualified closed recording index files: " + ", ".join(names))
     foreign = (changed - allowed) | (changed_dirs - parents) | (current.keys() & original_dirs) | (original.keys() & current_dirs)
     if foreign:
         entries = [{"path": p, "baseline": original.get(p, "directory" if p in original_dirs else None),
@@ -510,6 +566,8 @@ def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pendi
     if omitted:
         raise RuntimeError("terminal removal has no retained archive: " + ", ".join(sorted(omitted)))
     for relative, (size, digest) in archives.items():
+        if fresh_index and relative == RECORDING_INDEX and digest != expected_index:
+            raise RuntimeError("archived file differs from the qualified recording index digest")
         claimed = claims.get(relative)
         if claimed is not None and claimed != digest:
             raise RuntimeError(f"archived file differs from claimed {terminal_claim_kind(relative)} digest: {relative}")

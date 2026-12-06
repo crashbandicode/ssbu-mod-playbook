@@ -323,8 +323,8 @@ def restore_private(run, session, instance, *, stopped):
             snapshot.rename(preserved)
     from console_rows import terminal_footprint, terminal_file_claims, terminal_layout_loads
     fixtures.restore(disk, data, terminal_footprint(data, run), claimed_files=terminal_file_claims(run),
-                     pending_loads=terminal_layout_loads(run),
-                     collisions=fixtures.terminal_collisions(run))
+                     pending_loads=terminal_layout_loads(run), collisions=fixtures.terminal_collisions(run),
+                     recording_index_boots=(run,))
     if old.get("root_absent") and disk.root.exists():
         disk.root.rmdir()  # Only an empty directory can return to its original absence.
     atomic_json(data / "restored-profile.json", {"profile": str(profile), "instance": instance,

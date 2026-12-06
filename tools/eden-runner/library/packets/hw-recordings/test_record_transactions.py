@@ -548,7 +548,7 @@ class RecordingTransactions(unittest.TestCase):
         self.put(TAKE[0], b"claimed macro")
         self.put(INDEX, INDEX_BYTES)
         batch.readback(self.ctx, (TAKE[0],))
-        batch.index_receipt(self.ctx, "record-player")
+        batch.index_receipt(self.ctx, "record-player", expected=INDEX_BYTES)
 
         path = "combos/combo-1.json"
         batch.reserve(self.ctx, "recording-live-combo", (path,), originals)

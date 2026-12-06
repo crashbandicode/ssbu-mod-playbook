@@ -1,5 +1,6 @@
 """Exercise first-boot index custody and fresh row entry without sending pad input."""
 from contextlib import ExitStack, nullcontext
+from copy import deepcopy
 import hashlib
 import importlib
 import json
@@ -53,9 +54,9 @@ def write(path, doc):
 
 
 class RecordingStartup(unittest.TestCase):
-    def profile(self, *, inherited=None, owned=False, original_files=None):
+    def profile(self, *, inherited=None, owned=False, original_files=None, physical=False):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        run = root / "run"
+        run = root / ("rig" if physical else "run")
         card = (run / "work/offline/user/sdmc/ultimate/TrainingRooms" if owned else root / "card")
         card.mkdir(parents=True)
         for name, contents in (original_files or {}).items():
@@ -128,7 +129,7 @@ class RecordingStartup(unittest.TestCase):
         entry = batch.load(p.ctx)["files"][INDEX]
         self.assertEqual((entry["before_sha"], entry["startup_boot"]), (sha(VIRGIN), BOOT))
         fixtures.restore(p.disk, p.data, terminal_footprint(p.data, p.run),
-                         collisions=fixtures.terminal_collisions(p.run))
+                         collisions=fixtures.terminal_collisions(p.run), recording_index_boots=(p.run,))
         self.assertFalse((p.card / INDEX).exists())
         self.assertEqual((p.data / "terminal-removed" / INDEX).read_bytes(), VIRGIN)
 
@@ -235,14 +236,16 @@ class RecordingStartup(unittest.TestCase):
         self.collision(p, VIRGIN)
 
     def test_initial_absence_is_not_a_blank_check_for_late_creation(self):
-        p = self.profile()
-        self.reserve(p)
-        first = batch.journal(p.ctx).read_bytes()
-        self.publish(p)
-        with self.assertRaisesRegex(RuntimeError, "changed before dispatch"):
-            self.reserve(p)
-        self.assertEqual(batch.journal(p.ctx).read_bytes(), first)
-        self.collision(p, VIRGIN)
+        for paths in (TAKE, ("combos/next.json",)):
+            with self.subTest(paths=paths):
+                p = self.profile()
+                self.reserve(p)
+                first = batch.journal(p.ctx).read_bytes()
+                self.publish(p)
+                with self.assertRaisesRegex(RuntimeError, "changed before dispatch"):
+                    self.reserve(p, paths=paths)
+                self.assertEqual(batch.journal(p.ctx).read_bytes(), first)
+                self.collision(p, VIRGIN)
 
     def eden_profile(self, *, prior_load=False, original_files=None):
         p = self.profile(owned=True, original_files=original_files)
@@ -311,6 +314,253 @@ class RecordingStartup(unittest.TestCase):
                         self.reserve(p)
                     self.collision(p, VIRGIN)
 
+
+    def stopped_restore(self, p, backend):
+        if backend == "eden":
+            from eden_checkout import restore_private
+            restore_private(p.run, p.root, p.ctx.on, stopped=p.card.parents[3])
+        else:
+            from console_session import Console
+            ownership = Mock()
+            session = SimpleNamespace(out=p.root, baseline=p.data, rig=ownership,
+                history=[{"stage": "launched"}], sd=lambda: nullcontext(p.disk),
+                done=lambda stage: stage in {"baseline", "game-closed-sd-only"})
+            Console.restore(session)
+            ownership._owned.assert_called_once_with()
+
+    def terminal_profile(self, backend, before):
+        raw = {"verified": VIRGIN, "absent": None, "legacy": None, "refused": b'{"foreign":1}'}[before]
+        if backend == "switch":
+            p = self.profile(physical=True)
+            if before != "legacy":
+                self.publish(p, raw)
+            return p
+
+        from console_observe import Observations
+        p, control, receipt = self.eden_profile()
+        if before != "legacy":
+            with control.open("a") as log:
+                log.write(json.dumps({"event": "request", "method": "game.load", "time": "load"}) + "\n")
+            if raw is not None:
+                (p.card / INDEX).write_bytes(raw)
+            io = SimpleNamespace(read=lambda *_: sample(BOOT))
+            with patch.object(routes, "BridgePickerIO", return_value=io), patch.object(
+                    Observations, "file_digest", return_value=sha(raw) if raw is not None else None) as observed:
+                p.ctx.runner.session_checks.admit_recording_startup(p.ctx, receipt)
+            observed.assert_called_once_with(INDEX, allow_absent=True)
+        return p
+
+    def test_terminal_preserves_unqualified_index_before_any_reservation(self):
+        foreign = json.loads(VIRGIN)
+        foreign["active"]["cpu"] = "macro-foreign"
+        raw = json.dumps(foreign).encode()
+        for backend in ("eden", "switch"):
+            for first in ("verified", "absent", "refused", "legacy"):
+                with self.subTest(backend=backend, first=first):
+                    p = self.terminal_profile(backend, first)
+                    (p.card / INDEX).write_bytes(raw)
+                    # A generic row read or preclose observation is no authority to remove it.
+                    fixtures.record_owned(p.data, "unrelated:before", INDEX, sha(raw))
+                    write(p.data / "preclose.json", {INDEX: sha(raw)})
+                    self.assertFalse(batch.journal(p.ctx).exists())
+                    refusal = "pre-dispatch collision" if first == "refused" else "unqualified closed recording index"
+                    with self.assertRaisesRegex(RuntimeError, refusal):
+                        self.stopped_restore(p, backend)
+                    self.assertEqual((p.card / INDEX).read_bytes(), raw)
+                    self.assertFalse((p.data / "terminal-removed" / INDEX).exists())
+
+    def test_terminal_retains_unknown_index_companions_even_if_primary_matches(self):
+        for backend in ("eden", "switch"):
+            with self.subTest(backend=backend):
+                p = self.terminal_profile(backend, "verified")
+                companion = {INDEX + ".tmp": b"unqualified transaction bytes", INDEX + ".bak": VIRGIN}
+                for name, raw in companion.items():
+                    (p.card / name).write_bytes(raw)
+                with self.assertRaisesRegex(RuntimeError, r"unqualified closed recording index.*[.]bak.*[.]tmp"):
+                    self.stopped_restore(p, backend)
+                self.assertEqual({name: (p.card / name).read_bytes() for name in companion}, companion)
+                self.assertEqual((p.card / INDEX).read_bytes(), VIRGIN)
+                self.assertFalse((p.data / "terminal-removed" / INDEX).exists())
+
+    def accepted_edit(self, p, role, identifier, clock):
+        path = p.card / INDEX
+        previous = batch.index_doc(path.read_bytes() if path.exists() else None)
+        changed = deepcopy(previous)
+        start = identifier + "-start"
+        changed["active"][role] = identifier
+        changed["chord_notice_seen"] = True
+        for kind, name, offset in (("save", start, 0), ("macro", identifier, 2)):
+            changed["last_used"][kind][name] = clock + offset
+            changed["hot"][kind].insert(0, name)
+        raw = json.dumps(changed).encode()
+        (p.card / INDEX).write_bytes(raw)
+        batch.recorded_index(p.ctx, previous, raw, role, identifier, start)
+        files, native = self.bridge(p)
+        with files, native:
+            batch.index_receipt(p.ctx, "record-" + role, expected=raw)
+        return raw
+
+    def test_terminal_archives_qualified_startup_or_first_native_creation(self):
+        for backend in ("eden", "switch"):
+            for first in ("verified", "absent"):
+                with self.subTest(backend=backend, first=first):
+                    p = self.terminal_profile(backend, first)
+                    if first == "absent":
+                        self.reserve(p)
+                        expected = self.accepted_edit(p, "player", "take-player", 100)
+                    else:
+                        self.assertFalse(batch.journal(p.ctx).exists())
+                        expected = VIRGIN
+                    self.stopped_restore(p, backend)
+                    self.assertFalse((p.card / INDEX).exists())
+                    self.assertEqual((p.data / "terminal-removed" / INDEX).read_bytes(), expected)
+
+    def test_terminal_and_next_reservation_reject_generic_index_authority(self):
+        paths = ("combos/next.json",)
+        for backend in ("eden", "switch"):
+            for first in ("verified", "absent"):
+                for qualified in (False, True):
+                    with self.subTest(backend=backend, first=first, qualified=qualified):
+                        p = self.terminal_profile(backend, first)
+                        self.reserve(p)
+                        if qualified:
+                            raw = self.accepted_edit(p, "player", "take-player", 100)
+                            self.reserve(p, label="later", paths=paths)
+                            self.assertEqual(batch.load(p.ctx)["files"][paths[0]]["index_before_sha"], sha(raw))
+                            self.stopped_restore(p, backend)
+                            self.assertEqual((p.data / "terminal-removed" / INDEX).read_bytes(), raw)
+                        else:
+                            raw = b'{"active":{"player":"foreign"}}'
+                            (p.card / INDEX).write_bytes(raw)
+                            files, native = self.bridge(p)
+                            with files, native:
+                                batch.index_receipt(p.ctx, "unqualified")
+                            previous = batch.journal(p.ctx).read_bytes()
+                            with self.assertRaisesRegex(RuntimeError, "Recording index changed before dispatch"):
+                                self.reserve(p, label="later", paths=paths)
+                            self.assertEqual(batch.journal(p.ctx).read_bytes(), previous)
+                            with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision"):
+                                self.stopped_restore(p, backend)
+                            self.assertEqual((p.card / INDEX).read_bytes(), raw)
+                            self.assertFalse((p.data / "terminal-removed").exists())
+                        p.ctx.play.assert_not_called()
+
+    def test_terminal_preserves_late_startup_without_a_second_reservation(self):
+        for backend in ("eden", "switch"):
+            with self.subTest(backend=backend):
+                p = self.terminal_profile(backend, "legacy")
+                self.reserve(p)
+                self.publish(p)
+                with self.assertRaisesRegex(RuntimeError, "unqualified closed recording index"):
+                    self.stopped_restore(p, backend)
+                self.assertEqual((p.card / INDEX).read_bytes(), VIRGIN)
+                self.assertFalse((p.data / fixtures.RECORDING_STARTUP).exists())
+                self.assertFalse((p.data / "terminal-removed").exists())
+
+    def test_terminal_archives_only_the_qualified_discard_notice(self):
+        import session_discard as discard
+
+        for case in ("known", "foreign-before", "companion-before", "changed-type", "duplicate-key", "new-connection"):
+            with self.subTest(case=case):
+                p = self.terminal_profile("eden", "verified")
+                path = p.card / INDEX
+                companions = {p.card / name: name.encode() for name in batch.RECORDING_INDEX_COMPANIONS}
+                if case == "foreign-before":
+                    path.write_bytes(b'{"active":{"player":null,"cpu":"foreign"}}')
+                if case == "companion-before":
+                    for companion, contents in companions.items():
+                        companion.write_bytes(contents)
+                after = {**json.loads(path.read_bytes()), "chord_notice_seen": True}
+                if case == "changed-type":
+                    after["loop"]["player"] = True
+                raw = json.dumps(after).encode()
+                if case == "duplicate-key":
+                    raw = b'{"chord_notice_seen":false,' + raw[1:]
+                p.ctx.play.side_effect = lambda *_args, **_kwargs: path.write_bytes(raw)
+                p.ctx.check_stop = Mock()
+                idle = {"scene": "training", "open": "0", "recording.popup.open": "0", **discard.IDLE}
+                ready = discard.MenuSample(idle, (BOOT, 0, 1))
+                replies = [
+                    (0, idle),
+                    (0, {**idle, "notice.header": "Recording", "notice.body": discard.REMINDER}),
+                    (0, {**idle, "notice.body": ""}),
+                    (int(case == "new-connection"), {**idle, "notice.body": ""}),
+                    (0, {**idle, "notice.body": ""}),
+                ]
+                io = SimpleNamespace(read=Mock(side_effect=[
+                    SimpleNamespace(block={"boot": BOOT, "rev": rev}, connection=connection, values=values)
+                    for rev, (connection, values) in enumerate(replies, 2)]))
+                files, native = self.bridge(p)
+                with (files, native, patch.object(discard, "file_bytes", side_effect=lambda *a, **kw: self.raw(p, *a, **kw)),
+                      patch.object(discard, "take", return_value=nullcontext(Mock())), patch.object(discard, "save")):
+                    census = lambda _: {INDEX: sha(path.read_bytes())}
+                    if case == "known":
+                        discard.prepare_notice(p.ctx, ready, io, census)
+                        p.ctx.play.assert_called_once_with("play-player", among=("play-player", "play-cpu"))
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, {
+                            "foreign-before": "differs from the baseline", "changed-type": "changed another",
+                            "companion-before": "transaction path occupied", "duplicate-key": "duplicate fields",
+                            "new-connection": "discontinuity",
+                        }[case]):
+                            discard.prepare_notice(p.ctx, ready, io, census)
+                if case == "known":
+                    self.stopped_restore(p, "eden")
+                    self.assertEqual((p.data / "terminal-removed" / INDEX).read_bytes(), raw)
+                    self.assertFalse(path.exists())
+                else:
+                    if case in ("foreign-before", "companion-before"):
+                        p.ctx.play.assert_not_called()
+                    with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision|unqualified closed recording index"):
+                        self.stopped_restore(p, "eden")
+                    self.assertTrue(path.exists())
+                    self.assertFalse((p.data / "terminal-removed").exists())
+                    if case == "companion-before":
+                        self.assertEqual({name: name.read_bytes() for name in companions}, companions)
+
+    def test_terminal_binds_to_latest_qualified_native_edit_on_both_backends(self):
+        for backend in ("eden", "switch"):
+            for closed_value in ("latest", "stale", "foreign"):
+                with self.subTest(backend=backend, closed_value=closed_value):
+                    p = self.terminal_profile(backend, "verified")
+                    stale = self.accepted_edit(p, "player", "take-player", 100)
+                    if backend == "switch":
+                        cold = p.run / "boot-2"
+                        cold.mkdir()
+                        p.ctx.runner.session_checks = RowChecks(p.data, cold, None)
+                    latest = self.accepted_edit(p, "cpu", "take-cpu", 200)
+                    if closed_value == "latest":
+                        self.stopped_restore(p, backend)
+                        self.assertFalse((p.card / INDEX).exists())
+                        self.assertEqual((p.data / "terminal-removed" / INDEX).read_bytes(), latest)
+                    else:
+                        raw = stale if closed_value == "stale" else b'{"active":{"cpu":"foreign"}}'
+                        (p.card / INDEX).write_bytes(raw)
+                        # A bare receipt may support a row's live observations but may never
+                        # replace the exact prior terminal witness.
+                        files, native = self.bridge(p)
+                        with files, native:
+                            batch.index_receipt(p.ctx, "unqualified")
+                        with self.assertRaisesRegex(RuntimeError, "unqualified closed recording index"):
+                            self.stopped_restore(p, backend)
+                        self.assertEqual((p.card / INDEX).read_bytes(), raw)
+
+    def test_terminal_retries_after_an_acknowledgement_is_lost_removing_qualified_index(self):
+        p = self.terminal_profile("switch", "verified")
+        latest = self.accepted_edit(p, "player", "take-player", 100)
+        delete = p.disk.delete
+
+        def lost_ack(name):
+            self.assertTrue(name.endswith("/" + INDEX))
+            delete(name)
+            raise OSError("lost delete acknowledgement")
+
+        with patch.object(p.disk, "delete", side_effect=lost_ack), self.assertRaisesRegex(OSError, "lost delete"):
+            self.stopped_restore(p, "switch")
+        self.assertFalse((p.card / INDEX).exists())
+        self.assertEqual((p.data / "terminal-removed" / INDEX).read_bytes(), latest)
+        self.stopped_restore(p, "switch")
+        self.assertEqual((p.data / "terminal-removed" / INDEX).read_bytes(), latest)
 
     def entry_hooks(self, stack, module, profile):
         files, native = self.bridge(profile)

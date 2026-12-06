@@ -8,7 +8,8 @@ from pathlib import Path
 
 import routes
 from console_fixtures import (RECORDING_INDEX as INDEX, RECORDING_INDEX_COMPANIONS,
-                              RECORDING_STARTUP, protect_collision, recording_startup)
+                              RECORDING_STARTUP, protect_collision, qualified_recording_index,
+                              qualify_recording_index, recording_startup)
 from hw_recordings import file_bytes
 
 
@@ -57,8 +58,8 @@ def removed(ctx, row, path, digest):
     atomic_json(routes.fixture_directory(ctx) / "parity-owned-files.json", owners)
 
 
-def index_doc(raw):
-    """Apply the pinned native index's defaults before comparing a transition."""
+def parse_index(raw):
+    """Parse the native index without silently replacing repeated keys."""
     def unique(items):
         doc = dict(items)
         if len(doc) != len(items):
@@ -68,6 +69,12 @@ def index_doc(raw):
     doc = json.loads(raw, object_pairs_hook=unique) if raw is not None else {}
     if not isinstance(doc, dict) or type(doc.get("schema_version", 1)) is not int or doc.get("schema_version", 1) != 1:
         raise RuntimeError("Expected a native recording index")
+    return doc
+
+
+def index_doc(raw):
+    """Apply the pinned native index's defaults before comparing a transition."""
+    doc = parse_index(raw)
     kinds = ("macro", "save", "sequence", "combo")
     normalized = {
         "schema_version": 1, "migrated": False, "bound_save": None, "drill": None, "migration": None,
@@ -167,34 +174,39 @@ def admitted_index(ctx, originals, prior_index, *, read=None):
     """Return the live bytes and any pre-dispatch refusal, leaving the collision protected."""
     read = read or file_bytes
     refusals = []
-    expected = prior_index.get("preclose_sha", prior_index.get("before_sha", originals.get(INDEX)))
-    startup = None
-    if INDEX not in originals and (not prior_index or (
-            "preclose_sha" not in prior_index and prior_index.get("startup_boot"))):
-        startup = startup_index(ctx)
-    if startup:
-        io = routes.BridgePickerIO(ctx)
-        first = io.read("ssbu.ui", 6)
-    raw = read(ctx, INDEX, missing=True)
-    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    fresh = INDEX not in originals
+    if fresh:
+        expected = qualified_recording_index(routes.fixture_directory(ctx))
+    else:
+        expected = prior_index.get("preclose_sha", prior_index.get("before_sha", originals[INDEX]))
     startup_boot = prior_index.get("startup_boot")
+    # A reservation that witnessed absence cannot acquire startup authority later.
+    startup = startup_index(ctx) if fresh and expected is None and (not prior_index or startup_boot) else None
     if startup:
         from native_picker import same_epoch
+        io = routes.BridgePickerIO(ctx)
         try:
-            same_epoch(first, io.read("ssbu.ui", 6), in_flight=True)
-        except RuntimeError:
-            protect_pre_dispatch(ctx, INDEX, raw)
-            raise
+            first = io.read("ssbu.ui", 6)
+            raw = read(ctx, INDEX, missing=True)
+            try:
+                same_epoch(first, io.read("ssbu.ui", 6), in_flight=True)
+            except RuntimeError:
+                protect_pre_dispatch(ctx, INDEX, raw)
+                raise
+        finally:
+            io.cursor.close()
         if first.block["boot"] == startup["boot"] and (startup_boot is None or startup_boot == startup["boot"]):
-            if not prior_index:
-                expected = startup["sha256"]
+            expected = startup["sha256"]
             startup_boot = startup["boot"]
         else:
             protect_pre_dispatch(ctx, INDEX, raw)
             refusals.append("Recording index startup belongs to a different native boot")
-    elif startup_boot and "preclose_sha" not in prior_index:
-        protect_pre_dispatch(ctx, INDEX, raw)
-        refusals.append("Recording index startup custody no longer matches the admitted boot")
+    else:
+        raw = read(ctx, INDEX, missing=True)
+        if fresh and startup_boot and expected is None:
+            protect_pre_dispatch(ctx, INDEX, raw)
+            refusals.append("Recording index startup custody no longer matches the admitted boot")
+    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
     if digest != expected:
         protect_pre_dispatch(ctx, INDEX, raw)
         if not prior_index:
@@ -362,13 +374,15 @@ def index_receipt(ctx, label, *, expected=None, confirm_owner=None):
     state = json.loads(raw)
     if not isinstance(state, dict):
         raise ValueError("Native recording index readback is not an object")
-    if "recording-index.json" in load(ctx)["files"]:
-        value = hashlib.sha256(raw).hexdigest()
+    value = hashlib.sha256(raw).hexdigest()
+    if expected is not None:
+        qualify_recording_index(routes.fixture_directory(ctx), label, value)
+    if INDEX in load(ctx)["files"]:
         data = load(ctx)
-        data["files"]["recording-index.json"].update(bytes=len(raw), preclose_sha=value)
+        data["files"][INDEX].update(bytes=len(raw), preclose_sha=value)
         write(ctx, data)
     receipt = {"row": label, "path": "recording-index.json", "restore": "baseline",
-               "bytes": len(raw), "preclose_sha": hashlib.sha256(raw).hexdigest()}
+               "bytes": len(raw), "preclose_sha": value}
     (Path(ctx.row_dir) / "recording-index-footprint.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return state
 

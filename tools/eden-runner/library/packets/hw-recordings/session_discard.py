@@ -228,9 +228,9 @@ def first_chord(ctx, ready, io, index):
 
 def prepare_notice(ctx, ready, io, census):
     """Witness the native first-use change before taking any discard baseline."""
-    name = "recording-index.json"
+    name = batch.INDEX
     raw = file_bytes(ctx, name, missing=True)
-    index = json.loads(raw) if raw is not None else None
+    index = batch.parse_index(raw) if raw is not None else None
     if index is not None and index.get("chord_notice_seen") is True:
         return ready
 
@@ -242,10 +242,31 @@ def prepare_notice(ctx, ready, io, census):
     if prior.get(name) != before_sha:
         raise RuntimeError("First-use inventory differs from the live recording index")
 
-    chord = first_chord(ctx, ready, io, index)
+    originals = batch.originals(ctx)
+    fresh = name not in originals
     idle = {"scene": "training", "open": "0", "recording.popup.open": "0", **IDLE}
+
+    def verify_index(origin):
+        if not fresh:
+            return origin
+        previous = batch.load(ctx)["files"].get(name, {})
+        current, _, _, _, refusals = batch.admitted_index(ctx, originals, previous, read=file_bytes)
+        if not refusals and current != raw:
+            batch.protect_pre_dispatch(ctx, name, current)
+            refusals.append("Recording index changed before the first-use chord")
+        for path in sorted(batch.RECORDING_INDEX_COMPANIONS):
+            contents = file_bytes(ctx, path, missing=True)
+            if contents is not None:
+                batch.protect_pre_dispatch(ctx, path, contents)
+                refusals.append("Recording index transaction path occupied before first use: " + path)
+        if refusals:
+            raise RuntimeError("\n".join(refusals))
+        return observe(ctx, "tr.menu", idle, origin, io=io)
+
+    chord = first_chord(ctx, ready, io, index)
     with take(ctx, "discard-notice-setup", 75) as cue:
         cue("before-first-use")
+        ready = verify_index(ready)
         if chord == "record-cpu":
             # The Record binding records the popup's current role. No role switch or stop-and-save.
             landing = notice_reset_landing(ctx, ready.clock[0])
@@ -263,6 +284,7 @@ def prepare_notice(ctx, ready, io, census):
                     ctx.press("b", 100)
             ready = observe(ctx, "tr.menu", idle, opened, io=io)
             confirm_notice_pose(ctx, landing)
+            ready = verify_index(ready)
             capturing = {**idle, "recording.capture.role": role}
             try:
                 ctx.play("record-cpu")
@@ -304,9 +326,13 @@ def prepare_notice(ctx, ready, io, census):
         index = {"schema_version": 1, "migrated": False, "last_used": {k: {} for k in kinds},
                  "hot": {k: [] for k in kinds}, "loop": {"player": 1, "cpu": 1},
                  "active": {"player": None, "cpu": None}}
-    if json.loads(after) != {**index, "chord_notice_seen": True}:
+    if json.dumps(batch.parse_index(after), sort_keys=True, allow_nan=False) != json.dumps(
+            {**index, "chord_notice_seen": True}, sort_keys=True, allow_nan=False):
         raise RuntimeError("First-use setup changed another native recording-index field")
     same_inventory({**prior, name: after_sha}, latest)
+    if fresh:
+        batch.index_receipt(ctx, "discard-first-use", expected=after, confirm_owner=lambda: observe(
+            ctx, "tr.menu", {**idle, "notice.body": ""}, quiet, io=io))
     return quiet
 
 

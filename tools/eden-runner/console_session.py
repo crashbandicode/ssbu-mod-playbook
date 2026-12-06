@@ -525,7 +525,8 @@ class Console:
         collisions = fixtures.terminal_collisions(first, *boots)
         with self.sd() as ftp:
             fixtures.restore(ftp, self.baseline, declared, claimed_files=claims, collisions=collisions,
-                             pending_loads=console_rows.terminal_layout_loads(first, *boots))
+                             pending_loads=console_rows.terminal_layout_loads(first, *boots),
+                             recording_index_boots=(first, *boots))
 
     def recover(self):
         if self.done("released"):

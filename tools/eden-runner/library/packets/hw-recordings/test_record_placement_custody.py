@@ -342,6 +342,7 @@ class PlacementIndex(unittest.TestCase):
 
     def test_snapshot_checks_the_actual_baseline_or_last_verified_receipt(self):
         ctx = Mock()
+        directory = Path(self.enterContext(TemporaryDirectory()))
         first = self.raw({"active": {"cpu": "held"}})
         next_bytes = self.raw({"active": {"player": "owned", "cpu": "held"}})
         for baseline, receipt, selected in (
@@ -352,6 +353,7 @@ class PlacementIndex(unittest.TestCase):
                 foreign = None if selected is not None else b'{"other":true}'
                 with (patch.object(placement.batch, "originals", return_value=original),
                       patch.object(placement.batch, "load", return_value={"files": {placement.batch.INDEX: receipt}}),
+                      patch.object(placement.batch.routes, "fixture_directory", return_value=directory),
                       patch.object(placement.batch, "protect_pre_dispatch") as protect,
                       patch.object(placement, "file_bytes", side_effect=[selected, foreign])):
                     self.assertEqual(placement.admitted_index(ctx)[0], selected)
