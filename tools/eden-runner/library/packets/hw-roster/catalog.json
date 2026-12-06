@@ -237,6 +237,16 @@
       ],
       "coverage": "full",
       "physical": "not yet run"
+    },
+    {
+      "procedure": "TR-79",
+      "row": "fighters-cycle-warmup",
+      "description": "Add a fighter to the cycle with a free ready slot and with a full set.",
+      "review": [
+        "Read the warm-up and full-set notices, then watch the first cycle to each newly added fighter."
+      ],
+      "coverage": "full",
+      "physical": "not yet run"
     }
   ]
 }
