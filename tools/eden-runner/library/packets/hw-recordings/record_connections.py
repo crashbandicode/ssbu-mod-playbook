@@ -112,11 +112,6 @@ def verify_combo_label(ctx, io, before, identifier, phase):
     name = f"{identifier}-{phase}"
     refs = Path(ctx.runner.base) / "refs"
     meta = json.loads((refs / "combo-label-references.json").read_bytes())[name]
-    path = refs / f"{name}.png"
-    if hashlib.sha256(path.read_bytes()).hexdigest() != meta["crop_sha256"]:
-        raise RuntimeError(f"Incorrect native combo label reference for {name}")
-    with Image.open(path) as ref:
-        reference = routes._ink(ref)
     still = ctx.shot("qualified-" + name)
     raw = Path(still).read_bytes()
     receipt = ctx.runner._still_record(still)
@@ -128,7 +123,17 @@ def verify_combo_label(ctx, io, before, identifier, phase):
     with Image.open(BytesIO(raw)) as source:
         if source.width * 9 != source.height * 16:
             raise RuntimeError("Native combo label requires a 16:9 game still")
+        viewport = f"{source.width}x{source.height}"
+        if "viewports" in meta:
+            if viewport not in meta["viewports"]:
+                raise RuntimeError(f"Native combo label has an unregistered {viewport} viewport for {name}")
+            meta = meta["viewports"][viewport]
         frame = source.convert("RGB").resize((1280, 720), Image.Resampling.BOX)
+    path = refs / meta.get("file", f"{name}.png")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != meta["crop_sha256"]:
+        raise RuntimeError(f"Incorrect native combo label reference for {name}")
+    with Image.open(path) as ref:
+        reference = routes._ink(ref)
     left, top, right, bottom = meta["roi_1280x720"]
     if phase == "page":
         observed_top = focused_label_top(frame)
@@ -138,7 +143,7 @@ def verify_combo_label(ctx, io, before, identifier, phase):
     distance = min(routes.ink_mismatch(reference, routes._ink(
         frame.crop((left, top + offset, right, bottom + offset)))) for offset in (0, -1, 1))
     save(ctx, "qualified-" + name, {"still": str(still), "distance": distance, "limit": 0.0,
-                                   "reference": meta, "receipt": receipt, "focus": before.values})
+                                   "reference": meta, "viewport": viewport, "receipt": receipt, "focus": before.values})
     if distance != 0:
         raise RuntimeError(f"Native focused label did not identify {identifier!r} on {phase} ({distance:.3f})")
     after = routes._tr_current(io, time.monotonic() + 8)
