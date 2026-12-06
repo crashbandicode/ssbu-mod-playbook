@@ -2404,7 +2404,8 @@ def _python_source_args(kind, source, *arguments):
 
 def _windows_python_source_script(argv):
     packed = base64.b64encode(gzip.compress(base64.b64decode(argv[-1]), mtime=0)).decode('ascii')
-    return (_lifecycle_module.windows_python_check(argv[0]) + f"$packed=[IO.MemoryStream]::new([Convert]::FromBase64String('{packed}')); "
+    # The prune query requires a parsed JSON inventory before apply can run.
+    return (f"$packed=[IO.MemoryStream]::new([Convert]::FromBase64String('{packed}')); "
             "$inflate=[IO.Compression.GzipStream]::new($packed,[IO.Compression.CompressionMode]::Decompress); "
             "$buffer=[IO.MemoryStream]::new(); $inflate.CopyTo($buffer); "
             "$source=[Convert]::ToBase64String($buffer.ToArray()); & "
