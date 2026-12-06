@@ -25,7 +25,23 @@ class DisplayRowsTests(unittest.TestCase):
                     menu[row] = target
                     return {"row": row, "after": target}
 
-                def toggle_strip(_ctx, target):
+                io, anchor = Mock(), object()
+                recovery = []
+
+                def restore_strip(_ctx, target, observed_io, observed_anchor, *, qualify_only=False):
+                    self.assertIs(observed_io, io)
+                    self.assertIs(observed_anchor, anchor)
+                    self.assertEqual(target, original_strip)
+                    recovery.append(qualify_only)
+                    if qualify_only:
+                        self.assertEqual(menu["input_display_strip"], target)
+                    else:
+                        menu["input_display_strip"] = target
+                    return target
+
+                def toggle_strip(_ctx, target, observed_io, observed_anchor):
+                    self.assertIs(observed_io, io)
+                    self.assertIs(observed_anchor, anchor)
                     self.assertEqual(menu["spacing_grader"], [0, 1])
                     self.assertNotEqual(menu["input_display_strip"], target)
                     menu["input_display_strip"] = target
@@ -36,13 +52,18 @@ class DisplayRowsTests(unittest.TestCase):
                       patch("native.set_option", side_effect=set_option),
                       patch.object(rows_display, "settings", return_value=menu),
                       patch.object(rows_display, "taking", return_value=nullcontext((proof, Mock()))),
+                      patch.object(rows_display.routes, "BridgePickerIO", return_value=io),
+                      patch.object(rows_display.routes, "_tr_current", return_value=anchor),
+                      patch.object(rows_display, "restore_strip", side_effect=restore_strip),
                       patch.object(rows_display, "toggle_strip", side_effect=toggle_strip),
                       patch.object(rows_display, "tap_action"), patch.object(rows_display, "roles"),
                       patch.object(rows_display.time, "sleep")):
                     rows_display.input_display(ctx)
 
                 self.assertEqual(edges, [[1, 0], [0, 1]] if original_strip == [0, 1]
-                                 else [[0, 1], [1, 0], [0, 1], [1, 0]])
+                                 else [[0, 1], [1, 0], [0, 1]])
+                self.assertEqual(recovery, [True, False])
+                io.cursor.close.assert_called_once()
                 self.assertEqual(menu["spacing_grader"], [1, 0])
                 self.assertEqual(menu["input_display_strip"], original_strip)
 
