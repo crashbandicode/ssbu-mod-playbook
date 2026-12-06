@@ -83,6 +83,18 @@ class EventGrade(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "active recording roles"):
                     grade.require_selection(Mock(), previous, "dash")
 
+    def test_save_last_combo_claims_only_its_native_index_transition(self):
+        before = grade.index_doc(None)
+        after = grade.index_doc(None)
+        after["drill"] = {"kind": "combo", "id": "cdown"}
+        after["hot"]["combo"] = ["cdown"]
+        after["last_used"]["combo"]["cdown"] = 99
+        self.assertEqual(grade.new_drill_index(before, json.dumps(after).encode(), "cdown"), after)
+        for field, value in (("bound_save", "foreign"), ("active", {"player":"foreign", "cpu":None}),
+                             ("hot", {"combo":[]}), ("last_used", {"combo": {"cdown": True}})):
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                grade.new_drill_index(before, json.dumps(dict(after, **{field: value})).encode(), "cdown")
+
     def test_drop_row_returns_finalized_native_film_and_the_two_grade_cues(self):
         ctx = Mock()
         sample = self.donor("drop", {"kind": "press", "button": "attack", "offset": -3})
@@ -91,8 +103,9 @@ class EventGrade(unittest.TestCase):
         selected = {"active": {"player": None, "cpu": None}, "drill": {"kind": "combo", "id": "drop"}}
         initial = dict(selected, drill=None)
         saved = False
-        def submit(*_):
+        def submit(*_, before_submit):
             nonlocal saved
+            before_submit()
             saved = True
         def readback(_, paths, validate):
             files = {paths[0]: raw}
@@ -125,7 +138,14 @@ class EventGrade(unittest.TestCase):
             stub(grade, "play_exchange", side_effect=exchange)
             stub(grade, "type_name", side_effect=submit)
             stub(grade, "read_selection", side_effect=lambda _: selected if saved else initial)
-            stub(grade, "file_bytes", side_effect=lambda *_, **__: raw if saved else None)
+            initial_doc = grade.index_doc(None)
+            final_doc = grade.index_doc(None)
+            final_doc["drill"] = selected["drill"]
+            final_doc["hot"]["combo"] = ["drop"]
+            final_doc["last_used"]["combo"]["drop"] = 22
+            stub(grade, "admitted_index", return_value=(None, initial_doc))
+            stub(grade, "file_bytes", side_effect=lambda _, name, **kw: json.dumps(final_doc).encode()
+                 if name == grade.batch.INDEX and saved else (raw if saved else None))
             stub(grade.batch, "originals", return_value={})
             stub(grade.batch, "shared_owners", return_value={})
             stub(grade.batch, "reserve")
@@ -136,6 +156,44 @@ class EventGrade(unittest.TestCase):
         self.assertEqual(marks, ["streak-before-drop", "drop"])
         self.assertEqual(result["sha256"], sha256(raw).hexdigest())
         self.assertEqual(result["attempts"], ["grade-drop-x"])
+
+    def test_collision_at_keyboard_confirmation_never_adopts_another_writer(self):
+        reserve = Mock(side_effect=RuntimeError("occupied"))
+        confirm = Mock()
+        with (patch.object(grade, "keyboard_cursor", return_value=(0, 0)),
+              patch.object(grade, "type_name", side_effect=lambda *a, before_submit: before_submit()),
+              patch.object(grade, "file_bytes", return_value=b"another writer") as probe):
+            with self.assertRaisesRegex(RuntimeError, "occupied"):
+                grade.submit_reference(Mock(), "drop", reserve, confirm)
+        probe.assert_not_called()
+        confirm.assert_not_called()
+
+    def test_lost_keyboard_reply_reconciles_confirmed_write_and_preserves_the_original_exception(self):
+        def submit(*args, before_submit):
+            before_submit()
+            raise ValueError("lost reply")
+        for probe_error in (None, RuntimeError("transport")):
+            with (patch.object(grade, "keyboard_cursor", return_value=(0, 0)),
+                  patch.object(grade, "type_name", side_effect=submit),
+                  patch.object(grade, "file_bytes", return_value=b"candidate", side_effect=probe_error)):
+                confirm = Mock()
+                with self.assertRaisesRegex(ValueError, "lost reply"):
+                    grade.submit_reference(Mock(), "drop", Mock(), confirm)
+                self.assertEqual(confirm.call_count, 0 if probe_error else 1)
+
+    def test_last_keyboard_press_follows_reservation_on_both_native_paths(self):
+        import recording_library as library
+        for switch in (False, True):
+            ctx = Mock()
+            ctx.call.return_value = []
+            with (patch.object(library.routes, "on_switch", return_value=switch),
+                  patch.object(library.time, "sleep"), patch.object(library, "save")):
+                before = Mock(side_effect=RuntimeError("occupied"))
+                with self.assertRaisesRegex(RuntimeError, "occupied"):
+                    library.type_name(ctx, (3, 0), "", before_submit=before)
+                self.assertFalse(any(call.args[0] in ("a", "plus") for call in ctx.press.call_args_list))
+                library.type_name(ctx, (3, 0), "", before_submit=lambda: ctx.press.reset_mock())
+                ctx.press.assert_called_once_with("plus" if switch else "a", 100)
 
     def test_mapped_segments_preserve_the_controller_receipt_and_inter_event_drift(self):
         plan = json.loads((HERE / "rows.json").read_bytes())

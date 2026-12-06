@@ -1,4 +1,5 @@
 """Author a native Mario jab link, then film its matched and altered controller inputs."""
+from copy import deepcopy
 import hashlib
 import json
 import sys
@@ -11,6 +12,7 @@ from hw_recordings import file_bytes, menu, pair, save, take, training
 from record_connections import PAGE, combo_fixture
 from record_drills import change
 from record_other_fighter import calibrate_jab, read_selection, restore_fighter
+from record_placement import admitted_index, apply_index_uses, index_doc
 from recording_inputs import contact_setup, controls, focus_option
 from recording_library import at, keyboard_cursor, section, type_name
 
@@ -42,6 +44,16 @@ def verify_reference(name, record):
                    for event in events):
             raise RuntimeError(f"Missing timed native input in {name}: {fields}")
     return link
+
+
+def new_drill_index(before, raw, name):
+    current = index_doc(raw)
+    expected = deepcopy(before)
+    expected["drill"] = {"kind": "combo", "id": name}
+    apply_index_uses(expected, current, {("combo", name): 0})
+    if json.dumps(expected, sort_keys=True) != json.dumps(current, sort_keys=True):
+        raise RuntimeError("Native index changed outside recording and selecting this combo")
+    return current
 
 
 def require_selection(ctx, previous, name):
@@ -90,6 +102,27 @@ def play_exchange(ctx, pattern, attack, reach, qualify):
     return {"segment": segment, "before": start, "after": end}
 
 
+def submit_reference(ctx, name, reserve, confirm):
+    issued = False
+
+    def before_submit():
+        nonlocal issued
+        reserve()
+        issued = True
+
+    try:
+        type_name(ctx, keyboard_cursor(ctx), name, before_submit=before_submit)
+    except Exception as error:
+        if issued:
+            try:
+                if file_bytes(ctx, f"combos/{name}.json", missing=True) is not None:
+                    confirm()
+            except Exception as probe:
+                error.add_note(f"Unconfirmed native write: {probe}")
+        raise
+    return confirm()
+
+
 def event_grade(ctx, name):
     row = ROWS[name]
     path = f"combos/{name}.json"
@@ -114,10 +147,9 @@ def event_grade(ctx, name):
         if item.parent == Path("combos") and item.suffix == ".json":
             if combo_fixture(ctx, item.stem, digest)["name"].casefold() == name.casefold():
                 raise RuntimeError("The proposed combo name is already present in the native library")
-    for other in (path + ".bak", path + ".tmp"):
-        if file_bytes(ctx, other, missing=True) is not None:
-            raise RuntimeError(f"An existing combo transaction occupies {other}")
-    batch.reserve(ctx, row, [path], batch.originals(ctx))
+    originals = batch.originals(ctx)
+    batch.reserve(ctx, row, [path], originals)
+    _, before_index = admitted_index(ctx)
 
     def unchanged_prior():
         current = read_selection(ctx)
@@ -141,24 +173,31 @@ def event_grade(ctx, name):
             section(ctx, 9, 1)
             save_row = at(ctx, PAGE, 0)
             unchanged_prior()
-            if file_bytes(ctx, path, missing=True) is not None:
-                raise RuntimeError("The reserved combo appeared before opening Save last combo")
+            batch.reserve(ctx, row, [path], originals)
             menu(ctx, open="1", page="recording", **{"list": PAGE, "list.index": "0",
                  "recording.page.role": save_row["recording.page.role"], "list.count": save_row["list.count"]})
             ctx.press("a", 88)
-            type_name(ctx, keyboard_cursor(ctx), name)
-            active = require_selection(ctx, previous, name)
 
-            def validate(files):
-                verify_reference(name, json.loads(files[path]))
-                require_selection(ctx, previous, name)
-            raw = batch.readback(ctx, [path], validate=validate)[path]
-            digest = hashlib.sha256(raw).hexdigest()
-            batch.index_receipt(ctx, row)
-            save(ctx, "event-reference", {"path": path, "sha256": digest, "file": json.loads(raw), "index": active})
+            def reserve_name():
+                batch.reserve(ctx, row, [path], originals)
+
+            def confirm_saved():
+                index_raw = file_bytes(ctx, batch.INDEX)
+                active = new_drill_index(before_index, index_raw, name)
+
+                def validate(files):
+                    verify_reference(name, json.loads(files[path]))
+                raw = batch.readback(ctx, [path], validate=validate)[path]
+                batch.index_receipt(ctx, row, expected=index_raw)
+                digest = hashlib.sha256(raw).hexdigest()
+                save(ctx, "event-reference", {"path": path, "sha256": digest, "file": json.loads(raw), "index": active})
+                return digest
+
+            digest = submit_reference(ctx, name, reserve_name, confirm_saved)
             routes.tr_close(ctx)
 
             def same_reference():
+                admitted_index(ctx)
                 require_selection(ctx, previous, name)
                 if hashlib.sha256(file_bytes(ctx, path)).hexdigest() != digest:
                     raise RuntimeError("Native combo bytes changed before or during grading")
