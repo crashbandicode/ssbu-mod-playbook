@@ -5,6 +5,7 @@ import joined_panel
 import routes
 
 LABELS = ("x1", "two-thirds", "half", "quarter", "one-frame")
+POPUP_ORDER = ("1 Frame", "1/4", "1/2", "2/3", "x1", "x1.5")
 
 
 def change(ctx, direction, steps, label, *, capture=False):
@@ -38,10 +39,46 @@ def measurement(seats, visit):
             "before":a, "after":b}
 
 
-def before(seats, visit, write):
+def popup_state(ctx, boot):
+    io = routes.BridgePickerIO(ctx)
+    until = time.monotonic() + 2
+    try:
+        while (remaining := until - time.monotonic()) > 0:
+            block = io.read("tr.menu", remaining).block
+            values = block["values"]
+            if (block["boot"] != boot or block.get("filtered") is not False
+                    or tuple(values.get(key) for key in ("scene", "open", "keyboard")) != ("lobby", "0", "0")):
+                raise RuntimeError("The game speed popup crossed the admitted idle guest")
+            if values.get("notice.header") == "Game speed":
+                mode = " ".join(values.get("notice.body", "").split()[1:-1])
+                if mode in POPUP_ORDER:
+                    return {"mode": mode, "native": block}
+                raise RuntimeError(f"Unknown native game speed popup: {values.get('notice.body')!r}")
+    finally:
+        io.cursor.close()
+    raise RuntimeError("No native Game speed popup in the original Waiting visit")
+
+
+def read_speed(seats, visit):
+    joined_panel.admit(seats, visit)
+    result = {}
+
+    def read():
+        result.update(popup_state(seats["guest"], visit["boots"]["guest"]))
+
+    routes.waiting_speed_popup(seats["guest"], "right", 0, read, lambda: None)
+    return result
+
+
+def before(seats, visit, write, *, preserve=lambda _: None):
     guest = seats["guest"]
     if routes._current_settings(guest, 6)["menu"]["game_speed"] != [int(i in (5,8)) for i in range(16)]:
         raise RuntimeError("joined speed controls require the measured R + Up chord")
+    baseline = read_speed(seats, visit)
+    if baseline["mode"] != "x1":
+        raise RuntimeError("The joined guest speed comparison requires native x1 at admission")
+    write("speed-initial-selection", baseline)
+    preserve(baseline["mode"])
     series = []
     for i, label in enumerate(LABELS):
         if i:
@@ -73,3 +110,26 @@ def after(seats, visit, half, write):
     write("speed-returned-room", back)
     # Show the current selection without moving it.
     write("speed-returned-popup", change(seats["guest"], "right", 0, "after-stock-match", capture=True))
+
+
+def restore_after_error(seats, visit, initial, write):
+    guest = seats["guest"]
+    boot = visit["boots"]["guest"]
+    prior = read_speed(seats, visit)
+    write("speed-cleanup-before", prior)
+    count = POPUP_ORDER.index(initial) - POPUP_ORDER.index(prior["mode"])
+    if not count:
+        return
+
+    def opening():
+        if popup_state(guest, boot)["mode"] != prior["mode"]:
+            raise RuntimeError("Native game speed changed before cleanup input")
+
+    def selected():
+        final = popup_state(guest, boot)
+        write("speed-cleanup-after", final)
+        if final["mode"] != initial:
+            raise RuntimeError("Native game speed was not restored to its initial selection")
+
+    joined_panel.admit(seats, visit)
+    routes.waiting_speed_popup(guest, "right" if count > 0 else "left", abs(count), opening, selected)

@@ -76,7 +76,8 @@ def add_guest_course(plan, join, match):
         "start": join["end"], "end": match["start"], "on_failure": "continue",
         "budget_min": 6, "outcome": "visual",
         "reads": [
-            "ssbu.ui:screen", "tr.menu:open", "tr.menu:editor", "tr.practice:game",
+            "ssbu.ui:screen", "tr.menu:open", "tr.menu:editor", "tr.menu:scene",
+            "tr.menu:keyboard", "tr.practice:game",
             "tr.practice:phase", "tr.practice:wizard.step", "tr.practice:target.count",
             "tr.practice:wizard.x", "tr.practice:wizard.y",
         ],
@@ -230,11 +231,8 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
             raise ValueError("Paired registration requires the exact Tile Cursor source tree and pinned release")
         target["repos"] = {"tile": {"tree": str(tile_tree.resolve()), "commit": TILE_COMMIT}}
         target["providers"] = {"tile.cursor": {"repo": "tile", "files": ["src/provider.rs"]}}
-        host, listing, join_row, *remaining = plan["rows"]
+        host, _, join_row, *remaining = plan["rows"]
         args = {"cap": 60}
-        if not hardware:
-            listing["steps"][0]["args"] = {"native_film": True}
-            args["native_film"] = True
         if manual_guest_pick:
             args["manual_guest_pick"] = True
             join_row["reads"].append("ssbu.ui:focus.source")
@@ -256,23 +254,18 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
             plan["rows"] = owned_boot["rows"] + plan["rows"]
     elif mode == "native-join":
         join_row = plan["rows"][0]
-        args = join_row["steps"][0].setdefault("args", {})
-        if not hardware:
-            args["native_film"] = True
         if manual_guest_pick:
-            args.update(cap=60, manual_guest_pick=True)
+            join_row["steps"][0].setdefault("args", {}).update(cap=60, manual_guest_pick=True)
             join_row["reads"].extend(("ssbu.ui:screen.context", "ssbu.ui:focus.source"))
     if paired_session:
         match = remaining[0]
         pair_settings = json.loads(sources["pair.json"])
-        if not hardware:
-            match["steps"][0]["args"] = {"guest_native_film": True}
         if guest_course:
             add_guest_course(plan, join_row, match)
             if guest_ready:
                 course = next(r for r in plan["rows"] if r["id"] == "ldn-joined-course")
                 course["steps"][0]["args"] = {"check_ready":True}
-                course["reads"].extend(("tr.practice:score","tr.practice:attempt.frames","tr.menu:scene"))
+                course["reads"].extend(("tr.practice:score","tr.practice:attempt.frames"))
                 course["clauses"].append({"id":"fresh-a-after-ready", "effect":"run:joined_course.py:run"})
         if guest_eggs:
             if pair_settings["guest"]["fighter"] != 8:
@@ -281,6 +274,7 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
         if guest_speed:
             match["steps"][0].setdefault("args", {})["guest_speed"] = True
             match["reads"] = list(dict.fromkeys([*match["reads"],"tr.menu:open","tr.menu:keyboard",
+                                                 "tr.menu:scene","tr.menu:notice.header","tr.menu:notice.body",
                                                  "tr.practice:game","tr.practice:phase"]))
             match["budget_min"] += 3
             match["clauses"].extend([{"id":"ordered-waiting-rates", "effect":"run:paired.py:already_joined"},
@@ -292,6 +286,8 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
             match.setdefault("clauses", []).extend([
                 {"id":"native-partners-persist", "effect":"run:paired.py:already_joined"},
                 {"id":"joined-strip-plus-cover-and-return", "visual":True}])
+        if guest_speed or guest_panel:
+            match["footprint"] = [{"path": "settings.json", "restore": "baseline"}]
     if bridge_pin is not None:
         sources["bridge-release-pin.json"] = (json.dumps(proof, indent=2) + "\n").encode()
     if training is not None:
@@ -316,7 +312,8 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
             (out / name).write_bytes((src.with_name("hw-btt") / name).read_bytes())
     if guest_course:
         (out / "joined_course.py").write_bytes((src / "joined_course.py").read_bytes())
-        (out / "course_io.py").write_bytes((src.with_name("tr-smoke") / "course_io.py").read_bytes())
+        for name in ("course_io.py", "layout_load.py"):
+            (out / name).write_bytes((src.with_name("tr-smoke") / name).read_bytes())
     if guest_eggs:
         spec = importlib.util.spec_from_file_location("room_eggs_manifest",
             src.with_name("hw-eggs") / "room_eggs_manifest.py")
@@ -327,7 +324,11 @@ def materialize(out, mode, tree, bridge_tree, pins, pair=None, unpublished_creat
     for name, data in sources.items():
         (out / name).write_bytes(data)
     # Forward each row's seat because the runner defaults unbound steps to the first instance.
+    guest_films = {"ldn-rooms-list": "native_film", "ldn-native-join": "native_film",
+                   "ldn-already-joined": "guest_native_film"}
     for row in plan["rows"]:
+        if not hardware and row["id"] in guest_films:
+            row["steps"][0].setdefault("args", {})[guest_films[row["id"]]] = True
         for step in row["steps"]:
             step.setdefault("on", row["on"])
     (out / "card-pins.json").write_text(json.dumps(lineup, indent=2) + "\n")
