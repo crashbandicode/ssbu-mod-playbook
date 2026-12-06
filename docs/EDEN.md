@@ -105,7 +105,7 @@ The same commands, rows and receipts run on the Surface, the Yoga, the XPS
 | Screen | a private X display per run | guests share the panel in interactive session 1 (two guests in `ally-slot2-6767`); stills use `screenshot_target: "screen"` | lifecycle config; `routes.frame` |
 | Where the lifecycle runs | on the host | on the host, asked for by the Linux controller; the ledger stays on Linux | `lifecycle.py` `forward_windows`; `eden_test.py` relay |
 | Listener owner (bridge) | `ss -ltnp` | `netstat -ano -p TCP`, matched against the Job's `eden.exe` | `host_os.tcp_listeners`; `routes._bridge_on_owned_listener` |
-| Detached bridge log collector | `start_new_session` | `DETACHED_PROCESS`, new process group, break away from the SSH job | `host_os.detached`; `routes.bridge_on` |
+| Bridge log collector | Claimed guest user service with a guest pidfd. Standalone uses `start_new_session`. | `DETACHED_PROCESS`, new process group, break away from the SSH job | `host_os.detached`; `routes.bridge_on` |
 | File locks | `flock` | `msvcrt.locking` | `portable_lock.py` |
 | Film capture | Eden built-in MP4 recorder over the control endpoint | Eden built-in MP4 recorder over the control endpoint | `film.py` refuses desktop capture and Eden builds without the MP4 recorder. [Filming rule](GIFS.md#documentation-and-tutorial-mp4s) |
 | Child Python | `python3 -B -I` | `python.exe -B -X utf8` (packet imports use `-I -B`) | `eden_test._python`, `host_os.python_flags` |

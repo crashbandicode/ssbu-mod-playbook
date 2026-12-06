@@ -1383,6 +1383,8 @@ def main(argv=None):
     p.add_argument('--console', required=True)
     p.add_argument('--physical-boot')
     p.add_argument('--owner-pid', type=int)
+    p.add_argument('--linux-guest', nargs=3, metavar=('PID', 'START', 'HOST_BOOT'),
+                   help='Linux lifecycle guest leader identity for the lifetime of this reader')
     p.add_argument('--expected-boot')
     p.add_argument('--run-token')
     args = parser.parse_args(argv)
@@ -1429,14 +1431,15 @@ def main(argv=None):
                 raise RuntimeError('physical capture does not match admitted endpoint and fixture ownership')
         stopping = []
         signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
-        if args.bridge_files:
-            capture_bridge_file(args.run, args.bridge_files, args.console, stop=lambda: bool(stopping))
-        else:
-            host, _, port = args.bridge_host.rpartition(':')
-            marker = Path(args.run) / 'bridge.stop'
-            capture_bridge(args.run, host, int(port), args.console,
-                           stop=lambda: bool(stopping) or (host_os.WINDOWS and marker.exists()),
-                           owner_pid=args.owner_pid, expected_boot=args.expected_boot, run_token=args.run_token, physical_boot=args.physical_boot)
+        with host_os.capture_guest_exited(args.linux_guest) as guest_exited:
+            if args.bridge_files:
+                capture_bridge_file(args.run, args.bridge_files, args.console, stop=lambda: bool(stopping) or guest_exited())
+            else:
+                host, _, port = args.bridge_host.rpartition(':')
+                marker = Path(args.run) / 'bridge.stop'
+                capture_bridge(args.run, host, int(port), args.console,
+                               stop=lambda: bool(stopping) or guest_exited() or (host_os.WINDOWS and marker.exists()),
+                               owner_pid=args.owner_pid, expected_boot=args.expected_boot, run_token=args.run_token, physical_boot=args.physical_boot)
     else:
         host, _, port = args.log_host.rpartition(':')
         stopping = []
