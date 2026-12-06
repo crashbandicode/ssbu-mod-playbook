@@ -13,6 +13,12 @@ python3 -I -B tools/eden-test/eden_test.py all --from EDEN_CONFIG.json --label F
 
 For a booked physical session, materialize another copy with `--hardware --instance sw` and point the scoped rig config at that copy. The shared console entrypoint is `python3 -I -B tools/eden-test/eden_test.py --backend switch all --from SWITCH_SESSION.json --label FRESH_LABEL`. The fixture coordinator snapshots the original plugin files before the first controller input. [Shared family invocation and result codes](../../../../../docs/CONSOLE-ROWS.md#run-a-shared-family)
 
+## Attending the Rules screen
+
+The ordinary Smash row checks for an interrupted ruleset edit before asking the game to leave Training. On Eden, the row checks the native window before each recorder request. If the stock naming keyboard is visible, the row withholds that request. Switch uses the physical recording session.
+
+The observer reads the entire ordered list of saved Rules cards before the edit and again during checkout. Enter the focused preset name from each fresh picture. On the first card supply `edge=top` and Down. For each following card supply `edge=card` and Down, or `edge=bottom` and Observe when the picture shows the end of the list. The row checks the native card ID, slot and label after every move, including the return to the original card. A different, missing or extra card leaves the restoration unconfirmed. The before and after inventories are saved as `ruleset-full-roster-before.json` and `ruleset-full-roster-after.json`.
+
 ## What the four rows check
 
 | Row | Procedure and evidence |
