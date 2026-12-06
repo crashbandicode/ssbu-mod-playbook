@@ -1,7 +1,9 @@
 """Negative controls for the Thunder fixture's saved keys, geometry and origin."""
 import copy
+import json
 import sys
 import unittest
+from contextlib import nullcontext
 from itertools import count, repeat
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -22,8 +24,10 @@ def bolt(number, line):
 
 
 class ThunderControls(unittest.TestCase):
+    save_settings = json.dumps({"menu": {"save_state_save": choice.SAVE_LAYOUT}}).encode()
+    battlefield = {"stage": 0, "scene": {"class": "training"}}
+
     def test_inherited_draft_selections_refuse_before_record_or_clear(self):
-        from contextlib import nullcontext
         ctx = Mock()
         inherited = [bolt(8, choice.EARLY)]
         def capture(_ctx, data):
@@ -35,6 +39,119 @@ class ThunderControls(unittest.TestCase):
                 choice.jab(ctx)
         record.assert_not_called()
         ctx.press.assert_not_called()
+
+    def test_save_does_not_press_the_generic_chord_after_placement_boot_changes(self):
+        ctx = Mock()
+        before = {"boot": "before", "values": {"target.count": "1"}}
+        with (patch.object(choice.editor, "placement", side_effect=[before, {**before, "boot": "after"}]) as placed,
+              patch.object(choice.editor, "state", return_value={"boot": "before"}),
+              patch.object(choice.routes, "_fetch_settings", return_value=self.save_settings),
+              patch.object(choice.routes, "native_state", return_value=self.battlefield),
+              patch.object(choice.course_io, "prepare_save", return_value="layouts/scratch.json") as reserve,
+              patch.object(choice.course_io, "collected") as collect,
+              patch.object(choice.routes, "play") as play):
+            with self.assertRaisesRegex(RuntimeError, "placement boot changed"):
+                choice.save_placement(ctx, "scratch")
+        reserve.assert_called_once_with(ctx)
+        self.assertEqual(placed.call_args.args, (ctx, 1))
+        play.assert_not_called()
+        collect.assert_not_called()
+
+    def test_save_refuses_changed_chord_before_input(self):
+        ctx = Mock()
+        before = {"boot": "boot", "values": {"target.count": "1"}}
+        settings = json.dumps({"menu": {"save_state_save": choice.RECORD}}).encode()
+        with (patch.object(choice.editor, "placement", return_value=before),
+              patch.object(choice.course_io, "prepare_save"),
+              patch.object(choice.routes, "_fetch_settings", return_value=settings),
+              patch.object(choice.routes, "play") as play):
+            with self.assertRaisesRegex(RuntimeError, "Layout Save chord"):
+                choice.save_placement(ctx, "scratch")
+        play.assert_not_called()
+
+    def test_save_refuses_a_different_stage_before_input(self):
+        ctx = Mock()
+        before = {"boot": "boot", "values": {"target.count": "1"}}
+        with (patch.object(choice.editor, "placement", return_value=before),
+              patch.object(choice.editor, "state", return_value=before),
+              patch.object(choice.course_io, "prepare_save"),
+              patch.object(choice.routes, "_fetch_settings", return_value=self.save_settings),
+              patch.object(choice.routes, "native_state", return_value={**self.battlefield, "stage": 2}),
+              patch.object(choice.routes, "play") as play):
+            with self.assertRaisesRegex(RuntimeError, "reserved Battlefield stage"):
+                choice.save_placement(ctx, "scratch")
+        play.assert_not_called()
+
+    def test_save_reserves_then_rechecks_native_owner_before_one_chord(self):
+        ctx = Mock()
+        before = {"boot": "boot", "values": {"target.count": "1"}}
+        path = "layouts/scratch.json"
+        saved = {"layout": {"targets": [[0, 0]]}}
+        calls = []
+        with (patch.object(choice.editor, "placement", side_effect=lambda *_: calls.append("placement") or before),
+              patch.object(choice.editor, "state", side_effect=lambda *_: calls.append("closed menu") or before),
+              patch.object(choice.course_io, "prepare_save", side_effect=lambda *_: calls.append("reserve") or path),
+              patch.object(choice.routes, "_fetch_settings", return_value=self.save_settings),
+              patch.object(choice.routes, "native_state", return_value=self.battlefield),
+              patch.object(choice.course_io, "collected", return_value=saved) as collect,
+              patch.object(choice.routes, "play", side_effect=lambda *_: calls.append("save")) as play):
+            self.assertEqual(choice.save_placement(ctx, "scratch"), saved)
+        self.assertEqual(calls, ["placement", "reserve", "closed menu", "placement", "save"])
+        play.assert_called_once_with(ctx, "tr-save")
+        collect.assert_called_once_with(ctx, path, "scratch")
+
+    def test_thunder_refuses_changed_cleared_handoff_before_record_or_option(self):
+        ctx = Mock()
+        original = {"targets": [[0, 0]]}
+        different = {"targets": [[2, 1]]}
+        moved = {**original, "paths": [{"slot": 0, "via": [[2, 0]]}]}
+        selected = {**original, "precision": {"selections": [bolt(8, choice.EARLY)]}}
+        for draft in (different, moved, selected):
+            with (
+                self.subTest(draft=draft),
+                patch.object(choice.common, "read_prior", return_value={"loaded": original}),
+                patch.object(choice, "take", return_value=nullcontext(Mock())),
+                patch.object(choice.common, "place_editor"),
+                patch.object(choice, "save_placement", return_value={"layout": draft}),
+                patch.object(choice, "record") as record,
+                patch.object(choice, "option") as option,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "requires the cleared draft"):
+                    choice.thunder_record(ctx)
+                record.assert_not_called()
+                option.assert_not_called()
+
+    def test_clear_refuses_a_replaced_same_count_draft_before_b(self):
+        ctx = Mock()
+        inherited = {"targets": [[1.5, 1.5]]}
+        with (patch.object(choice.common, "place_editor"),
+              patch.object(choice, "save_placement", return_value={"layout": inherited}),
+              patch.object(choice.editor, "steer") as steer):
+            with self.assertRaisesRegex(RuntimeError, "geometry changed before clear"):
+                choice.clear_course(ctx, {"targets": [[1, 1]]})
+        steer.assert_not_called()
+        ctx.press.assert_not_called()
+
+    def test_refused_empty_draft_snapshot_removes_only_its_temporary_anchor(self):
+        ctx = Mock()
+        empty = {"boot": "boot", "values": {"target.count": "0"}}
+        added = {"boot": "boot", "values": {"target.count": "1"}}
+        raw = json.dumps({"menu": {"input_record": choice.RECORD}}).encode()
+        inherited = {"layout": {"precision": {"selections": [bolt(8, choice.EARLY)]}}}
+        with (patch.object(choice.routes, "_fetch_settings", return_value=raw),
+              patch.object(choice, "player", return_value={"x": 1, "y": 2}),
+              patch.object(choice.common, "place_editor"),
+              patch.object(choice.common, "stop") as stop,
+              patch.object(choice.editor, "placement", side_effect=[empty, added, empty]),
+              patch.object(choice.editor, "place") as place,
+              patch.object(choice.editor, "steer") as steer,
+              patch.object(choice, "save_placement", return_value=inherited)):
+            with self.assertRaisesRegex(RuntimeError, "inherited selections"):
+                choice.original(ctx, {})
+        place.assert_called_once_with(ctx, (1, 76), 1)
+        steer.assert_called_once_with(ctx, (1, 76))
+        ctx.press.assert_called_once_with("b", 88)
+        stop.assert_called_once_with(ctx)
 
     def test_late_and_early_share_slot_but_have_distinct_lines(self):
         pair = [bolt(8, choice.EARLY), bolt(9, choice.LATE)]
@@ -139,10 +256,12 @@ class NativeChoiceReads(unittest.TestCase):
             yield from repeat(row)
 
         self.provider_reads("tr.menu", rows())
+        originals = {}
         with patch.object(choice.menu_steps, "action"), patch.object(choice.routes, "tr_close"):
             with self.assertRaisesRegex(UnconfirmedBridgeState, "missing.*list.value"):
-                choice.option(self.ctx, key, "On")
+                choice.option(self.ctx, key, "On", originals=originals)
         self.ctx.press.assert_called_once_with("right", 65)
+        self.assertEqual(originals, {key: "Off"})
 
     def test_wrong_thunder_waits_for_its_qualified_live_attempt_frames(self):
         live = {"game": "btt", "phase": "live", "score": "0", "target.count": "1"}

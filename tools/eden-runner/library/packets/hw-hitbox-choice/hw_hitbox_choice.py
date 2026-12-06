@@ -20,6 +20,7 @@ GROUP = "btt_hitboxes"
 EARLY = 196711193553602
 LATE = 20248067160848
 RECORD = [int(i in (7, 9)) for i in range(16)]
+SAVE_LAYOUT = [int(i in (6, 9)) for i in range(16)]
 OPTIONS = {"btt_requirement": ("Any selected", "Random per target", "Any hit"),
            "btt_wrong_flash": ("Off", "On"), "btt_accuracy": ("Off", "On"),
            "btt_projectiles": ("Off", "On"), "btt_start_save": ("Off", "On")}
@@ -62,13 +63,15 @@ def focused(ctx, key, *, fields=()):
     return common.menu_state(ctx, open=1, row_id=key, fields=fields)
 
 
-def option(ctx, key, wanted):
+def option(ctx, key, wanted, *, originals=None):
     names = OPTIONS[key]
     fields = ("list.value",)
     now = focused(ctx, key, fields=fields)["list.value"].strip("<> ")
     if now not in names:
         raise RuntimeError(f"Unknown native value for {key}: {now!r}")
     original = now
+    if originals is not None:
+        originals[key] = original
     while now != wanted:
         step = 1 if names.index(wanted) > names.index(now) else -1
         ctx.press("right" if step > 0 else "left", 65)
@@ -124,18 +127,43 @@ def clear(ctx, cue):
     trace.close_review(ctx)
 
 
-def save(ctx, label):
-    common.place_editor(ctx)
-    count = int(editor.placement(ctx)["values"]["target.count"])
-    saved = editor.save_native(ctx, label)
+def save_placement(ctx, label):
+    """Reserve first, then freshly qualify the native consumer of the shared Save chord."""
+    before = editor.placement(ctx)
+    count = int(before["values"]["target.count"])
+    target = course_io.prepare_save(ctx)
+    settings = json.loads(routes._fetch_settings(ctx, cap=10))["menu"]
+    if settings.get("save_state_save") != SAVE_LAYOUT:
+        raise RuntimeError("Expected the admitted ZL + D-pad Down Layout Save chord")
+    menu = editor.state(ctx, "tr.menu", {"scene": "training", "open": 0, "keyboard": 0})
+    stage = routes.native_state(ctx, fresh=("scene",), cap=6)
+    if stage.get("stage") != 0 or stage.get("scene", {}).get("class") != "training":
+        raise RuntimeError("Only the reserved Battlefield stage can write a Choice layout")
+    after = editor.placement(ctx, count)
+    if before["boot"] != menu["boot"] or before["boot"] != after["boot"]:
+        raise RuntimeError("The placement boot changed before course Save")
+    ctx.check_stop()
+    routes.play(ctx, "tr-save")
+    saved = course_io.collected(ctx, target, label)
     if len(saved["layout"]["targets"]) != count:
         raise RuntimeError("Saved geometry disagrees with the placement count")
+    return saved
+
+
+def save(ctx, label):
+    common.place_editor(ctx)
+    saved = save_placement(ctx, label)
     common.stop(ctx)
     return saved
 
 
 def selected(save):
     return save["layout"].get("precision", {}).get("selections", [])
+
+
+def same_geometry(left, right):
+    return (left["targets"] == right["targets"]
+            and left.get("paths", []) == right.get("paths", []))
 
 
 def require_bolts(save, lines):
@@ -158,23 +186,42 @@ def cold(ctx):
 
 
 def original(ctx, data):
-    data["original_pose"] = player(ctx)
-    state = common.place_editor(ctx)
-    data["original_targets"] = int(state["target.count"])
-    if data["original_targets"]:
-        data["original_course"] = editor.save_native(ctx, "original-course")
-    else:
-        # Save requires a target. Capture the original rules with a temporary
-        # anchor; checkout removes this anchor again after reloading its rules.
-        body = data["original_pose"]
-        editor.place(ctx, (body["x"], body["y"] + 74), 1)
-        data["original_course"] = editor.save_native(ctx, "original-empty-course-rules")
-    common.stop(ctx)
-    # Trace arm uses the native Record binding from the admitted session.
+    # Establish the Record chord before temporarily putting a target into an empty draft.
     settings = routes._fetch_settings(ctx, cap=10)
     data["settings_sha256"] = hashlib.sha256(settings).hexdigest()
     if json.loads(settings)["menu"].get("input_record") != RECORD:
         raise RuntimeError("Expected the admitted ZR + D-pad Down Record chord")
+    data["original_pose"] = player(ctx)
+    common.place_editor(ctx)
+    state = editor.placement(ctx)
+    data["original_targets"] = int(state["values"]["target.count"])
+    if data["original_targets"]:
+        data["original_course"] = save_placement(ctx, "original-course")
+    else:
+        # A native Save needs one target. Remove the temporary target on refused admission.
+        body = data["original_pose"]
+        anchor = (body["x"], body["y"] + 74)
+        try:
+            editor.place(ctx, anchor, 1)
+            copied = data["original_course"] = save_placement(ctx, "original-empty-course-rules")
+            if selected(copied):
+                raise RuntimeError("The active draft has inherited selections. Use an empty selection list for the Jab exercise.")
+        except BaseException as failure:
+            try:
+                ctx.check_stop()
+                fresh = editor.placement(ctx)
+                count = int(fresh["values"]["target.count"])
+                if fresh["boot"] != state["boot"] or count not in (0, 1):
+                    raise RuntimeError("Unconfirmed temporary target ownership")
+                if count:
+                    editor.steer(ctx, anchor)
+                    ctx.press("b", 88)
+                    editor.placement(ctx, 0)
+                common.stop(ctx)
+            except Exception as cleanup:
+                failure.add_note(f"Temporary draft requires terminal checkout: {cleanup}")
+            raise
+    common.stop(ctx)
 
 
 def jab(ctx):
@@ -215,8 +262,15 @@ def jab(ctx):
 
 def thunder_record(ctx):
     data = {}
+    prior = common.read_prior(ctx, "moving-restore", "moving-restore-witness")["loaded"]
     with take(ctx, "thunder-record-review", data, cap=250) as cue:
-        data["original_options"] = {"btt_projectiles": option(ctx, "btt_projectiles", "On")}
+        common.place_editor(ctx)
+        before = data["before_draft"] = save_placement(ctx, "thunder-incoming-course")
+        if selected(before) or not same_geometry(before["layout"], prior):
+            raise RuntimeError("Thunder requires the cleared draft from the moving controls")
+        common.stop(ctx)
+        original_options = data["original_options"] = {}
+        option(ctx, "btt_projectiles", "On", originals=original_options)
         data["origin"] = player(ctx)
         data["first"] = record(ctx, "attack-thunder", cue)
         cue("First active projectile #8")
@@ -241,7 +295,7 @@ def thunder_record(ctx):
         require_bolts(data["early"], [EARLY])
         for key, value in (("btt_accuracy", "On"), ("btt_wrong_flash", "On"),
                            ("btt_requirement", "Random per target"), ("btt_start_save", "Off")):
-            data["original_options"][key] = option(ctx, key, value)
+            option(ctx, key, value, originals=original_options)
     return data
 
 
@@ -252,11 +306,18 @@ def require_same_cast(prior, floor, course, *, middle):
         raise RuntimeError("The middle casts require identical saved targets")
 
 
-def clear_course(ctx, targets):
+def clear_course(ctx, layout):
     """Remove each saved anchor under the native placement cursor."""
     common.place_editor(ctx)
-    editor.placement(ctx, len(targets))
+    targets = layout["targets"]
+    if not targets:
+        editor.placement(ctx, 0)
+        return
+    before = save_placement(ctx, "before-clearing-course")["layout"]
+    if not same_geometry(before, layout):
+        raise RuntimeError("The live placement geometry changed before clear")
     for index in reversed(range(len(targets))):
+        editor.placement(ctx, index + 1)
         editor.steer(ctx, targets[index])
         ctx.press("b", 88)
         editor.placement(ctx, index)
@@ -297,10 +358,10 @@ def cast(ctx, mode):
                 previous = common.read_prior(ctx, "choice-thunder-top", "thunder-top-witness")["saved"]
             else:
                 previous = common.read_prior(ctx, "choice-thunder-record", "thunder-record-review-witness")["early"]
-            clear_course(ctx, previous["layout"]["targets"])
+            clear_course(ctx, previous["layout"])
             goal = (floor["x"], floor["y"] + (74 if any_hit else 94))
             data["placed"] = editor.place(ctx, goal, 1)
-        layout = data["saved"] = editor.save_native(ctx, name)
+        layout = data["saved"] = save_placement(ctx, name)
         require_bolts(layout,[EARLY])
         course = layout["layout"]
         opts = course["precision"]["options"]
@@ -343,7 +404,7 @@ def restore(ctx):
 
 def finish_restore(ctx, prior, data):
     if not prior["original_targets"]:
-        clear_course(ctx, prior["original_course"]["layout"]["targets"])
+        clear_course(ctx, prior["original_course"]["layout"])
     common.stop(ctx)
     data["idle"] = common.observe(ctx, game="none", phase="idle")
     routes.play(ctx, "reset-lra")
