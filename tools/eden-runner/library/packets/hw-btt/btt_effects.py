@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editor_hooks as editor
 import menu_steps as menu
+from console_fixtures import session_root
 import routes
 import smoke_common as common
 
@@ -31,7 +32,7 @@ def checked_inventory(original, live, claimed):
 
 def private_inventory(ctx):
     """Pin the exact preflight input inventory before the first native input."""
-    base = Path(ctx.runner.out).parent / "parity-session.json"
+    base = session_root(ctx.runner) / "parity-session.json"
     if routes.on_switch(ctx):
         document = json.loads(base.read_bytes())
         if not all(isinstance(document.get(field), dict) for field in ("layout_inventory", "save_inventory")):
