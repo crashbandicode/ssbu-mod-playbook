@@ -124,6 +124,17 @@
           "gap_frames": 4
         }
       ]
+    },
+    "drill-answer-ab": {
+      "file": "segments/drill-answer-ab.edenmacro.json",
+      "sha256": "d831bb537ca201dfa749c94733ea62b076a0893623d9df11411ba67b9206248f",
+      "recipe": [
+        {
+          "buttons": "a+b",
+          "frames": 4,
+          "gap_frames": 3
+        }
+      ]
     }
   },
   "rows": [

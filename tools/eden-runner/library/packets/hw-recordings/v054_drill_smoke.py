@@ -52,6 +52,30 @@ def approach_for_jabs(ctx):
     raise RuntimeError("The shared approach did not put Mario in jab position after the answer")
 
 
+def keep_with_ab(ctx, io, asked, cue):
+    """A single physical A+B edge must answer Keep and leave the underlying File open."""
+    until = time.monotonic() + 8
+    selected = fighter_question.wait_choice(ctx, io, asked, "keep", until, "keep-question-initial")
+    cue("keep-question", still=True)
+    choice, fresh, _ = fighter_question.observed(ctx, io, selected, until, "keep-before-ab")
+    check_focus(selected, fresh)
+    if choice != "keep":
+        raise RuntimeError("Keep lost selection before A+B")
+    ctx.play("drill-answer-ab")
+    until = time.monotonic() + 8
+    while time.monotonic() < until:
+        current = routes._tr_current(io, until)
+        routes.native_picker.same_epoch(fresh, current, in_flight=True)
+        if current.values.get("question") == current.values.get("question.answer") == "":
+            if any(current.values.get(key) != value for key, value in DRILL_ROW.items()):
+                raise RuntimeError("The A+B answer backed out of the recording file")
+            save(ctx, "ab-file-handback", {"before": fresh.values, "after": current.values,
+                 "boot": current.block["boot"], "frame": current.block["frame"]})
+            cue("ab-kept-file-open", still=True)
+            return
+    raise RuntimeError("A+B did not dismiss the fighter question")
+
+
 def choose(ctx, io, anchor, identifier, answer, cue):
     raw, previous = admitted_index(ctx)
     combo = calibrated_combo(ctx, identifier, LABELS[identifier][0])
@@ -77,7 +101,10 @@ def choose(ctx, io, anchor, identifier, answer, cue):
     if file_bytes(ctx, batch.INDEX, missing=True) != raw:
         raise RuntimeError("The native index changed while reading the file")
     asked = press_once(ctx, io, opened)
-    fighter_question.answer(ctx, io, asked, answer, cue, answer + "-question")
+    if answer == "keep":
+        keep_with_ab(ctx, io, asked, cue)
+    else:
+        fighter_question.answer(ctx, io, asked, answer, cue, answer + "-question")
     routes._close_menu(io, time.monotonic() + 20, after=anchor)
     routes._wait_training_owner(io, anchor, time.monotonic() + 8, "native")
     recorded = routes.fighter_entry(combo["recorded_on"])["kind"]
