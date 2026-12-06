@@ -6,6 +6,15 @@ from pathlib import Path, PurePosixPath
 
 from physical_bridge import atomic_json
 
+def session_root(runner):
+    """The current boot's ledger directory, independent of packet output and cold-chain storage."""
+    checks = getattr(runner, "session_checks", None)
+    claimed = getattr(checks, "directory", None)
+    if claimed is None:
+        claimed = getattr(runner, "boot_directory", None)
+    return Path(claimed) if claimed is not None else Path(runner.out).parent
+
+
 ROOT = "/ultimate/TrainingRooms"
 OWNED_DIRS = {"layouts", "saves", "macros", "combos", "sequences", "setups", "replay_captures"}
 
@@ -231,7 +240,7 @@ def declared_path(name):
     return name
 
 
-def restore(ftp, out, declared=()):
+def restore(ftp, out, declared=(), *, claimed_saves=None):
     """Return a stopped, exclusively claimed fixture to its pre-title baseline."""
     from tempfile import TemporaryDirectory
 
@@ -258,6 +267,22 @@ def restore(ftp, out, declared=()):
         mark("out-of-footprint", entries=entries)
         raise RuntimeError("closed TrainingRooms changes outside the declared footprint: " + ", ".join(sorted(foreign)))
 
+    claims = dict(claimed_saves or {})
+    owned_path, preclose_path = out / "owned.json", out / "preclose.json"
+    owned = json.loads(owned_path.read_bytes()) if owned_path.exists() else {}
+    preclose = json.loads(preclose_path.read_bytes()) if preclose_path.exists() else {}
+    for name, entry in owned.items():
+        if name in original or not re.fullmatch(r"saves/[^/]+\.json", name):
+            continue
+        digest = entry["sha256"]
+        if claims.get(name, digest) != digest or preclose.get(name, digest) != digest:
+            raise RuntimeError("inconsistent claimed Save digest: " + name)
+        claims[name] = digest
+
+    for relative, digest in claims.items():
+        if relative not in original and relative in current and current[relative]["sha256"] != digest:
+            raise RuntimeError("closed file differs from claimed Save digest: " + relative)
+
     for relative, file in original.items():
         with (out / "contents" / relative).open("rb") as copy:
             if hashlib.file_digest(copy, "sha256").hexdigest() != file["sha256"]:
@@ -270,6 +295,9 @@ def restore(ftp, out, declared=()):
     if omitted:
         raise RuntimeError("terminal removal has no retained archive: " + ", ".join(sorted(omitted)))
     for relative, (size, digest) in archives.items():
+        claimed = claims.get(relative)
+        if claimed is not None and claimed != digest:
+            raise RuntimeError("archived file differs from claimed Save digest: " + relative)
         path = removed / relative
         with path.open("rb") as copy:
             if path.stat().st_size != size or hashlib.file_digest(copy, "sha256").hexdigest() != digest:

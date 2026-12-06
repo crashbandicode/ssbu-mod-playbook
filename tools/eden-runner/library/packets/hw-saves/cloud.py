@@ -51,7 +51,7 @@ def order(records, recent):
     return hot + sorted((key for key in records if key not in hot),key=lambda key:(records[key]["name"],key))
 
 
-def binding(ctx, records, target, enable):
+def binding(ctx, records, target, enable, *, prove_open=False):
     current = index(ctx)
     wanted = target if enable else None
     if current.get("bound_save") == wanted:
@@ -75,6 +75,13 @@ def binding(ctx, records, target, enable):
     menu = native.tap_menu(ctx,menu,"tap-a1")
     require(menu.values.get("list")=="recording/file" and menu.values.get("list.index")=="0"
             and menu.values.get("list.value")==("Off" if enable else "On"),"binding menu mismatch")
+    if prove_open:
+        # The native Save overlay supplies only Bind On/Off, never a file name.
+        bound = index(ctx).get("bound_save")
+        candidates = set(records) - {bound} if enable else {bound}
+        if (bound != current.get("bound_save") or menu.values.get("list.count") != "5"
+                or candidates != {target}):
+            raise RuntimeError("Cannot identify the open Save before changing its binding")
     native.tap_menu(ctx,menu,"main-menu-right" if enable else "main-menu-left")
     routes.tr_close(ctx)
     require(index(ctx).get("bound_save") == wanted,"native binding readback differs")

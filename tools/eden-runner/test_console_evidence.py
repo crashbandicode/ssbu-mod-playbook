@@ -137,6 +137,17 @@ class ConsoleEvidenceTests(unittest.TestCase):
         report, _ = self.certify()
         self.assertFalse(report['rows'][0]['attempts'][0]['film']['certified'])
 
+    def test_ruleset_recovery_warning_survives_unfinalized_physical_movie(self):
+        self.recording(final=False)
+        warning = "ruleset NOT restored. Restore Stock 3, 7:00, Stage Hazards Off. Press X and Save."
+        self.receipt(status="FAILED", effects=(), error=warning)
+        report, _ = self.certify()
+        row = report["rows"][0]
+        self.assertFalse(row["attempts"][0]["film"]["certified"])
+        self.assertEqual(row["clauses"][0]["reason"], "certified film for this attempt is missing")
+        self.assertEqual(row.get("error"), warning)
+        self.assertIn(warning, (self.out / "CONSOLE-RESULTS.md").read_text())
+
     def test_unfinalized_film_cannot_certify_a_witnessed_native_effect(self):
         self.recording(final=False)
         self.receipt()
