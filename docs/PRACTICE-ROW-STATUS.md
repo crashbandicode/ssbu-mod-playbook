@@ -23,6 +23,15 @@ The four shared rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). The 
 | 97 · `dodge-staling-reset` | Not repaired after two rounds | Not yet run | First 155.62 s, 50.16 FPS. Repair 147.28 s, 57.83 FPS. Confirmation 150.58 s, 49.98 FPS. Zero encoder drops. | Every Off sample showed Spot Dodge (73 in the repair, 72 in confirmation). No transition was available to time. The On comparison and return to the native reset positions remain unverified. The final Off cue reported 42.98 guest FPS. |
 | 103 · `samus-tether-lifetime` | Not repaired after two rounds | Not yet run | First 195.24 s, 59.45 FPS. Repair 188.55 s, 59.78 FPS. Confirmation 145.66 s, 53.27 FPS. Zero encoder drops. | The earlier film showed the displayed tether disappearing between two captured images. In confirmation the row could not verify the mash trigger setting after closing the menu. It recorded no grab or pull, so removal on the first advanced game pose is unverified. No game-speed cue preceded the setup failure. |
 
+## Recording edits and drill order
+
+| Ledger feature | Shared row | Eden | Switch | Wall time | What the row checks |
+| --- | --- | --- | --- | --- | --- |
+| 32 | `recording-rename` | Awaiting reviewed flight | Not yet run | — | Rename the active run-owned recording. Verify its new list name, unchanged linked track and original ID. |
+| 33 | `recording-crop-copy` | Awaiting reviewed flight | Not yet run | — | Check the selected input window in the new playable copy and preserve the source recording and track. |
+| 34 | `recording-make-combo` | Awaiting reviewed flight | Not yet run | — | Play the original recording once and read the new combo linked to its source ID. |
+| 38 | `recording-drill-order` | Awaiting reviewed flight | Not yet run | — | Create a two-combo sequence, reverse its membership order, and verify both donor files. |
+
 ## TrainingRooms v0.5.2
 
 The #74 result comes from the confirming flight of the revised procedure. Two earlier flights on the old procedure failed, including the 66.82 s attempt. Other times in this table come from the original v0.5.2 runs.
