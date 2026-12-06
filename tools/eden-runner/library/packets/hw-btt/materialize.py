@@ -1,5 +1,6 @@
 """Bind the BTT subset of the shared native smoke to an admitted session."""
 import argparse
+from copy import deepcopy
 import importlib.util
 import json
 import re
@@ -114,6 +115,30 @@ def solo_final_project(plan, instance):
         row.update(start=state, on=instance)
         state = row["end"]
     return {**plan, "rows": rows, "gates": gates}
+
+
+def solo_panel_fixture_project(plan, instance):
+    """Independently prove Return, then Panel and Items in the newly admitted room."""
+    projected = solo_final_project(deepcopy(plan), instance)
+    by_id = {row["id"]: row for row in projected["rows"]}
+    leave, panel, items = (by_id[name] for name in ("solo-room-leave", "solo-room-panel", "solo-room-items"))
+    leave.pop("recover")
+    leave["steps"][0] = {"run": "smoke_room.py:before_return", "check": True}
+    panel["steps"][0]["args"]["reenter"] = True
+    for row in (panel, items):
+        row["start_gate"] = "settled-solo-host"
+    handback = {"run": "smoke_room.py:after_panel", "check": True, "args": {"reenter": True}}
+    items["steps"].insert(0, handback.copy())
+    items["recover"] = [handback]
+
+    rows = [by_id[name] for name in (
+        "training", "solo-room-entry", "solo-room-leave", "solo-room-return",
+        "solo-room-items-entry", "solo-room-panel", "solo-room-items")]
+    state = plan["start"]
+    for row in rows:
+        row["start"] = state
+        state = row["end"]
+    return {**projected, "rows": rows}
 
 
 def cold_project(plan, instance, mode, layout_path, save_id, control_id):

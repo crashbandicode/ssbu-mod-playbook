@@ -215,12 +215,20 @@ def proof(ctx, after_controls=False, separate_leave=False):
     return data
 
 
-def after_panel(ctx):
-    owner = entered_identity(ctx)
+def after_panel(ctx, reenter=False):
+    entry = "solo-room-items-entry" if reenter else "solo-room-entry"
+    owner = entered_identity(ctx, entry)
     panel = common.read_prior(ctx, "solo-room-panel", "solo-room-panel")
     if panel.get("restored_idle", {}).get("identity") != owner:
         raise RuntimeError("No completed native panel handback for this room")
     return practice_ready(ctx, owner)
+
+
+def before_return(ctx):
+    """The first room can be left without a panel or Motion test."""
+    import room_controls as control
+
+    return control.idle(ctx, entered_identity(ctx))
 
 
 def after_motion(ctx):

@@ -64,7 +64,7 @@ class SoloRoomFinal(unittest.TestCase):
     def test_panel_reopens_and_restores_the_values_after_failed_exchange(self):
         owner = {"boot": "boot"}
         ctx = Mock()
-        data = {"baseline": {}}
+        data = {"baseline": {}, "original_stock": dict(zip(room_panel.STOCK_FIELDS, room_panel.BASELINE))}
         initial = {"input_display_strip": [1, 0], "frame_advantage": [0, 1]}
         states = [
             {"focus": "behavior", "count": "two", "behavior": "attack"},
@@ -74,7 +74,7 @@ class SoloRoomFinal(unittest.TestCase):
         ]
         with (patch.object(room_panel, "screen", return_value={"still": "registered"}),
               patch.object(room_panel, "caption_distances", return_value={"leave": 1.0}),
-              patch.object(room_panel, "verified_stock", side_effect=states),
+              patch.object(room_panel, "verified_stock", side_effect=states + states[-1:]),
               patch.object(room_panel, "tap") as tap,
               patch.object(room_panel, "close_stock"),
               patch.object(room_panel, "reset_pair", return_value={"restored": True}),
@@ -117,6 +117,113 @@ class SoloRoomFinal(unittest.TestCase):
                                    stock_changed=False, moved=False)
         setting.assert_not_called()
 
+    def test_inherited_automatic_attack_is_set_explicitly_and_restored(self):
+        self._assert_inherited_panel_handback(lose_first_ack=False)
+
+    def test_partially_applied_fixture_reacquires_and_restores_the_original(self):
+        self._assert_inherited_panel_handback(lose_first_ack=True)
+
+    def _assert_inherited_panel_handback(self, *, lose_first_ack):
+        ctx, owner = Mock(), {"boot": "owned"}
+        ctx.stick.side_effect = RuntimeError("exchange interrupted")
+        initial = {"input_display_strip": [1, 0], "frame_advantage": [0, 1]}
+        display = initial.copy()
+        original = {"focus": "partners", "count": "automatic", "behavior": "attack"}
+        panel = original.copy()
+        opened = False
+        buttons = []
+        confirmed = []
+        records = {}
+
+        def tap(_ctx, button):
+            nonlocal opened
+            buttons.append(button)
+            if button == "plus":
+                opened = True
+            elif button == "b":
+                opened = False
+            elif button in {"up", "down"}:
+                panel["focus"] = "partners" if button == "up" else "behavior"
+            elif panel["focus"] == "partners":
+                counts = ("automatic", "one", "two")
+                panel["count"] = counts[counts.index(panel["count"]) + (1 if button == "right" else -1)]
+            else:
+                panel["behavior"] = "stop" if button == "right" else "attack"
+
+        def stock(_ctx, label, expected=None):
+            self.assertTrue(opened)
+            state = panel.copy()
+            if label == "panel-fixture-explicit-count" and lose_first_ack:
+                raise RuntimeError("first fixture acknowledgment lost")
+            if expected is not None:
+                self.assertEqual(tuple(state[key] for key in ("focus", "count", "behavior")), expected)
+            confirmed.append((label, state))
+            return state
+
+        def screen(_ctx, label, _names, *, visible=True):
+            if not visible:
+                self.assertFalse(opened, label)
+            return {"still": "registered"}
+
+        def setting(_ctx, name, value, _owner):
+            self.assertFalse(opened)
+            display[name] = value
+            return value
+
+        live = {"positions": {0: {"x": 0, "y": 0, "dmg": 0}, 4: {"x": 10, "y": 0, "dmg": 0}}}
+        with (patch.object(room_controls, "idle", return_value={"identity": owner}),
+              patch.object(room_controls, "identity"),
+              patch.object(room_controls, "room_setting", side_effect=setting) as settings,
+              patch.object(room_controls.common, "take", return_value=nullcontext(Mock())),
+              patch.object(room_controls.common, "save", side_effect=lambda _ctx, row, data: records.update({row: data})),
+              patch.object(room_panel, "tap", side_effect=tap),
+              patch.object(room_panel, "pair", return_value=live),
+              patch.object(room_panel, "screen", side_effect=screen),
+              patch.object(room_panel, "caption_distances", side_effect=lambda *_: {"leave": 0 if opened else 1.0}),
+              patch.object(room_panel, "verified_stock", side_effect=stock),
+              patch.object(room_panel, "reset_pair"),
+              patch.object(room_panel.routes, "_current_settings", side_effect=lambda *_: {"menu": display.copy()})):
+            failure = "first fixture acknowledgment lost" if lose_first_ack else "exchange interrupted"
+            with self.assertRaisesRegex(RuntimeError, failure):
+                room_panel.run(ctx, qualified_chain=True)
+
+        self.assertEqual(panel, original)
+        self.assertEqual(display, initial)
+        self.assertFalse(opened)
+        ctx.runner.stop_input.assert_not_called()
+        verified = dict(confirmed)
+        self.assertEqual(verified["panel-inherited-values"], original)
+        self.assertEqual(verified["native-restore-stock-confirmed"], original)
+        self.assertEqual(records["solo-room-panel"]["restored_idle"], {"identity": owner})
+        if lose_first_ack:
+            # The first Right reached native stock. Recovery must freshly read
+            # One before sending a single Left, rather than replaying the Right.
+            self.assertEqual(buttons, ["plus", "right", "left", "b"])
+            self.assertEqual(verified["native-restore-stock-before"]["count"], "one")
+            settings.assert_not_called()
+        else:
+            baseline = dict(zip(room_panel.STOCK_FIELDS, room_panel.BASELINE))
+            self.assertEqual(verified["panel-fixture-confirmed"], baseline)
+            self.assertEqual(verified["panel-native-one-and-stop"], baseline)
+            self.assertEqual(settings.call_count, 4)
+
+    def test_stock_picture_observes_through_slide_without_dispatch(self):
+        ctx = Mock()
+        shown = {"focus": "partners", "count": "automatic", "behavior": "attack"}
+        loop = room_panel.routes.closed_loop
+        real_loop = loop.run
+
+        def fast_observation(*args, **kwargs):
+            return real_loop(*args, **kwargs, clock=lambda: 0, sleep=lambda _: None)
+
+        with (patch.object(room_panel, "stock_state", side_effect=[
+                  room_panel.UnqualifiedStockPicture("partial panel"), shown]) as sample,
+              patch.object(loop, "run", side_effect=fast_observation) as observe):
+            self.assertEqual(room_panel.verified_stock(ctx, "retained"), shown)
+        self.assertEqual(sample.call_args_list, [call(ctx, "retained")] * 2)
+        self.assertEqual(observe.call_args.kwargs, {})
+        ctx.press.assert_not_called()
+
     def test_chain_stops_when_handback_receipt_names_a_different_room(self):
         ctx, owner = Mock(), {"boot": "run", "ldn.net.key": "current"}
         old = {**owner, "ldn.net.key": "old"}
@@ -130,6 +237,71 @@ class SoloRoomFinal(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "No completed"):
                     gate(ctx)
         ready.assert_not_called()
+
+    def test_ambiguous_open_panel_cannot_be_closed_or_send_display_input(self):
+        ctx, owner = Mock(), {"boot": "owned"}
+        with (patch.object(room_panel, "verified_stock", side_effect=RuntimeError("partial picture")),
+              patch.object(room_panel, "tap") as tap,
+              patch.object(room_controls, "identity"),
+              patch.object(room_controls, "room_setting") as setting):
+            with self.assertRaisesRegex(RuntimeError, "not proved closed.*partial picture"):
+                room_panel.restore(ctx, owner, {}, {}, ["frame_advantage"], opened=True,
+                                   stock_changed=False, moved=False)
+        tap.assert_not_called()
+        setting.assert_not_called()
+
+    def test_reentered_panel_requires_the_second_room_before_mutation(self):
+        ctx, second = Mock(), {"boot": "run", "ldn.net.key": "second"}
+        with (patch.object(smoke_room, "entered_identity", return_value=second) as entry,
+              patch.object(room_controls, "idle", side_effect=RuntimeError("foreign room")) as idle,
+              patch.object(room_panel, "tap") as tap):
+            with self.assertRaisesRegex(RuntimeError, "foreign room"):
+                room_panel.run(ctx, qualified_chain=True, reenter=True)
+        entry.assert_called_once_with(ctx, "solo-room-items-entry")
+        idle.assert_called_once_with(ctx, second)
+        tap.assert_not_called()
+
+    def test_items_handoff_requires_completed_panel_restore_of_the_second_room(self):
+        ctx = Mock()
+        initial = {"boot": "run", "ldn.net.key": "first"}
+        second = {"boot": "run", "ldn.net.key": "second"}
+        with (patch.object(smoke_room, "entered_identity", return_value=second) as entry,
+              patch.object(smoke_room.common, "read_prior", side_effect=[
+                  {"restored_idle": {"identity": initial}},
+                  {},
+                  {"restored_idle": {"identity": second}},
+              ]),
+              patch.object(smoke_room, "practice_ready", return_value={"identity": second}) as ready):
+            with self.assertRaisesRegex(RuntimeError, "No completed"):
+                smoke_room.after_panel(ctx, reenter=True)
+            with self.assertRaisesRegex(RuntimeError, "No completed"):
+                smoke_room.after_panel(ctx, reenter=True)
+            self.assertEqual(smoke_room.after_panel(ctx, reenter=True), {"identity": second})
+        self.assertEqual(entry.call_args_list, [call(ctx, "solo-room-items-entry")] * 3)
+        ready.assert_called_once_with(ctx, second)
+
+    def test_return_first_packet_uses_independent_leave_and_gates_items_on_panel_handback(self):
+        row_ids = ("training", "solo-room-entry", "solo-room-panel", "solo-room-motion",
+                   "solo-room-return", "solo-room-items")
+        original = {"start": "title", "rows": [{"id": name, "end": name + "-done", "steps": [{"args": {}}]}
+                                               for name in row_ids]}
+        rows = packet.solo_panel_fixture_project(original, "offline")["rows"]
+        self.assertEqual([row["id"] for row in rows], [
+            "training", "solo-room-entry", "solo-room-leave", "solo-room-return",
+            "solo-room-items-entry", "solo-room-panel", "solo-room-items",
+        ])
+        for previous, following in zip(rows, rows[1:]):
+            self.assertEqual(previous["end"], following["start"])
+        self.assertEqual(rows[2]["steps"][0]["run"], "smoke_room.py:before_return")
+        self.assertNotIn("recover", rows[2])
+        self.assertEqual(rows[-2]["steps"][0]["args"], {"qualified_chain": True, "reenter": True})
+        self.assertEqual(rows[-2]["on_failure"], "continue")
+        handback = {"run": "smoke_room.py:after_panel", "check": True, "args": {"reenter": True}}
+        self.assertEqual(rows[-1]["recover"], [handback])
+        self.assertEqual(rows[-1]["steps"][0], handback)
+        self.assertEqual(rows[-1]["steps"][1]["args"], {"traced_reentry": True})
+        self.assertEqual(rows[-1]["start_gate"], "settled-solo-host")
+        self.assertTrue(all(row["steps"][0]["args"] == {} for row in original["rows"]))
 
     def test_traced_items_requalify_late_and_keep_collecting_to_recorder_stop(self):
         ctx, owner, data, trace, cue = Mock(), {"boot": "owned"}, {}, Mock(), Mock()
