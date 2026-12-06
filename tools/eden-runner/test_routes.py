@@ -3345,6 +3345,37 @@ class SwitchHwTests(unittest.TestCase):
         self.assertIn('status_names', switch_hw.V2_VERBS)
         self.assertEqual(switch_hw.FRESH['status_names'][2], b'status_names')
 
+    def test_fresh_caps_is_delivered_once_when_the_consumer_runs_before_the_first_write(self):
+        import switch_hw
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            spool = run / 'bridge'
+            spool.mkdir()
+            log = run / 'bridge.log'
+            log.touch()
+            opened = []
+            delivered = []
+            original_open = Path.open
+
+            def scheduled_open(path, mode='r', *args, **kwargs):
+                if path == log and mode == 'rb':
+                    delivered.extend(switch_hw.spool_requests(spool))
+                    if delivered == [b'caps']:
+                        log.write_text(self.V2_LINES[0] + '\n')
+                stream = original_open(path, mode, *args, **kwargs)
+                if path.parent == spool and mode in ('wb', 'xb'):
+                    # At this point the writer has opened a zero-byte file and has not written to it.
+                    opened.append(path.stat().st_size)
+                    delivered.extend(switch_hw.spool_requests(spool))
+                return stream
+
+            with mock.patch.object(Path, 'open', scheduled_open):
+                state = switch_hw.bridge_state(run, ('caps',), cap=0)
+            self.assertEqual(opened, [0])
+            self.assertEqual(delivered, [b'caps'])
+            self.assertEqual(state['caps']['proto'], 2)
+            self.assertEqual(list(spool.iterdir()), [])
+
     def test_bridge_bodies_read_the_v2_fighters_in_any_battle_and_tr_pos_only_without_them(self):
         import threading
         import switch_hw
@@ -3360,15 +3391,14 @@ class SwitchHwTests(unittest.TestCase):
                     for _ in range(300):
                         if not (run / 'bridge').exists():
                             return
-                        for p in (run / 'bridge').iterdir():
-                            asked.append(p.name if p.name == 'diag-pos.req' else p.read_bytes().decode())
-                            p.unlink()
+                        for request in switch_hw.spool_requests(run / 'bridge'):
+                            asked.append(request.decode())
                             with log.open('a') as f:
                                 if asked[-1] == 'fighters':
                                     f.write('\n'.join(self.V2_LINES[2:4]) + '\n[Bridge] fighters entries=0x3 count=2 '
                                             'frame=41 wall=2\n')
                                     return
-                                if asked[-1] == 'diag-pos.req':
+                                if asked[-1] == 'pos':
                                     f.write('[Bridge] req pos result=ok entries=0x3 frame=700 wall=14\n'
                                             + '\n'.join(self.BRIDGE_LINES[7:]) + '\n')
                                     return
@@ -3379,7 +3409,7 @@ class SwitchHwTests(unittest.TestCase):
                 worker.start()
                 state = switch_hw.bridge_bodies(run, cap=1.0)
                 worker.join()
-                self.assertEqual(asked, ['fighters'] if want == 'fighters' else ['caps', 'diag-pos.req'])
+                self.assertEqual(asked, ['fighters'] if want == 'fighters' else ['caps', 'pos'])
                 self.assertEqual(state['pos'], state[want])
                 self.assertEqual(state['pos'][1]['dmg'], 3.5 if want == 'fighters' else 12.5)
                 self.assertEqual(state['bodies_from'], want)
@@ -3561,6 +3591,45 @@ class SwitchHwTests(unittest.TestCase):
                                  b'file library/a.json', b'save', b'load'])
         self.assertEqual(sorted(p.name for p in spool.iterdir()), ['settings.json'])  # requests consumed, the mirror kept
         self.assertEqual(switch_hw.spool_requests(spool / 'missing'), [])
+
+    def test_mirrored_file_keeps_previous_reply_until_the_new_bytes_are_complete(self):
+        import base64
+        import hashlib
+        import switch_hw
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            target = run / 'bridge' / 'files' / 'recording-index.json'
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'previous reply')
+            mirror = switch_hw.BridgeMirror(run, [io.BytesIO()])
+            body = b'new complete reply'
+            mirror.line(b'[Bridge] file_data name=recording-index.json seq=0 b64=' + base64.b64encode(body))
+            observed = []
+            original_open = Path.open
+
+            def read_during_write(path, mode='r', *args, **kwargs):
+                stream = original_open(path, mode, *args, **kwargs)
+                if path.parent == target.parent and mode in ('wb', 'xb'):
+                    observed.append(target.read_bytes())
+                return stream
+
+            with mock.patch.object(Path, 'open', read_during_write):
+                mirror.line(b'[Bridge] file_end name=recording-index.json bytes=%d sha256=%s result=ok' %
+                            (len(body), hashlib.sha256(body).hexdigest().encode()))
+            self.assertEqual(observed, [b'previous reply'])
+            self.assertEqual(target.read_bytes(), body)
+
+    def test_failed_publication_preserves_the_pending_request_and_cleans_its_temporary_file(self):
+        import switch_hw
+        with tempfile.TemporaryDirectory() as tmp:
+            spool = Path(tmp)
+            request = spool / 'bridge-file.req'
+            request.write_bytes(b'original.json\n')
+            with mock.patch.object(os, 'replace', side_effect=OSError('publication failed')):
+                with self.assertRaisesRegex(OSError, 'publication failed'):
+                    switch_hw.publish_bytes(request, b'new.json\n')
+            self.assertEqual(list(spool.iterdir()), [request])
+            self.assertEqual(switch_hw.spool_requests(spool), [b'file original.json'])
 
     def test_bridge_mirror_writes_settings_and_keeps_lines_whole(self):
         import base64
