@@ -146,7 +146,10 @@ def solo_project(plan, instance, mode, combo_path=None, follow_big=False, solo_e
     segments = {name: segment for name, segment in plan.get("segments", {}).items()
                 if name in ("ldn-leave-stock", "ldn-rooms-back")}
     return {**plan, "about": "Native solo room from the admitted title; no stock Training entry",
-            "native_settings_only": True, "setup": [], "segments": segments, "rows": selected}
+            "native_settings_only": True,
+            "setup": [{"state": "Native Main before the first solo room",
+                       "via": "hook", "ref": "solo_room_effects.py:enter"}],
+            "segments": segments, "rows": selected}
 
 
 def materialize(out, instance, tree, *, commit=SOURCE, nro_sha256=TRAINING_ROOMS, pins=None,

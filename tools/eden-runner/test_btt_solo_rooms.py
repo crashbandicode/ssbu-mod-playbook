@@ -25,6 +25,8 @@ class SoloRoomPlan(unittest.TestCase):
         mat = load("materialize")
         plan = mat.solo_project({"start": "admitted", "rows": []}, "offline", "first",
                                 follow_big=True)
+        self.assertEqual(plan["setup"], [{"state": "Native Main before the first solo room",
+                                         "via": "hook", "ref": plan["rows"][0]["steps"][0]["run"]}])
         rows = plan["rows"]
         self.assertEqual([row["id"] for row in rows], ["solo-first-entry", "solo-first-hitboxes",
                          "solo-first-leave", "solo-big-entry", "solo-big-course", "solo-big-leave"])
