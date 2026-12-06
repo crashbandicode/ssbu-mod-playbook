@@ -191,7 +191,11 @@ def held(ctx, *buttons, until=3500):
 
 
 def speed_choice(block):
-    return block["values"].get("notice.body", "").strip("\ue07b\ue07c\ue20b\ue20c<> \t")
+    body = block["values"].get("notice.body", "").strip()
+    for left, right in (("\ue07b", "\ue07c"), ("\ue20b", "\ue20c"), ("<", ">")):
+        if body.startswith(left) and body.endswith(right):
+            return body[1:-1].strip()
+    return body
 
 
 def speed_popup(ctx, label, prior=None, *, boot=None):

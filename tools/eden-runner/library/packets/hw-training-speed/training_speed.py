@@ -24,11 +24,14 @@ def selection(ctx, target=None, *, boot=None):
     return {"opened": opened, "selected": selected, "closed": closed}
 
 
-def check_rates(samples):
+def check_rates(samples, sighted_game_fps):
     speeds = {"x1": 1, "1/2": .5, "2/3": 2 / 3}
     normal = samples["x1"]["fps"]
     require(abs(normal / 60 - 1) < SPEED_RATE_TOLERANCE,
             f"normal Training cadence is outside the existing speed gate: {normal:.3f} calls/s")
+    require(isinstance(sighted_game_fps, (int, float)) and sighted_game_fps > 0
+            and abs(normal / sighted_game_fps - 1) < SPEED_RATE_TOLERANCE,
+            f"x1 CPU cadence {normal:.3f} calls/s does not agree with sighted game FPS {sighted_game_fps}")
     roles = [samples["x1"]["start"]["positions"][entry]["kind"] for entry in (0, 1)]
     ratios = {}
     for label, expected in speeds.items():
@@ -53,7 +56,7 @@ def speed_rates(ctx):
                 proof["selections"][label] = selection(ctx, label, boot=boot)
                 mark(f"Popup closed at {label}")
                 proof["samples"][label] = measure_speed(ctx, boot)
-            proof["ratios_to_measured_normal"] = check_rates(proof["samples"])
+            proof["ratios_to_measured_normal"] = check_rates(proof["samples"], proof["cues"][0].get("game_fps"))
         finally:
             proof["restored"] = selection(ctx, original_choice, boot=boot)
     return proof

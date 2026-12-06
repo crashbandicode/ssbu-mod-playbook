@@ -29,7 +29,8 @@ class Training:
         self.cues = []
         self.films = []
         self.fail_after_press = False
-        self.proof = {"samples": {}}
+        self.proof = {"samples": {}, "cues": []}
+        self.game_fps = 60.0
 
     def _state_block(self, on, provider, cap, accept, ask_every):
         self.rev += 1
@@ -72,7 +73,10 @@ class Training:
     @contextmanager
     def take(self, ctx, name, cap):
         self.films.append(name)
-        yield self.proof, self.cues.append
+        def mark(label):
+            self.cues.append(label)
+            self.proof["cues"].append({"label": label, "game_fps": self.game_fps})
+        yield self.proof, mark
 
 
 def sample(fps, *, cpu_kind="6"):
@@ -113,7 +117,26 @@ class TrainingSpeed(unittest.TestCase):
                            ("x1", sample(35))):
             with self.subTest(label=label):
                 with self.assertRaisesRegex(ValueError, label if label != "x1" else "normal"):
-                    rows.check_rates({**normal, label: bad})
+                    rows.check_rates({**normal, label: bad}, 60.0)
+
+    def test_normal_rate_must_agree_with_its_own_sighted_game_fps(self):
+        for observed in (55.0, None):
+            with self.subTest(observed=observed):
+                ctx = Training("1/4")
+                ctx.game_fps = observed
+                def measure(_, boot):
+                    return sample({"x1": 60, "2/3": 40, "1/2": 30}[ctx.speed])
+                with self.assertRaisesRegex(ValueError, "sighted game FPS"):
+                    self.run_row(ctx, rows.speed_rates, measure)
+                self.assertEqual(ctx.speed, "1/4")
+
+    def test_speed_choice_accepts_the_game_labels_and_rejects_mismatched_arrows(self):
+        def choice(body):
+            return native.speed_choice({"values": {"notice.body": body}})
+        for left, right in (("\ue07b", "\ue07c"), ("\ue20b", "\ue20c"), ("<", ">")):
+            self.assertEqual(choice(f"{left} 2/3 {right}"), "2/3")
+        for invalid in ("< 2/3 <", "\ue20b 2/3 \ue07c", "<< 2/3 >>"):
+            self.assertNotIn(choice(invalid), native.SPEED_LABELS)
 
     def test_hud_checks_each_choice_and_restores_nondefault_original(self):
         ctx = Training("1/4")
