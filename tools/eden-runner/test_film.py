@@ -462,6 +462,23 @@ class NativeFilmTests(unittest.TestCase):
         self.assertEqual(self.methods(eden, 'recording.stop'), [{}])
         self.assertEqual(self.receipt(ctx)['recorder']['state'], 'finished')
 
+    def test_expected_native_cap_keeps_the_completed_observation(self):
+        ctx = self.context()
+        for allow, elapsed, accepted in ((True, 300, True), (True, 299, False), (False, 300, False)):
+            with self.subTest(allow=allow, elapsed=elapsed), mock.patch.object(
+                    film, "film_probe", return_value={"duration": ".3"}):
+                eden = FakeEden(finish_after=2, final_overrides={"elapsed_ms": elapsed})
+                ctx.call = eden.call
+                if accepted:
+                    with film.take(ctx, "clip", .3, before=0, after=0, stop_after_body=True,
+                                   end_at_cap=allow) as cue:
+                        self.assertGreater(cue.remaining(), 0)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "ended before the rehearsal body"):
+                        with film.take(ctx, "clip", .3, before=0, after=0, stop_after_body=True, end_at_cap=allow):
+                            pass
+                self.assertEqual(self.receipt(ctx)["recorder"]["elapsed_ms"], elapsed)
+
     def test_native_body_exception_wins_over_shrunken_picture(self):
         ctx, eden = self.eden_context(final_source=(1280, 720))
         with self.assertRaisesRegex(ValueError, '^body$'):
