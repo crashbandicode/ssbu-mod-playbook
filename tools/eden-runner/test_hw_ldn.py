@@ -207,12 +207,14 @@ class Materialization(unittest.TestCase):
         self.assertEqual(join["end"], course["start"])
         self.assertEqual(course["end"], match["start"])
         self.assertEqual(course["on_failure"], "continue")
-        self.assertEqual(course["footprint"], [{"path": "settings.json", "restore": "baseline"}])
+        self.assertEqual(course["footprint"], [{"path": path, "restore": "baseline"}
+                                              for path in ("settings.json", "recording-index.json")])
         self.assertEqual(course["steps"], [{"run": "joined_course.py:run", "check": True, "effect": True, "on": "sw"}])
         self.assertEqual(match["start_gate"], "both-native-ready")
         self.assertEqual(match["recover"], [{"run": "paired.py:recover_joined", "check": True}])
         self.assertEqual(plan["gates"][match["start_gate"]]["function"], "ready_picture")
-        self.assertTrue({"tr.menu:scene", "tr.menu:keyboard"} <= set(course["reads"]))
+        self.assertTrue({"tr.menu:scene", "tr.menu:keyboard", "ssbu.ui:input.owner",
+                         "ssbu.ui:input.ready", "ssbu.ui:dialog"} <= set(course["reads"]))
         for name in ("joined_course.py", "course_io.py", "layout_load.py"):
             self.assertTrue((self.root / "paired-session" / name).is_file())
 

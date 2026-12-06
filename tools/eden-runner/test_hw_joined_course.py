@@ -73,11 +73,59 @@ class JoinedCourse(unittest.TestCase):
             joined_course.ready_handback(guest, {"boots": {"guest": "guest"}})
         self.assertEqual([call.args for call in guest.press.call_args_list], [("plus", 88), ("a", 88)])
         self.assertEqual([s["attempt.frames"] for p, s in samples if s.get("phase") == "ready"], [0, 0, 0])
-        self.assertEqual(samples[-1][1], {"advancing_attempt": True, "game": "btt", "phase": "live", "target.count": 1})
+        self.assertTrue(all(data["boot"] == "guest" for _, data in samples))
+        self.assertEqual(samples[-1][1], {"boot": "guest", "advancing_attempt": True, "game": "btt",
+                                          "phase": "live", "target.count": 1})
 
     def test_ready_crossed_guest_boot_fails(self):
-        with (patch.object(joined_course, "qualified_visit"),
+        guest = MagicMock()
+        ready = {"game": "btt", "phase": "ready", "score": "0", "attempt.frames": "0", "target.count": "1"}
+        closed = {"open": "0", "scene": "lobby", "keyboard": "0"}
+        reads = [("tr.practice", ready), ("tr.menu", {**closed, "open": "1"}),
+                 ("tr.practice", ready), ("tr.menu", closed), ("tr.practice", ready)]
+        for failed in range(len(reads)):
+            guest.reset_mock()
+            with (self.subTest(failed=failed),
+                  patch.object(joined_course, "qualified_visit"),
+                  patch.object(joined_course.routes, "tr_menu_in_room"),
+                  patch.object(joined_course.routes, "BridgePickerIO") as io,
+                  self.assertRaisesRegex(RuntimeError, "admitted guest boot")):
+                io.return_value.read.side_effect = [
+                    MagicMock(block={"boot": "other" if i == failed else "guest",
+                                     "schema": provider + "/1", "filtered": False, "values": values})
+                    for i, (provider, values) in enumerate(reads)
+                ]
+                joined_course.ready_handback(guest, {"boots": {"guest": "guest"}})
+            guest.press.assert_called_once_with("plus", 88)
+
+    def test_room_change_during_reservation_refuses_save_before_any_chord(self):
+        guest = MagicMock()
+        visit = {"boots": {"guest": "guest"}}
+        reserved = False
+
+        def qualify(*_args, **_kwargs):
+            if reserved:
+                raise RuntimeError("joined course crossed a room or boot")
+            return visit
+
+        def reserve(*_args):
+            nonlocal reserved
+            reserved = True
+            return "layouts/layout-1-battlefield.json"
+
+        cursor = {"boot": "guest", "values": {"wizard.x": "1", "wizard.y": "2"}}
+        with (patch.object(joined_course, "qualified_visit", side_effect=qualify),
+              patch.object(joined_course, "sample", return_value=cursor),
+              patch.object(joined_course.routes, "native_state", return_value={"stage": 0, "pos": {0: {}, 4: {}}}),
               patch.object(joined_course.routes, "tr_menu_in_room"),
-              patch.object(joined_course, "sample", return_value={"boot": "other"}),
-              self.assertRaisesRegex(RuntimeError, "same guest")):
-            joined_course.ready_handback(MagicMock(), {"boots": {"guest": "guest"}})
+              patch.object(joined_course.film, "physical_instance", return_value=False),
+              patch.object(joined_course.film, "take", return_value=nullcontext(MagicMock())),
+              patch.object(course_io, "inventory", return_value={}),
+              patch.object(course_io, "prepare_save", side_effect=reserve) as prepare,
+              patch.object(course_io, "collected") as collect,
+              self.assertRaisesRegex(RuntimeError, "crossed a room")):
+            joined_course.run(guest)
+        prepare.assert_called_once_with(guest, 0)
+        guest.press.assert_called_once_with("a", 88)
+        guest.call.assert_not_called()
+        collect.assert_not_called()

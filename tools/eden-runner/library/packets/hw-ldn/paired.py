@@ -47,10 +47,14 @@ def waiting(block, role, nodes="2/8"):
     return network_key(block, nodes)
 
 
-def joined(host, guest):
+def joined(host, guest, *, require_guest_input=False):
     token = waiting(host, "host")
     if waiting(guest, "guest") != token or host["boot"] == guest["boot"]:
         raise RuntimeError("Host and guest must be different boots in the same native room")
+    if require_guest_input:
+        fields = guest["values"]
+        if tuple(fields.get(key) for key in ("input.owner", "input.ready", "dialog")) != ("native", "yes", "none"):
+            raise RuntimeError("Guest Waiting input ownership is unconfirmed")
     return {"room": token, "boots": {"host": host["boot"], "guest": guest["boot"]}}
 
 
@@ -386,16 +390,22 @@ def already_joined(ctx, return_cap=720, guest_native_film=False, guest_panel=Fal
     return conduct()
 
 
-def restore_waiting_option(seats, visit, profiles, write, name, restore, initial):
+def restore_waiting_option(seats, visit, profiles, write, name, restore, initial, *, may_be_open=False):
     try:
         for seat in seats.values():
             seat.check_stop()
         if joined(_ui(seats["host"]), _ui(seats["guest"])) != visit:
             raise RuntimeError("The original Waiting visit is unavailable")
-        pictures = {}
-        _still_ready(seats, profiles, name + "-cleanup-ready", pictures)
-        write(name + "-cleanup-ready", pictures)
-        restore(seats, visit, initial, write)
+        def ready():
+            pictures = {}
+            _still_ready(seats, profiles, name + "-cleanup-ready", pictures)
+            write(name + "-cleanup-ready", pictures)
+
+        if may_be_open:
+            restore(seats, visit, initial, write, ready=ready)
+        else:
+            ready()
+            restore(seats, visit, initial, write)
     except Exception as error:
         write(name + "-cleanup-handback", {"reason": str(error)})
 
@@ -445,7 +455,7 @@ def _already_joined(ctx, return_cap, settings, profiles, seats, cue, *, guest_pa
         cue("Two guest training partners attack before the match")
         panel_settings = joined_panel.before(seats, visit, write, preserve=lambda initial:
             recovery.callback(restore_waiting_option, seats, visit, profiles, write,
-                              "partners", joined_panel.restore_after_error, initial))
+                              "partners", joined_panel.restore_after_error, initial, may_be_open=True))
     # Re-read the two native roles after acquiring both pictures.
     if joined(_ui(seats["host"]), _ui(seats["guest"])) != visit:
         raise RuntimeError("Membership changed before native Start")

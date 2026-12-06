@@ -76,12 +76,17 @@ def add_guest_course(plan, join, match):
         "start": join["end"], "end": match["start"], "on_failure": "continue",
         "budget_min": 6, "outcome": "visual",
         "reads": [
-            "ssbu.ui:screen", "tr.menu:open", "tr.menu:editor", "tr.menu:scene",
+            "ssbu.ui:screen", "ssbu.ui:observation.active", "ssbu.ui:input.owner",
+            "ssbu.ui:input.ready", "ssbu.ui:dialog", "ssbu.ui:ldn.role", "ssbu.ui:ldn.net.key",
+            "ssbu.ui:ldn.net.nodes", "ssbu.ui:ldn.net.bssid", "ssbu.ui:ldn.net.session",
+            "ssbu.ui:ldn.request_pending", "ssbu.ui:room.go",
+            "tr.menu:open", "tr.menu:editor", "tr.menu:scene",
             "tr.menu:keyboard", "tr.practice:game",
             "tr.practice:phase", "tr.practice:wizard.step", "tr.practice:target.count",
             "tr.practice:wizard.x", "tr.practice:wizard.y",
         ],
-        "footprint": [{"path": "settings.json", "restore": "baseline"}],
+        "footprint": [{"path": path, "restore": "baseline"}
+                      for path in ("settings.json", "recording-index.json")],
         "steps": [{"run": step, "check": True, "effect": True}],
         "clauses": [
             {"id": "native-guest-save-remove-restore", "effect": "run:" + step},
