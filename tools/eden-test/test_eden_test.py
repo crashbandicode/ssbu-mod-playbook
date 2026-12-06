@@ -5879,6 +5879,34 @@ class RerunTests(unittest.TestCase):
         time.sleep(0.1)
         self.assertFalse(eden_test.stop_capture(self.run)['stopped'])  # already gone
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux guest service capture')
+    def test_rejected_capture_pointer_does_not_block_guest_teardown(self):
+        folder = self.run / 'out/bridge-run'
+        folder.mkdir()
+        (self.run / 'state').mkdir()
+        (self.run / 'state/lifecycle.json').write_text('{}')
+        for invalid in ('{', 'null', '[]'):
+            with self.subTest(receipt=invalid), mock.patch.object(eden_test.os, 'kill') as kill:
+                (folder / 'capture.json').write_text(invalid)
+                result = eden_test.stop_captures(self.run)
+                self.assertFalse(result[0]['stopped'])
+                self.assertEqual(result[0]['folder'], str(folder))
+                kill.assert_not_called()
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux guest service capture')
+    def test_down_waits_for_guest_reader_even_without_the_capture_pointer(self):
+        token = 'a' * 32
+        journal = {'token': token, 'instances': [{'key': 'offline', 'unit': f'eden-life-{token}-offline.service'}]}
+        (self.run / 'out/bridge-run-offline').mkdir()
+        active = {'LoadState': 'loaded', 'ActiveState': 'active', 'MainPID': '111'}
+        with mock.patch.object(eden_test.host_os, '_capture_unit', side_effect=[active, {'LoadState': 'not-found'}]) as unit:
+            eden_test._await_capture_exit(self.run, journal)
+        self.assertEqual(unit.call_args_list, [mock.call(f'eden-bridge-{token}-offline.service')] * 2)
+        with mock.patch.object(eden_test.host_os, '_capture_unit', return_value=active), \
+                mock.patch.object(eden_test.time, 'monotonic', side_effect=[0, 11]):
+            with self.assertRaisesRegex(RuntimeError, 'still present after guest Down'):
+                eden_test._await_capture_exit(self.run, journal)
+
     def test_stop_capture_windows_identity(self):
         folder = self.run / 'out/bridge-run'
         folder.mkdir()

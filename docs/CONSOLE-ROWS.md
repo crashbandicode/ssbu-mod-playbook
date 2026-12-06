@@ -40,9 +40,20 @@ run's directory and log, then use a fresh label after correcting the reported
 input. Exit 3 means a row or tool failed and 4 means a verdict needs review.
 A tool failure can leave later rows unrun. [Exit codes and receipts](../tools/eden-test/README.md#read-the-result)
 
+## TrainingRooms v0.5.3
+
+The four shared rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). The grades below belong to those flights. The revised checks await their first live run.
+
+| Feature and row | Eden | Switch | Attempt, wall time, captured FPS, encoder drops | Observation |
+| --- | --- | --- | --- | --- |
+| 93 · `input-delay-frames` | Not repaired after two rounds | Not yet run | First 5.62 s, 56.47 FPS. Repair 43.39 s, 39.00 FPS. Confirmation 47.61 s, 48.75 FPS. Zero encoder drops in all three. | At normal speed the extra delay was between −12 and 36 game frames. The row restored the original setting of 0. Measuring an 18-frame delay at both speeds still needs a game-frame count tied to the input and the action. Capture pace varied and its cause was not isolated. |
+| 94 · `fast-fall-delay-frames` | PASS | Not yet run | First 368.01 s, 51.12 FPS, 12 drops. Confirmation 349.51 s, 52.72 FPS, 0 drops. | Link flashed and dived later after the apex at 10 than at 0. At x1 the apex and flash were 51.59/51.69 s and 108.06/108.29 s. At quarter speed they were 156.24/156.69 s and 200.64–200.67/201.67 s. Guest pace varied from 47.98 to 55.01 FPS at the cues. |
+| 97 · `dodge-staling-reset` | Not repaired after two rounds | Not yet run | First 155.62 s, 50.16 FPS. Repair 147.28 s, 57.83 FPS. Confirmation 150.58 s, 49.98 FPS. Zero encoder drops. | Every Off sample showed Spot Dodge (73 in the repair, 72 in confirmation). No transition was available to time. The On comparison and return to the native reset positions remain unverified. The final Off cue reported 42.98 guest FPS. |
+| 103 · `samus-tether-lifetime` | Not repaired after two rounds | Not yet run | First 195.24 s, 59.45 FPS. Repair 188.55 s, 59.78 FPS. Confirmation 145.66 s, 53.27 FPS. Zero encoder drops. | The earlier film showed the displayed tether disappearing between two captured images. In confirmation the row could not verify the mash trigger setting after closing the menu. It recorded no grab or pull, so removal on the first advanced game pose is unverified. No game-speed cue preceded the setup failure. |
+
 ## TrainingRooms v0.5.2 additions
 
-The #74 result comes from the confirming flight of the revised procedure. Its earlier 66.82 s take did not establish the notice. Other times in this table come from the original v0.5.2 runs.
+The #74 result comes from the confirming flight of the revised procedure. Two earlier flights on the old procedure failed, including the 66.82 s attempt. Other times in this table come from the original v0.5.2 runs.
 
 | Ledger feature | Family and row | Eden | Switch | Wall time | What the row checks |
 | --- | --- | --- | --- | ---: | --- |

@@ -1007,6 +1007,52 @@
       "coverage": "full",
       "physical": "not yet run",
       "remaining": []
+    },
+    {
+      "procedure": "TR-093",
+      "row": "input-delay-frames",
+      "description": "Measure an 18-frame player input delay at normal and quarter speed against zero delay.",
+      "review": [
+        "Read the Jab onset bounds for 0 and 18 at each speed. The admitted difference must resolve to 18 game frames."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
+    },
+    {
+      "procedure": "TR-094",
+      "row": "fast-fall-delay-frames",
+      "description": "Compare the CPU full hop with immediate fast fall and with ten frames of delay.",
+      "review": [
+        "On the native film, align each matched pair by the apex of Link's jump. Identify the first visible dive at 0 and 10 separately at x1 and quarter speed, using the fast-fall flash or clear acceleration into rapid descent.",
+        "Record all four onset times and the available game-counter bounds. Require a later apex-to-dive onset at 10 for each speed. A complete jump without a readable onset leaves that comparison inconclusive."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
+    },
+    {
+      "procedure": "TR-097",
+      "row": "dodge-staling-reset",
+      "description": "Compare repeated CPU spot dodges with staling off, on and off after reset.",
+      "review": [
+        "Compare the early and late spot-dodge intervals, including the fresh series after reset."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
+    },
+    {
+      "procedure": "TR-103",
+      "row": "samus-tether-lifetime",
+      "description": "Follow a connected Samus tether from extension through pull.",
+      "review": [
+        "Require passing native evidence from this take that the grab connected and Mario was pulled. Check the magenta capsule and claw disc at contact, their absence on the first distinct advanced game pose of the pull, and their continued absence through the remainder of the pull.",
+        "Use the changed fighter pose to identify game advance. If the native check is missing or the first advanced pose or remainder of the pull cannot be read, the visual claim is inconclusive."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
     }
   ],
   "recipe_rows": {
