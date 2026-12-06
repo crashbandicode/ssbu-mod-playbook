@@ -85,6 +85,10 @@ class RecordingTransactions(unittest.TestCase):
     def test_rejected_record_index_blocks_stopped_checkout_before_payload_removal(self):
         from console_session import Console
 
+        self.boot = self.root / "rig"
+        self.boot.mkdir()
+        self.ctx.runner.boot_directory = self.boot
+
         self.put(INDEX, INDEX_BYTES)
         originals = self.admit()
         batch.reserve(self.ctx, "first-reminder", TAKE, originals)
@@ -100,12 +104,12 @@ class RecordingTransactions(unittest.TestCase):
                 self.put(INDEX, raw)
                 with self.assertRaisesRegex((RuntimeError, ValueError), error):
                     batch.recorded_index(self.ctx, before, raw, "player", "macro-1", "macro-1-start")
-                self.assertIn(hashlib.sha256(raw).hexdigest(), fixtures.terminal_collisions(self.boot)[INDEX])
                 state = fixtures.inventory(self.disk)
                 session = Mock(out=self.root, baseline=self.data, history=[])
                 session.sd.return_value = nullcontext(self.disk)
                 with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision"):
                     Console.restore(session)
+                self.assertIn(hashlib.sha256(raw).hexdigest(), fixtures.terminal_collisions(self.boot)[INDEX])
                 self.assertEqual(fixtures.inventory(self.disk), state)
                 self.assertFalse((self.data / "terminal-removed").exists())
                 self.assertEqual({entry["state"] for entry in self.files().values()}, {"reserved"})

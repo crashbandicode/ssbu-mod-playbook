@@ -159,7 +159,9 @@ class RecordingNotices(unittest.TestCase):
                     rows.first_reminder(ctx)
                 rows.batch.index_receipt.assert_not_called()
                 remember.assert_not_called()
-                protected = json.loads((ctx.row_dir / "pre-dispatch-collisions.json").read_bytes())
+                collision_receipt = ctx.row_dir / "pre-dispatch-collisions.json"
+                self.assertTrue(collision_receipt.is_file(), "the rejected index needs a stopped-checkout receipt")
+                protected = json.loads(collision_receipt.read_bytes())
                 self.assertEqual(protected, {rows.batch.INDEX: [hashlib.sha256(after_bytes).hexdigest()]})
                 return
             result = rows.first_reminder(ctx)
