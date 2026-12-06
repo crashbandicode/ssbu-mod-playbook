@@ -163,8 +163,8 @@ Packet `hw-recordings` · 11 rows, one optional hot-list check and two optional 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
 | `recordings-training` | PASS (machine) | not yet run | Enter Training for the recording tests. |
-| `recording-shared-combo` (#31, #42, #45) | Failed before Drill | Not yet run | On v0.5.3 the fresh profile showed Combo helper On. At 53.613 s in `shared-combo-1080p-capture.mp4` the selected entry read “Kirby tilt up 2” and “Recorded on Kirby”. The 720p title reference rejected the 1080p picture. Drill, gameplay bar and grade remain unverified. |
-| `recording-shared-combo-save` (#45) | Prerequisite missing | Not yet run | The preceding row stopped before Drill. No new Mario combo file was created. |
+| `recording-shared-combo` (#31, #42, #45) | Failed before Drill | Not yet run | Both v0.5.3 boots showed Combo helper On. The first stopped on a viewport mismatch. On the confirming Yoga boot the correct 1080p reference differed by one of 356 ink pixels on the focused Kirby title. The exact check withheld Drill. The helper bar and grade remain unverified. |
+| `recording-shared-combo-save` (#45) | Prerequisite missing | Not yet run | Neither boot produced the preceding Drill receipt. The row sent no naming input. The confirming boot retained the original Kirby file and produced no named Mario file. |
 | `recording-popup-roles` | PASS (machine) | not yet run | The popup opened, switched from player to CPU and back, closed and restored the starting role. |
 | `recording-hot-five` (#30, optional) | PASS (graded) | not yet run | On v0.5.3, cold Macro 1 moved to the first row. The native hot list changed from 6, 5, 4, 3, 2 to 1, 6, 5, 4, 3. Y changed Place first from Off to On and kept the same selection and index bytes. The original flight restored the settings at title close. Live restoration in the revised row awaits confirmation. |
 | `recording-player-take` | PASS (graded) | not yet run | The player recording indicator appears. The reopened player tab lists the Pikachu recording and its matching start. `record-player-1080p-capture.mp4` |
