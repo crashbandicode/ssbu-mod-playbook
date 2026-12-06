@@ -13,23 +13,21 @@ import smoke_one_frame as one
 import smoke_room as room
 
 # Native popup order. Four moves separate ×1 from One Frame.
-RATES = (("One Frame", 0), ("¼", 15), ("½", 30), ("⅔", 40), ("×1", 60))
-WAITING = {"screen": "ldn.waiting", "ldn.role": "host", "ldn.net.nodes": "1/8",
-           "observation.active": "yes", "room.go": "no"}
-
+RATES = (("1 Frame", 0), ("1/4", 15), ("1/2", 30), ("2/3", 40), ("x1", 60))
+SPEED_LABELS = tuple(label for label, _ in RATES)
+D_PAD_GLYPHS = "\ue07b\ue07c\ue20b\ue20c \t"
 
 def identity(ctx, owner):
-    sample = editor.state(ctx, "ssbu.ui", WAITING, cap=8)
-    if room.identity(sample) != owner:
-        raise RuntimeError("Speed/items observation no longer belongs to the same solo room")
-    return sample
+    return room.practice_ready(ctx, owner)
 
 
 def idle(ctx, owner):
-    scene = room.waiting(ctx, owner, stock=True)
+    owner = room.entered_identity(ctx) if owner is None else owner
+    scene = identity(ctx, owner)
     practice = editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
-    if practice["boot"] != scene["identity"]["boot"]:
+    if practice["boot"] != owner["boot"]:
         raise RuntimeError("Idle practice and stock Waiting come from different boots")
+    scene["practice"] = practice
     return scene
 
 
@@ -41,25 +39,60 @@ def callback_count(ctx, owner):
 
 
 def measured_rate(ctx, owner):
-    identity(ctx, owner)
+    before_room = identity(ctx, owner)
     start, before = callback_count(ctx, owner)
     time.sleep(2.4)
     end, after = callback_count(ctx, owner)
-    identity(ctx, owner)
+    after_room = identity(ctx, owner)
     key = "cpu.4.ai_thinks"
     delta = int(after["values"][key]) - int(before["values"][key])
     rate = delta / (end - start)
     return {"first": before, "second": after, "delta": delta,
-            "elapsed_s": end - start, "callbacks_per_second": rate}
+            "elapsed_s": end - start, "callbacks_per_second": rate,
+            "before_room": before_room, "after_room": after_room}
 
 
 def verify_speed_series(series, restored):
     routes.verify_room_speed_series(series, restored)
 
 
-def restore_x1(ctx, choices_left, data):
-    if choices_left:
-        one.speed(ctx, "right", "room-restored-x1", data, steps=choices_left)
+def speed_notice(ctx, owner, labels, prior=None, *, cap=3):
+    def accept(block):
+        values = block["values"]
+        header = values.get("notice.header")
+        choice = values.get("notice.body", "").strip(D_PAD_GLYPHS)
+        current = block["boot"] == owner["boot"] and (prior is None or block["rev"] > prior["rev"])
+        matched = header != "Game speed" if labels is None else header == "Game speed" and choice in labels
+        return (block["schema"] == "tr.menu/1" and not block["filtered"] and current and matched
+                and values.get("scene") == "lobby" and values.get("open") == "0"), str(values)
+
+    block, _ = ctx.runner._state_block(ctx.on, "tr.menu", cap, accept, ask_every=.12)
+    return block
+
+
+def select_speed(ctx, owner, target, data, *, initial=None, label):
+    """Read the named lobby popup before choosing each direction, including a restore."""
+    data["before_room"] = identity(ctx, owner)
+    until = time.monotonic() + 9
+    with routes.waiting_speed_chord(ctx):
+        opened = speed_notice(ctx, owner, (initial,) if initial else SPEED_LABELS)
+        data["opened"] = opened
+        data["opening_still"] = common.still(ctx, label + "-opening-value")
+        current = opened
+        start = SPEED_LABELS.index(opened["values"]["notice.body"].strip(D_PAD_GLYPHS))
+        end = SPEED_LABELS.index(target)
+        step = 1 if start <= end else -1
+        data["confirmed"] = []
+        for index in range(start + step, end + step, step):
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("Game speed chord expired before the next verified choice")
+            ctx.press("right" if step == 1 else "left", 108)
+            current = speed_notice(ctx, owner, (SPEED_LABELS[index],), current, cap=min(3, remaining))
+            data["confirmed"].append(current)
+        data["selected_still"] = common.still(ctx, label + "-selected-value")
+    data["closed"] = speed_notice(ctx, owner, None, current)
+    data["after_room"] = identity(ctx, owner)
 
 
 def speed(ctx):
@@ -67,22 +100,23 @@ def speed(ctx):
     require_chord(ctx)
     owner = data["before"] = idle(ctx, None)
     owner = owner["identity"]
-    choices_left = 0
+    recheck_x1 = False
     try:
         with common.take(ctx, "solo-room-five-game-speeds", data, cap=100) as cue:
+            previous = "x1"
             for index in range(4, -1, -1):
                 label, expected = RATES[index]
                 cue(f"Solo Waiting remains open. Measure {label} without a new game.")
-                sample = {"label": label, "nominal_callbacks_per_second": expected}
+                sample = {"label": label, "nominal_callbacks_per_second": expected, "popup": {}}
                 data["series"].append(sample)
-                if index != 4:
-                    choices_left += 1
-                    sample["popup"] = {}
-                    one.speed(ctx, "left", f"room-speed-{index}", sample["popup"], steps=1)
+                if label != "x1":
+                    recheck_x1 = True
+                select_speed(ctx, owner, label, sample["popup"], initial=previous, label=f"room-speed-{index}")
                 sample["measurement"] = measured_rate(ctx, owner)
+                previous = label
             data["restore_popup"] = {}
-            restore_x1(ctx, choices_left, data["restore_popup"])
-            choices_left = 0
+            select_speed(ctx, owner, "x1", data["restore_popup"], initial=previous, label="room-restored-x1")
+            recheck_x1 = False
             data["restored_measurement"] = measured_rate(ctx, owner)
             verify_speed_series([sample["measurement"] for sample in data["series"]],
                                 data["restored_measurement"])
@@ -91,9 +125,9 @@ def speed(ctx):
                                          "Same one-host Waiting after restored ×1."]
     finally:
         try:
-            if choices_left:
+            if recheck_x1:
                 data["abort_restore_popup"] = {}
-                restore_x1(ctx, choices_left, data["abort_restore_popup"])
+                select_speed(ctx, owner, "x1", data["abort_restore_popup"], label="room-abort-restore-x1")
         finally:
             common.save(ctx, "solo-room-five-game-speeds", data)
     return data
@@ -110,6 +144,7 @@ def room_setting(ctx, key, value, owner, *, before_toggle=None):
     from native_settings import describe
 
     page, path, choices, index = describe(key, value)
+    before_room = identity(ctx, owner)
     routes.tr_menu_in_room(ctx, page=page, path=path)
     io = routes.BridgePickerIO(ctx)
     before = routes._tr_current(io, time.monotonic() + 8, "lobby")
@@ -125,14 +160,15 @@ def room_setting(ctx, key, value, owner, *, before_toggle=None):
     if after.values["list.value"].strip("<>[] \t").casefold() != choices[index].casefold():
         raise RuntimeError(f"Native {key} did not change to the requested choice: {after.values}")
     routes.tr_menu_in_room(ctx, then="close")
-    identity(ctx, owner)
+    after_room = identity(ctx, owner)
     for _ in range(3):
         if routes._current_settings(ctx, 8)["menu"].get(key) == value:
             break
         time.sleep(.12)
     else:
         raise RuntimeError(f"Persisted {key} differs from the live named choice")
-    return {"before": before.block, "after": after.block, "persisted": value, "before_toggle": retained}
+    return {"before": before.block, "after": after.block, "persisted": value, "before_toggle": retained,
+            "before_room": before_room, "after_room": after_room}
 
 
 def lobby_items(ctx, value, owner, *, before_toggle=None):
@@ -184,7 +220,8 @@ def items(ctx):
                 raise RuntimeError("No natural room item appeared in the bounded live wait")
             frozen = True
             data["quarter_popup"] = {}
-            one.speed(ctx, "left", "room-quarter-before-item-clear", data["quarter_popup"], steps=3)
+            select_speed(ctx, owner, "1/4", data["quarter_popup"], initial="x1",
+                         label="room-quarter-before-item-clear")
             data["before_clear_pos"] = routes.fenced_positions(ctx, entries=(0, 4))
             data["before_clear_still"] = common.still(ctx, "natural-item-lobby-items-on")
             cue("Watch the same natural item clear when Lobby Items changes to Off.")
@@ -220,7 +257,7 @@ def items(ctx):
         try:
             if frozen:
                 data["restore_speed_popup"] = {}
-                restore_x1(ctx, 3, data["restore_speed_popup"])
+                select_speed(ctx, owner, "x1", data["restore_speed_popup"], label="room-items-restore-x1")
             data["restored_items"] = lobby_items(ctx, initial == [1, 0], owner)
             data["after"] = idle(ctx, owner)
         finally:

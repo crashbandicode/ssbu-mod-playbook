@@ -33,15 +33,183 @@ spec.loader.exec_module(packet)
 
 class BttPacket(unittest.TestCase):
     def test_first_idle_sample_requires_the_boot_of_the_witnessed_room(self):
-        scene = {"identity": {"boot": "first", "room": "host-room"}}
+        owner = {"boot": "first", "room": "host-room"}
+        scene = {"identity": owner}
         ctx = object()
-        with (patch.object(room_controls.room, "waiting", return_value=scene) as waiting,
+        with (patch.object(room_controls.room, "entered_identity", return_value=owner) as admitted,
+              patch.object(room_controls.room, "practice_ready", return_value=scene) as waiting,
               patch.object(room_controls.editor, "state",
                            side_effect=[{"boot": "first"}, {"boot": "later"}])):
             self.assertIs(room_controls.idle(ctx, None), scene)
             with self.assertRaisesRegex(RuntimeError, "different boots"):
                 room_controls.idle(ctx, None)
-        self.assertEqual(waiting.call_args_list, [call(ctx, None, stock=True)] * 2)
+        self.assertEqual(admitted.call_args_list, [call(ctx)] * 2)
+        self.assertEqual(waiting.call_args_list, [call(ctx, owner)] * 2)
+
+    def test_solo_practice_rechecks_the_settled_yoga_room_before_controls(self):
+        # Native reply from the retained Yoga flight, first settled poll at frame 14167.
+        boot = "0xd0e579fc27dc7315"
+        fields = {"screen": "ldn.waiting", "observation.active": "yes", "ldn.role": "host",
+                  "ldn.net.nodes": "1/8", "ldn.request_pending": "no", "room.fighters": "l,a,p,p,l,p,p",
+                  "room.go": "yes", "input.owner": "native", "input.ready": "yes", "dialog": "none",
+                  "screen.gen": "14", "ldn.net.key": "208b3540", "ldn.net.bssid": "0200c0a80101",
+                  "ldn.net.session": "f69eae225cbb91d0791fc3d5eefae1e7"}
+        sample = {"values": fields, "boot": boot, "frame": 14167}
+        owner = room_controls.room.identity(sample)
+        ctx = Mock()
+        candidate = sample
+
+        def checked_state(_ctx, provider, expected, **_kwargs):
+            self.assertEqual(provider, "ssbu.ui")
+            for key, value in expected.items():
+                if candidate["values"].get(key) != str(value):
+                    raise RuntimeError(f"{key} read {candidate['values'].get(key)!r}, wanted {value!r}")
+            return candidate
+
+        with (patch.object(room_controls.editor, "state", side_effect=checked_state),
+              patch.object(room_controls.routes, "fenced_room_fighters", return_value={"frame": 14167}) as native):
+            self.assertEqual(room_controls.identity(ctx, owner)["screen"], sample)
+            native.assert_called_once_with(ctx, boot, 14167)
+            for key, value in (("ldn.net.nodes", "2/8"), ("ldn.role", "guest"),
+                               ("ldn.request_pending", "yes"), ("input.owner", "tr.menu"),
+                               ("input.ready", "no"), ("dialog", "join"),
+                               ("ldn.net.session", "1" * 32)):
+                with self.subTest(key=key):
+                    native.reset_mock()
+                    candidate = sample | {"values": fields | {key: value}}
+                    with self.assertRaises(RuntimeError):
+                        room_controls.identity(ctx, owner)
+                    native.assert_not_called()
+            candidate = sample | {"boot": "0xdecafbaddecafbad"}
+            with self.assertRaisesRegex(RuntimeError, "differs from the admitted host"):
+                room_controls.identity(ctx, owner)
+        ctx.press.assert_not_called()
+
+    def test_solo_practice_rejects_room_change_during_the_fighter_witness(self):
+        room = room_controls.room
+        sample = {"boot": "first", "frame": 14, "values": {
+            "ldn.net.key": "12345678", "ldn.net.bssid": "1" * 12, "ldn.net.session": "1" * 32,
+            "screen.gen": "3",
+        }}
+        owner = room.identity(sample)
+        ctx = Mock()
+        for field, value in (("ldn.net.key", "11223344"), ("screen.gen", "4")):
+            last = sample | {"values": sample["values"] | {field: value}}
+            with (self.subTest(field=field), patch.object(room.editor, "state", side_effect=[sample, last]),
+                  patch.object(room.routes, "fenced_room_fighters", return_value={"frame": 14})):
+                with self.assertRaisesRegex(RuntimeError, "during the settled room|differs from the admitted host"):
+                    room.practice_ready(ctx, owner)
+        ctx.press.assert_not_called()
+
+    def test_solo_practice_needs_one_live_human_and_one_live_cpu_on_one_native_frame(self):
+        routes = room_controls.routes
+        boot = "0xd0e579fc27dc7315"
+        fence = f"[Bridge] req providers result=ok count=5 boot={boot} frame=14 wall=30"
+        scene = ("[Bridge] scene mode=0x02010000 melee=0x0d init=1 ldn=access_point_created "
+                 "class=local_wireless battle=1 netplay=0 tr_frame=8 frame=14 wall=30")
+        ack = "[Bridge] req fighters result=ok frame=14 wall=30"
+        fighter = ("[Bridge] fighter entry={} kind=67 x=-40 y=24.129 lr=1 dmg=0 status=0 "
+                   "situation=0 stock=3 dead=0 item=-1 eb=0 ab=0 cpu={} frame={} wall=31")
+        human, cpu = fighter.format(0, 0, 14), fighter.format(4, 1, 14)
+        end = "[Bridge] fighters entries=0x11 count=7 frame=14 wall=31"
+        original = [fence, scene, ack, human, cpu, end]
+        ctx = Mock()
+
+        def replay(lines):
+            def send(requests, cap, consume):
+                self.assertEqual(requests, ("providers", "scene", "fighters"))
+                self.assertEqual(cap, 8)
+                for line in lines:
+                    result = consume(line, line == "boundary")
+                    if result is not None:
+                        return result
+                raise RuntimeError("unanswered")
+            return send
+
+        with (patch.object(routes, "BridgePickerIO") as adapter,
+              patch.object(routes, "_effect_capture_start", return_value=(None, 0, "hello", boot)),
+              patch.object(routes, "_effect_capture_stages",
+                           return_value=["[Bridge] stage id=0 frame=10 wall=20"]) as stages):
+            adapter.return_value._request.side_effect = replay(original)
+            current = routes.fenced_room_fighters(ctx, boot, 14)
+            self.assertEqual((current["frame"], current["stage"]), (14, 0))
+            self.assertEqual([current["fighters"][i]["cpu"] for i in (0, 4)], [0, 1])
+            stages.return_value = ["[Bridge] stage id=2 frame=10 wall=20"]
+            with self.assertRaisesRegex(RuntimeError, "native stage reads 2, expected 0"):
+                routes.fenced_room_fighters(ctx, boot, 14)
+            stages.return_value = ["[Bridge] stage id=0 frame=10 wall=20"]
+            for label, lines, message in [
+                ("wrong scene", [fence, scene.replace("class=local_wireless", "class=training"), ack,
+                                 human, cpu, end], "No current native local-wireless host battle"),
+                ("wrong role", [fence, scene.replace("access_point_created", "station_connected"), ack,
+                                human, cpu, end], "No current native local-wireless host battle"),
+                ("netplay", [fence, scene.replace("netplay=0", "netplay=1"), ack, human, cpu, end],
+                 "No current native local-wireless host battle"),
+                ("old frame", [fence, scene, ack, human, fighter.format(4, 1, 13), end], "No same-frame"),
+                ("missing cpu", [fence, scene, ack, human, end], "No same-frame"),
+                ("wrong cpu flag", [fence, scene, ack, human, fighter.format(4, 0, 14), end], "No same-frame"),
+                ("dead cpu", [fence, scene, ack, human, cpu.replace("dead=0", "dead=1"), end], "No same-frame"),
+                ("airborne host", [fence, scene, ack, human.replace("situation=0", "situation=1"),
+                                   cpu, end], "No same-frame"),
+                ("cross boot", [fence.replace(boot, "0xdecafbaddecafbad"), scene, ack, human, cpu, end],
+                 "crossed a bridge boot"),
+                ("new connection", [fence, scene, "boundary", ack, human, cpu, end], "Bridge continuity changed"),
+            ]:
+                with self.subTest(label=label):
+                    adapter.return_value._request.side_effect = replay(lines)
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        routes.fenced_room_fighters(ctx, boot, 14)
+        ctx.press.assert_not_called()
+
+    def test_solo_speed_restore_moves_only_from_a_witnessed_popup(self):
+        ctx = Mock()
+        owner = {"boot": "host"}
+        data = {}
+
+        def notice(label, rev):
+            return {"rev": rev, "values": {"notice.body": label}}
+
+        with (patch.object(room_controls, "identity") as identity,
+              patch.object(room_controls.routes, "waiting_speed_chord",
+                           side_effect=lambda _ctx: nullcontext()),
+              patch.object(room_controls.common, "still"),
+              patch.object(room_controls, "speed_notice", side_effect=RuntimeError("popup unknown"))):
+            with self.assertRaisesRegex(RuntimeError, "popup unknown"):
+                room_controls.select_speed(ctx, owner, "x1", data, label="restore")
+            ctx.press.assert_not_called()
+            identity.assert_called_once_with(ctx, owner)
+
+        half, two_thirds, normal = notice("1/2", 1), notice("2/3", 2), notice("x1", 3)
+        with (patch.object(room_controls, "identity"),
+              patch.object(room_controls.routes, "waiting_speed_chord",
+                           side_effect=lambda _ctx: nullcontext()),
+              patch.object(room_controls.common, "still"),
+              patch.object(room_controls, "speed_notice", side_effect=[half, two_thirds, normal, {}]) as opened):
+            room_controls.select_speed(ctx, owner, "x1", data, label="restore")
+        self.assertEqual(ctx.press.call_args_list, [call("right", 108), call("right", 108)])
+        self.assertEqual([event.args[2:4] for event in opened.call_args_list[1:]],
+                         [(("2/3",), half), (("x1",), two_thirds), (None, normal)])
+
+    def test_solo_speed_notice_requires_current_lobby_popup(self):
+        ctx = Mock(on="offline")
+        owner = {"boot": "host"}
+        current = {"boot": "host", "rev": 3, "schema": "tr.menu/1", "filtered": False,
+                   "values": {"scene": "lobby", "open": "0", "notice.header": "Game speed",
+                              "notice.body": "\ue07b1/4\ue07c"}}
+
+        def checked(on, provider, cap, accept, **_):
+            self.assertEqual((on, provider, cap), ("offline", "tr.menu", 3))
+            for field, value in (("scene", "training"), ("open", "1"), ("notice.body", "x1")):
+                self.assertFalse(accept(current | {"values": current["values"] | {field: value}})[0])
+            for field, value in (("boot", "foreign"), ("rev", 2), ("filtered", True)):
+                self.assertFalse(accept(current | {field: value})[0])
+            self.assertTrue(accept(current)[0])
+            gamecube = current["values"] | {"notice.body": "\ue20b 1/4 \ue20c"}
+            self.assertTrue(accept(current | {"values": gamecube})[0])
+            self.assertFalse(accept(current | {"values": gamecube | {"notice.body": "x1.5"}})[0])
+            return current, """"
+        ctx.runner._state_block.side_effect = checked
+        self.assertIs(room_controls.speed_notice(ctx, owner, ("1/4",), {"rev": 2}), current)
 
     def test_catalog_and_state_chain_use_real_effects(self):
         project = packet.project(json.loads((SHARED / "rows.json").read_bytes()), "sw")

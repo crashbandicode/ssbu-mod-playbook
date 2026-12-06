@@ -74,6 +74,7 @@ def run(ctx):
         data["setup"] = {key: control.room_setting(ctx, key, value, owner)
                          for key, value in display.items()}
         with common.take(ctx, "solo-room-native-training-partner-panel", data, cap=130) as cue:
+            data["before_panel"] = control.identity(ctx, owner)
             data["baseline"] = pair(ctx)
             cue("Open native Plus; read Training Partners 1 and Stop from the actual stock panel.")
             tap(ctx, "plus")
@@ -85,7 +86,7 @@ def run(ctx):
             data["active_panel"] = screen(ctx, "panel-two-and-attack", ("leave", "two_unselected", "attack_selected"))
             tap(ctx, "b")
             panel = False
-            control.identity(ctx, owner)
+            data["after_panel_change"] = control.identity(ctx, owner)
             data["panel_closed"] = screen(ctx, "native-panel-closed", ("leave",), visible=False)
             data["two_cpu_before"] = pair(ctx, (0, 4, 5))
             cue("Close with B and capture four real attacks against the active training partners.")
@@ -101,6 +102,7 @@ def run(ctx):
             data["damage_delta"] = changed_damage(data["two_cpu_before"], data["two_cpu_after"])
             if not any(delta > 0 for seat, delta in data["damage_delta"].items() if seat in (4, 5)):
                 raise RuntimeError("The panel changed to Attack but there was no qualified native exchange")
+            data["after_exchange"] = control.identity(ctx, owner)
             data["exchange_still"] = common.still(ctx, "live-exchange-with-two-training-partners")
 
             cue("Restore Training Partners to 1 and behavior to Stop. Try native Reset with the panel open.")
@@ -120,12 +122,13 @@ def run(ctx):
                 raise RuntimeError("Blocked-reset control returned to the original pair with the panel still up")
             tap(ctx, "plus")
             panel = False
-            control.identity(ctx, owner)
+            data["before_fresh_reset"] = control.identity(ctx, owner)
             data["panel_closed_again"] = screen(ctx, "panel-closed-with-plus", ("leave",), visible=False)
             cue("Fresh Reset after Plus closes the panel; require the original stock poses and damage.")
             routes.play(ctx, "reset-lra")
             time.sleep(.42)
             data["after_fresh_reset"] = pair(ctx)
+            data["after_reset_room"] = control.identity(ctx, owner)
             if not unchanged(data["baseline"], data["after_fresh_reset"], .75):
                 raise RuntimeError("Fresh reset did not restore the admitted stock same-room pair")
             data["visual_to_verify"] = [
