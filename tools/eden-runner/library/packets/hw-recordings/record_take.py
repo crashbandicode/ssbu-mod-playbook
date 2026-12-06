@@ -15,12 +15,13 @@ from recording_inputs import contact_setup, controls, option
 
 
 def output_ids(ctx, originals):
-    known = set(originals) | set(batch.load(ctx)["files"])
+    owners = batch.shared_owners(ctx)
+    known = set(originals) | set(owners) | set(batch.load(ctx)["files"])
     names = set()
     for name in sorted(known):
         if name.startswith("macros/") and name.endswith(".json"):
             raw = file_bytes(ctx, name)
-            wanted = originals.get(name) or batch.shared_owners(ctx)[name]
+            wanted = originals.get(name) or owners[name]
             if hashlib.sha256(raw).hexdigest() != wanted:
                 raise RuntimeError(f"Recording differs from admitted inventory: {name}")
             names.add(json.loads(raw)["name"])
@@ -40,15 +41,28 @@ def output_ids(ctx, originals):
 
 def set_popup_role(ctx, role):
     ctx.play("record-popup")
-    menu(ctx, **{"recording.popup.open": "1"})
-    set_role(ctx, role)
-    ctx.press("b", 100)
-    menu(ctx, **{"recording.popup.open": "0", "recording.popup.role": role})
+    opened = menu(ctx, **{"recording.popup.open": "1"})
+    original = opened["recording.popup.role"]
+    try:
+        set_role(ctx, role)
+        ctx.press("b", 100)
+        menu(ctx, **{"recording.popup.open": "0", "recording.popup.role": role})
+    except Exception:
+        if menu(ctx)["recording.popup.open"] == "0":
+            ctx.play("record-popup")
+        try:
+            set_role(ctx, original)
+        finally:
+            ctx.press("b", 100)
+            menu(ctx, **{"recording.popup.open": "0", "recording.popup.role": original})
+        raise
+    return original
 
 
 def record(ctx, role):
     originals = batch.originals(ctx)
-    prior = training(ctx)
+    training(ctx)
+    original_role = None
     initial_index = file_bytes(ctx, "recording-index.json", missing=True)
     before = json.loads(initial_index) if initial_index is not None else {"active":{}}
     key, start = output_ids(ctx, originals)
@@ -63,12 +77,12 @@ def record(ctx, role):
             original_trim = option(ctx, "recording_crop", "Off")
         start_pair = contact_setup(ctx, ("Pikachu", "Link"))
         attack = controls(ctx)["attack"] if role == "player" else None
-        set_popup_role(ctx, role)
+        original_role = set_popup_role(ctx, role)
         with take(ctx, label, 65) as cue:
             cue("start-position")
             batch.reserve(ctx, label, paths, originals)
-            ctx.play("record-" + role, among=("record-player","record-cpu"))
             try:
+                ctx.play("record-" + role, among=("record-player","record-cpu"))
                 capture = read(ctx, "tr.menu", {"recording.capture.role": role}, cap=2)
                 if role == "player":
                     ctx.stick(.6, 0, ms=135)
@@ -114,12 +128,13 @@ def record(ctx, role):
                     "after": after["active"], "grounded": start_pair, "terminal": terminal, "reopened": reopened,
                     "start_save_name": start_save["name"], "actions": recording["actions"], "frames": len(recording["frames"])})
     finally:
-        now = menu(ctx)
-        if now.get("recording.popup.open") == "1":
-            set_role(ctx, prior["recording.popup.role"])
-            ctx.press("b", 88)
-        elif now["recording.popup.role"] != prior["recording.popup.role"]:
-            set_popup_role(ctx, prior["recording.popup.role"])
+        if original_role is not None:
+            now = menu(ctx)
+            if now.get("recording.popup.open") == "1":
+                set_role(ctx, original_role)
+                ctx.press("b", 88)
+            elif now["recording.popup.role"] != original_role:
+                set_popup_role(ctx, original_role)
         if original_trim is not None:
             option(ctx, "recording_crop", original_trim)
         settings_after = routes._fetch_settings(ctx)

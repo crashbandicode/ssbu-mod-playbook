@@ -108,12 +108,21 @@ The same commands, rows and receipts run on the Surface, the Yoga, the XPS
 | Bridge log collector | Claimed guest user service with a guest pidfd. Standalone uses `start_new_session`. | `DETACHED_PROCESS`, new process group, break away from the SSH job | `host_os.detached`; `routes.bridge_on` |
 | File locks | `flock` | `msvcrt.locking` | `portable_lock.py` |
 | Film capture | Eden built-in MP4 recorder over the control endpoint | Eden built-in MP4 recorder over the control endpoint | `film.py` refuses desktop capture and Eden builds without the MP4 recorder. [Filming rule](GIFS.md#documentation-and-tutorial-mp4s) |
-| Child Python | `python3 -B -I` | `python.exe -B -X utf8` (no `-I`: Pillow is in the user site) | `eden_test._python`, `host_os.python_flags` |
+| Child Python | `python3 -B -I` | `python.exe -B -X utf8` (packet imports use `-I -B`) | `eden_test._python`, `host_os.python_flags` |
 | Runs root | `/home/intpa/eden-runs` | `C:/home/intpa/eden-runs` | `host_os.RUNS_ROOT` |
 | Staging from the controller | rsync | one tarball over scp, unpacked with `tar.exe` | `eden_test._go_remote_with_mux` |
 | Follow-up commands | on the host, or `eden_test.py remote …` | `eden_test.py remote …` from the controller only | `eden_test.cmd_remote` |
 | Admission beside a compile | allowed when every compiler is niced and memory covers the reserve | refused beside any compiler or a running WSL | [lifecycle README, "Compiles beside an Up"](../tools/eden-lifecycle/README.md#compiles-beside-an-up-2026-11-10) |
 | Lobby rows | supported | not yet: the interface check is Linux-only and the lifecycle adds an inbound Block rule; pass `--no-lobby` | `eden_test.host_interface_problem` |
+
+On the Windows executor, use the Python 3.12 launcher to create a virtual environment in a directory you can write. Install Pillow there so isolated packet checks can import it.
+
+```powershell
+py -3.12 -m venv 'C:\Eden Runner\venv'
+& 'C:\Eden Runner\venv\Scripts\python.exe' -m pip install Pillow
+```
+
+On the controller, pass `--windows-python 'C:\Eden Runner\venv\Scripts\python.exe'` to `eden_test.py go` and each `eden_test.py remote` command, including Down. Place the option before the remote operation. The same option applies to `lifecycle.py --ssh`. Keep the environment available until cleanup completes.
 
 **The commands:**
 
