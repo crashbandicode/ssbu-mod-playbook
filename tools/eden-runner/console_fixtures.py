@@ -29,6 +29,16 @@ NATIVE_OUTPUTS = {DIAGNOSTIC, PREVIOUS, GATES, MIGRATION}
 ROOT_BOOKKEEPING |= NATIVE_OUTPUTS
 APPEND_LOGS = {"events.log", DIAGNOSTIC, GATES}
 
+RECORDING_INDEX_COMPANIONS = {"recording-index.json.tmp", "recording-index.json.bak"}
+
+# Native replace_file uses .bak; the preload cache names its previous copy .previous.
+ROOT_TRANSACTIONS = RECORDING_INDEX_COMPANIONS | {
+    primary + suffix
+    for primary in ("settings.json", "save_states.json",
+                    "button_config.ini", "replay_capture.ini", MIGRATION, "cycle_preload.ini")
+    for suffix in (".tmp", ".previous" if primary == "cycle_preload.ini" else ".bak")
+}
+
 
 def components(relative):
     parts = relative.split("/")
@@ -110,12 +120,45 @@ def inventory(ftp, contents=None):
     return {"directories": dirs, "files": files}
 
 
-def checkout(ftp, out):
+def admit_transaction_files(out, manifest):
+    """Declare known native outputs before launching. Leave an existing recovery file with its owner."""
+    files = manifest["files"]
+    present = set(files) | set(manifest["directories"])
+    occupied = sorted(name for name in present if name.casefold() in ROOT_TRANSACTIONS)
+    if occupied:
+        raise RuntimeError("native transaction path already occupied: " + ", ".join(occupied))
+
+    # Store scans repair valid orphaned backups by renaming them during catalog discovery.
+    for path in sorted(files):
+        folder, _, filename = path.partition("/")
+        folder = folder.casefold()  # The Switch may open a differently cased directory on FAT.
+        if (folder not in {"macros", "saves", "combos", "sequences", "layouts", "setups"}
+                or "/" in filename or not filename.endswith(".json.bak") or path[:-4] in files):
+            continue
+        stem = filename[:-len(".json.bak")]
+        if folder == "combos":
+            shareable = (0 < len(stem) <= 64 and not stem.startswith(".") and stem.strip() == stem
+                         and not any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in '\\:*?"<>|' for c in stem))
+        else:
+            shareable = re.fullmatch(r"[a-z0-9_-]{1,48}", stem) is not None
+        if shareable:
+            raise RuntimeError("native catalog has an unresolved backup: " + path)
+
+    declared = set(ROOT_TRANSACTIONS)
+    # The native boot creates the default shortcuts file if it is missing.
+    if "button_config.ini" not in {name.casefold() for name in present}:
+        declared.add("button_config.ini")
+    atomic_json(Path(out) / "fixture-footprint.json", {"native-startup": sorted(declared)})
+
+
+def checkout(ftp, out, *, before_launch=False):
     out = Path(out)
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     manifest = inventory(ftp, out / "contents")
     atomic_json(out / "baseline.json", manifest)
     atomic_json(out / "owned.json", {})
+    if before_launch:
+        admit_transaction_files(out, manifest)
     return manifest
 
 
@@ -235,12 +278,21 @@ def observe_native_outputs(out, boot, read_bytes):
 
 def declared_path(name):
     parts = components(name)
-    if name not in ROOT_BOOKKEEPING and (len(parts) != 2 or parts[0] not in OWNED_DIRS):
+    if (name not in ROOT_BOOKKEEPING and name not in ROOT_TRANSACTIONS and name != "button_config.ini"
+            and (len(parts) != 2 or parts[0] not in OWNED_DIRS)):
         raise ValueError("fixture path is outside declared TrainingRooms data: " + name)
     return name
 
 
-def restore(ftp, out, declared=(), *, claimed_saves=None):
+def terminal_claim_kind(name):
+    if re.fullmatch(r"saves/[^/]+\.json", name):
+        return "Save"
+    if re.fullmatch(r"(?:macros/[^/]+\.(?:json|pos)|(?:combos|sequences)/[^/]+\.json)", name):
+        return "recording"
+    return None
+
+
+def restore(ftp, out, declared=(), *, claimed_files=None):
     """Return a stopped, exclusively claimed fixture to its pre-title baseline."""
     from tempfile import TemporaryDirectory
 
@@ -267,21 +319,28 @@ def restore(ftp, out, declared=(), *, claimed_saves=None):
         mark("out-of-footprint", entries=entries)
         raise RuntimeError("closed TrainingRooms changes outside the declared footprint: " + ", ".join(sorted(foreign)))
 
-    claims = dict(claimed_saves or {})
+    claims = dict(claimed_files or {})
     owned_path, preclose_path = out / "owned.json", out / "preclose.json"
     owned = json.loads(owned_path.read_bytes()) if owned_path.exists() else {}
     preclose = json.loads(preclose_path.read_bytes()) if preclose_path.exists() else {}
     for name, entry in owned.items():
-        if name in original or not re.fullmatch(r"saves/[^/]+\.json", name):
+        kind = terminal_claim_kind(name)
+        if name in original or kind is None:
             continue
         digest = entry["sha256"]
         if claims.get(name, digest) != digest or preclose.get(name, digest) != digest:
-            raise RuntimeError("inconsistent claimed Save digest: " + name)
+            raise RuntimeError(f"inconsistent claimed {kind} digest: {name}")
         claims[name] = digest
 
+    removing = {op["path"] for op in journal if op["operation"] == "removing"}
     for relative, digest in claims.items():
-        if relative not in original and relative in current and current[relative]["sha256"] != digest:
-            raise RuntimeError("closed file differs from claimed Save digest: " + relative)
+        if relative in original:
+            continue
+        kind = terminal_claim_kind(relative)
+        if relative in current and current[relative]["sha256"] != digest:
+            raise RuntimeError(f"closed file differs from claimed {kind} digest: {relative}")
+        if kind == "recording" and relative not in current and relative not in removing:
+            raise RuntimeError(f"closed file is missing for claimed {kind} digest: {relative}")
 
     for relative, file in original.items():
         with (out / "contents" / relative).open("rb") as copy:
@@ -291,13 +350,13 @@ def restore(ftp, out, declared=(), *, claimed_saves=None):
     # Validate retained copies even if an interrupted delete already completed.
     archives = {op["path"]: (op["bytes"], op["sha256"]) for op in journal if op["operation"] == "archived"}
     removed = out / "terminal-removed"
-    omitted = {op["path"] for op in journal if op["operation"] == "removing"} - archives.keys() - current.keys()
+    omitted = removing - archives.keys() - current.keys()
     if omitted:
         raise RuntimeError("terminal removal has no retained archive: " + ", ".join(sorted(omitted)))
     for relative, (size, digest) in archives.items():
         claimed = claims.get(relative)
         if claimed is not None and claimed != digest:
-            raise RuntimeError("archived file differs from claimed Save digest: " + relative)
+            raise RuntimeError(f"archived file differs from claimed {terminal_claim_kind(relative)} digest: {relative}")
         path = removed / relative
         with path.open("rb") as copy:
             if path.stat().st_size != size or hashlib.file_digest(copy, "sha256").hexdigest() != digest:

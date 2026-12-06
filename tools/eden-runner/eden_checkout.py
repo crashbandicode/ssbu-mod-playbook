@@ -220,8 +220,8 @@ def restore_private(run, session, instance, *, stopped):
             snapshot = Path(temp) / "terminal"
             fixtures.checkout(disk, snapshot)
             snapshot.rename(preserved)
-    from console_rows import terminal_footprint, terminal_save_claims
-    fixtures.restore(disk, data, terminal_footprint(data, run), claimed_saves=terminal_save_claims(run))
+    from console_rows import terminal_footprint, terminal_file_claims
+    fixtures.restore(disk, data, terminal_footprint(data, run), claimed_files=terminal_file_claims(run))
     if old.get("root_absent") and disk.root.exists():
         disk.root.rmdir()  # Only an empty directory can return to its original absence.
     atomic_json(data / "restored-profile.json", {"profile": str(profile), "instance": instance,
@@ -282,7 +282,7 @@ def main(argv=None):
     if not args.instances or not args.instance:
         parser.error("baseline requires --instances and --instance")
     disk, identity = closed_profile(args.instances, args.instance)
-    manifest = fixtures.checkout(disk, data)
+    manifest = fixtures.checkout(disk, data, before_launch=True)
     atomic_json(data / "eden.json", {**identity, "root_absent": disk.missing,
                                    "instances_path": str(args.instances.resolve())})
     inventory = {path: info["sha256"] for path, info in manifest["files"].items()}

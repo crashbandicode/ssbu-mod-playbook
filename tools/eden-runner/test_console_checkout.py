@@ -138,6 +138,53 @@ class BaselineTests(unittest.TestCase):
         self.disk = ProfileFiles(self.sd)
         self.baseline = fixtures.checkout(self.disk, self.data)
 
+    def test_prelaunch_refuses_an_inherited_transaction_path_without_touching_it(self):
+        for i, name in enumerate(("recording-index.json.tmp", "save_states.json.bak", "cycle_preload.ini.previous",
+                                  "Settings.json.TMP", "button_config.ini.bak")):
+            with self.subTest(name=name):
+                path = self.sd / name
+                path.write_bytes(b"inherited recovery bytes")
+                baseline = self.root / f"custody-{i}"
+                with self.assertRaisesRegex(RuntimeError, "already occupied"):
+                    fixtures.checkout(self.disk, baseline, before_launch=True)
+                self.assertFalse((baseline / "fixture-footprint.json").exists())
+                self.assertEqual(path.read_bytes(), b"inherited recovery bytes")
+                path.unlink()
+
+    def test_native_orphan_catalog_backup_is_left_in_place_before_launch(self):
+        for directory in ("combos", "Combos"):
+            with self.subTest(directory=directory):
+                (self.sd / directory).mkdir()
+                backup = self.sd / directory / "Shared Combo.json.bak"
+                backup.write_bytes(b"original combo")
+                with self.assertRaisesRegex(RuntimeError, "unresolved backup"):
+                    fixtures.checkout(self.disk, self.root / ("orphan-" + directory), before_launch=True)
+                self.assertEqual(backup.read_bytes(), b"original combo")
+                backup.with_suffix("").write_bytes(b"current combo")
+                fixtures.checkout(self.disk, self.root / ("paired-" + directory), before_launch=True)
+                self.assertEqual(backup.read_bytes(), b"original combo")
+
+    def test_interrupted_root_write_restores_original_and_archives_exact_sidecars(self):
+        baseline = self.root / "prior-to-launch"
+        original = fixtures.checkout(self.disk, baseline, before_launch=True)
+        output = {"recording-index.json.tmp": b"partial", "settings.json.bak": b"original",
+                  "cycle_preload.ini.previous": b"prior cache", "button_config.ini": b"new defaults"}
+        (self.sd / "settings.json").unlink()
+        for name, data in output.items():
+            (self.sd / name).write_bytes(data)
+        declared = console_rows.terminal_footprint(baseline)
+        self.assertTrue(output.keys() <= declared)
+        other = self.sd / "unrelated.tmp"
+        other.write_bytes(b"foreign")
+        with self.assertRaisesRegex(RuntimeError, "unrelated.tmp"):
+            fixtures.restore(self.disk, baseline, declared)
+        self.assertFalse((self.sd / "settings.json").exists())
+        other.unlink()
+        fixtures.restore(self.disk, baseline, declared)
+        self.assertEqual(fixtures.inventory(self.disk), original)
+        for name, data in output.items():
+            self.assertEqual((baseline / "terminal-removed" / name).read_bytes(), data)
+
     def test_closed_profile_uses_a_single_stateless_eden_request(self):
         import eden_checkout
         from types import SimpleNamespace
@@ -196,7 +243,22 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual((output / name).read_bytes(), b"changed on close")
         (output / name).write_bytes(b"claimed Save")
 
+        track = "macros/macro-1.pos"
+        (output / "macros").mkdir()
+        (output / track).write_bytes(b"altered track")
+        atomic_json(run / "recording-footprint.json", {"files": {
+            track: {"row": "record", "state": "created", "restore": "remove-owned",
+                    "preclose_sha": sha(b"native track")}}})
+        with self.assertRaisesRegex(RuntimeError, "claimed recording digest.*macros/macro-1.pos"):
+            eden_checkout.restore_after_down(run)
+        self.assertEqual((output / name).read_bytes(), b"claimed Save")
+        self.assertEqual((output / track).read_bytes(), b"altered track")
+        self.assertFalse((data / "terminal-removed").exists())
+        (output / track).write_bytes(b"native track")
+
         eden_checkout.restore_after_down(run)
+        self.assertFalse((output / track).exists())
+        self.assertEqual((data / "terminal-removed" / track).read_bytes(), b"native track")
         self.assertEqual((output / "settings.json").read_bytes(), b"before")
         self.assertFalse((output / name).exists())
         self.assertEqual((data / "terminal-removed" / name).read_bytes(), b"claimed Save")
@@ -397,6 +459,104 @@ class BaselineTests(unittest.TestCase):
             console_session.Console.restore(session)
         self.assertEqual(fixtures.inventory(self.disk), before)
         self.assertFalse((self.data / "terminal-removed").exists())
+
+    def test_terminal_restore_checks_every_completed_recording_before_writes(self):
+        from contextlib import nullcontext
+
+        paths = ("macros/run.json", "macros/run.pos", "sequences/run.json", "combos/run.json")
+        rig = self.root / "rig"
+        rig.mkdir()
+        for name in paths:
+            (self.sd / name).parent.mkdir(exist_ok=True)
+            (self.sd / name).write_bytes(b"accepted")
+        (self.sd / "settings.json").write_bytes(b"edited settings")
+        atomic_json(rig / "recording-footprint.json", {"files": {
+            name: {"row": "record", "state": "created", "restore": "remove-owned",
+                   "preclose_sha": sha(b"accepted")} for name in paths}})
+        # The copied/canonical native ledger and batch ledger agree. A closed tree may differ from both.
+        atomic_json(rig / "parity-owned-files.json", {name: sha(b"accepted") for name in paths})
+        session = MagicMock()
+        session.baseline, session.out = self.data, self.root
+        session.history = []
+        session.sd.return_value = nullcontext(self.disk)
+        for name in paths:
+            with self.subTest(name=name):
+                (self.sd / name).write_bytes(b"changed!")
+                before = fixtures.inventory(self.disk)
+                with self.assertRaisesRegex(RuntimeError, "claimed recording digest"):
+                    console_session.Console.restore(session)
+                self.assertEqual(fixtures.inventory(self.disk), before)
+                self.assertFalse((self.data / "terminal-removed").exists())
+                (self.sd / name).write_bytes(b"accepted")
+
+        console_session.Console.restore(session)
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+        for name in paths:
+            self.assertEqual((self.data / "terminal-removed" / name).read_bytes(), b"accepted")
+
+    def test_aborted_recording_reservations_restore_without_a_bridge_receipt(self):
+        from contextlib import nullcontext
+
+        paths = ("macros/started.json", "macros/started.pos.tmp", "sequences/run.json.bak")
+        rig = self.root / "rig"
+        rig.mkdir()
+        for name in paths:
+            (self.sd / name).parent.mkdir(exist_ok=True)
+            (self.sd / name).write_bytes(b"native partial output")
+        (self.sd / "recording-index.json").write_bytes(b"changed index")
+        atomic_json(rig / "recording-footprint.json", {"files": {
+            **{name: {"row": "record", "state": "reserved", "restore": "remove-owned"} for name in paths},
+            "recording-index.json": {"row": "record", "state": "reserved", "restore": "baseline",
+                                     "preclose_sha": sha(b"older mutable index")},
+        }})
+        session = MagicMock()
+        session.baseline, session.out = self.data, self.root
+        session.history = []
+        session.sd.return_value = nullcontext(self.disk)
+
+        console_session.Console.restore(session)
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+        for name in paths:
+            self.assertEqual((self.data / "terminal-removed" / name).read_bytes(), b"native partial output")
+
+    def test_recording_digest_survives_loss_of_the_per_boot_ledger(self):
+        name = "macros/run.pos"
+        (self.sd / "macros").mkdir()
+        (self.sd / name).write_bytes(b"replacement")
+        atomic_json(self.data / "owned.json", {name: {"row": "record", "sha256": sha(b"accepted")}})
+        atomic_json(self.data / "preclose.json", {name: sha(b"accepted")})
+        before = fixtures.inventory(self.disk)
+        with self.assertRaisesRegex(RuntimeError, "claimed recording digest"):
+            fixtures.restore(self.disk, self.data, {name})
+        self.assertEqual(fixtures.inventory(self.disk), before)
+        self.assertFalse((self.data / "terminal-removed").exists())
+
+    def test_missing_claimed_recording_requires_a_verified_terminal_removal(self):
+        name = "sequences/run.json"
+        raw = b"recorded sequence"
+        (self.sd / "sequences").mkdir()
+        (self.sd / "settings.json").write_bytes(b"edited settings")
+        fixtures.record_owned(self.data, "record", name, sha(raw))
+
+        with self.assertRaisesRegex(RuntimeError, "missing for claimed recording digest"):
+            fixtures.restore(self.disk, self.data, {name})
+        self.assertEqual((self.sd / "settings.json").read_bytes(), b"edited settings")
+
+        (self.sd / name).write_bytes(raw)
+        remove = self.disk.delete
+
+        def lose_reply(path):
+            remove(path)
+            raise OSError("delete reply lost")
+
+        with (patch.object(self.disk, "delete", side_effect=lose_reply),
+              self.assertRaisesRegex(OSError, "reply lost")):
+            fixtures.restore(self.disk, self.data, {name})
+        self.assertFalse((self.sd / name).exists())
+        self.assertEqual((self.data / "terminal-removed" / name).read_bytes(), raw)
+
+        fixtures.restore(self.disk, self.data, {name})
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
 
     def test_native_claim_survives_loss_of_boot_ledger(self):
         name = "saves/save-1.json"

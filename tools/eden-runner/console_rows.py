@@ -55,17 +55,28 @@ def terminal_footprint(baseline, *directories):
     return {files.declared_path(name) for name in names}
 
 
-def terminal_save_claims(*directories):
-    """Collect explicit native digests for immutable Saves across the owned boots."""
+def terminal_file_claims(*directories):
+    """Collect completed native file digests across the owned boots."""
     claims = {}
+
+    def collect(name, digest, kind):
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or claims.get(name, digest) != digest):
+            raise RuntimeError(f"invalid or conflicting claimed {kind} digest: {name}")
+        claims[files.declared_path(name)] = digest
+
     for directory in directories:
-        for name, digest in read(Path(directory) / "parity-owned-files.json", {}).items():
-            if not re.fullmatch(r"saves/[^/]+\.json", name):
-                continue
-            if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
-                    or claims.get(name, digest) != digest):
-                raise RuntimeError("invalid or conflicting claimed Save digest: " + name)
-            claims[files.declared_path(name)] = digest
+        directory = Path(directory)
+        for name, digest in read(directory / "parity-owned-files.json", {}).items():
+            if kind := files.terminal_claim_kind(name):
+                collect(name, digest, kind)
+        batch = read(directory / "recording-footprint.json", {}).get("files", {})
+        for name, entry in batch.items():
+            # A Save can be rewritten or deleted. Retain its latest parity receipt.
+            # A reserved recording may have been created before native readback.
+            if (files.terminal_claim_kind(name) == "recording"
+                    and entry.get("state") == "created" and entry.get("restore") == "remove-owned"):
+                collect(name, entry.get("preclose_sha"), "recording")
     return claims
 
 
