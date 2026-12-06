@@ -22,6 +22,8 @@ KEY = "btt_start_save"
 SAVE_ID = re.compile(r"save-(\d+)(?:-\d+)?")
 SAVE_PATH = re.compile(r"saves/([a-z0-9_-]{1,48})\.json")
 ROLES = ("player", "cpu")
+JAB = {"number": 0, "key": {"kind": 8, "motion": 41277334910, "slot": 0, "part": 0,
+                            "line": 262685448891185, "ordinal": 1}}
 
 
 def boot(ctx):
@@ -285,23 +287,73 @@ def config(ctx, on):
     return common.configure_settings(ctx, {KEY: [int(not on), int(on)]})
 
 
-def check_layout(saved, layout_path, save_id):
+def quantized(point):
+    # Native PathDraft rounds f64::from(f32) * 10.0, with ties away from zero.
+    return [int(math.copysign(math.floor(abs(value) * 10 + .5), value)) for value in point]
+
+
+def cold_cursor(ctx, boot_id):
+    current = editor.placement(ctx, 1, fields=("wizard.x", "wizard.y"))
+    point = [float(current["values"][key]) for key in ("wizard.x", "wizard.y")]
+    if current["boot"] != boot_id or not all(map(math.isfinite, point)):
+        raise RuntimeError("Cold BTT needs a finite native cursor on the setter boot")
+    return one.represented_anchors([point])[0]
+
+
+def draw_right(ctx, anchor, boot_id):
+    editor.steer(ctx, anchor)
+    with editor.hold_r(ctx):
+        start = cold_cursor(ctx, boot_id)
+        if not starts_at_anchor(start, anchor):
+            raise RuntimeError("Cold BTT trace cursor is outside the authored anchor")
+        # One forward-only horizontal stroke. Unlike bidirectional steering,
+        # it cannot introduce turnarounds between native cursor observations.
+        ctx.stick(1, 0, 270)
+        held = cold_cursor(ctx, boot_id)
+    stroke = {"start": start, "held": held, "released": cold_cursor(ctx, boot_id)}
+    stroke_tip(anchor, stroke)
+    return stroke
+
+
+def starts_at_anchor(start, anchor):
+    return start[1] == anchor[1] and abs(start[0] - anchor[0]) <= .75
+
+
+def stroke_tip(anchor, stroke):
+    start, held, released = one.represented_anchors(
+        [stroke["start"], stroke["held"], stroke["released"]])
+    if (not all(math.isfinite(value) for point in (anchor, start, held, released) for value in point)
+            or not starts_at_anchor(start, anchor) or released[1] != anchor[1] or held != released
+            or not 8 <= released[0] - anchor[0] <= 55):
+        raise RuntimeError("Cold BTT did not witness a settled horizontal forward stroke from this anchor")
+    # All intermediate points share the height of the two endpoints to within
+    # native rounding. In clear air the PathDraft forward extension keeps only
+    # this terminal vertex. A clip, reversal or extra vertex fails exact comparison.
+    return quantized(released)
+
+
+def check_layout(saved, layout_path, save_id, geometry):
     data = saved["layout"]
-    keys = data.get("precision", {}).get("selections", [])
     numbered = re.fullmatch(r"layouts/layout-(\d+)-battlefield(?:-\d+)?\.json", layout_path)
     if (numbered is None or data.get("name") != f"Layout {numbered[1]} · Battlefield"
             or saved["path"] != layout_path or data["schema_version"] != 4 or data["stage"] != 0
-            or data.get("purple") != [1] or data.get("start_save") != save_id
-            or len(data["targets"]) != 2 or len(keys) != 1):
+            or data.get("purple") != [1] or data.get("start_save") != save_id):
         raise RuntimeError(f"Retained cold layout does not match the requested fixture: {saved}")
-    key = keys[0]["key"]
-    if (key.get("kind"), key.get("motion"), key.get("slot"), key.get("ordinal")) != (8, 41277334910, 0, 1):
-        raise RuntimeError(f"Retained choice is not the first Pikachu Jab volume: {keys[0]}")
-    paths = data.get("paths", [])
-    if [path["slot"] for path in paths] != [0, 1] or not all(path["via"] for path in paths):
-        raise RuntimeError("Cold layout must retain separate real red and purple paths")
-    if [(path["speed"], path["back_and_forth"]) for path in paths] != [(512, True), (2048, False)]:
-        raise RuntimeError("Cold layout did not retain the requested distinct per-target options")
+    keys = data.get("precision", {}).get("selections", [])
+    if json.dumps(keys, sort_keys=True) != json.dumps([JAB], sort_keys=True):
+        raise RuntimeError("Retained choice is not the exact first Pikachu Jab ATTACK key")
+    anchors = geometry["anchors"]
+    strokes = geometry["strokes"]
+    if len(anchors) != 2 or len(strokes) != 2:
+        raise RuntimeError("Cold BTT needs both independently observed native placements and strokes")
+    anchors = one.represented_anchors(anchors)
+    if one.represented_anchors(data["targets"]) != anchors:
+        raise RuntimeError("Retained cold layout differs from the placed red and purple anchors")
+    expected = [{"slot": slot, "via": [stroke_tip(anchors[slot], strokes[slot])],
+                 "speed": speed, "back_and_forth": turn}
+                for slot, (speed, turn) in enumerate(((512, True), (2048, False)))]
+    if json.dumps(data.get("paths"), sort_keys=True) != json.dumps(expected, sort_keys=True):
+        raise RuntimeError("Cold layout paths differ from the complete native-quantized strokes or target options")
 
 
 def setting_color(ctx):
@@ -428,25 +480,31 @@ def set_course(ctx, layout_path, save_id, control_id):
             common.place_editor(ctx)
             editor.placement(ctx, 0)
             cue("Place a red target and draw its route with held R. Then place a purple target and draw its own route.")
-            red = editor.place(ctx, (-32, 32), 1)["cursor"]["xy"]
-            editor.steer(ctx, red)
-            with editor.hold_r(ctx):
-                data["red_path"] = editor.steer(ctx, (2, red[1]), drawing=True)
+            placed = editor.place(ctx, (-32, 32), 1)
+            red = cold_cursor(ctx, flow.boot)
+            if (placed["placement"]["boot"] != flow.boot
+                    or one.represented_anchors([placed["cursor"]["xy"]])[0] != red):
+                raise RuntimeError("Cold BTT red placement and native cursor disagree")
+            data["red_path"] = draw_right(ctx, red, flow.boot)
             data["color"] = setting_color(ctx)
             # Native target.count grades red targets only; saved native bytes
-            # will attest both colors after appending purple.
+            # must attest both colors after appending purple.
             editor.steer(ctx, (-32, 52))
-            purple = editor.cursor(ctx)
+            purple = cold_cursor(ctx, flow.boot)
             ctx.press("a", 88)
-            editor.placement(ctx, 1)
-            editor.steer(ctx, purple)
-            with editor.hold_r(ctx):
-                data["purple_path"] = editor.steer(ctx, (2, purple[1]), drawing=True)
+            if cold_cursor(ctx, flow.boot) != purple:
+                raise RuntimeError("Cold BTT purple placement moved from the admitted native cursor")
+            data["purple_path"] = draw_right(ctx, purple, flow.boot)
+            geometry = data["authored_geometry"] = {"boot": flow.boot, "anchors": [red, purple],
+                                                     "strokes": [data["red_path"], data["purple_path"]]}
             cue("Use Target N to keep red at half speed with a turn, purple at double speed with no turn.")
             data["red_options"] = target_options(ctx, red, ("left",), label="red")
             data["purple_options"] = target_options(ctx, purple, ("right", "down", "left"), label="purple")
-            data["owned_layout"] = editor.save_native(ctx, "cold-owned-layout-before-close", expected=layout_path)
-            check_layout(data["owned_layout"], layout_path, save_id)
+            flow.same_boot()
+            saved = editor.save_native(ctx, "cold-owned-layout-before-close", expected=layout_path)
+            flow.same_boot()
+            check_layout(saved, layout_path, save_id, geometry)
+            data["owned_layout"] = saved
             common.stop(ctx)
             placement_started = False
             changes[KEY] = ([0, 1], [1, 0])
@@ -521,7 +579,9 @@ def admit_cold_pair(ctx, flow, setter, layout_path, save_id, control_id):
     digests = setter["save_digests"]
     if set(digests) != set(names):
         raise RuntimeError("Cold BTT setter did not claim the exact two named Saves")
-    check_layout(setter["owned_layout"], layout_path, save_id)
+    geometry = setter.get("authored_geometry")
+    if not isinstance(geometry, dict) or geometry.get("boot") != earlier:
+        raise RuntimeError("Cold BTT needs the qualified geometry from the setter boot")
     numbered = setter["save_b"]["numbered"]
     if numbered["boot"] != earlier:
         raise RuntimeError("Cold BTT numbered capture does not belong to the setter boot")
@@ -535,8 +595,14 @@ def admit_cold_pair(ctx, flow, setter, layout_path, save_id, control_id):
             raise RuntimeError(f"Cold BTT needs the exact distinct-boot preclose receipt for {path}")
     if course_io.ledger(ctx).get(layout_path) != expected[layout_path]:
         raise RuntimeError("Cold BTT course has no matching run-owned layout")
-    if course_io.digest(course_io.file_bytes(ctx, layout_path)) != expected[layout_path]:
+    layout_bytes = course_io.file_bytes(ctx, layout_path)
+    if course_io.digest(layout_bytes) != expected[layout_path]:
         raise RuntimeError("Cold reader did not retain the setter course bytes")
+    retained = json.loads(layout_bytes)
+    if retained != setter["owned_layout"]["layout"]:
+        raise RuntimeError("Cold reader course bytes disagree with the setter content receipt")
+    check_layout({"layout": retained, "path": setter["owned_layout"]["path"]},
+                 layout_path, save_id, geometry)
     raw = flow.io.observed_file(ctx, "save_states.json")
     if course_io.digest(raw) != numbered["sha256"]:
         raise RuntimeError("Cold reader did not retain the setter numbered Save")
