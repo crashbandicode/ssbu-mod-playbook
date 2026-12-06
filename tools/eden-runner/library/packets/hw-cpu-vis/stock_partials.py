@@ -135,8 +135,8 @@ def _return_to_battlefield(ctx, proof, row, prior, page):
 def kirby_copy(ctx):
     fixture = ctx.runner.plan["stock_partials"]["player_kirby_hats"]
     options = settings(ctx)
-    require(options.get("player_kirby_hats", [])[:len(fixture)] == fixture
-            and not any(options["player_kirby_hats"][len(fixture):]),
+    hats = options.get("player_kirby_hats")
+    require(hats == fixture and all(type(rank) is int for rank in hats),
             "the admitted Player 1 Falco-only hat preference is missing")
     before = options["taunts"]
     require(before in (ON, OFF), "Taunts requires a restorable native toggle")

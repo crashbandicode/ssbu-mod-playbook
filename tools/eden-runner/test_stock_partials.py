@@ -114,6 +114,30 @@ class StockPartialsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "both Normal"):
                 stock._check_stage_fixture(ctx)
 
+    def test_kirby_guard_requires_the_exact_native_falco_rank_map(self):
+        ctx = MagicMock()
+        falco = [0] * 90
+        falco[21] = 1
+        ctx.runner.plan = {"stock_partials": {"player_kirby_hats": falco}}
+        with (patch.object(stock, "settings", return_value={"player_kirby_hats": falco, "taunts": stock.OFF}),
+              patch.object(stock, "roles", side_effect=RuntimeError("native roster setup begins"))):
+            with self.assertRaisesRegex(RuntimeError, "native roster setup begins"):
+                stock.kirby_copy(ctx)
+
+        wrong_fighter = falco.copy()
+        wrong_fighter[21], wrong_fighter[22] = 0, 1
+        extra_rank = falco.copy()
+        extra_rank[22] = 2
+        boolean_rank = falco.copy()
+        boolean_rank[21] = True
+        for invalid in (falco[:-1], falco + [0], wrong_fighter, extra_rank, boolean_rank):
+            with (self.subTest(ranks=len(invalid), nonzero=sum(invalid)),
+                  patch.object(stock, "settings", return_value={"player_kirby_hats": invalid, "taunts": stock.OFF}),
+                  patch.object(stock, "roles", side_effect=AssertionError("invalid native ranks admitted")) as roles):
+                with self.assertRaisesRegex(ValueError, "Falco-only"):
+                    stock.kirby_copy(ctx)
+                roles.assert_not_called()
+
     def test_optional_packet_pins_macros_and_declares_restore(self):
         with TemporaryDirectory() as temp:
             base = Path(temp)
@@ -137,6 +161,7 @@ class StockPartialsTests(unittest.TestCase):
             self.assertEqual(sha256(data).hexdigest(), spec["sha256"])
             self.assertEqual([(event["frame"], event["buttons"]) for event in json.loads(data)["events"]],
                              [(0, 0), (2, 18), (10, 0)])
+            self.assertEqual(len(plan["stock_partials"]["player_kirby_hats"]), 90)
             self.assertEqual([i for i, rank in enumerate(plan["stock_partials"]["player_kirby_hats"]) if rank],
                              [21])
             with self.assertRaisesRegex(ValueError, "published v0.5.3 Eden"):

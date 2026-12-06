@@ -36,7 +36,8 @@ def smash_segments(source, out, plan):
 def stock_partial_trial(out, plan):
     # Published 0.5.3 serialized catalogs: All + ranks + forms for hats,
     # All + ranks for Lobby Stages. Falco index 20, Battlefield 1, Big Battlefield 3.
-    hats = [0] * 179
+    # v0.5.3 writes rank_values(): the All flag and one rank per catalog entry.
+    hats = [0] * 90
     hats[21] = 1
     stages = [0] * 118
     stages[4], stages[2] = 1, 2
