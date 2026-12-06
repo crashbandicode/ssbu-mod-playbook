@@ -1,0 +1,3 @@
+{
+  "hw-cpu-vis": ["native.py", "predicates.py"]
+}
