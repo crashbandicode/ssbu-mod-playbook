@@ -248,6 +248,14 @@ class SessionGatePacketTests(unittest.TestCase):
                 "recording-discard-quit","recording-discard-load","ordinary-smash-session-gate"])
             self.assertEqual([r["end"] for r in plan["rows"][:-1]], [r["start"] for r in plan["rows"][1:]])
             self.assertEqual(plan["rows"][2]["steps"][0]["args"]["reentry_fighters"], ["Pikachu","Link"])
+            physical = materializer.materialize(root/"physical", "sw", root, "3"*40, sha,
+                                                hardware=True, pins=pins, packet=HERE)
+            for packet, folder in ((plan, root/"packet"), (physical, root/"physical")):
+                ordinary = next(row for row in packet["rows"] if row["id"] == "ordinary-smash-session-gate")
+                self.assertEqual([step["run"] for step in ordinary["steps"]],
+                                 ["reviewed_offline.py:run", "session_fixture.py:restore"])
+                for filename in ("reviewed_offline.py", "stock_d_rules.py", "stock_qt_osk.py"):
+                    self.assertTrue((folder/filename).is_file(), filename)
             for row in plan["rows"]:
                 for step in row["steps"]:
                     module = step["run"].split(":")[0]
