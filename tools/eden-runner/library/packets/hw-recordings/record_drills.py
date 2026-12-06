@@ -81,13 +81,14 @@ def late_contact(ctx, attack):
 
 def saved(ctx):
     training(ctx)
+    key = new_name(ctx, "combos", "combo")
+    path = f"combos/{key}.json"
+    batch.reserve(ctx, "recording-live-combo", (path,), batch.originals(ctx))
     change(ctx, 0, "Mario", routes.fighter_entry("Link")["kind"])
     change(ctx, 1, "Ryu", routes.fighter_entry("Mario")["kind"])
     original_settings = routes._fetch_settings(ctx)
     helper = option(ctx, "combo_helper", "ON")
     after_attempt = option(ctx, "combo_after", "Keep playing")
-    key = new_name(ctx, "combos", "combo")
-    path = f"combos/{key}.json"
     attack = controls(ctx)["attack"]
     try:
         with take(ctx, "live-jab-link", 75) as cue:

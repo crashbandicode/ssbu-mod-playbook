@@ -48,10 +48,15 @@ def owned_bytes(ctx, name):
 def first_reminder(ctx):
     training(ctx)
     original_role = None
-    require_unseen(file_bytes(ctx, "recording-index.json", missing=True))
+    initial = file_bytes(ctx, "recording-index.json", missing=True)
+    require_unseen(initial)
     originals = batch.originals(ctx)
     key, start = output_ids(ctx, originals)
     macro, track, start_path = f"macros/{key}.json", f"macros/{key}.pos", f"saves/{start}.json"
+    paths = [macro, track, start_path]
+    if initial is None:
+        paths.append("recording-index.json")
+    batch.reserve(ctx, "first-reminder", paths, originals)
     # A wholly neutral recording must retain its frames. Restore the operator's crop afterwards.
     crop_state = focus_option(ctx, "recording_crop")
     crop = crop_state["list.value"].strip(" <>[]")
@@ -61,9 +66,6 @@ def first_reminder(ctx):
         original_role = set_popup_role(ctx, "player")
         previous = file_bytes(ctx, "recording-index.json", missing=True)
         require_unseen(previous)
-        paths = [macro, track, start_path]
-        if previous is None:
-            paths.append("recording-index.json")
         batch.reserve(ctx, "first-reminder", paths, originals)
         with take(ctx, "recording-first-reminder", 65) as cue:
             cue("first-record")

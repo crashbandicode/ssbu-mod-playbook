@@ -4,6 +4,7 @@ from contextlib import ExitStack, nullcontext
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -115,6 +116,8 @@ class PlacementDrill(unittest.TestCase):
 
     def test_target_checks_popup_active_macro_link_and_save_backup(self):
         ctx = Mock()
+        ctx.runner.session_checks = None
+        ctx.runner.boot_directory = Path(self.enterContext(TemporaryDirectory()))
         for role, active, link, backup, allowed in (("player", "mine", "start", None, True),
                 ("cpu", "mine", "start", None, False), ("player", "other", "start", None, False),
                 ("player", "mine", "unrelated", None, False), ("player", "mine", "start", b"recovery", False)):
@@ -130,6 +133,8 @@ class PlacementDrill(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError):
                         place.placement_target(ctx, "mine", "saves/start.json")
+        collisions = json.loads((ctx.runner.boot_directory / "pre-dispatch-collisions.json").read_bytes())
+        self.assertEqual(set(collisions), {"saves/start.json.tmp", "saves/start.json.bak"})
 
     def test_activation_restore_only_changes_the_scratch_player_slot(self):
         ctx, io, anchor = Mock(), Mock(), Mock()
@@ -217,6 +222,8 @@ class PlacementDrill(unittest.TestCase):
             counts = {"player": 2}
             stub("training", return_value=selected)
             stub("index", return_value={"loop": counts})
+            stub("admitted_index", return_value=(None, {"loop": counts}))
+            stub("confirm_index")
             stub("picker_menu", side_effect=lambda *_, **__: Mock(values={
                 **selected, "recording.popup.open": "0"
             }))
@@ -229,7 +236,12 @@ class PlacementDrill(unittest.TestCase):
             stub("stationary", return_value=("mine", "start"))
             stub("owned_bytes", side_effect=[raw, b'macro',changed])
             stub("file_bytes", return_value=changed)
-            loops = stub("loop", side_effect=lambda ctx, role, count: counts.update({role: count}))
+            def change_loop(_ctx, role, count):
+                previous = counts[role]
+                counts[role] = count
+                return previous
+
+            loops = stub("loop", side_effect=change_loop)
             stub("replay", side_effect=[before, before])
             edits = stub("edit", side_effect=[(changed, []), (raw, [])])
             with self.assertRaisesRegex(RuntimeError, "expected x"):

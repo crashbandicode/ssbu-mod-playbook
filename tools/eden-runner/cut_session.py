@@ -381,6 +381,10 @@ class Pipeline:
 
     def still(self, at_ns):
         """(pts_ns, image) of the frame at `at_ns`, or None when the file ends before it."""
+        # Some decoders clamp seeks beyond the file to its final video frame.
+        known, duration_ns = self.pipe.query_duration(self.Gst.Format.TIME)
+        if known and 0 <= duration_ns < at_ns:
+            return None
         self.seek(at_ns)
         sample = self.sink.emit('try-pull-preroll', 5 * self.Gst.SECOND)
         if sample is None:
