@@ -5265,7 +5265,16 @@ def bridge_on(ctx, port=None, cap=60):
         else:
             reused = False
     capture_path = run / 'capture.json'
-    if reused:
+    control_log = ctx.instance.get('control_log') or ctx.instance.get('control')
+    owner = host_os.capture_owner(control_log, ctx.on)
+    source = (['--bridge-host', f'127.0.0.1:{port}', '--owner-pid', str(listener_pid), '--run-token', run_token]
+              if files is None else ['--bridge-files', str(files)])
+    argv = [sys.executable, *host_os.python_flags(), '-I', str(HERE / 'switch_hw.py'), 'capture-bridge', str(run),
+            *source, '--console', str(run / 'bridge-console.log')]
+    if owner is not None:
+        capture = host_os.claimed_reader(owner, argv, run, reused)
+        pid = capture['pid']
+    elif reused:
         capture = json.loads(capture_path.read_text()) if capture_path.is_file() else {}
         if files is None and (capture.get('owner_pid'), capture.get('run_token'), capture.get('port'),
                               capture.get('instance')) != (listener_pid, run_token, port, ctx.on):
@@ -5273,18 +5282,20 @@ def bridge_on(ctx, port=None, cap=60):
         pid = capture.get('pid')
     else:
         with (run / 'capture.stderr.log').open('ab') as stderr:
-            source = ['--bridge-host', f'127.0.0.1:{port}', '--owner-pid', str(listener_pid),
-                      '--run-token', run_token] if files is None else ['--bridge-files', str(files)]
-            process = subprocess.Popen(
-                [sys.executable, *host_os.python_flags(), '-I', str(HERE / 'switch_hw.py'), 'capture-bridge', str(run),
-                 *source, '--console', str(run / 'bridge-console.log')],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr, **host_os.detached())
-        pid = process.pid
-        capture_path.write_text(json.dumps({'pid': pid, 'port': port,
-                                            'transport': 'socket' if files is None else 'file', 'instance': ctx.on,
-                                            **({'owner_pid': listener_pid, 'run_token': run_token}
-                                               if files is None else {}),
-                                            'bridge_log': str(log), 'started': time.time()}) + '\n')
+            pid = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=stderr, **host_os.detached()).pid
+        capture = {'pid': pid}
+    if owner is not None or not reused:
+        capture.update(port=port, transport='socket' if files is None else 'file', instance=ctx.on,
+                       bridge_log=str(log), **({'owner_pid': listener_pid, 'run_token': run_token}
+                                               if files is None else {}))
+        if owner is None:
+            capture['started'] = time.time()
+        else:
+            capture['verified'] = time.time()
+        with tempfile.NamedTemporaryFile(mode='w', dir=run, delete=False) as output:
+            output.write(json.dumps(capture) + '\n')
+        os.replace(output.name, capture_path)
     ctx.runner.instances.setdefault(ctx.on, {})['bridge_log'] = str(log)
     text = ''
     until = time.monotonic() + cap
@@ -5345,6 +5356,8 @@ def bridge_on(ctx, port=None, cap=60):
         'capture': {'pid': pid, 'port': port, 'bridge_log': str(log),
                     **({'owner_pid': listener_pid, 'run_token': run_token} if files is None else {})},
         'reused': reused,
+        **({'capture_unit': capture['capture_unit'], 'guest_unit': capture['guest_unit'],
+            'guest_identity': capture['guest_identity']} if owner is not None else {}),
         'witness': 'stub-on' if trace is None else 'trace',
         'transport': 'socket' if files is None else 'file',
     }

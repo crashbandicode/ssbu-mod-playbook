@@ -3537,7 +3537,14 @@ def stop_capture(run, folder=None):
     folder = folder or run / 'out' / 'bridge-run'
     if not (folder / 'capture.json').is_file():
         return None
-    pid = json.loads((folder / 'capture.json').read_text()).get('pid')
+    receipt = json.loads((folder / 'capture.json').read_text())
+    if receipt.get('capture_unit') and not host_os.WINDOWS:
+        instance = receipt['instance']
+        if not re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,20}', instance):
+            raise ValueError('Invalid capture instance')
+        owner = host_os.capture_owner(run / 'state' / ('run-' + instance) / 'control.jsonl', instance)
+        return host_os.stop_claimed_reader(owner, receipt, folder)
+    pid = receipt.get('pid')
     match = host_os.argv_has(pid, 'capture-bridge', str(folder))
     if match is None:
         return {'pid': pid, 'stopped': False, 'why': 'not running'}

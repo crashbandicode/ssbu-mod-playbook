@@ -254,6 +254,10 @@ its events log reads `[Bridge] listen failed … call=listen errno=22`. The brid
   The Yoga proof covered OFF then ON in a hosted frontend room in Training, not a native wireless waiting room.
 - **One capture per instance:** the folder is `out/bridge-run-<instance>`, so two Edens of one run each have their
   own `bridge.log`. The socket transport keeps `out/bridge-run`. Down stops every `out/bridge-run*` capture.
+- On a claimed Linux instance the reader runs in its own user service through every row of the guest. Both
+  transports require the live guest unit and monitor its original process through a pidfd. The capture receipt
+  contains the guest and reader unit names and guest process identity. A retry verifies the actual reader command
+  and unit dependencies before reusing it. Down closes the owned reader. A guest exit also ends the reader.
 - The receipt and `capture.json` name the `transport` (`file` or `socket`); `capture.port` is null for files.
 - Requests reach the bridge through `requests.txt`, one batch at a time, and it polls every 20 ms; lines come back
   through `stream.log`, which Eden flushes when the bridge asks the file's size.
