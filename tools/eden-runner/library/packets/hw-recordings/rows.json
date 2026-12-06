@@ -124,6 +124,11 @@
           "gap_frames": 4
         }
       ]
+    },
+    "pilot-page-step": {
+      "file": "segments/pilot-page-step.edenmacro.json",
+      "sha256": "db109fa89164d216cf7516057f28626012db5f7015ee870691e47c194074c2ac",
+      "cap": 30
     }
   },
   "rows": [
@@ -666,6 +671,74 @@
         }
       ],
       "outcome": "visual"
+    },
+    {
+      "id": "record-pilot-capture",
+      "on": "offline",
+      "role": "test",
+      "start": "combo-footer-closed",
+      "end": "pilot-take-closed",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [
+        "tr.menu:recording.capture.role",
+        "tr.menu:playback.indicator",
+        "ssbu.ui:screen"
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_pilot_b4.py:capture",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "gives": [
+        "pilot-player-macro"
+      ]
+    },
+    {
+      "id": "record-pilot-play-refusal",
+      "on": "offline",
+      "role": "test",
+      "start": "pilot-take-closed",
+      "end": "pilot-play-closed",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [
+        "tr.menu:recording.capture.role",
+        "tr.menu:playback.indicator",
+        "ssbu.ui:screen"
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_pilot_b4.py:play_refusal",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "needs": [
+        "pilot-player-macro"
+      ]
     }
   ],
   "setup": [

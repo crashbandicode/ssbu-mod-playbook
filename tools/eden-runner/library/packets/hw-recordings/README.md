@@ -101,3 +101,12 @@ python3 tools/eden-runner/runner.py record-read <rows.json> --out <out> --rows <
 ```
 
 To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)
+
+
+### Recording with CPU Pilot in Training
+
+On a disposable Eden profile, run `record-pilot-capture` before `record-pilot-play-refusal` in the same boot. The first row records autonomous P1 input, the second checks that Play leaves that exact recording idle and displays the AI ownership notice. The two checks use the focused CPU Pilot page, paired fighter reads and the original Pilot configuration bytes. The configuration sits outside the bridge’s TrainingRooms file root, so its restoration is verified from the owned profile.
+
+The reference crops show the native CPU Pilot title and the selected P1 row in the Player and CPU (L3) states. They came from the reviewed Pilot recording at 27.0 and 28.2 seconds. The page check uses the existing Pilot shape comparison with separate title, focus and value regions. The flight supplies its own picture verdict.
+
+Switch execution needs the operator’s word to put P1 under CPU control and a way to confirm restoration. Quick Reset under Pilot control still requires a hand test or a native operation-CPU witness in a local mode. Automated runs never enter an online match.

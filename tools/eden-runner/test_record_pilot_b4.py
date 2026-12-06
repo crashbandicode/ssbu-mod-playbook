@@ -1,0 +1,341 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import MagicMock, patch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "library/packets/hw-recordings"))
+sys.path.insert(0, str(HERE))
+
+import console_fixtures
+from console_rows import terminal_footprint
+from eden_checkout import ProfileFiles
+import record_pilot_b4 as rows
+
+
+def frame(buttons=0, x=0):
+    return dict(buttons=buttons, lstick_x=x, lstick_y=0, rstick_x=0, rstick_y=0)
+
+
+def pair(frame_number, x):
+    return {"frame": frame_number - 1, "positions": {
+        0: {"frame": str(frame_number), "kind": "0", "x": str(x), "y": "0", "status": "0"},
+        1: {"frame": str(frame_number), "kind": "2", "x": "20", "y": "0", "status": "0"},
+    }}
+
+
+class PilotCaptureTests(TestCase):
+    def test_only_present_interior_inputs_count(self):
+        activity = rows._mapped_activity([frame(4), frame(), frame(x=80), frame(1), frame(1),
+                                          frame(), frame(4), frame()], 2)
+        self.assertEqual(activity, {"total_samples": 8, "excluded_each_edge": 2,
+                                    "eligible_samples": 4, "active_samples": 3,
+                                    "first_active": 2, "last_active": 4,
+                                    "distinct_active_samples": 2, "active_stick_samples": 1,
+                                    "peak_abs_stick": dict(zip(rows.INPUT_AXES, (80, 0, 0, 0)))})
+        with self.assertRaisesRegex(RuntimeError, "outside the Record chords"):
+            rows._mapped_activity([frame(4), frame(), frame(), frame(), frame(), frame(4)], 2)
+
+    def test_fenced_pair_has_two_matching_native_frames_and_unchanged_fighters(self):
+        start, second = pair(10, 1), pair(20, 2)
+        rows._same_pair(start, second)
+        second["positions"][1]["frame"] = "21"
+        with self.assertRaisesRegex(RuntimeError, "same-frame"):
+            rows._same_pair(start, second)
+        second["positions"][1]["frame"] = "20"
+        second["positions"][1]["kind"] = "1"
+        with self.assertRaisesRegex(RuntimeError, "lost the fenced fighter pair"):
+            rows._same_pair(start, second)
+
+    def test_non_eden_is_refused_before_game_input(self):
+        for fn in (rows.capture, rows.play_refusal):
+            ctx = SimpleNamespace(instance={"socket": "switch://local"})
+            with self.assertRaisesRegex(RuntimeError, "Switch is unavailable"):
+                fn(ctx)
+
+    def test_unchanged_active_player_asset_requires_exact_index_and_owned_outputs(self):
+        ctx = object()
+        index = "recording-index.json"
+        files = {"macros/macro-1.json": b"recording", "macros/macro-1.pos": b"track",
+                 "saves/macro-1-start.json": b"starting pose",
+                 index: json.dumps({"active": {"player": "macro-1", "cpu": "macro-2"}}).encode()}
+        witness = {"row": rows.CAPTURE, "id": "macro-1", "start_id": "macro-1-start",
+                   "boot": "native-boot", "paths": rows._fingerprints(files)}
+        reserved = {name: {"row": rows.CAPTURE, "state": "created", "preclose_sha": rows._digest(raw)}
+                    for name, raw in files.items() if name != index}
+        with patch.object(rows.batch, "load", return_value={"files": reserved}), \
+                patch.object(rows, "file_bytes", side_effect=lambda ctx, name: files[name]):
+            self.assertEqual(rows._verify_asset(ctx, witness, "native-boot"), witness["paths"])
+            with self.assertRaisesRegex(RuntimeError, "does not belong"):
+                rows._verify_asset(ctx, witness, "stale-boot")
+            files["macros/macro-1.pos"] = b"replacement"
+            with self.assertRaisesRegex(RuntimeError, "changed"):
+                rows._verify_asset(ctx, witness, "native-boot")
+            files["macros/macro-1.pos"] = b"track"
+            reserved["macros/macro-1.pos"]["row"] = "foreign-row"
+            with self.assertRaisesRegex(RuntimeError, "custody"):
+                rows._verify_asset(ctx, witness, "native-boot")
+
+
+class PilotRecordingFootprintTests(TestCase):
+    paths = ["macros/macro-1.json", "macros/macro-1.pos", "saves/macro-1-start.json"]
+    auxiliaries = (
+        "macros/macro-1.json.tmp", "macros/macro-1.json.bak",
+        "macros/macro-1.pos.tmp", "macros/macro-1.pos.bak",
+        "saves/macro-1-start.json.tmp", "saves/macro-1-start.json.bak",
+        "recording-index.json.tmp", "recording-index.json.bak",
+    )
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.run = Path(temp.name).resolve()
+        self.profile = self.run / "work" / "profile"
+        self.sd = self.profile / "user/sdmc/ultimate/TrainingRooms"
+        for name in ("macros", "saves"):
+            (self.sd / name).mkdir(parents=True, exist_ok=True)
+        (self.run / "state").mkdir()
+        self.session = self.run / "checkout"
+        (self.session / "data").mkdir(parents=True)
+        self.ctx = SimpleNamespace(
+            on="offline", runner=SimpleNamespace(
+                out=self.run / "out", session_checks=SimpleNamespace(session=self.session),
+            ),
+        )
+        (self.run / "state/fixture-checkout.json").write_text(json.dumps({
+            "session": str(self.session), "instance": "offline", "token": "owned-token",
+        }))
+        (self.session / "data/eden.json").write_text(json.dumps({
+            "profile": str(self.profile), "instance": "offline",
+        }))
+        self.baseline()
+        file_bytes = patch.object(rows.batch, "file_bytes", side_effect=self.file_bytes)
+        file_bytes.start()
+        self.addCleanup(file_bytes.stop)
+
+    def baseline(self, originals=None):
+        originals = {} if originals is None else originals
+        inventory = {name: rows._digest(raw) for name, raw in originals.items()}
+        (self.session / "data/baseline.json").write_text(json.dumps({
+            "files": {name: {"sha256": digest} for name, digest in inventory.items()},
+        }))
+        (self.run / "parity-session.json").write_text(json.dumps({"file_inventory": inventory}))
+
+    def file_bytes(self, ctx, path, missing=False):
+        self.assertIs(ctx, self.ctx)
+        try:
+            return (self.sd / path).read_bytes()
+        except FileNotFoundError:
+            if not missing:
+                raise
+            return None
+
+    def reserve(self, first_index=None, token="owned-token"):
+        return rows._reserve_capture(
+            self.ctx, self.profile, token, self.paths, rows.batch.originals(self.ctx), first_index,
+        )
+
+    def test_declares_exact_transaction_siblings_before_record(self):
+        index = b'{"active":{}}'
+        self.baseline({"recording-index.json": index})
+        (self.sd / "recording-index.json").write_bytes(index)
+        self.assertEqual(self.reserve(index), self.paths)
+        declared = rows.batch.load(self.ctx)["files"]
+        self.assertEqual(set(declared), {*self.paths, "recording-index.json", *self.auxiliaries})
+        for path in self.auxiliaries:
+            self.assertEqual(declared[path], {
+                "row": rows.CAPTURE, "state": "reserved", "restore": "remove-owned",
+            })
+            self.assertFalse((self.sd / path).exists())
+        self.assertEqual(declared["recording-index.json"]["restore"], "baseline")
+
+    def test_absent_index_is_a_native_output_but_auxiliaries_are_not_readback_targets(self):
+        disk = ProfileFiles(self.sd)
+        baseline = self.run / "terminal-baseline"
+        console_fixtures.checkout(disk, baseline)
+        outputs = self.reserve()
+        self.assertEqual(outputs, [*self.paths, "recording-index.json"])
+        # Stop halfway through a transaction, before any native readback.
+        interrupted = {"saves/macro-1-start.json.tmp": b"partial start",
+                       "recording-index.json.bak": b"previous index"}
+        for relative, raw in interrupted.items():
+            (self.sd / relative).write_bytes(raw)
+        declared = terminal_footprint(baseline, self.run)
+        self.assertEqual(declared, {*outputs, *self.auxiliaries})
+        console_fixtures.restore(disk, baseline, declared)
+        for relative, raw in interrupted.items():
+            self.assertFalse((self.sd / relative).exists())
+            self.assertEqual((baseline / "terminal-removed" / relative).read_bytes(), raw)
+
+    def test_each_live_auxiliary_blocks_before_any_reservation(self):
+        for path in self.auxiliaries:
+            with self.subTest(path=path):
+                aux = self.sd / path
+                aux.write_bytes(b"inherited live bytes")
+                try:
+                    with self.assertRaisesRegex(RuntimeError, "exists before Record"):
+                        self.reserve()
+                    self.assertFalse(rows.batch.journal(self.ctx).exists())
+                    self.assertEqual(aux.read_bytes(), b"inherited live bytes")
+                finally:
+                    aux.unlink()
+
+    def test_pre_title_auxiliary_blocks_even_if_it_disappeared_after_boot(self):
+        for path in self.auxiliaries:
+            with self.subTest(path=path):
+                self.baseline({path: b"original bytes"})
+                with self.assertRaisesRegex(RuntimeError, "inherited or previously reserved"):
+                    self.reserve()
+                self.assertFalse(rows.batch.journal(self.ctx).exists())
+
+    def test_unowned_live_catalog_entry_cannot_change_the_native_name_prediction(self):
+        unexpected = self.sd / "macros/manual-name.json"
+        unexpected.write_bytes(b'{"name":"Macro 1"}')
+        with self.assertRaisesRegex(RuntimeError, "Native recording names differ"):
+            self.reserve()
+        self.assertFalse(rows.batch.journal(self.ctx).exists())
+        self.assertTrue(unexpected.is_file())
+
+    def test_an_unrelated_inherited_macro_backup_cannot_be_recovered_by_record(self):
+        path = "macros/another-macro.json.bak"
+        (self.sd / path).write_bytes(b"orphan")
+        self.baseline({path: b"orphan"})
+        with self.assertRaisesRegex(RuntimeError, "orphaned macro backup"):
+            self.reserve()
+        self.assertFalse(rows.batch.journal(self.ctx).exists())
+        self.assertEqual((self.sd / path).read_bytes(), b"orphan")
+
+    def test_rejects_other_checkout_and_changed_live_index_before_reservation(self):
+        with self.assertRaisesRegex(RuntimeError, "checkout"):
+            self.reserve(token="foreign-token")
+        (self.sd / "recording-index.json").write_bytes(b"later value")
+        with self.assertRaisesRegex(RuntimeError, "index changed before Record"):
+            self.reserve(b"first value")
+        self.assertFalse(rows.batch.journal(self.ctx).exists())
+
+
+class PilotCustodyTests(TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.profile = Path(temp.name).resolve() / "profile"
+        self.sd = self.profile / "user/sdmc"
+        self.ini = self.sd / rows.PILOT_INI
+        self.events = self.sd / rows.DELUXE_EVENTS
+        for f in (self.ini, self.events):
+            f.parent.mkdir(parents=True)
+        self.events.write_bytes(b"initial release events")
+        self.initial = b"# original comment\r\np1 = player\r\nlevel=3\r\n"
+        self.ini.write_bytes(self.initial)
+
+    def test_owned_path_rejects_symlinked_file_and_traversal(self):
+        self.assertEqual(rows._sd_file(self.profile, rows.PILOT_INI), self.ini)
+        target = self.sd / "actual.ini"
+        self.ini.rename(target)
+        try:
+            self.ini.symlink_to(target)
+        except (NotImplementedError, OSError):
+            self.skipTest("creating symlinks is unavailable")
+        with self.assertRaisesRegex(RuntimeError, "Indirect"):
+            rows._sd_file(self.profile, rows.PILOT_INI)
+        with self.assertRaisesRegex(RuntimeError, "out-of-profile"):
+            rows._sd_file(self.profile, "../elsewhere")
+
+    def exercise(self, *, body_fails=False, deny_cpu_page=False, deny_player_page=False):
+        ctx, cue = MagicMock(), MagicMock()
+        events = []
+        cpu_page_reads = 0
+
+        def play(name):
+            events.append(name)
+            choice = {"record-popup": b"cpu", "play-player": b"player"}[name]
+            self.ini.write_bytes(b"p1=" + choice + b"\nlevel=3\n")
+
+        def page(ctx, state):
+            nonlocal cpu_page_reads
+            events.append(state)
+            if state == "CPU":
+                cpu_page_reads += 1
+                if deny_cpu_page:
+                    raise RuntimeError("wrong native CPU focus")
+            if state == "Player" and deny_player_page:
+                raise RuntimeError("wrong native Player focus")
+
+        ctx.play.side_effect = play
+        positions = [pair(10, -5), pair(20, -4), pair(30, -3), pair(40, -2), pair(50, -1)]
+        with patch.object(rows, "_owned_profile", return_value=(self.profile, "own")), \
+                patch.object(rows, "_training_boot", return_value="same-boot"), \
+                patch.object(rows, "_navigate", side_effect=lambda ctx, log, target: target), \
+                patch.object(rows, "_closed_play"), patch.object(rows, "menu"), \
+                patch.object(rows, "pair", side_effect=positions), patch.object(rows.time, "sleep"), \
+                patch.object(rows.pilot_picture_b4, "require_page", side_effect=page), \
+                patch.object(rows, "save") as save:
+            if deny_player_page:
+                expect = self.assertRaisesRegex(RuntimeError, "wrong native Player focus")
+            elif deny_cpu_page:
+                expect = self.assertRaisesRegex(RuntimeError, "CPU PILOT RESTORATION FAILED")
+            elif body_fails:
+                expect = self.assertRaisesRegex(ValueError, "test body failed")
+            else:
+                from contextlib import nullcontext
+                expect = nullcontext()
+            with expect:
+                with rows._pilot_control(ctx, cue, self.profile, "own", rows.CAPTURE, "same-boot"):
+                    events.append("body")
+                    if body_fails:
+                        raise ValueError("test body failed")
+            receipt = save.call_args.args[-1]
+        return ctx, events, receipt, cpu_page_reads
+
+    def test_restores_exact_noncanonical_bytes_after_body_failure(self):
+        ctx, events, receipt, _ = self.exercise(body_fails=True)
+        self.assertEqual(events, ["Player", "record-popup", "CPU", "body", "CPU", "play-player", "Player"])
+        self.assertEqual(self.ini.read_bytes(), self.initial)
+        self.assertEqual(receipt["restored"], receipt["original"])
+        self.assertIn("handback", receipt)
+        self.assertFalse(receipt["restoration_errors"])
+        ctx.runner.stop_input.assert_not_called()
+
+    def test_player_focus_is_required_before_mutating(self):
+        ctx, events, receipt, _ = self.exercise(deny_player_page=True)
+        self.assertEqual(events, ["Player"])
+        ctx.play.assert_not_called()
+        self.assertEqual(receipt["restored"], receipt["original"])
+
+    def test_refuses_blind_release_but_restores_bytes_and_stops_later_input(self):
+        ctx, events, receipt, reads = self.exercise(deny_cpu_page=True)
+        self.assertEqual(reads, 2)
+        self.assertNotIn("play-player", events)
+        self.assertEqual(self.ini.read_bytes(), self.initial)
+        self.assertEqual(receipt["restored"], receipt["original"])
+        self.assertIn("wrong native CPU focus", receipt["restoration_errors"][0])
+        ctx.runner.stop_input.assert_called_once()
+
+    def test_preserves_verified_absence_after_successful_live_handback(self):
+        self.ini.unlink()
+        _, _, receipt, _ = self.exercise()
+        self.assertFalse(self.ini.exists())
+        self.assertEqual(receipt["restored"], {"present": False, "bytes": 0, "sha256": None})
+
+
+class PilotPageReferences(TestCase):
+    def test_opposite_value_and_unfocused_row_are_refused(self):
+        from PIL import Image
+        import pilot_picture_b4 as page
+
+        root = Path(page.__file__).parent / "refs"
+        refs = {}
+        for name in page.REFERENCES:
+            with Image.open(root / ("pilot-page-" + name.lower() + ".png")) as image:
+                refs[name] = image.convert("L")
+        for name, ref in refs.items():
+            image = Image.new("L", (1280, 720))
+            image.paste(ref, page.PAGE[:2])
+            self.assertEqual(page.identify(image, refs)[0], name)
+            left, top, right, bottom = page.FOCUS
+            x, y = page.PAGE[:2]
+            image.paste(0, (x + left, y + top, x + right, y + bottom))
+            self.assertIsNone(page.identify(image, refs)[0])
