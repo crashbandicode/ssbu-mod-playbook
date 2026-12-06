@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import math
 import time
+import harness
 import routes
 from course_io import save_native
 
@@ -12,14 +13,20 @@ STEP_NAMES = {(0,False):"main-menu-left", (0,True):"main-menu-right",
 STEPS = ("main-menu-left","main-menu-right","main-menu-down","main-menu-up")
 
 
-def state(ctx, provider, expected=None, cap=5):
+def state(ctx, provider, expected=None, cap=5, *, fields=()):
     expected = expected or {}
     io = routes.BridgePickerIO(ctx)
     until = time.monotonic()+cap
     last = {}
+    missing = []
     while (remaining := until-time.monotonic()) > 0:
         ctx.check_stop()
-        block = io.read(provider, remaining).block
+        try:
+            block = io.read(provider, remaining).block
+        except RuntimeError as error:
+            if missing and routes.native_picker_io.no_reply(error, "state " + provider):
+                break
+            raise
         if (block.get("schema") != provider+"/1" or block.get("filtered") or not block.get("boot")
                 or block.get("rev",0) < 1):
             raise RuntimeError(f"Incomplete native provider reply: {block}")
@@ -28,18 +35,27 @@ def state(ctx, provider, expected=None, cap=5):
             raise RuntimeError("Parity rows crossed a guest boot")
         boot[ctx.on] = block["boot"]
         ctx.runner.parity_boots = boot
+        remaining = until - time.monotonic()
         last = block["values"]
         if all(last.get(k) == str(v) for k,v in expected.items()):
-            return block
-        time.sleep(.05)
+            absent = [field for field in fields if last.get(field) in (None, "")]
+            if not absent and remaining >= 0:
+                return block
+            if absent:
+                missing = absent
+        if remaining <= 0:
+            break
+        time.sleep(min(.05, remaining))
+    if missing:
+        raise harness.UnconfirmedBridgeState(f"{provider}.{missing[0]}", f"missing {missing} in {last}")
     raise RuntimeError(f"Expected {provider} {expected}, last observation {last}")
 
 
-def placement(ctx, count=None):
+def placement(ctx, count=None, *, fields=("target.count",)):
     expected = dict(PLACEMENT)
     if count is not None:
         expected["target.count"] = count
-    return state(ctx, "tr.practice", expected)
+    return state(ctx, "tr.practice", expected, fields=fields)
 
 
 def player(ctx):
@@ -51,7 +67,7 @@ def player(ctx):
 
 
 def cursor(ctx):
-    value = placement(ctx)["values"]
+    value = placement(ctx, fields=("wizard.x", "wizard.y"))["values"]
     xy = [float(value["wizard.x"]), float(value["wizard.y"])]
     if not all(map(math.isfinite, xy)):
         raise RuntimeError(f"native placement cursor unavailable: {value}")
