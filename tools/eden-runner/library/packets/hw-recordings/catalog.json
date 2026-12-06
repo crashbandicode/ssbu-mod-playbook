@@ -151,6 +151,12 @@
       "coverage": "Promote Macro 1 into a full hot five. Check both active roles, complete insertion and eviction, unchanged native focus and recording-index bytes after Y, and restoration of Place first and both active roles.",
       "review": "In recording-hot-five read the cold name at cold-recording-before-use. At new-first-row-before-y and same-first-row-after-y confirm the same name is first and the visible hot entries retain their order while Place first changes. Read the complete hot five and eviction from recording-hot-proof.json. Submit the original film basename and actual cue time with record-read.",
       "remaining": "Read the visible name and separator at the three cues in the original movie. The plain-popup provider publishes its focus index and count."
+    },
+    {
+      "procedure": "TR-15",
+      "row": "recording-frame-delivery",
+      "coverage": "Play the two same-session pad-authored takes once. Observe the Player jab and CPU damage, the CPU taunt, their linked starts and the native return to idle. On Eden compare every recorded frame with its own game controller poll and post-write bytes.",
+      "review": "Machine verdict in player-delivery-evidence.json and cpu-delivery-evidence.json. The physical bridge observes the role, positions and effect. Per-frame delivery is verified on Eden only."
     }
   ]
 }

@@ -449,10 +449,38 @@
       "outcome": "visual"
     },
     {
+      "id": "recording-frame-delivery",
+      "on": "offline",
+      "role": "test",
+      "variant_of": "recording-player-replay",
+      "start": "cpu-take",
+      "end": "frame-delivery-tested",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_delivery.py:playback",
+          "check": true,
+          "effect": true
+        }
+      ]
+    },
+    {
       "id": "recording-mash-interrupt",
       "on": "offline",
       "role": "test",
-      "start": "cpu-take",
+      "start": "frame-delivery-tested",
       "end": "mash-done",
       "on_failure": "stop",
       "budget_min": 6,

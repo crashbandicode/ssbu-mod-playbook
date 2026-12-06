@@ -106,6 +106,8 @@ To include a variant, pass `--variant ROW-ID` when materializing its family, or 
 
 On TrainingRooms v0.5.3, the optional `recording-hot-five` row (#30) earned a visual PASS on Eden at row commit `6c5510f`. It took 27.65 s. The 16.600 s take recorded 60.0 FPS with zero drops. At 3.250 s Macro 1 was below the hot group. At 5.250 s and 5.843 s it was first. The native index confirmed Macro 2 was evicted. Y changed Place first from Off to On while preserving the selection and index bytes. Terminal checkout restored all 13 original files and removed the newly created settings file. Switch is not yet run.
 
+For ledger #15, opt into `recording-frame-delivery` when preparing `hw-recordings`. The row uses the player and CPU takes authored in the same session. Both backends check the selected role, linked starting positions, player jab damage, CPU taunt, and return to idle. The Eden row also checks each delivered frame against the two game controllers. See the [recording packet](../tools/eden-runner/library/packets/hw-recordings/README.md#playback-delivery-on-the-two-controllers) for release pins and selectors.
+
 ## Record a picture verdict
 
 Use the row ID to select the matching output directory. Start with the row’s native receipt. A failed setup or gameplay check keeps its failure. A successful check with a picture still to review reads `RAN-UNVERIFIED`. Open the film named in the row, follow its marked action, and check every part of the claim. The cue times in the table refer to the reviewed take. For a new take, use that take’s cue times.

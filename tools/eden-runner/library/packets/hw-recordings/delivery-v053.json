@@ -1,0 +1,127 @@
+{
+  "source": "a0ce2f68b8650428d9dc1a85772720808716477a",
+  "nro": {
+    "sha256": "53e4e4746a234ba6407a8feb523229eb0581b6757ce042375b6d9bfdea4d6ba9",
+    "build_id": "240577c390680d1a9db31fa057f1832314b439bf6185b434146e9d56f47263f1"
+  },
+  "elf": {
+    "sha256": "44d39d7691575977bc170a0be5bfd6ec47bc283ea29556920a4141d0681a5b51"
+  },
+  "main": {
+    "nso_sha256": "eb79e639e47d9a0c79bcfe2ec50fc807afa9601800226627b58bd6a1a83dc52d",
+    "elf_sha256": "c81f5bb377783ec32468f9ee97c4c01bdf2c3dd84bb7fd8d94c9756360989045",
+    "build_id": "21450c647b8c5940ed5b68218ea128fd3c5d597d000000000000000000000000"
+  },
+  "points": {
+    "p1_native_poll": {
+      "target": "main+0x1750dd0",
+      "mode": "records",
+      "registers": [
+        "pc",
+        "x1",
+        "x2"
+      ],
+      "condition": "x1 == 0"
+    },
+    "p1_file": {
+      "target": "libtraining_rooms.nro+0x17d28c",
+      "mode": "records",
+      "registers": [
+        "pc",
+        "x19",
+        "x20",
+        "x26"
+      ]
+    },
+    "p1_store": {
+      "target": "libtraining_rooms.nro+0x17ce78",
+      "mode": "records",
+      "registers": [
+        "pc",
+        "x19",
+        "x20",
+        "x26"
+      ],
+      "condition": "x20 == 1"
+    },
+    "p1_post": {
+      "target": "libtraining_rooms.nro+0x17d094",
+      "mode": "records",
+      "registers": [
+        "pc",
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19",
+          "type": "bytes",
+          "size": 8
+        }
+      ]
+    },
+    "cpu_ai_poll": {
+      "target": "libtraining_rooms.nro+0x261670",
+      "mode": "records",
+      "registers": [
+        "pc",
+        "x8"
+      ],
+      "captures": [
+        {
+          "expression": "[x8+8]",
+          "type": "bytes",
+          "size": 72
+        }
+      ]
+    },
+    "cpu_file": {
+      "target": "libtraining_rooms.nro+0x1c8394",
+      "mode": "records",
+      "registers": [
+        "pc",
+        "x19",
+        "x20",
+        "x21"
+      ]
+    },
+    "cpu_convert": {
+      "target": "libtraining_rooms.nro+0x1c8400",
+      "mode": "records",
+      "registers": [
+        "pc",
+        "x1",
+        "x2",
+        "x19"
+      ]
+    },
+    "cpu_engine_post": {
+      "target": "main+0x2dbc4c",
+      "mode": "records",
+      "registers": [
+        "pc",
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "[x19+8]",
+          "type": "bytes",
+          "size": 72
+        }
+      ]
+    }
+  },
+  "role_order": {
+    "player": [
+      "p1_native_poll",
+      "p1_file",
+      "p1_store",
+      "p1_post"
+    ],
+    "cpu": [
+      "cpu_ai_poll",
+      "cpu_file",
+      "cpu_convert",
+      "cpu_engine_post"
+    ]
+  }
+}
