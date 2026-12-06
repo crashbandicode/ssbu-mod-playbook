@@ -13,6 +13,33 @@ The native page places recent IDs first, suppresses repeats, then orders the rem
 
 The original recording sequence creates two role takes, one chain and one live combo. Including the first-use recording adds one macro, one position track and one linked start save. The full packet creates five logical recording assets across eight recording-content paths. Three linked start saves bring the count to eleven new paths, or twelve if the game first creates its recording index. The missing-start row retains and verifies a copy of its own start save before native Delete. On its five-row file menu, the row binds the open save and reads its exact ID back from the game. It confirms Bind is On, moves to Delete and records the cursor, ID and archived digest in `delete-target.json` before pressing A. A different bound ID stops the row and the previous binding is restored. A bound donor or a backup beside it requires a fresh disposable fixture. The existing settings/index can also change and are included in the terminal comparison. `recording-counts.json` reports the actual logical count, created paths, recording bytes and total bytes after each creation. The session limit is eight paths containing recording data and 2 MiB of recordings; each file is checked against 256 KiB.
 
+### Saved combo and placement checks
+
+These four checks use a fresh private Battlefield Training session on Pikachu/Link. Keep Mario’s `combo-1` inactive before selecting the foreign drill. The packet ships the two native files the game will browse. [Mario jab link](fixtures/combo-1.md) · [Kirby angled side tilt](fixtures/kirby-tilt-up-2.md)
+
+On the Eden host, materialize the packet with the same admitted release and card pins as the other recording checks. Use a fresh run label with `go --prepare` or `new --from` and take `RUN` from its output. The following commands run from the playbook root. The first one verifies each file and declares its exact per-instance destination in the prepared config. Use the same instance in the materializer and the command below. When using a managed remote host, dispatch the lifecycle commands through its normal controller relay. [Eden runner setup](../../../../eden-test/README.md)
+
+```text
+python3 -I -B RUN/rows/recording_fixtures.py RUN --instance offline
+python3 -I -B tools/eden-test/eden_test.py check RUN
+python3 -I -B tools/eden-test/eden_test.py up RUN
+python3 -I -B tools/eden-runner/eden_checkout.py baseline RUN --instances RUN/state/instances.json --instance offline
+python3 -I -B RUN/rows/recording_fixtures.py RUN --baseline
+python3 -I -B tools/eden-test/eden_test.py run RUN --fixture-session RUN --rows recordings-training,recording-edit-placement,recording-other-fighter,recording-combo-connections,recording-drill-footer
+python3 -I -B tools/eden-test/eden_test.py down RUN
+```
+
+On the physical backend, the starting fixture must already contain the two matching files under `ultimate/TrainingRooms/combos/`. Use the console session checkout and the same row selection. A missing or different original leaves the dependent row pending setup. The live row rechecks the bytes by bridge transfer. Terminal checkout restores the original index and settings, archives newly allocated recording data and compares the entire starting inventory. On Eden the config pins apply only to the private profile. Keep the terminal restoration receipt with the row films.
+
+| Ledger | Row | What establishes the result |
+| --- | --- | --- |
+| 70 | `recording-edit-placement` | The pad records a stationary take, edits its own linked start and replays it. Compare the actual P1 start to the edited save and the unchanged CPU position. Native undo must recover the original save bytes and replay position. |
+| 46 | `recording-other-fighter` | At `keep-current-luigi`, read the Fighter Mismatch prompt. At `foreign-drill-ready` and `foreign-drill-grade`, read the named Mario link and its actual grade with Luigi; a positive damage delta alone cannot establish the displayed grade. |
+| 44 | `recording-combo-connections` | At `save-last-action`, read the action help. At `focused-combo`, inspect the focused Kirby link, its complete `release · ↑→ A · release` events and its separate `drift ↑→`. |
+| 49 | `recording-drill-footer` | At `save-last-action`, `comparison-footer` and `focused-combo`, follow the change from action help to Mario to Kirby. The Kirby footer must show `Recorded on Kirby`, the complete link title, three events and drift. |
+
+For rows 46, 44 and 49, use the native movie and the times from the corresponding take in `record-read --film … --at …`. Record what the picture shows at those times. The fighter, file hashes and cursor checks establish which file supplied the expected text.
+
 ### Recording library checks
 
 For the four checks below, start Battlefield Training with Pikachu and Link on a disposable session whose recording index has never shown the shortcut reminder. The game accepts an absent index or an existing index with the marker unset. Preserve the original index and save library through the normal checkout. Select the rows in the order shown. Their shared fixture is one stationary Player 1 recording made on the pad. The seen marker, active donor and its files carry across these four rows. Row-local options and roles are restored on exit. Terminal checkout restores the pre-session index, including selection history, and the original files. The regular recording procedures can still be selected on a used index.

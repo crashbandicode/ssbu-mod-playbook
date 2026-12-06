@@ -38,6 +38,15 @@ The #74 result comes from the confirming flight of the revised procedure. Two ea
 | 86 | `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
 | 109 | `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | With two Ready Fighters, the Swap groups help says Trainer needs three free fighters and Aegis needs two (32.888 s). Opening the list puts the cursor on PT / Aegis groups after four Down presses (35.853 s). |
 
+## TrainingRooms v0.5.3 recording rows
+
+| Ledger feature | Row | Eden | Switch | Wall time | What to check |
+| --- | --- | --- | --- | ---: | --- |
+| 44 | `recording-combo-connections` | Awaiting v0.5.3 flight | Not yet run | — | Focus the Kirby link. Read its release, diagonal Attack, final release and separate drift. |
+| 46 | `recording-other-fighter` | Awaiting v0.5.3 flight | Not yet run | — | Keep Luigi at the mismatch prompt. Read the named Mario link and the grade earned by Luigi. |
+| 49 | `recording-drill-footer` | Awaiting v0.5.3 flight | Not yet run | — | Move from action help to the Mario file and then the Kirby file. Read Recorded on Kirby and the complete focused link description. |
+| 70 | `recording-edit-placement` | Awaiting v0.5.3 flight | Not yet run | — | Replay a stationary recording at its original and edited starting positions. Undo and verify both the original save bytes and the replay position. |
+
 ## Eggs-ercise and Juggler
 
 Packet `hw-eggs` · 14 default rows and one named variant

@@ -14,7 +14,7 @@
       "row": "recording-player-replay",
       "coverage": "Loop 1 restores the named start; after observed movement a second Play stops before complete damage.",
       "physical": "hw-console/rows/v051-EF-REC-02/verdict.json",
-      "review": "Machine verdict. A fresh warp to the named start and positive damage must precede completion. A second Play during walking must stop playback below the first pass\u2019s damage.",
+      "review": "Machine verdict. A fresh warp to the named start and positive damage must precede completion. A second Play during walking must stop playback below the first pass’s damage.",
       "remaining": "Read player-replay-samples.json if this effect fails."
     },
     {
@@ -36,9 +36,9 @@
     {
       "procedure": "v051-EF-REC-06",
       "row": "recording-live-combo",
-      "coverage": "Mario Jab 1\u2192Jab 2, positive Ryu damage, physical name entry, stored TRUE link and drill selection.",
+      "coverage": "Mario Jab 1→Jab 2, positive Ryu damage, physical name entry, stored TRUE link and drill selection.",
       "physical": "hw-console/rows/v051-EF-REC-06/verdict.json",
-      "review": "In `live-jab-link` at `first-link`, the strip must label Mario\u2019s Jab 1 \u2192 Jab 2 TRUE. In `save-live-combo` at `drill-ready`, confirm the helper shows the newly named one-link drill ready. Submit save-live-combo-drill-ready with record-read.",
+      "review": "In `live-jab-link` at `first-link`, the strip must label Mario’s Jab 1 → Jab 2 TRUE. In `save-live-combo` at `drill-ready`, confirm the helper shows the newly named one-link drill ready. Submit save-live-combo-drill-ready with record-read.",
       "remaining": "Console-only on the tested Eden release."
     },
     {
@@ -62,7 +62,7 @@
       "row": "recording-cpu-take",
       "coverage": "Three mapped Up taunts recorded on Link using CPU role, start and position track; P1 selection retained.",
       "physical": "hw-console/rows/v051-EF-REC-14/verdict.json",
-      "review": "In `record-cpu` check the CPU recording tint during Link\u2019s three Up taunts between `start-position` and `capture-ended`. At `reopened` the CPU tab must show the new Link macro with its linked start save from `record-cpu-proof.json`. Submit record-cpu-reopened with record-read.",
+      "review": "In `record-cpu` check the CPU recording tint during Link’s three Up taunts between `start-position` and `capture-ended`. At `reopened` the CPU tab must show the new Link macro with its linked start save from `record-cpu-proof.json`. Submit record-cpu-reopened with record-read.",
       "remaining": "The previous Eden picture verdict was PASS. Grade this run from its own named cues."
     },
     {
@@ -86,7 +86,7 @@
       "row": "recording-chain",
       "coverage": "Create a named chain from the two measured role fixtures, verify native stored order, first start, positive retained damage then P1 taunt. Reopen New chain and compare eligible count with native recording inventory.",
       "physical": "hw-console/rows/v051-EF-REC-12/verdict.json",
-      "review": "In `chain-picker` at `ordered-two` the jab recording must precede the taunt recording. At `taunt-after-jabs` in `chain-playback`, P1 taunts with the first recording\u2019s damage retained. At `eligible-recordings-only` the new chain must be absent from the next picker. Submit chain-picker-ordered-two with record-read.",
+      "review": "In `chain-picker` at `ordered-two` the jab recording must precede the taunt recording. At `taunt-after-jabs` in `chain-playback`, P1 taunts with the first recording’s damage retained. At `eligible-recordings-only` the new chain must be absent from the next picker. Submit chain-picker-ordered-two with record-read.",
       "remaining": "Console-only on the tested Eden release."
     },
     {
@@ -120,6 +120,30 @@
       "row": "recording-missing-start",
       "coverage": "After its linked start save is deleted, the recording plays at the current position and explains why.",
       "review": "The runner checks the exact missing-save notice, the active player recording and fenced positions before, during and after playback."
+    },
+    {
+      "procedure": "TR-70",
+      "row": "recording-edit-placement",
+      "coverage": "A macro can play from its edited starting position and from its restored original position.",
+      "review": "Compare both actors on three plays, before the edit, five units to the right, and after undoing the edit."
+    },
+    {
+      "procedure": "TR-46",
+      "row": "recording-other-fighter",
+      "coverage": "A fighter can drill a combo recorded on another fighter.",
+      "review": "Keep the combo on a different fighter, perform its attack, and read its grade."
+    },
+    {
+      "procedure": "TR-44",
+      "row": "recording-combo-connections",
+      "coverage": "Connections identifies the direction of an attack and the direction of drift.",
+      "review": "Check the upward-right attack arrow and its separate drift in the original film."
+    },
+    {
+      "procedure": "TR-49",
+      "row": "recording-drill-footer",
+      "coverage": "The drill footer identifies the recorded fighter and shows the entire focused link.",
+      "review": "Compare both focused files and read the complete events and drift for the Kirby link."
     }
   ]
 }

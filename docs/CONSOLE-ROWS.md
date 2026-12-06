@@ -66,6 +66,15 @@ The #74 result comes from the confirming flight of the revised procedure. Two ea
 | 36 | hw-recordings · `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
 | 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help says Trainer needs three free fighters and Aegis needs two. The row reaches PT / Aegis groups and restores the original setting. |
 
+## TrainingRooms v0.5.3 recording rows
+
+| Ledger feature | Family and row | Eden | Switch | Wall time | What to check |
+| --- | --- | --- | --- | ---: | --- |
+| 44 | hw-recordings · `recording-combo-connections` | Awaiting v0.5.3 flight | Not yet run | — | Focus the Kirby link. Read its release, diagonal Attack, final release and separate drift. |
+| 46 | hw-recordings · `recording-other-fighter` | Awaiting v0.5.3 flight | Not yet run | — | Keep Luigi at the mismatch prompt. Read the named Mario link and the grade earned by Luigi. |
+| 49 | hw-recordings · `recording-drill-footer` | Awaiting v0.5.3 flight | Not yet run | — | Move from action help to the Mario file and then the Kirby file. Read Recorded on Kirby and the complete focused link description. |
+| 70 | hw-recordings · `recording-edit-placement` | Awaiting v0.5.3 flight | Not yet run | — | Replay a stationary recording at its original and edited starting positions. Undo and verify both the original save bytes and the replay position. |
+
 ## Optional rows
 
 To include a variant, pass `--variant ROW-ID` when materializing its family, or name it in the Switch packet’s `variants` array. The default packet keeps the same setup and teardown. The results above include earlier runs of all variants.
