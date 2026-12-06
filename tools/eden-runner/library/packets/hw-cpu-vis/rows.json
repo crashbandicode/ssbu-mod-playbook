@@ -414,6 +414,10 @@
       "end": "battlefield-training",
       "on_failure": "stop",
       "budget_min": 7,
+      "footprint": [
+        {"path": "save_states.json", "restore": "baseline"},
+        {"path": "recording-index.json", "restore": "baseline"}
+      ],
       "reads": [
         "tr.menu:page",
         "tr.menu:open",

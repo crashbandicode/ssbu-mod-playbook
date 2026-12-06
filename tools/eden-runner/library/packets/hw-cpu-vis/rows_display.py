@@ -9,8 +9,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import predicates as p
-from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, await_setting, held, menu, observe, play, reset, restoring,
-                    roles, save, select_train, set_option, settings, speed, speed_popup, state, taking, tap, tap_action, tap_menu)
+from native import (DISPLAY, action_button, action_positions, approach, await_setting, held, menu, observe, play, recorded_quarter, reset, restoring,
+                    roles, save, set_option, settings, speed_popup, state, taking, tap, tap_action, tap_menu, training_fixture)
 from rows_cpu import jab_from, jab_trial, quiet_options
 import routes
 
@@ -50,36 +50,104 @@ def play_open(ctx):
     return here
 
 
-def toggle_strip(ctx, target):
+def strip_value(here):
+    values = here.values
+    label = values.get("list.value", "").strip(" <>")
+    p.require(values.get("open") == "1" and values.get("row_id") == "input_display_strip"
+              and label in INPUT_DISPLAY, "native Input Display focus or value missing")
+    return [int(label == option) for option in INPUT_DISPLAY]
+
+
+def strip_menu(io, anchor, until):
+    here = routes._tr_current(io, until)
+    routes.native_picker.same_epoch(anchor, here, in_flight=True)
+    return here
+
+
+def toggle_strip(ctx, target, io, anchor):
+    before = strip_menu(io, anchor, time.monotonic() + 6)
+    p.require(before.values["open"] == "0", "Input Display chord requires the closed menu")
     with held(ctx, "r", "down"):
         time.sleep(1.5)
+    end = time.monotonic() + 6
+    while time.monotonic() < end:
+        after = strip_menu(io, before, end)
+        if (after.block["rev"] > before.block["rev"] and after.values["open"] == "0"
+                and after.values.get("notice.header") == "Input display"
+                and after.values.get("notice.body") == ("On" if target[1] else "Off")):
+            break
+    else:
+        raise RuntimeError("Input Display chord did not publish its target notice")
     await_setting(ctx, "input_display_strip", target)
     return state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no", "input.owner": "native"})
 
 
+def restore_strip(ctx, before, io, anchor, *, qualify_only=False):
+    strip_menu(io, anchor, time.monotonic() + 6)
+    routes.tr_goto(ctx, page=DISPLAY, path=["input_display_strip"])
+    writer = None
+    try:
+        here = strip_menu(io, anchor, time.monotonic() + 6)
+        if strip_value(here) != before:
+            p.require(not qualify_only, "live Input Display and saved baseline differ")
+            writer = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
+            button = "main-menu-right" if before[1] else "main-menu-left"
+            here = routes._tr_input(io, here, button, time.monotonic() + 6, source=("list.value",))
+            p.require(strip_value(here) == before, "Input Display setting did not restore")
+    finally:
+        try:
+            strip_menu(io, anchor, time.monotonic() + 6)
+            routes.tr_close(ctx)
+            if writer is not None:
+                routes._wait_writer(ctx, writer, time.monotonic() + 8)
+        finally:
+            if writer is not None:
+                writer.close()
+    return await_setting(ctx, "input_display_strip", before)
+
+
 def input_display(ctx):
-    before = settings(ctx)["input_display_strip"]
-    p.require(settings(ctx)["input_display_toggle"] == [int(i in (5, 9)) for i in range(16)],
+    original = settings(ctx)
+    before = original["input_display_strip"]
+    p.require(before in ([1, 0], [0, 1]), "Input Display did not start at a native selector value")
+    p.require(original["input_display_toggle"] == [int(i in (5, 9)) for i in range(16)],
               "card input-display chord was not R+D-pad Down")
     with taking(ctx, "display-strip-toggle", 75) as (proof, mark), restoring(ctx, proof) as adjust:
         # The grader independently keeps the strip drawing when Input Display is Off.
         adjust("spacing_grader", (1,), "toggle", DISPLAY)
         read = partial(roles, ctx)
+        io = routes.BridgePickerIO(ctx)
+        armed = False
+        failure = None
         try:
+            anchor = routes._tr_current(io, time.monotonic() + 6)
+            p.require(restore_strip(ctx, before, io, anchor, qualify_only=True) == before,
+                      "could not establish the initial Input Display fixture")
+            armed = True
             if before != [0, 1]:
-                toggle_strip(ctx, [0, 1])
+                toggle_strip(ctx, [0, 1], io, anchor)
             mark("Strip shown, before the chord")
             tap_action(ctx, "attack", 60)
             time.sleep(.30)
             proof["samples"]["visible"] = read()
-            proof["hidden"] = toggle_strip(ctx, [1, 0])
+            proof["hidden"] = toggle_strip(ctx, [1, 0], io, anchor)
             mark("R+Down 1500 ms; strip hidden, Training uninterrupted")
-            proof["shown"] = toggle_strip(ctx, [0, 1])
+            proof["shown"] = toggle_strip(ctx, [0, 1], io, anchor)
             mark("R+Down 1500 ms; strip shown again")
             proof["samples"]["restored"] = read()
+        except Exception as error:
+            failure = error
+            raise
         finally:
-            if settings(ctx)["input_display_strip"] != before:
-                proof["restore"] = toggle_strip(ctx, before)
+            try:
+                if armed:
+                    proof["restore"] = restore_strip(ctx, before, io, anchor)
+            except Exception as cleanup:
+                if failure is None:
+                    raise
+                failure.add_note(f"Input Display restoration unconfirmed: {cleanup}")
+            finally:
+                io.cursor.close()
     return proof
 
 
@@ -141,8 +209,7 @@ def fighter_action(ctx, proof, mark, read, label, action, move, milliseconds=100
 def hit_grab(ctx):
     pair = ("Mario", "Link")
     read = partial(roles, ctx, "Battlefield", pair)
-    select_train(ctx, "Battlefield", pair)
-    try:
+    with training_fixture(ctx, "Battlefield", pair):
         with taking(ctx, "display-hit-hurt-grab", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             adjust("hitbox_vis", (0, 1, 2, 6), "checklist", DISPLAY)
@@ -155,27 +222,21 @@ def hit_grab(ctx):
             with held(ctx, action_button(ctx, "shield"), until=1500):
                 observe(ctx, shield, partial(action_positions, ctx, shield[0]), .78)
                 proof["shield"] = p.action(shield, 28)
-            proof["slow"] = speed(ctx, "left", .25)
-            try:
+            with recorded_quarter(ctx, proof, "normal"):
                 proof["attack"] = fighter_action(ctx, proof, mark, read,
                                                  "Quarter speed grounded Jab", "attack", 39, 120, 3)
                 proof["grab"] = fighter_action(ctx, proof, mark, read,
                                                "Quarter speed grounded Grab", "grab", 55, 150, 3)
-            finally:
-                proof["normal"] = speed(ctx, "right", 1)
             adjust("hitbox_vis", (6,), "checklist", DISPLAY)
             mark("Main hurtboxes and hitboxes Off; native shield and fighters remain")
             time.sleep(.65)
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
 
 def fireball(ctx):
     pair = ("Mario", "Link")
     read = partial(roles, ctx, "Battlefield", pair)
-    select_train(ctx, "Battlefield", pair)
-    try:
+    with training_fixture(ctx, "Battlefield", pair):
         with taking(ctx, "display-mario-fireball", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             proof["moves"] = []
@@ -184,68 +245,51 @@ def fireball(ctx):
                 reset(ctx, read)
                 label = "Hitboxes On; Mario fireball" if on else "Hitboxes Off; stock fireball control"
                 proof["moves"].append(fighter_action(ctx, proof, mark, read, label, "special", 476))
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
-def save_notice(ctx):
-    from cloud import binding, chord, index, next_save, saves
-    from save_support import claim, observed_file, reserve
 
-    values = settings(ctx)
-    p.require(values["save_state_save"] == [int(i in (6, 9)) for i in range(16)],
-              "card Save chord was not ZL+D-pad Down")
-    p.require(values["save_state_enable"] == [1, 0], "save state disabled")
+def save_notice(ctx):
+    from cloud import index, numbered_save, saves
+
+    p.require(settings(ctx)["save_state_enable"] == [1, 0], "save state disabled")
     records = saves(ctx)
     old = index(ctx).get("bound_save")
-    scratch = next_save(records)
-    path = f"saves/{scratch}.json"
-    reserve(ctx, path)
     with taking(ctx, "display-save-notice", 90) as (proof, mark):
-        try:
-            if old:
-                binding(ctx, records, old, False)
+        notice_error = None
+
+        def prepare():
             reset(ctx, partial(roles, ctx))
             mark("ZL+Down 120 ms; Save State")
-            chord(ctx, "down")
+
+        def observe_notice():
+            nonlocal notice_error
             try:
                 proof["native"] = state(ctx, "tr.menu", {
                     "open": "0", "notice.header": "Save State", "notice.body": "Saved",
                 }, cap=3)
                 mark("Save State / Saved on its own dark plate")
-            finally:
-                deadline = time.monotonic() + 8
-                while index(ctx).get("bound_save") != scratch:
-                    ctx.check_stop()
-                    p.require(time.monotonic() < deadline, "native Save did not bind its reserved file")
-                    time.sleep(.08)
-                raw = observed_file(ctx, path)
-                records[scratch] = json.loads(raw)
-                proof["saved_files"] = {path: claim(ctx, path, raw)}
-        finally:
-            current = index(ctx).get("bound_save")
-            if old and current != old:
-                p.require(current in (None, scratch), "a different numbered Save was bound")
-                binding(ctx, records, old, True)
-            elif not old and current == scratch:
-                p.require(scratch in records, "the unverified native file cannot be unbound")
-                binding(ctx, records, scratch, False)
-            proof["binding_after"] = index(ctx).get("bound_save")
-            p.require(proof["binding_after"] == old, "the original numbered Load binding changed")
+            except Exception as error:
+                # Finish custody readback even when the short-lived notice is absent.
+                notice_error = error
+
+        with numbered_save(ctx, records, old, prepare=prepare, after_chord=observe_notice) as (scratch, digest):
+            proof["saved_files"] = {f"saves/{scratch}.json": digest}
+            if notice_error is not None:
+                raise notice_error
+        proof["binding_after"] = index(ctx).get("bound_save")
+        p.require(proof["binding_after"] == old, "the original numbered Load binding changed")
     return proof
 
 
 def ganondorf_wind(ctx):
     pair = ("Ganondorf", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "display-ganondorf-wind", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             proof["normal_control"] = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
             p.require(abs(proof["normal_control"]["ratio"] - 1) < .08, "expected normal game speed")
-            proof["slow"] = speed(ctx, "left", .25)
-            try:
+            with recorded_quarter(ctx, proof, "restored_speed"):
                 for enabled in (True, False):
                     adjust("hitbox_vis", (5,) if enabled else (), "checklist", DISPLAY)
                     reset(ctx, read)
@@ -253,20 +297,14 @@ def ganondorf_wind(ctx):
                     label = "Windboxes On" if enabled else "Windboxes Off"
                     proof["samples"][label] = trace = [read()]
                     mark(label + "; grounded Up Tilt whiff")
-                    ctx.call("input.stick", {"stick": "left", "x": 0, "y": .5, "lease_ms": 1350})
-                    try:
+                    with aimed(ctx, 0, .5, lease=1350):
                         time.sleep(.7)
                         tap_action(ctx, "attack", 100)
                         observe(ctx, trace, read, .4)
-                    finally:
-                        ctx.call("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100})
                     observe(ctx, trace, read, 4)
                 proof["moves"] = p.wind_whiffs(proof["samples"]["Windboxes On"], proof["samples"]["Windboxes Off"])
-            finally:
-                proof["restored_speed"] = speed(ctx, "right", 1)
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
+
 
 def gameplay_taunts(ctx, proof, mark):
     reference = roles(ctx)
@@ -286,29 +324,48 @@ def gameplay_taunts(ctx, proof, mark):
             proof[f"{label}-{button}"] = {"before": before, "after": after}
 
 
+def taunt_value(here):
+    values = here.values
+    p.require(values.get("row_id") == "taunts" and values.get("list.value") in ("[ON]", "[OFF]"),
+              "native Taunts focus or toggle value missing")
+    return [1, 0] if values["list.value"] == "[ON]" else [0, 1]
+
+
 def taunts(ctx, gameplay=False):
     with taking(ctx, "display-taunts", 70) as (proof, mark):
         before = settings(ctx)["taunts"]
         p.require(before in ([1, 0], [0, 1]), "Taunts did not start at a native toggle value")
+        pending = None
         try:
             for label, button, wanted in (("Left changes Taunts", "left", before[::-1]),
                                           ("Right restores Taunts", "right", before)):
                 routes.tr_goto(ctx, page=DISPLAY, path=["taunts"])
                 here = menu(ctx)
-                p.require(here.values.get("row_id") == "taunts", "native Taunts focus missing")
-                mark(here.values.get("list.value", "") + "; " + label)
+                p.require(taunt_value(here) == wanted[::-1], "live Taunts value differs from expected start")
+                mark(here.values["list.value"] + "; " + label)
+                pending = here
                 here = tap_menu(ctx, here, f"main-menu-{button}")
-                p.require(here.values.get("row_id") == "taunts", "direction changed focus instead of value")
-                mark(label + "; " + here.values.get("list.value", ""))
+                p.require(taunt_value(here) == wanted, "direction did not change the focused Taunts value")
+                mark(label + "; " + here.values["list.value"])
                 routes.tr_close(ctx)
                 proof[label] = await_setting(ctx, "taunts", wanted)
+            pending = None
             if gameplay:
                 gameplay_taunts(ctx, proof, mark)
         finally:
-            if settings(ctx)["taunts"] != before:
-                proof["restore"] = set_option(ctx, DISPLAY, "taunts", "toggle", before)
+            if pending is not None:
+                # The press may have landed while both its ACK and the disk update are outstanding.
+                try:
+                    routes.tr_goto(ctx, page=DISPLAY, path=["taunts"])
+                    live = menu(ctx)
+                    routes.native_picker.same_epoch(pending, live, in_flight=True)
+                    if taunt_value(live) != before:
+                        live = tap_menu(ctx, live, "main-menu-right")
+                        p.require(taunt_value(live) == before, "Taunts restoration did not land")
+                finally:
+                    routes.tr_close(ctx)
+                proof["restore"] = await_setting(ctx, "taunts", before)
     return proof
-
 
 def scrollback(ctx):
     read = partial(roles, ctx)
@@ -364,12 +421,21 @@ def pilot_information(ctx):
 
 
 @contextmanager
-def aimed(ctx, x, y, lease=1300):
-    ctx.call("input.stick", {"stick": "left", "x": x, "y": y, "lease_ms": lease})
+def aimed(ctx, x, y, lease=1300, *, stick="left"):
+    failure = None
     try:
+        ctx.call("input.stick", {"stick": stick, "x": x, "y": y, "lease_ms": lease})
         yield
+    except Exception as error:
+        failure = error
+        raise
     finally:
-        ctx.call("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100})
+        try:
+            ctx.call("input.stick", {"stick": stick, "x": 0, "y": 0, "lease_ms": 100})
+        except Exception as release:
+            if failure is None:
+                raise
+            failure.add_note(f"Stick release unconfirmed: {release}")
 
 
 def idle(ctx, read, cap=4):
@@ -385,8 +451,7 @@ def idle(ctx, read, cap=4):
 def olimar(ctx):
     pair = ("Olimar", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "display-olimar-article-grab", 175) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             proof["normal"] = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
@@ -402,8 +467,7 @@ def olimar(ctx):
                 mark(label + "; native Olimar Neutral Special")
                 tap_action(ctx, "special", 100)
                 time.sleep(1.1)
-                proof["slow"] = speed(ctx, "left", .25)
-                try:
+                with recorded_quarter(ctx, proof, "normal_restored"):
                     trace = proof["samples"][label] = [idle(ctx, read)]
                     mark(label + "; matched grounded Grab")
                     tap_action(ctx, "grab", 167)
@@ -412,19 +476,14 @@ def olimar(ctx):
                     p.require(any(lead["status"] == 60 and cpu["status"] == 66 for lead, cpu in trace),
                               "Olimar Grab did not attain held victim status")
                     proof["gate"][label] = catch
-                finally:
-                    proof["normal_restored"] = speed(ctx, "right", 1)
             proof["visual_review"] = "Grade the separate follower pills and moving magenta disc before contact, vs Off."
-    finally:
-        select_train(ctx)
     return proof
 
 
 def mario_legend(ctx, comparator):
     pair = ("Mario", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "display-mario-" + comparator, 175) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             reset(ctx, read)
@@ -466,10 +525,7 @@ def mario_legend(ctx, comparator):
                     proof["gate"][label] = p.action(trace, action_status)
                     mark(label + "; posture returned to normal")
                 proof["visual_review"] = "Grade yellow and grey only. Revival platform and green states require separate controls."
-    finally:
-        select_train(ctx)
     return proof
-
 
 
 def direction_art(ctx):
@@ -497,9 +553,8 @@ def direction_art(ctx):
 def slow_grab_shape(ctx, fighter):
     pair = (fighter, "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
     is_samus = fighter == "Samus"
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "display-" + fighter.casefold() + "-shape", 205) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             original_rate = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
@@ -516,8 +571,7 @@ def slow_grab_shape(ctx, fighter):
                 baseline = idle(ctx, read)
                 p.require(baseline[0]["lr"] > 0 and baseline[0]["x"] < baseline[1]["x"],
                           "shape donor requires a grounded fighter facing right toward CPU Mario")
-                slow = speed(ctx, "left", .25)
-                try:
+                with recorded_quarter(ctx, proof, "restored_speed") as slow:
                     fresh = idle(ctx, read)
                     p.require(abs(p.gap(fresh) - p.gap(baseline)) < 1, "paired fixture drifted during speed selection")
                     trial = proof["samples"][label] = [fresh]
@@ -540,12 +594,8 @@ def slow_grab_shape(ctx, fighter):
                         p.require(pulled,
                                   "tether did not move a captured CPU toward Samus")
                     proof["gate"][label] = {"move_frame": move, "slow": slow, "grounded_facing_setup": baseline}
-                finally:
-                    proof["restored_speed"] = speed(ctx, "right", 1)
             proof["visual_review"] = ("Distinguish the single tether capsule, sustained pull and Samus's own hurtboxes."
                                       if is_samus else "Review connected tail capsule at the matching active forward-tilt pose.")
-    finally:
-        select_train(ctx)
     return proof
 
 
@@ -581,11 +631,8 @@ def strip_sticks(ctx):
             reset(ctx, read)
             ctx.call("input.reset", {})
             trial = proof["samples"]["c-stick"] = [read()]
-            ctx.call("input.stick", {"stick": "right", "x": 1, "y": 0, "lease_ms": 150})
-            try:
+            with aimed(ctx, 1, 0, lease=150, stick="right"):
                 observe(ctx, trial, read, .15)
-            finally:
-                ctx.call("input.stick", {"stick": "right", "x": 0, "y": 0, "lease_ms": 100})
             mark("Right attack chip with no new left-stick direction")
             observe(ctx, trial, read, .5)
             # A configured tilt or smash stick can produce the forward attack.
@@ -615,13 +662,10 @@ def strip_action_chips(ctx):
                 time.sleep(.20)
             mark("Four distinct mapped chips: Attack, Special, Jump, Shield")
             reset(ctx, read)
-            ctx.call("input.stick", {"stick": "left", "x": 1, "y": 1, "lease_ms": 220})
-            try:
+            with aimed(ctx, 1, 1, lease=220):
                 time.sleep(.07)
                 tap(ctx, mapped["attack"], 100)
                 time.sleep(.10)
-            finally:
-                ctx.call("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100})
             mark("Green attack chip with an up-right direction")
         finally:
             proof["reset"] = reset(ctx, read)

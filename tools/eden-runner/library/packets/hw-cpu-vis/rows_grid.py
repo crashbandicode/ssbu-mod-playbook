@@ -7,21 +7,79 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from film import NATIVE_MP4_MAX_SECONDS
-from native import action_button, action_positions, approach, observe, play, restoring, roles, select_train, state, taking
+from native import action_button, action_positions, approach, observe, play, restoring, roles, taking, training_fixture
 from rows_cpu import mash, quiet_options
 import predicates as p
 import routes
 
 
-STOCK_PAUSE = {"screen": "pause", "pause.open": "yes", "pause.panel": "base"}
+STOCK_TRAINING = {"screen": "training", "screen.context": "training", "input.owner": "native",
+                  "dialog": "none", "pause.open": "no"}
+STOCK_PAUSE = {**STOCK_TRAINING, "screen": "pause", "pause.open": "yes", "pause.panel": "base",
+               "focus.source": "native"}
 CPU_DAMAGE = {**STOCK_PAUSE, "focus.id": "cpu_damage", "focus": "pause.cpu_damage"}
-CPU_COUNT = {**STOCK_PAUSE, "focus.id": "cpu_count"}
+CPU_COUNT = {**STOCK_PAUSE, "focus.id": "cpu_count", "focus.index": "0"}
 
 
-def restore_stock_count_focus(ctx):
-    from_damage = state(ctx, "ssbu.ui", CPU_DAMAGE)
-    play(ctx, "main-menu-up")
-    return {"before": from_damage, "after": state(ctx, "ssbu.ui", CPU_COUNT)}
+def stock_damage_pass(ctx, direction, taps):
+    io = routes.BridgePickerIO(ctx)
+    picker = routes.native_picker
+    failure = None
+    attempted = False
+    from_count = False
+    focus_restore = None
+    try:
+        here = picker.wait_sample(io, picker.UI, time.monotonic() + 6)
+        p.require(routes._fields_match(here, STOCK_TRAINING), "stock damage requires native, unpaused Training")
+
+        def observe(accept, *, source=None):
+            nonlocal here
+            until = time.monotonic() + 6
+            while time.monotonic() < until:
+                latest = picker.wait_sample(io, picker.UI, until, here, in_flight=True)
+                picker.same_epoch(here, latest, in_flight=True)
+                here = latest
+                if accept(here):
+                    return here
+                if source is None or not routes._fields_match(here, source):
+                    break
+            raise RuntimeError("stock damage pause focus could not be confirmed")
+
+        attempted = True
+        ctx.press("plus", 100)
+        observe(lambda current: routes._fields_match(current, STOCK_PAUSE), source=STOCK_TRAINING)
+        from_count = routes._fields_match(here, CPU_COUNT)
+        if from_count:
+            play(ctx, "main-menu-down")
+            observe(lambda current: routes._fields_match(current, CPU_DAMAGE), source=CPU_COUNT)
+        p.require(routes._fields_match(here, CPU_DAMAGE), "stock damage requires the native CPU Damage row")
+        focus = here.values
+        for _ in range(taps):
+            routes.play(ctx, f"main-menu-{direction}", among=("main-menu-right", "main-menu-left"))
+            observe(lambda current: routes._fields_match(current, CPU_DAMAGE))
+    except Exception as error:
+        failure = error
+        raise
+    finally:
+        try:
+            if attempted:
+                observe(lambda current: any(routes._fields_match(current, known) for known in
+                                            (STOCK_TRAINING, STOCK_PAUSE)))
+                if routes._fields_match(here, CPU_DAMAGE) and from_count:
+                    before_up = here.values
+                    play(ctx, "main-menu-up")
+                    observe(lambda current: routes._fields_match(current, CPU_COUNT), source=CPU_DAMAGE)
+                    focus_restore = {"before": before_up, "after": here.values}
+                if not routes._fields_match(here, STOCK_TRAINING):
+                    ctx.press("plus", 100)
+                    observe(lambda current: routes._fields_match(current, STOCK_TRAINING), source=STOCK_PAUSE)
+        except Exception as cleanup:
+            if failure is None:
+                raise
+            failure.add_note(f"Stock pause restoration unconfirmed: {cleanup}")
+        finally:
+            io.cursor.close()
+    return focus, focus_restore
 
 
 def stock_cpu_damage(ctx, read, desired):
@@ -40,24 +98,7 @@ def stock_cpu_damage(ctx, read, desired):
                       "stock damage increment did not qualify")
             taps = abs(desired - current) // increment
         p.require(1 <= taps <= 100, "stock damage change exceeded the bounded route")
-        ctx.press("plus", 100)
-        stock = state(ctx, "ssbu.ui", STOCK_PAUSE)
-        from_count = stock.get("focus.id") == "cpu_count" and stock.get("focus.index") == "0"
-        focus = None
-        focus_restore = None
-        try:
-            if from_count:
-                play(ctx, "main-menu-down")
-            focus = state(ctx, "ssbu.ui", CPU_DAMAGE)
-            for _ in range(taps):
-                routes.play(ctx, f"main-menu-{direction}", among=("main-menu-right", "main-menu-left"))
-        finally:
-            try:
-                if from_count and focus is not None:
-                    focus_restore = restore_stock_count_focus(ctx)
-            finally:
-                ctx.press("plus", 100)
-                state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no"})
+        focus, focus_restore = stock_damage_pass(ctx, direction, taps)
         after = read()
         value = round(after[1]["dmg"])
         changes.append({"focus": focus, "focus_restore": focus_restore, "direction": direction,
@@ -116,13 +157,13 @@ def gap_is_smash_ready(pair):
 def grid_cpu(ctx, comparator):
     pair = ("Mario", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
     recording_seconds = NATIVE_MP4_MAX_SECONDS if comparator == "di" else 400
-    try:
+    with training_fixture(ctx, "Training", pair) as check_training:
         with taking(ctx, "cpu-grid-" + comparator, recording_seconds) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             baseline = read()[1]["dmg"]
             p.require(abs(baseline - round(baseline)) < .02, "non-integer stock CPU damage outside the portable fixture")
+            failure = None
             try:
                 if comparator == "air-dodge":
                     mash(adjust, (0,), (3,))
@@ -142,12 +183,21 @@ def grid_cpu(ctx, comparator):
                 else:
                     tech_trial(ctx, read, proof, mark, adjust, comparator)
                 proof["review_still"] = str(ctx.shot(f"after-{comparator}-controls"))
+            except Exception as error:
+                failure = error
+                raise
             finally:
-                play(ctx, "reset-lra")
-                time.sleep(.55)
-                proof["stock_damage_restore"] = stock_cpu_damage(ctx, read, round(baseline))
-    finally:
-        select_train(ctx)
+                try:
+                    check_training()
+                    read()
+                    play(ctx, "reset-lra")
+                    time.sleep(.55)
+                    check_training()
+                    proof["stock_damage_restore"] = stock_cpu_damage(ctx, read, round(baseline))
+                except Exception as cleanup:
+                    if failure is None:
+                        raise
+                    failure.add_note(f"Grid stock damage restoration unconfirmed: {cleanup}")
     return proof
 
 
