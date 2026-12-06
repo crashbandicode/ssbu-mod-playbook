@@ -116,3 +116,14 @@ Packet `hw-roster` · 28 rows
 | `cycle-preload-comparison` | not repaired | not yet run | Two repair rounds. After returning to Samus, the final run showed `Loaded 8/9 (1 waiting for memory)`. Neither run reached a fresh, zero-cold `Ready 8/8` before the first timed press. |
 | `original-climbers-visible` | known product defect | not yet run | The red c04 lead and HUD persisted through pair, solo and pair in `original-climbers-1080p-capture.mp4`. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) Schedule: variant, not in the default run. Represented by `original-climbers-owned`. |
 | `original-climbers-owned` | PASS (graded) | not yet run | In the c04 applied, solo and pair captures the red lead and HUD remain, while the second hood disappears and returns. `original-climbers-1080p-capture.mp4` |
+
+## Candidate session gate
+
+The opt-in packet `hw-session-gate` expects v0.5.4. Its four test rows are additional to the historical totals above. Each backend needs its own verdict. [Setup, evidence and checkout](../tools/eden-runner/library/packets/hw-session-gate/README.md)
+
+| Row | Eden | Switch | Evidence to check |
+| --- | --- | --- | --- |
+| `recording-discard-reset` | Pending | Pending | Active CPU take, actual Reset, idle recorder, returned bodies and unchanged library. |
+| `recording-discard-quit` | Pending | Pending | Active capture before Quit, Training CSS and same-boot Pikachu/Link re-entry, unchanged library. |
+| `recording-discard-load` | Pending | Pending | A native Save owned by this run, both accepted placements while recording, idle capture and unchanged library. |
+| `ordinary-smash-session-gate` | Pending, attended | Pending, attended | A credited KO each way, two post-KO fences compared with the positive landing, quiet practice fields and unobstructed HUD, restored rules, Training settings and stock Main. |

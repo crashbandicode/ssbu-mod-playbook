@@ -1,0 +1,236 @@
+{
+  "game_id": "01006A800016E000",
+  "about": "Expects v0.5.4. Discard an active CPU take on Reset, Quit and accepted Load; prove practice stays inactive across two local Smash matches.",
+  "start": "admitted",
+  "early_stop": false,
+  "target": {
+    "plugin": {},
+    "settings": "recording-bindings.json"
+  },
+  "segments": {
+    "record-popup": {
+      "file": "segments/record-popup.edenmacro.json",
+      "sha256": "a294cdf5bdebda7d5fe2f2691c7bbbed8637244f186d349e9f03cf2f52eaa61e",
+      "binding": "recording_popup",
+      "recipe": [
+        {
+          "buttons": "zr+right",
+          "frames": 6,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "record-cpu": {
+      "file": "segments/record-cpu.edenmacro.json",
+      "sha256": "dce23d73cb5a376c0170d5fab79672c6dcba062905fb52543c2c169fb3ca5d1d",
+      "binding": "input_record",
+      "recipe": [
+        {
+          "buttons": "zr+down",
+          "frames": 8,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "quick-reset": {
+      "file": "segments/quick-reset.edenmacro.json",
+      "sha256": "ebbc1343555cae1e2ef2685c6d7ae6d8b6ef865428f3bffc54c0e2b4848723a5",
+      "recipe": [
+        {
+          "buttons": "l+r+a",
+          "frames": 18,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "record-next-group": {
+      "file": "segments/record-next-group.edenmacro.json",
+      "sha256": "c18c55fe6a8c967bd58122bc460a2b96a30f60246a80a65eb1a3827bb1a6f865",
+      "recipe": [
+        {
+          "buttons": "zl+down",
+          "frames": 5,
+          "gap_frames": 4
+        }
+      ],
+      "binding": "save_state_save"
+    }
+  },
+  "rows": [
+    {
+      "id": "session-training",
+      "on": "offline",
+      "role": "setup",
+      "start": "admitted",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 15,
+      "reads": [],
+      "steps": [
+        {
+          "run": "routes:parity_training",
+          "check": true
+        },
+        {
+          "run": "routes:measure_gameplay",
+          "args": {
+            "actions": [
+              "attack",
+              "shield"
+            ]
+          },
+          "check": true
+        }
+      ]
+    },
+    {
+      "id": "recording-discard-reset",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "reset-idle",
+      "on_failure": "stop",
+      "budget_min": 5,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "save_states.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "session_discard.py:reset",
+          "check": true,
+          "effect": true
+        }
+      ]
+    },
+    {
+      "id": "recording-discard-quit",
+      "on": "offline",
+      "role": "test",
+      "start": "reset-idle",
+      "end": "reentered-training",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "save_states.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "session_discard.py:quit",
+          "check": true,
+          "effect": true,
+          "args": {
+            "reentry_fighters": [
+              "Pikachu",
+              "Link"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "recording-discard-load",
+      "on": "offline",
+      "role": "test",
+      "start": "reentered-training",
+      "end": "owned-load-proved",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "save_states.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "session_fixture.py:prepare",
+          "check": true
+        },
+        {
+          "run": "session_discard.py:accepted_load",
+          "check": true,
+          "effect": true
+        }
+      ]
+    },
+    {
+      "id": "ordinary-smash-session-gate",
+      "on": "offline",
+      "role": "test",
+      "start": "owned-load-proved",
+      "end": "restored-stock-main",
+      "on_failure": "stop",
+      "budget_min": 36,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "save_states.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "session_fixture.py:leave",
+          "check": true
+        },
+        {
+          "run": "offline_session.py:run",
+          "check": true
+        },
+        {
+          "run": "session_fixture.py:restore",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    }
+  ],
+  "setup": [
+    {
+      "state": "battlefield-training",
+      "via": "hook",
+      "ref": "routes:parity_training"
+    }
+  ]
+}

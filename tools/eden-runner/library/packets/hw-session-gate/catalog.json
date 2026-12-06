@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "procedures": [
+    {
+      "procedure": "session-gate-a",
+      "row": "recording-discard-reset",
+      "coverage": "Discard a displaced active CPU recording on native quick-reset.",
+      "review": "Machine. Both fighters return to the grounded reset destination and no selection, binding, library count, or tracked file changes.",
+      "remaining": "Expects v0.5.4; standalone Eden and Switch proof pending."
+    },
+    {
+      "procedure": "session-gate-b",
+      "row": "recording-discard-quit",
+      "coverage": "Discard an active CPU recording across Quit to Training CSS and native re-entry.",
+      "review": "Machine. The same boot returns to Pikachu and Link on Battlefield; capture is idle and the recording library is unchanged.",
+      "remaining": "Expects v0.5.4; standalone Eden and Switch proof pending."
+    },
+    {
+      "procedure": "session-gate-c",
+      "row": "recording-discard-load",
+      "coverage": "Discard on accepted Load while the CPU is displaced and capturing.",
+      "review": "Machine. Compare both landed actors with the just-created two-role Save in ko-native-save.json. Compare the library across the accepted Load.",
+      "remaining": "Expects v0.5.4; standalone Eden and Switch proof pending."
+    },
+    {
+      "procedure": "session-gate-d",
+      "row": "ordinary-smash-session-gate",
+      "coverage": "The practice controls and automatic KO loading remain inactive in two ordinary one-stock matches.",
+      "review": "Attended Results must credit CPU then P1. Verify both post-KO fences against the prior positive Training landing. Check the unoccluded normal HUD at p1-lost-stock and cpu-lost-stock in the registered movie; record both times. Confirm persisted Stock 3, hazards, original settings and final native Main.",
+      "remaining": "Expects v0.5.4; standalone Eden and Switch proof pending."
+    }
+  ]
+}

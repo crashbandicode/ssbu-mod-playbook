@@ -1,0 +1,76 @@
+"""The standalone packet cannot Save over the original binding or lose its custody receipt."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+LIB = HERE.parent
+sys.path[:0] = [str(HERE), str(LIB / "hw-recordings"), str(LIB / "hw-saves"),
+                str(LIB / "hw-cpu-vis"), str(LIB / "tr-smoke"), str(HERE.parents[2])]
+import session_fixture as fixture
+
+
+class SessionGatePacketTests(unittest.TestCase):
+    def test_numbered_save_issues_no_chord_if_original_remains_bound(self):
+        ctx = Mock()
+        records = {"save-1":{"name":"Save 1"}}
+        with patch.object(fixture, "saves", return_value=records), patch.object(fixture, "reserve") as reserve, \
+                patch.object(fixture, "set_binding") as change, patch.object(fixture, "index_state",
+                    return_value={"bound_save":"save-1"}), patch.object(fixture.routes, "play") as chord:
+            with self.assertRaisesRegex(RuntimeError, "still bound"):
+                fixture.create_numbered(ctx, "save-1")
+            reserve.assert_called_once_with(ctx, "saves/save-2.json")
+            change.assert_called_once_with(ctx, records, "save-1", False)
+            chord.assert_not_called()
+
+    def test_prepare_publishes_the_positive_bound_pair_under_the_row_directory(self):
+        ctx = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            ctx.row_dir = directory
+            actors = {"player": {"fighter_kind": 8}, "cpu": {"fighter_kind": 2}}
+            created = {"id": "save-2", "path": "saves/save-2.json", "sha256": "2"*64, "saved": actors}
+            expected = {"boot": "boot-1", "bound": {**{k: created[k] for k in ("id","path","sha256")}, **actors}}
+            with patch.object(fixture, "training"), patch.object(fixture, "options"), \
+                    patch.object(fixture.routes, "_fetch_settings", return_value=json.dumps({"menu": fixture.SAVE_OPTIONS}).encode()), \
+                    patch.object(fixture, "index_state", return_value={"bound_save":"save-1"}), \
+                    patch.object(fixture, "create_numbered", return_value=created) as create, \
+                    patch.object(fixture, "observe", return_value=Mock(clock=("boot-1",1,2))):
+                self.assertEqual(fixture.prepare(ctx), expected)
+            create.assert_called_once_with(ctx, "save-1")
+            self.assertEqual(json.loads((Path(directory)/"ko-native-save.json").read_bytes()), expected)
+            self.assertEqual(json.loads((Path(directory)/"prepared-save.json").read_bytes())["bound_save"], "save-1")
+
+    def test_restore_refuses_foreign_binding_before_any_pad(self):
+        ctx = Mock()
+        with patch.object(fixture, "saves", return_value={}), patch.object(fixture, "set_binding") as setting, \
+                patch.object(fixture, "index_state", return_value={"bound_save":"other"}):
+            with self.assertRaisesRegex(RuntimeError, "binding"):
+                fixture.restore_binding(ctx, "original", "created")
+            setting.assert_not_called()
+
+    def test_manifest_materializes_the_four_candidate_rows_without_affecting_full_recordings(self):
+        spec = importlib.util.spec_from_file_location("materialize_session", LIB/"tr-smoke"/"materialize.py")
+        materializer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(materializer)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sha = "2" * 64
+            pins = root/"pins.json"
+            names = {"libtraining_rooms.nro":sha, **{f"other-{i}.nro":sha for i in range(20)}}
+            pins.write_text(json.dumps({"plugins":names}))
+            plan = materializer.materialize(root/"packet","offline",root,"3"*40,sha,pins=pins,packet=HERE)
+            self.assertEqual([r["id"] for r in plan["rows"]], ["session-training","recording-discard-reset",
+                "recording-discard-quit","recording-discard-load","ordinary-smash-session-gate"])
+            self.assertEqual([r["end"] for r in plan["rows"][:-1]], [r["start"] for r in plan["rows"][1:]])
+            self.assertEqual(plan["rows"][2]["steps"][0]["args"]["reentry_fighters"], ["Pikachu","Link"])
+            for row in plan["rows"]:
+                for step in row["steps"]:
+                    module = step["run"].split(":")[0]
+                    if module.endswith(".py"):
+                        self.assertTrue((root/"packet"/module).is_file(), module)
+            all_recordings = json.loads((LIB/"hw-recordings"/"rows.json").read_bytes())
+            self.assertFalse({r["id"] for r in all_recordings["rows"]} & {r["id"] for r in plan["rows"][1:]})
