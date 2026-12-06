@@ -3602,8 +3602,42 @@ def cmd_go(args):
 def stop_captures(run):
     """End every detached bridge capture of this run: out/bridge-run (socket) and out/bridge-run-<instance> (the file
     transport, one per instance)."""
-    results = (stop_capture(run, path.parent) for path in sorted((run / 'out').glob('bridge-run*/capture.json')))
-    return [result for result in results if result]
+    results = []
+    for path in sorted((run / 'out').glob('bridge-run*/capture.json')):
+        try:
+            result = stop_capture(run, path.parent)
+        except (KeyError, TypeError, ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+            if host_os.WINDOWS or not (run / 'state/lifecycle.json').is_file():
+                raise
+            # A rejected pointer must never prevent the lifecycle from stopping its own guest.
+            result = {'stopped': False, 'folder': str(path.parent), 'why': str(error)}
+        if result:
+            results.append(result)
+    return results
+
+
+def _await_capture_exit(run, journal):
+    """Down also covers a reader whose row exited before publishing capture.json."""
+    if host_os.WINDOWS or not any((run / 'out').glob('bridge-run*')):
+        return
+    token = journal.get('token')
+    if not isinstance(token, str) or not re.fullmatch('[0-9a-f]{32}', token):
+        return
+    for item in journal.get('instances', []):
+        key = item.get('key')
+        if (not isinstance(key, str) or not re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,20}', key)
+                or item.get('unit') != f'eden-life-{token}-{key}.service'):
+            continue
+        unit = f'eden-bridge-{token}-{key}.service'
+        until = time.monotonic() + 10
+        while True:
+            state = host_os._capture_unit(unit)
+            if (state.get('LoadState') == 'not-found'
+                    or (state.get('ActiveState') in ('inactive', 'failed') and not int(state.get('MainPID') or 0))):
+                break
+            if time.monotonic() >= until:
+                raise RuntimeError(f'Bridge reader for {key} is still present after guest Down')
+            time.sleep(.1)
 
 
 def stop_capture(run, folder=None):
@@ -3611,12 +3645,27 @@ def stop_capture(run, folder=None):
     folder = folder or run / 'out' / 'bridge-run'
     if not (folder / 'capture.json').is_file():
         return None
-    pid = json.loads((folder / 'capture.json').read_text()).get('pid')
+    receipt = json.loads((folder / 'capture.json').read_text())
+    if not isinstance(receipt, dict):
+        raise ValueError('Bridge capture receipt must be an object')
+    if receipt.get('capture_unit') and not host_os.WINDOWS:
+        instance = receipt['instance']
+        if not re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,20}', instance):
+            raise ValueError('Invalid capture instance')
+        owner = host_os.capture_owner(run / 'state' / ('run-' + instance) / 'control.jsonl', instance, starting=False)
+        return host_os.stop_claimed_reader(owner, receipt, folder)
+    pid = receipt.get('pid')
     match = host_os.argv_has(pid, 'capture-bridge', str(folder))
     if match is None:
         return {'pid': pid, 'stopped': False, 'why': 'not running'}
     if not match:
         return {'pid': pid, 'stopped': False, 'why': 'that pid is not this run\'s capture'}
+    if not host_os.WINDOWS and (run / 'state/lifecycle.json').is_file():
+        try:
+            if '--linux-guest' in host_os._linux_argv(pid):
+                raise RuntimeError('Claimed reader has no matching service receipt')
+        except (FileNotFoundError, ProcessLookupError):
+            return {'pid': pid, 'stopped': False, 'why': 'not running'}
     os.kill(pid, signal.SIGTERM)
     return {'pid': pid, 'stopped': True}
 
@@ -4083,6 +4132,8 @@ def cmd_down(run, keep_state=False, forced_over_runner=None):
     code = lifecycle(run, 'down', *evidence, '--keep-state')
     journal_path = run / 'state' / 'lifecycle.json'
     read_journal = lambda: json.loads(journal_path.read_text()) if journal_path.is_file() else {}
+    if code == 0:
+        _await_capture_exit(run, read_journal())
     record = {'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'label': config.get('label'), 'skipped': None,
               'removed': [], 'kept': []}
     if forced_over_runner:

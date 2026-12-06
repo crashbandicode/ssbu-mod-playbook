@@ -689,7 +689,7 @@ def roster_response(lines, entries=(), *, with_frames=False):
     return {entry: value for entry, value in roster.items() if mask is None or entry in required}
 
 
-def fighters_response(lines):
+def fighters_response(lines, *, full=False):
     """Return bodies bound to the newest complete fighters reply, or None."""
     reply = None
     start = 0
@@ -716,6 +716,9 @@ def fighters_response(lines):
             values = match.groups()
             bodies[int(values[0])] = {'kind': int(values[1]), 'x': float(values[2]), 'y': float(values[3]),
                                       'lr': float(values[4]), 'dmg': float(values[5]), 'status': int(values[6])}
+            if full:
+                bodies[int(values[0])].update(situation=int(values[7]), stock=int(values[8]), dead=int(values[9]),
+                                             item=int(values[10]), frame=frame)
     return None
 
 
@@ -740,7 +743,7 @@ def fighters_now(run, cap=6.0):
         time.sleep(min(.1, max(0, until - time.monotonic())))
 
 
-def bridge_state(run, fresh=(), cap=6.0, *, roster_entries=()):
+def bridge_state(run, fresh=(), cap=6.0, *, roster_entries=(), complete_fighters=False):
     """The console's state from a bridge run (`up --bridge-host`): `fresh` names (pos, speed, roster, status) are asked
     for first through the spool and must answer within `cap` s; everything else is the newest line already seen."""
     run = Path(run)
@@ -749,6 +752,8 @@ def bridge_state(run, fresh=(), cap=6.0, *, roster_entries=()):
     for name in fresh:
         (run / 'bridge' / FRESH[name][0]).write_bytes(FRESH[name][2])
     want = {name: re.compile(FRESH[name][1]) for name in fresh}
+    if complete_fighters and 'fighters' not in want:
+        raise ValueError('complete_fighters needs a fresh fighters request')
     seen, until = set(), time.monotonic() + cap
     while len(seen) < len(want):
         with log.open('rb') as f:
@@ -757,6 +762,10 @@ def bridge_state(run, fresh=(), cap=6.0, *, roster_entries=()):
         seen = {name for name, regex in want.items() if any(regex.search(line) for line in new)}
         if 'pos' in want and len({int(m.group(1)) for line in new if (m := STATE_POS.search(line))}) < 2:
             seen.discard('pos')
+        if complete_fighters:
+            fighters = fighters_response(new, full=True)
+            if fighters is None:
+                seen.discard('fighters')
         if 'roster' in want:
             response = roster_response(new, roster_entries, with_frames=True)
             if response is None:
@@ -768,6 +777,8 @@ def bridge_state(run, fresh=(), cap=6.0, *, roster_entries=()):
                 raise RuntimeError(f'bridge state: no answer for {sorted(set(want) - seen)} within {cap} s')
             time.sleep(0.1)
     state = parse_bridge_state(log.read_text(errors='replace').splitlines())
+    if complete_fighters:
+        state['fighters'] = fighters
     if 'roster' in want:
         state['roster_frames'] = {entry: body.pop('frame') for entry, body in response.items()}
         state['roster'] = response
@@ -1372,6 +1383,8 @@ def main(argv=None):
     p.add_argument('--console', required=True)
     p.add_argument('--physical-boot')
     p.add_argument('--owner-pid', type=int)
+    p.add_argument('--linux-guest', nargs=3, metavar=('PID', 'START', 'HOST_BOOT'),
+                   help='Linux lifecycle guest leader identity for the lifetime of this reader')
     p.add_argument('--expected-boot')
     p.add_argument('--run-token')
     args = parser.parse_args(argv)
@@ -1418,14 +1431,15 @@ def main(argv=None):
                 raise RuntimeError('physical capture does not match admitted endpoint and fixture ownership')
         stopping = []
         signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
-        if args.bridge_files:
-            capture_bridge_file(args.run, args.bridge_files, args.console, stop=lambda: bool(stopping))
-        else:
-            host, _, port = args.bridge_host.rpartition(':')
-            marker = Path(args.run) / 'bridge.stop'
-            capture_bridge(args.run, host, int(port), args.console,
-                           stop=lambda: bool(stopping) or (host_os.WINDOWS and marker.exists()),
-                           owner_pid=args.owner_pid, expected_boot=args.expected_boot, run_token=args.run_token, physical_boot=args.physical_boot)
+        with host_os.capture_guest_exited(args.linux_guest) as guest_exited:
+            if args.bridge_files:
+                capture_bridge_file(args.run, args.bridge_files, args.console, stop=lambda: bool(stopping) or guest_exited())
+            else:
+                host, _, port = args.bridge_host.rpartition(':')
+                marker = Path(args.run) / 'bridge.stop'
+                capture_bridge(args.run, host, int(port), args.console,
+                               stop=lambda: bool(stopping) or guest_exited() or (host_os.WINDOWS and marker.exists()),
+                               owner_pid=args.owner_pid, expected_boot=args.expected_boot, run_token=args.run_token, physical_boot=args.physical_boot)
     else:
         host, _, port = args.log_host.rpartition(':')
         stopping = []

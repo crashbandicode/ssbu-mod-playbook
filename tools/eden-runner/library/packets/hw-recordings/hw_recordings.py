@@ -12,6 +12,9 @@ import physical_bridge
 import routes
 
 
+REMINDER = ("Record, Play on Player 1, Play on CPU, and the recording pop-up "
+            "replace Input Record and Input Playback.")
+
 def save(ctx, name, value):
     return routes._save(ctx, name, value)
 
@@ -103,7 +106,7 @@ def popup(ctx):
 
 def file_bytes(ctx, name, missing=False):
     # Every allowed path comes from the recording library, never the general SD tree.
-    if not re.fullmatch(r"(recording-index\.json|(macros|saves|combos|sequences)/[a-z0-9_-]+\.(json|pos)|saves/[a-z0-9_-]+\.json\.bak)", name):
+    if not re.fullmatch(r"(recording-index\.json|(macros|saves|combos|sequences)/[a-z0-9_-]+\.(json|pos)|saves/[a-z0-9_-]+\.json\.(?:bak|tmp))", name):
         raise ValueError(f"unsupported recording file {name!r}")
     log = routes.instance_path(ctx, "bridge_log")
     reply = re.compile(rf"\[Bridge\] file_end name={re.escape(name)} bytes=(\d+) sha256=([0-9a-f]{{64}}) result=ok.*\bmirrored=true\b")

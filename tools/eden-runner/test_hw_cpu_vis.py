@@ -97,7 +97,8 @@ class NativeGateTests(unittest.TestCase):
         ):
             with self.subTest(opening=opening["values"]["notice.body"], selected=selected["values"]["notice.body"],
                               after_count=last_counter, last_boot=last_boot, cpu=cpu_present):
-                responses = {"tr.menu": iter((opening, selected, closing)), "tr.practice": iter((
+                responses = {"tr.menu": iter((opening, menu("2/3", 2), menu("1/2", 3),
+                                             dict(selected, rev=4), dict(closing, rev=5))), "tr.practice": iter((
                     practice(48706, 4), practice(last_counter, 5, last_boot),
                 ))}
 
@@ -539,6 +540,33 @@ class NativeGateTests(unittest.TestCase):
                 predicates.wind_whiffs([start, tilt, settle], bad)
 
 
+    def test_followup_restores_partial_speed_selection_only_after_identifying_x1(self):
+        from contextlib import nullcontext
+        import rows_cpu
+
+        start = sample(10)
+        for identified in (False, True):
+            def fail_speed(ctx, direction, expected, *, on_open=None):
+                if identified and on_open:
+                    on_open()
+                raise RuntimeError("speed popup readback lost")
+
+            with (self.subTest(identified=identified),
+                  patch.object(rows_cpu, "taking", return_value=nullcontext(({}, MagicMock()))),
+                  patch.object(rows_cpu, "restoring", return_value=nullcontext(MagicMock())),
+                  patch.object(rows_cpu.routes, "native_state", return_value={"speed": {"ratio": 1}}),
+                  patch.object(rows_cpu, "jab_trial", return_value=[start]),
+                  patch.object(rows_cpu.p, "jab_air_observations", return_value={"jump_frame": None}),
+                  patch.object(rows_cpu, "reset"), patch.object(rows_cpu, "approach", return_value=start),
+                  patch.object(rows_cpu, "speed", side_effect=fail_speed),
+                  patch("native.normal_speed") as restore):
+                with self.assertRaisesRegex(RuntimeError, "speed popup readback lost"):
+                    rows_cpu.followup(None)
+                if identified:
+                    restore.assert_called_once_with(None, restore=True)
+                else:
+                    restore.assert_not_called()
+
     def test_ordinary_followup_record_keeps_the_unobserved_jump_explicit(self):
         parts = [sample(10), sample(21, 39, 71, damage=1.764),
                  sample(29, 39, 54, y=23, airborne=True, damage=1.764)]
@@ -639,12 +667,239 @@ class NativeGateTests(unittest.TestCase):
                 if item["row"] is not None:
                     self.assertTrue(item["review"])
                     linked = rows[item["row"]]
-                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn"}:
+                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn",
+                                                          "input-delay-frames", "dodge-staling-reset"}:
                         self.assertNotIn("outcome", linked)
                         self.assertTrue(linked["steps"][0]["effect"])
                     else:
                         self.assertEqual(linked["outcome"], "visual")
                     self.assertTrue(linked["reads"])
+
+
+class InputDelayTests(unittest.TestCase):
+    def test_numeric_delay_moves_back_to_its_saved_value(self):
+        import native
+
+        for start, end in ((0, 18), (18, 0), (30, 0), (0, 30), (18, 17)):
+            with self.subTest(start=start, end=end):
+                value = start
+                labels = tuple(map(str, range(31)))
+                def selected(index):
+                    return [int(i == index) for i in range(len(labels))]
+                def menu():
+                    return SimpleNamespace(values={"row_id": "input_delay", "list.value": str(value)})
+                def move(ctx, here, button):
+                    nonlocal value
+                    value = max(0, min(30, value + {"main-menu-right": 1, "main-menu-left": -1}[button]))
+                    return menu()
+                with (patch.object(native, "settings", side_effect=lambda ctx: {"input_delay": selected(value)}),
+                      patch.object(native.routes, "tr_close"), patch.object(native.routes, "tr_goto"),
+                      patch.object(native, "menu", side_effect=lambda ctx: menu()),
+                      patch.object(native, "tap_menu", side_effect=move)):
+                    receipt = native.set_option(None, native.DISPLAY, "input_delay", "number", selected(end), labels)
+                self.assertEqual(receipt["after"], selected(end))
+
+    def test_delay_must_be_distinguishable_from_the_zero_control(self):
+        import rows_timing
+
+        for observations, passes in (
+                ([[1, 2], [2, 3], [20, 21], [19, 20]], True),
+                ([[1, 3]] * 3 + [[19, 21]] * 3, False),
+                ([[1, 1], [1, 1]], False),
+                ([[1, 1], [18, 18]], False)):
+            with self.subTest(observations=observations), patch.object(
+                    rows_timing, "jab_interval", side_effect=observations):
+                if passes:
+                    proof = rows_timing.count_input(None, MagicMock(), None, "normal")
+                    self.assertEqual(proof["extra_frames"], [18, 18])
+                else:
+                    with self.assertRaises(ValueError):
+                        rows_timing.count_input(None, MagicMock(), None, "normal")
+
+    def test_lost_selector_ack_restores_live_setting_even_while_disk_is_stale(self):
+        import native
+
+        labels = tuple(map(str, range(31)))
+        for original in (17, 30):
+            live = disk = original
+            opened = False
+            moves = 0
+            def selected(index):
+                return [int(i == index) for i in range(31)]
+            def here():
+                return SimpleNamespace(values={"row_id": "input_delay", "list.value": str(live)})
+            def enter(*args, **kwargs):
+                nonlocal opened
+                opened = True
+            def close(_ctx):
+                nonlocal opened
+                opened = False
+            def press(ctx, prior, button):
+                nonlocal live, disk, moves
+                self.assertTrue(opened)
+                live += 1 if button == "main-menu-right" else -1
+                moves += 1
+                if moves in (2, 3):
+                    raise RuntimeError("lost acknowledgment")
+                if moves > 3:
+                    disk = live
+                return here()
+            with (self.subTest(original=original),
+                  patch.object(native, "settings", side_effect=lambda _: {"input_delay": selected(disk)}),
+                  patch.object(native.routes, "tr_close", side_effect=close),
+                  patch.object(native.routes, "tr_goto", side_effect=enter),
+                  patch.object(native, "menu", side_effect=lambda _: here()),
+                  patch.object(native, "tap_menu", side_effect=press),
+                  self.assertRaisesRegex(RuntimeError, "lost acknowledgment"),
+                  native.restoring(None, {"settings": []}) as adjust):
+                adjust("input_delay", (0,), "number", native.DISPLAY, labels)
+            self.assertEqual((live, disk, opened), (original, original, False))
+
+    def test_refuses_unmatched_numeric_baseline_without_editing_it(self):
+        import native
+
+        with (patch.object(native, "settings", return_value={"input_delay": [0, 1, 0]}),
+              patch.object(native.routes, "tr_close"), patch.object(native.routes, "tr_goto"),
+              patch.object(native, "menu", return_value=SimpleNamespace(values={"row_id": "input_delay", "list.value": "2"})),
+              patch.object(native, "tap_menu") as edit, self.assertRaisesRegex(ValueError, "baseline differ"),
+              native.restoring(None, {"settings": []}) as adjust):
+            adjust("input_delay", (0,), "number", native.DISPLAY, ("0", "1", "2"))
+        edit.assert_not_called()
+
+    def test_delay_tick_requires_the_correct_native_list_and_preserves_range_handles(self):
+        import native
+
+        row = "fast_fall_delay"
+        original, target = [0, 0, 1], [1, 0, 0]
+        for wrong in (False, True):
+            current = {"row_id": row}
+            ticks = original.copy()
+            def press(ctx, here, button):
+                nonlocal current
+                if "list" not in current:
+                    current = {"list": f"popup/{row}", "list.count": "5", "list.index": "0"}
+                elif button == "main-menu-down":
+                    current["list.index"] = str((int(current["list.index"]) + 1) % 5)
+                    if wrong:
+                        current["list"] = "popup/throw_delay"
+                elif button == "tap-a1":
+                    index = int(current["list.index"])
+                    self.assertLess(index, 3)
+                    ticks[index] ^= 1
+                return SimpleNamespace(values=current.copy())
+            with (self.subTest(wrong=wrong),
+                  patch.object(native, "settings", side_effect=lambda _: {row: ticks.copy()}),
+                  patch.object(native.routes, "tr_close"), patch.object(native.routes, "tr_goto"),
+                  patch.object(native.routes, "LogCursor"), patch.object(native.routes, "instance_path"),
+                  patch.object(native.routes, "_wait_writer"),
+                  patch.object(native, "menu", return_value=SimpleNamespace(values={"row_id": row})),
+                  patch.object(native, "tap_menu", side_effect=press)):
+                if wrong:
+                    with self.assertRaisesRegex(ValueError, "wrong native delay list"):
+                        native.set_option(None, native.CPU, row, "checklist", target)
+                    self.assertEqual(ticks, [1, 0, 1])
+                else:
+                    native.set_option(None, native.CPU, row, "checklist", target)
+                    self.assertEqual(ticks, target)
+        for ticks, limits in (([2, 0, 1], []), (original, [5, 10])):
+            with (patch.object(native, "settings", return_value={row: ticks, row + "_range": limits}),
+                  patch.object(native.routes, "tr_goto") as enter, self.assertRaisesRegex(ValueError, "range or weights")):
+                native.set_option(None, native.CPU, row, "checklist", target)
+            enter.assert_not_called()
+
+    def test_fast_fall_admits_the_release_encoding_for_an_unset_range(self):
+        from contextlib import nullcontext
+        import rows_timing
+
+        for limits in ({}, {"fast_fall_delay_range": []}, {"fast_fall_delay_range": [0, 10]}):
+            config = {"fast_fall_delay": [0] * 31, **limits}
+            with (patch.object(rows_timing, "taking", return_value=nullcontext(({"samples": {}}, MagicMock()))),
+                  patch.object(rows_timing, "restoring", return_value=nullcontext(MagicMock())),
+                  patch.object(rows_timing, "normal_speed"), patch.object(rows_timing, "quarter", return_value=nullcontext()),
+                  patch.object(rows_timing, "settings", return_value=config), patch.object(rows_timing, "jump") as jump):
+                if limits.get("fast_fall_delay_range"):
+                    with self.assertRaisesRegex(ValueError, "inherited range"):
+                        rows_timing.fast_fall(None)
+                    jump.assert_not_called()
+                else:
+                    rows_timing.fast_fall(None)
+                    self.assertEqual(jump.call_count, 4)
+
+    def test_partial_speed_change_restores_only_after_normal_is_identified(self):
+        import rows_timing
+
+        for admitted in (True, False):
+            def fail(ctx, direction, expected, on_open):
+                if admitted:
+                    on_open()
+                raise RuntimeError("missing speed readback")
+            with (patch.object(rows_timing, "speed", side_effect=fail),
+                  patch.object(rows_timing, "normal_speed") as restore, self.assertRaises(RuntimeError),
+                  rows_timing.quarter(None)):
+                self.fail("partial speed setup entered the trial")
+            if admitted:
+                restore.assert_called_once_with(None, restore=True)
+            else:
+                restore.assert_not_called()
+
+    def test_restore_speed_reads_each_remaining_native_step(self):
+        from contextlib import nullcontext
+        import native
+
+        for start, label in enumerate(native.SPEED_LABELS):
+            def plate(value):
+                return {"values": {"notice.body": value}}
+            normal = native.SPEED_LABELS.index("x1")
+            step = 1 if start < normal else -1
+            remaining = [native.SPEED_LABELS[i] for i in range(start + step, normal + step, step)]
+            replies = [plate(label), *(plate(value) for value in remaining), plate("")]
+            ctx = MagicMock()
+            with (patch.object(native, "speed_chord", return_value=nullcontext()),
+                  patch.object(native.time, "sleep"),
+                  patch.object(native, "speed_popup", side_effect=replies) as popup):
+                native.normal_speed(ctx, restore=True)
+            self.assertEqual([call.args[1] for call in popup.call_args_list], [native.SPEED_LABELS, *remaining, None])
+            self.assertEqual([call.args for call in ctx.press.call_args_list], [("right" if step == 1 else "left", 108)] * len(remaining))
+
+    def test_switch_settings_use_a_fresh_bridge_file(self):
+        import native
+
+        with (patch.object(native.routes, "on_switch", return_value=True),
+              patch.object(native.routes, "_fetch_settings", side_effect=[b'{"menu":{"x":[1]}}', b'{"menu":{"x":[2]}}'])):
+            self.assertEqual([native.settings(None)["x"] for _ in range(2)], [[1], [2]])
+
+    def test_constant_on_slowdown_cannot_pass_for_progressive_staling(self):
+        from contextlib import nullcontext
+        import rows_timing
+
+        for late in (30, 45):
+            fresh = [(10, 14)] * 6
+            on = [(28, 32)] * 3 + [(late - 2, late + 2)] * 3
+            with (patch.object(rows_timing, "taking", return_value=nullcontext(({"samples": {}}, MagicMock()))),
+                  patch.object(rows_timing, "restoring", return_value=nullcontext(MagicMock())),
+                  patch.object(rows_timing, "reset"), patch.object(rows_timing, "witness_dodge_reset"),
+                  patch.object(rows_timing, "dodge_series", side_effect=[fresh, on, fresh])):
+                if late == 30:
+                    with self.assertRaisesRegex(ValueError, "late On dodges"):
+                        rows_timing.dodge_staling(None)
+                else:
+                    rows_timing.dodge_staling(None)
+
+    def test_partial_tether_setup_returns_to_the_admitted_roster(self):
+        import rows_timing
+
+        with (patch.object(rows_timing, "roles", return_value=sample(1)),
+              patch.object(rows_timing, "settings", side_effect=[{"cpu_character": [1, 0]}, {"cpu_character": [0, 1]},
+                                                                  {"cpu_character": [1, 0]}]),
+              patch.object(rows_timing.routes, "_roster_value", return_value=[1, 0]),
+              patch.object(rows_timing.routes, "set_cpu") as restore,
+              patch.object(rows_timing.routes, "reach_training") as return_to_training,
+              patch.object(rows_timing, "select_train", side_effect=RuntimeError("lost CSS readback")) as route,
+              self.assertRaisesRegex(RuntimeError, "lost CSS readback")):
+            rows_timing.tether(None)
+        route.assert_called_once_with(None, "Training", ("Samus", "Mario"))
+        return_to_training.assert_called_once_with(None, p1="Pikachu", cpu="Link", stage="Battlefield", cap=210)
+        restore.assert_called_once_with(None, "Link")
 
 
 class PhysicalAdapterTests(unittest.TestCase):
@@ -830,7 +1085,9 @@ class PhysicalAdapterTests(unittest.TestCase):
         import native
         with TemporaryDirectory() as directory:
             run = Path(directory)
-            ctx = SimpleNamespace(instance={"hardware": True, "socket": "switch://owned", "bridge_log": str(run / "bridge.log")})
+            runner = SimpleNamespace(out=run / "exports" / "out", session_checks=SimpleNamespace(directory=run))
+            ctx = SimpleNamespace(runner=runner, instance={"hardware": True, "socket": "switch://owned",
+                                                           "bridge_log": str(run / "transport" / "bridge.log")})
             (run / "journal.json").write_text(json.dumps({"physical_identity": {"boot": "current"}}))
             path = run / "control-mapping.json"
             receipt = {"boot": "current", "bindings": {"attack": "x"}, "buttons": {"x": {"action": "attack"}}}

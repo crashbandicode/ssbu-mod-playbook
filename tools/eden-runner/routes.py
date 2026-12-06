@@ -30,6 +30,7 @@ Library files: library/routes/index.json (macros with sha256 and provenance) and
 (stage tiles and fighter kinds, each with its source). Rows don't copy them.
 """
 import hashlib
+from console_fixtures import session_root
 import json
 import math
 import os
@@ -552,11 +553,9 @@ def fixture_directory(ctx):
     """Locate the admitted boot's inventory and its terminal file reservations."""
     checks = getattr(ctx.runner, "session_checks", None)
     directory = getattr(checks, "directory", None)
-    if isinstance(directory, (str, Path)):
-        return Path(directory)
-    if getattr(ctx, "instance", None) and on_switch(ctx):
+    if getattr(ctx, "instance", None) and on_switch(ctx) and not isinstance(directory, (str, Path)):
         raise RuntimeError("physical fixture changes require an admitted checkout")
-    return Path(ctx.runner.out).parent
+    return session_root(ctx.runner)
 
 
 def _switch_spec(name):
@@ -973,7 +972,7 @@ def host_network(ctx, interface=None, lan_online=False, ldn_mitm=False, room=Non
     if (ctx.call('status') or {}).get('running'):
         raise RuntimeError('host_network runs before game.load: core.network_interface is not changeable at run time')
     if not interface:
-        config = Path(ctx.runner.out).parent / 'config.json'
+        config = session_root(ctx.runner) / 'config.json'
         if config.is_file():
             interface = json.loads(config.read_text()).get('network_interface')
     if not interface:
@@ -2356,7 +2355,7 @@ def load_game(ctx, gdb_port=None, cap=900, min_fps=30):
     continue within cap, a game still loading at cap, or Eden that stops running, raises with what it saw."""
     out = {}
     runner_out = getattr(getattr(ctx, 'runner', None), 'out', None)
-    config_path = Path(runner_out).parent / 'config.json' if runner_out is not None else None
+    config_path = session_root(ctx.runner) / 'config.json' if runner_out is not None else None
     if config_path is not None and config_path.is_file():
         check = json.loads(config_path.read_text()).get('network_check')
         if isinstance(check, dict) and check.get('no_lobby') is False and check.get('interface'):
@@ -5195,7 +5194,19 @@ def free_udp_port(first=24872, last=24971):
 
 
 def bridge_on(ctx, port=None, cap=60):
-    """Turn the bridge on at the title screen and start its detached playbook capture."""
+    """Turn the bridge on at the title screen and start its playbook capture."""
+    control_log = ctx.instance.get('control_log') or ctx.instance.get('control')
+    out = Path(ctx.row_dir).parent
+    state_dir = out.parent / 'state'
+    if not host_os.WINDOWS and out.name == 'out' and (state_dir / 'lifecycle.json').is_file():
+        if not control_log or Path(control_log).resolve().parent != (state_dir / ('run-' + ctx.on)).resolve():
+            raise RuntimeError('Bridge control log differs from the claimed instance')
+    owner = host_os.capture_owner(control_log, ctx.on)
+    if owner is not None:
+        profile = ctx.instance.get('profile')
+        if not profile or not owner['profile'] or Path(profile).resolve() != Path(owner['profile']).resolve():
+            raise RuntimeError('Bridge capture profile differs from the claimed guest')
+        guest_identity = host_os.live_capture_guest(owner)
     trace = None
     if ctx.instance.get('trace_jsonl'):
         try:
@@ -5231,6 +5242,16 @@ def bridge_on(ctx, port=None, cap=60):
             port = int(instance_path(ctx, 'sdmc:ultimate/ssbu-hw-bridge/port.txt').read_text().strip())
         except (KeyError, OSError, ValueError):
             raise RuntimeError('bridge_on needs a port argument or an integer in profile port.txt') from None
+    # Keep the single-instance socket path compatible with existing packets.
+    run = Path(ctx.row_dir).parent / ('bridge-run' if files is None and len(ctx.runner.instances) == 1 else
+                                      'bridge-run-' + re.sub(r'[^A-Za-z0-9_.-]', '_', str(ctx.on)))
+    capture_path = run / 'capture.json'
+    if owner is not None and capture_path.is_file():
+        previous = json.loads(capture_path.read_text())
+        expected = {**owner, 'guest_identity': guest_identity, 'instance': ctx.on}
+        if any(key in previous and previous[key] != expected[key]
+               for key in ('capture_unit', 'guest_unit', 'run_token', 'guest_identity', 'instance')):
+            raise RuntimeError('Bridge spool receipt belongs to another lifecycle guest')
     chord = _bridge_on_cold_enable(ctx, trace) if trace is not None else _bridge_on_stub_enable(ctx, port)
     until = time.monotonic() + 5
     listening = last_listen = None
@@ -5263,9 +5284,6 @@ def bridge_on(ctx, port=None, cap=60):
                            'give the run its own free port (port.txt) and boot again. No capture was started.')
     listener_pid = _bridge_on_owned_listener(ctx, port) if files is None else None
     run_token = _bridge_on_run_token(ctx) if files is None else None
-    # Keep the single-instance socket path compatible with existing packets.
-    run = Path(ctx.row_dir).parent / ('bridge-run' if files is None and len(ctx.runner.instances) == 1 else
-                                      'bridge-run-' + re.sub(r'[^A-Za-z0-9_.-]', '_', str(ctx.on)))
     (run / 'bridge' / 'files').mkdir(parents=True, exist_ok=True)
     log = run / 'bridge.log'
     log.touch()
@@ -5276,8 +5294,14 @@ def bridge_on(ctx, port=None, cap=60):
             reused = True
         else:
             reused = False
-    capture_path = run / 'capture.json'
-    if reused:
+    source = (['--bridge-host', f'127.0.0.1:{port}', '--owner-pid', str(listener_pid), '--run-token', run_token]
+              if files is None else ['--bridge-files', str(files)])
+    argv = host_os.capture_argv(run, source)
+    if owner is not None:
+        capture = host_os.claimed_reader(owner, argv, run, reused)
+        pid = capture['pid']
+        reused = capture['reused']
+    elif reused:
         capture = json.loads(capture_path.read_text()) if capture_path.is_file() else {}
         if files is None and (capture.get('owner_pid'), capture.get('run_token'), capture.get('port'),
                               capture.get('instance')) != (listener_pid, run_token, port, ctx.on):
@@ -5285,18 +5309,20 @@ def bridge_on(ctx, port=None, cap=60):
         pid = capture.get('pid')
     else:
         with (run / 'capture.stderr.log').open('ab') as stderr:
-            source = ['--bridge-host', f'127.0.0.1:{port}', '--owner-pid', str(listener_pid),
-                      '--run-token', run_token] if files is None else ['--bridge-files', str(files)]
-            process = subprocess.Popen(
-                [sys.executable, *host_os.python_flags(), '-I', str(HERE / 'switch_hw.py'), 'capture-bridge', str(run),
-                 *source, '--console', str(run / 'bridge-console.log')],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr, **host_os.detached())
-        pid = process.pid
-        capture_path.write_text(json.dumps({'pid': pid, 'port': port,
-                                            'transport': 'socket' if files is None else 'file', 'instance': ctx.on,
-                                            **({'owner_pid': listener_pid, 'run_token': run_token}
-                                               if files is None else {}),
-                                            'bridge_log': str(log), 'started': time.time()}) + '\n')
+            pid = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=stderr, **host_os.detached()).pid
+        capture = {'pid': pid}
+    if owner is not None or not reused:
+        capture.update(port=port, transport='socket' if files is None else 'file', instance=ctx.on,
+                       bridge_log=str(log), **({'owner_pid': listener_pid, 'run_token': run_token}
+                                               if files is None else {}))
+        if owner is None:
+            capture['started'] = time.time()
+        else:
+            capture['verified'] = time.time()
+        with tempfile.NamedTemporaryFile(mode='w', dir=run, delete=False) as output:
+            output.write(json.dumps(capture) + '\n')
+        os.replace(output.name, capture_path)
     ctx.runner.instances.setdefault(ctx.on, {})['bridge_log'] = str(log)
     text = ''
     until = time.monotonic() + cap
@@ -5357,6 +5383,8 @@ def bridge_on(ctx, port=None, cap=60):
         'capture': {'pid': pid, 'port': port, 'bridge_log': str(log),
                     **({'owner_pid': listener_pid, 'run_token': run_token} if files is None else {})},
         'reused': reused,
+        **({'capture_unit': capture['capture_unit'], 'guest_unit': capture['guest_unit'],
+            'guest_identity': capture['guest_identity']} if owner is not None else {}),
         'witness': 'stub-on' if trace is None else 'trace',
         'transport': 'socket' if files is None else 'file',
     }
@@ -7746,7 +7774,7 @@ def parity_main(ctx, *, room_setup=None, packet_dir=None):
     packet_dir = Path(ctx.runner.base) if packet_dir is None else packet_dir
     pins = json.loads((packet_dir / "card-pins.json").read_bytes())["plugins"]
     if on_switch(ctx):
-        admission = json.loads((Path(ctx.runner.out).parent/"journal.json").read_bytes())["lineup"]
+        admission = json.loads((session_root(ctx.runner)/"journal.json").read_bytes())["lineup"]
         if (admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21
                 or admission.get("plugins") != pins):
             raise RuntimeError("Physical admission differs from the packet release or plugin lineup")

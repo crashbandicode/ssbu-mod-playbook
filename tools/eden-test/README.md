@@ -85,8 +85,12 @@ python3 -I -B tools/eden-test/eden_test.py all --from PINNED-CONFIG.json --label
 
 `all` uses the tracing settings already in the pinned config. For a non-trace
 packet such as `hw-hitbox-choice`, use its pinned non-trace config. For a packet
-that requires boot tracing, use its prepared config with the matching ELF and
-points.
+that requires a release trace, declare the matching release ELF and module-relative
+points in the lifecycle configuration passed to `--from`. For offline Training
+on that route, save and read back `core.lan_online=false`, `core.volume=0` and
+`core.use_gdbstub=false` before loading. Check that the lifecycle published
+`trace_jsonl` in the instance metadata and that `trace.list` contains the
+requested IDs. The bridge uses that path at entry.
 
 Before the dry run, `all` automatically stages each clean cached checkout named
 in `staged_targets` for the current label. The list uses full 40-character

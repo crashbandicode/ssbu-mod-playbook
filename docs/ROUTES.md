@@ -254,6 +254,12 @@ its events log reads `[Bridge] listen failed … call=listen errno=22`. The brid
   The Yoga proof covered OFF then ON in a hosted frontend room in Training, not a native wireless waiting room.
 - **One capture per instance:** the folder is `out/bridge-run-<instance>`, so two Edens of one run each have their
   own `bridge.log`. The socket transport keeps `out/bridge-run`. Down stops every `out/bridge-run*` capture.
+- On a claimed Linux instance the reader runs in its own user service through every row of the guest. Both
+  transports require the live guest unit and monitor its original process through a pidfd. The capture receipt
+  contains the guest and reader unit names and guest process identity. A retry verifies the actual reader command
+  and unit dependencies, then checks that this process holds the spool lock. The route checks the active claim,
+  guest leader and profile before toggling the bridge. Down checks the reader's complete command before signalling it.
+  A stale or missing pointer still allows guest teardown. Before pruning, Down waits for the guest's reader to exit.
 - The receipt and `capture.json` name the `transport` (`file` or `socket`); `capture.port` is null for files.
 - Requests reach the bridge through `requests.txt`, one batch at a time, and it polls every 20 ms; lines come back
   through `stream.log`, which Eden flushes when the bridge asks the file's size.
@@ -830,3 +836,23 @@ for the highest file sequence read.
 Zoom arms emit neither release nor terminal markers on this probe and need a separate packet step.
 A stopped game fails unless `allow_stopped` is true. The block performs no inputs;
 marker counts do not by themselves prove correct gameplay or a visibly rendered notice.
+
+## Two one-stock matches in local Smash
+
+The session-gate recording row owns one `LocalSmashRoute(ctx, cue)` from `hw-recordings/local_smash_route.py`. It calls `enter(first=True)` at stock Main, `results(1)` after P1 loses, `enter(first=False)` at the returned stage selection, `results(0)` after P1 wins, and `restore()`. Pass an optional `on_pre_start(sample)` observer to either `enter` call to arm capture at the final same-boot CSS recheck. The observer receives the native UI sample immediately before Plus and must leave pad dispatch to the route. Raising from the observer stops Start. Match inputs and the KO observation belong to the calling row. Keep the row's native film running for each claimed result. **The round trip from the second Results through restored rules to stock Main awaits a live candidate flight.**
+
+From the Games & More tab, Down selects Vault and Left selects Smash. The top-level tab is read from `ssbu.ui` before A. A second A requires the ordinary Smash submenu focus. In local Rules, inspect and select the original three-stock preset. Record its original stage cursor and form on Stage Select, then press B to return to Rules. Confirm the same preset and clock before X → Edit. The native focus supplies the title, its title-derived ID, and the active chooser slot. The slot distinguishes presets with the same title. Read **Stage Hazards** and record the original and intended values before changing the rules. Set hazards On and stocks to 1. Keep the style, clock, other rule values and preset name. Choose the editor's **Save**, confirm the original prefilled name with Plus, and select the saved preset. The stage banner supplies the stock count and clock. Select **normal Smashville** and confirm a human P1 and one named CPU with Ready to Fight visible. Keep the observed CPU level throughout both games. The stage and CSS providers can report incomplete cursor or token fields. Use the current full-screen picture for missing fields. `enter` independently checks the live local-versus scene, Smashville stage ID, both fighter kinds, and both starting stocks. Match two requires the same two fighter kinds as match one.
+
+At Results, use a separate attended A on the winner portrait, the placement cards, the KO/fall totals, and the detailed stats. Black/loading frames receive no pad input. The portrait, placements and credited KO are picture claims. The fighter stock transition alone cannot identify who earned the KO. After the first match, confirm Stage Select again, the one-stock banner, and the retained fixed fighters and CPU level before starting match two.
+
+After the second Results, return from Stage Select to Rules with B. Edit the same named preset to its observed original hazards value and Stock 3, keep the clock, save under the same name, and select it. Restore the original stage cursor/form and check the **three-stock banner** there. B returns to Rules. Reopen the same preset, read persisted hazards, back out without edits, and verify the preset before leaving. The route ends only at a native stock Main top-level focus. Each unexported UI checkpoint needs the current original still and the pilot's matching response before an input.
+
+### Attending one observation
+
+The row writes `stock-observation-NN.json` beside `stock-step-NN.png`. The request contains its unique ID, image SHA-256, full `ssbu.ui` sample, available tile fields, required visual facts, and the available inputs. Inspect that exact image. In the same directory publish `stock-response-NN.json` by atomic rename, for example:
+
+```json
+{"id":"<latest request id>","sha256":"<latest still SHA-256>","description":"The totals credit P1 with one KO and show one CPU fall.","witness":"ko-falls","facts":{"winner":0,"ko":1,"loser":1,"falls":1},"press":"a"}
+```
+
+Use integer seats (P1 = 0, CPU = 1), integer stocks and KO totals, and the exact visible text for a name, clock, form or CPU level. Use `On` or `Off` for hazards. A null value in the request asks for a visible string to bind for the rest of the visit. Return the named `witness` and one of its `witness_actions` only when all required facts are visible. To move to the required control, omit `witness` and choose one offered `navigation_actions` after describing the current focus. If the request includes `navigation_facts`, return those facts for the currently visible editor page. Report `"screen":"Rules editor"` only on an Edit Rules or Advanced Rules page. For `exit-restored-editor`, witness the final B from the editor to the preset chooser. `observe` requests another still without a pad input. The row rechecks the boot, native focus and tile before dispatch. A reply expires after 32 seconds. The pilot can stop on any uncertain screen. All stock actions remain inside local Smash. The receipt `local-smash-navigation.json` retains each request/response and its pre-input bridge read. The two entry/Results receipts and `local-smash-restored.json` identify the matches and terminal focus.

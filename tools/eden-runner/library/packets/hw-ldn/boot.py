@@ -5,6 +5,7 @@ from pathlib import Path
 import time
 
 import film
+from console_fixtures import session_root
 import routes
 
 CARD_PLUGINS = "user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
@@ -22,7 +23,7 @@ def _digest(path):
 
 
 def _private_card(ctx):
-    run = Path(ctx.runner.out).parent.resolve()
+    run = session_root(ctx.runner).resolve()
     config = _read(run / "config.json")
     claim = _read(run / "state/lifecycle.json")
     if (config["label"] != run.name or len(config["instances"]) != 1 or not config["owner"]
