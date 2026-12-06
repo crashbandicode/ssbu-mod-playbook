@@ -5885,12 +5885,13 @@ class RerunTests(unittest.TestCase):
         folder.mkdir()
         (self.run / 'state').mkdir()
         (self.run / 'state/lifecycle.json').write_text('{}')
-        (folder / 'capture.json').write_text('{')
-        with mock.patch.object(eden_test.os, 'kill') as kill:
-            result = eden_test.stop_captures(self.run)
-        self.assertFalse(result[0]['stopped'])
-        self.assertEqual(result[0]['folder'], str(folder))
-        kill.assert_not_called()
+        for invalid in ('{', 'null', '[]'):
+            with self.subTest(receipt=invalid), mock.patch.object(eden_test.os, 'kill') as kill:
+                (folder / 'capture.json').write_text(invalid)
+                result = eden_test.stop_captures(self.run)
+                self.assertFalse(result[0]['stopped'])
+                self.assertEqual(result[0]['folder'], str(folder))
+                kill.assert_not_called()
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux guest service capture')
     def test_down_waits_for_guest_reader_even_without_the_capture_pointer(self):

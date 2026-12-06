@@ -3633,6 +3633,8 @@ def stop_capture(run, folder=None):
     if not (folder / 'capture.json').is_file():
         return None
     receipt = json.loads((folder / 'capture.json').read_text())
+    if not isinstance(receipt, dict):
+        raise ValueError('Bridge capture receipt must be an object')
     if receipt.get('capture_unit') and not host_os.WINDOWS:
         instance = receipt['instance']
         if not re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,20}', instance):
