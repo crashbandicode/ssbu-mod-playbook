@@ -26,7 +26,7 @@
       "procedure": "session-gate-d",
       "row": "ordinary-smash-session-gate",
       "coverage": "The practice controls and automatic KO loading remain inactive in two ordinary one-stock matches.",
-      "review": "Attended Results must credit CPU then P1. Verify both post-KO fences against the prior positive Training landing. Check the unoccluded normal HUD at p1-lost-stock and cpu-lost-stock in the registered movie; record both times. Confirm persisted Stock 3, hazards, original settings and final native Main.",
+      "review": "Attended Results must credit CPU then P1. Verify both post-KO fences against the prior positive Training landing. Grade the unobstructed normal HUD at p1-lost-stock and cpu-lost-stock in two separate still reads from their registered originals on Eden or their registered OBS intervals on Switch. Confirm persisted Stock 3, hazards, original settings and final native Main.",
       "remaining": "Expects v0.5.4; standalone Eden and Switch proof pending."
     }
   ]

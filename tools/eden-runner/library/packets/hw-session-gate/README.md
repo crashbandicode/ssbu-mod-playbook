@@ -26,9 +26,25 @@ The first three rows write `ROW-ID/ROW-ID.json`. Their recorded cues include `ta
 
 Attend the current still for the rules, stage, fighters, CPU level and Results. At each Results screen confirm the winner portrait, placement cards, winner's one KO and loser's one fall. The protocol binds each answer to the observed boot and still digest. [Stock navigation and response format](../../../../../docs/ROUTES.md#attending-one-observation)
 
-To grade the final visual claim, open the original registered movie in `ordinary-smash-session-gate/`. Locate `p1-lost-stock` and `cpu-lost-stock` in its take JSON, and record the actual times. The normal HUD must be unobstructed at each stock loss with no practice strip or notice. Use the two original times with `record-read --film … --at … --at …`. A missing or obscured view remains unverified. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)
+The ordinary Smash row requires two separate HUD reads. On Eden, read `p1-lost-stock` in the original `ordinary-smash-bout-1-1080p-capture.mp4` or in `ordinary-smash-guard-2-and-ko-1080p-capture.mp4` if the guard was extended. Read `cpu-lost-stock` in `ordinary-smash-bout-2-1080p-capture.mp4`. Use the exact time in each movie's matching `-take.json`. Retain both named originals with their receipts until the batch is merged.
+
+On Switch, use the finalized and registered OBS original listed as `clip` in the row receipt. Each bout has its own non-overlapping interval with a `take-start`, `take-end` and stock loss mark. Use the `seconds` for the loss mark in that bout's `-take.json`. Keep the single continuous original and both take receipts. Each still comes straight from the original.
+
+At each cue, verify the unobstructed normal HUD and check for any practice strip or notice. Run the command once per cue. Each read registers its own still and clears only that cue's review. Leave a missing or obscured view pending. A visible practice strip or notice is a FAIL. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)
+
+```sh
+python3 -I -B tools/eden-runner/runner.py record-read PACKET/rows.json --out OUT --rows ordinary-smash-session-gate --reader READER --verdict PASS --text "OBSERVATION AT CUE" --film OUT/ordinary-smash-session-gate/MOVIE.mp4 --at CUE_SECONDS
+```
+
+## Stock ruleset recovery
+
+The ordinary Smash row **needs a person present on Switch** until the recovery path has passed on Eden with a seeded mid-row refusal. The native ruleset is stored outside the TrainingRooms folder. Before editing it, the row writes the original preset, stocks, clock, Stage Hazards, stage cursor and form alongside the intended changes in `local-smash-ruleset-recovery.json`. The claimed boot retains this receipt if the runner is interrupted.
+
+A refusal triggers a bounded same-boot attempt from qualified local Smash menus, with readback of the saved preset and stage cursor. If the screen or readback cannot be confirmed, the row verdict and session summary report **ruleset NOT restored** with the original values and controller steps. Use those values when completing the ruleset checkout by hand. A recovery that succeeds after an interruption leaves the original row failed.
 
 ## Save ownership and checkout
+
+A previously bound Save must be the only original Save. Otherwise the native Bind Off display cannot identify it during checkout, and setup stops before changing settings. An unbound catalog can contain multiple Saves.
 
 The fixture captures the original Save binding, option values and settings SHA before enabling Save States and Auto-load on death and choosing Mirroring None. It hashes existing Saves, reserves an absent numbered file, unbinds the old Save with the pad, and checks that the index is unbound before sending the single Save chord. `ko-native-save.json` contains the boot, ID, relative file, SHA-256 and both grounded actors. `prepared-save.json` preserves the checkout details. No imported or prewritten Save is required.
 

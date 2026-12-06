@@ -9,16 +9,20 @@ import uuid
 from console_fixtures import session_root
 from ldn_admission import _write_once
 import native_picker
+from physical_bridge import atomic_json
 import routes
 from session_discard import wait_battle
 
 
+RULESET_RECEIPT = "local-smash-ruleset-recovery.json"
+RULESET_PENDING = ("pending", "not_restored")
+RULE_EDITOR_FACTS = {"screen": "Rules editor"}
 RULE_KEYS = ("up", "down", "left", "right", "a", "b", "x")
 STICKS = {"stick-left": (-.8, 0, 140), "stick-right": (.8, 0, 140),
           "stick-up": (0, .8, 140), "stick-down": (0, -.8, 140),
           "css-left-long": (-1, 0, 440), "css-down-left": (-.95, -.23, 280)}
 FIELDS = ("screen", "screen.context", "screen.tab", "screen.layer", "focus", "focus.id",
-          "focus.label", "focus.source", "input.owner", "dialog")
+          "focus.index", "focus.label", "focus.source", "input.owner", "dialog")
 TILES = ("screen", "name", "form", "local.token", "cpu.token", "cpu.placed.at", "settled")
 
 
@@ -48,7 +52,7 @@ def confirm_answer(challenge, answer, actions, witness, expected):
                 raise RuntimeError(f"Read {key} from the current picture")
         elif type(observed) is not type(value) or observed != value:
             raise RuntimeError(f"The picture must confirm {key}={value!r}, received {observed!r}")
-    return facts
+    return {key: facts[key] for key in expected}
 
 
 class ReadyReadTimeout(RuntimeError):
@@ -94,19 +98,85 @@ class LocalSmashRoute:
     def __init__(self, ctx, cue):
         self.ctx, self.cue = ctx, cue
         self.folder = Path(ctx.row_dir)
-        self.n = 0
+        self.n = max((int(path.stem.rsplit("-", 1)[1]) for path in self.folder.glob("stock-observation-*.json")
+                      if path.stem.rsplit("-", 1)[1].isdigit()), default=0)
         self.boot = None
+        self.recovering = False
         self.original = {}
+        self.rules_focus = None
         self.pair = None
         self.winners = []
         self.events = []
 
-    def _begin(self):
-        # The original attended stock approach capped one navigation leg at 40 decisions/400 s.
-        self.end = time.monotonic() + 400
+    def _begin(self, cap=400):
+        self.end = time.monotonic() + cap
         self.limit = self.n + 40
 
-    def _ui(self, io, screens, *, after=None, ready=False):
+    @property
+    def ruleset_path(self):
+        return session_root(self.ctx.runner) / RULESET_RECEIPT
+
+    def _read_ruleset_receipt(self):
+        path = self.ruleset_path
+        if path.is_symlink():
+            raise RuntimeError("Unexpected ruleset recovery receipt link")
+        return json.loads(path.read_bytes()) if path.is_file() else None
+
+    def _write_ruleset_receipt(self, receipt):
+        atomic_json(self.ruleset_path, receipt)
+        atomic_json(self.folder / RULESET_RECEIPT, receipt)
+
+    def _reserve_ruleset(self):
+        original = {key: self.original[key] for key in ("preset", "style", "stocks", "clock", "hazards", "stage", "form")}
+        if not self.boot or not self.rules_focus:
+            raise RuntimeError("Ruleset edit needs the original preset focus on an owned boot")
+        edited = {**original, "stocks": 1, "hazards": "On", "stage": "Smashville", "form": "normal"}
+        receipt = {"boot": self.boot, "status": "pending", "original": original, "edited": edited,
+                   "focus": self.rules_focus}
+        try:
+            _write_once(self.ruleset_path, receipt)
+        except FileExistsError as error:
+            raise RuntimeError("Ruleset edit already reserved for this claimed boot") from error
+        if self.folder != self.ruleset_path.parent:
+            atomic_json(self.folder / RULESET_RECEIPT, receipt)
+        atomic_json(self.folder / "original-local-smash-settings.json", original)
+
+    def _mark_ruleset_restored(self, banner, hazards):
+        receipt = self._read_ruleset_receipt()
+        if receipt is None or receipt["boot"] != self.boot or receipt["status"] not in RULESET_PENDING:
+            raise RuntimeError("No pending original ruleset for this boot")
+        self._write_ruleset_receipt({**receipt, "status": "restored", "readback": {"stage": banner, "rules": hazards}})
+
+    def recover_ruleset(self, failure):
+        receipt = self._read_ruleset_receipt()
+        if receipt is None or receipt["status"] not in RULESET_PENDING:
+            return False
+        original = receipt["original"]
+        steps = (f"On the controller, return to local Smash Rules, highlight {original['preset']!r}, press X to edit it, "
+                 f"set {original['style']} {original['stocks']}, time {original['clock']} and Advanced Rules "
+                 f"Stage Hazards {original['hazards']}. Select Save and confirm its unchanged name. "
+                 f"Reopen the preset to check the saved values, then return its stage cursor to "
+                 f"{original['stage']} ({original['form']}).")
+        self.recovering = True
+        self.boot = receipt["boot"]
+        self.original.update(original)
+        self.rules_focus = receipt.get("focus")
+        try:
+            if not isinstance(self.rules_focus, dict) or self.rules_focus.get("label") != original["preset"]:
+                raise RuntimeError("Ruleset recovery receipt has no matching original native preset focus")
+            self._begin(cap=180)
+            current = self._read("stage_select", "rules")
+            self._restore_rules(current, recovery=True)
+        except Exception as error:
+            message = f"ruleset NOT restored. Original values {json.dumps(original, sort_keys=True)}. {steps}"
+            self._write_ruleset_receipt({**receipt, "status": "not_restored", "failure": repr(failure),
+                                         "recovery_error": repr(error), "message": message})
+            raise RuntimeError(f"{message} Recovery: {error!r}. Original row failure: {failure!r}") from failure
+        finally:
+            self.recovering = False
+        return True
+
+    def _ui(self, io, screens, *, after=None, ready=False, rule_editor=False, qualified_menu=False):
         until = min(self.end, time.monotonic() + 15)
         while time.monotonic() < until:
             self.ctx.check_stop()
@@ -129,6 +199,17 @@ class LocalSmashRoute:
                 continue
             if v["screen"] != "unknown" and v.get("observation.active") != "yes":
                 continue
+            if rule_editor:
+                # Native ownership is reported in the chooser, then disappears inside the editor.
+                # Editor input also requires a separate attended witness of the current editor view.
+                if (v["screen"] != "rules" or v.get("screen.context") != "smash"
+                        or v.get("focus.source") != "unknown"
+                        or v.get("input.owner") != "unknown" or v.get("dialog") != "unknown"):
+                    continue
+            elif (self.recovering or qualified_menu) and v["screen"] in ("rules", "stage_select") and (
+                    v.get("screen.context") != "smash" or v.get("input.owner") != "native"
+                    or v.get("dialog") != "none"):
+                continue
             return data
         raise RuntimeError(f"Did not observe {screens} on this boot")
 
@@ -149,7 +230,22 @@ class LocalSmashRoute:
             raise RuntimeError("Unexpected tile provider")
         return {k: tile.values[k] for k in TILES if tile.values.get(k) not in (None, "", "unknown")}
 
-    def _challenge(self, name, screens, actions, expected, *, navigation=(), tile_use=None, on_pre_start=None):
+    def _preset_focus(self, data):
+        v = data.values
+        label, index, focus_id = (v.get("focus.label"), v.get("focus.index"), v.get("focus.id", ""))
+        if (v.get("screen") != "rules" or v.get("screen.context") != "smash"
+                or v.get("focus.source") != "native" or v.get("input.owner") != "native"
+                or v.get("dialog") != "none" or not focus_id.startswith("ruleset_")
+                or label in (None, "", "unknown") or re.fullmatch(r"[0-9]+", index or "") is None):
+            raise RuntimeError("Expected the positively identified native local Smash Rules chooser")
+        # The native id is derived from the title. The active scroll index distinguishes same-title rows.
+        focus = {"id": focus_id, "index": index, "label": label}
+        if self.rules_focus is not None and focus != self.rules_focus:
+            raise RuntimeError("The focused native Rules preset differs from the witnessed original")
+        return focus
+
+    def _challenge(self, name, screens, actions, expected, *, navigation=(), tile_use=None,
+                   on_pre_start=None, preset_focus=False, rule_editor=False):
         """A reply with no witness permits one listed movement; a witness resolves the checkpoint."""
         ready = name == "ready-local-seats"
         retry = tile_use == "ready-retry"
@@ -157,7 +253,17 @@ class LocalSmashRoute:
         try:
             while self.n < self.limit and time.monotonic() < self.end:
                 self.n += 1
-                before = self._ui(io, screens, ready=ready)
+                ui_options = {"ready": ready}
+                if rule_editor:
+                    ui_options["rule_editor"] = True
+                if preset_focus:
+                    ui_options["qualified_menu"] = True
+                before = self._ui(io, screens, **ui_options)
+                required = expected
+                if preset_focus:
+                    required = {**expected, "preset": self._preset_focus(before)["label"]}
+                if rule_editor:
+                    required = {**expected, **RULE_EDITOR_FACTS}
                 tiles = self._tile(io, before, ready=ready)
                 if retry:
                     if (before.values.get("screen.context") != "smash" or before.values.get("input.owner") != "native"
@@ -171,8 +277,10 @@ class LocalSmashRoute:
                 with shot.open("rb") as stream:
                     sha = hashlib.file_digest(stream, "sha256").hexdigest()
                 request = {"id":uuid.uuid4().hex, "index":self.n, "still":shot.name, "sha256":sha,
-                           "ui":sample(before), "tile":tiles, "witness":name, "required_facts":expected,
+                           "ui":sample(before), "tile":tiles, "witness":name, "required_facts":required,
                            "witness_actions":actions, "navigation_actions":navigation}
+                if rule_editor:
+                    request["navigation_facts"] = RULE_EDITOR_FACTS
                 routes._save(self.ctx, f"stock-observation-{self.n:02d}", request)
                 reply = self.folder / f"stock-response-{self.n:02d}.json"
                 until = min(self.end, time.monotonic() + 32)
@@ -184,10 +292,11 @@ class LocalSmashRoute:
                 answer = json.loads(reply.read_bytes())
                 witnessed = answer.get("witness") == name
                 facts = confirm_answer(request, answer, actions if witnessed else navigation,
-                                       name if witnessed else None, expected if witnessed else {})
+                                       name if witnessed else None,
+                                       required if witnessed else request.get("navigation_facts", {}))
                 if ready and witnessed:
                     self.ready_seats = {key: facts[key] for key in ("p1", "cpu", "cpu_level") if key in facts}
-                recheck = self._ui(io, screens, after=before, ready=ready)
+                recheck = self._ui(io, screens, after=before, **ui_options)
                 if any(before.values.get(k) != recheck.values.get(k) for k in FIELDS):
                     raise RuntimeError("Stock UI changed after the still; input withheld")
                 fresh_tiles = self._tile(io, recheck, ready=ready)
@@ -222,15 +331,15 @@ class LocalSmashRoute:
                         self._reserve(recheck.clock[0], "start", intent)
                     self.ctx.press(key, 105)
                 if witnessed:
-                    return facts
+                    return {key: facts[key] for key in expected}
             raise RuntimeError(f"Attended navigation did not reach {name}")
         finally:
             io.cursor.close()
 
-    def _read(self, *screens):
+    def _read(self, *screens, qualified_menu=False):
         io = routes.BridgePickerIO(self.ctx)
         try:
-            return self._ui(io, screens)
+            return self._ui(io, screens, qualified_menu=qualified_menu)
         finally:
             io.cursor.close()
 
@@ -288,35 +397,39 @@ class LocalSmashRoute:
         self.cue("confirm-prefilled-preset")
         self.ctx.press("plus", 110)
 
-    def _rules(self, first):
+    def _rules(self, first, *, recovery=False):
         phase = "edit" if first else "restore"
-        state = self._read("rules")
-        label = state.values.get("focus.label") if state.values.get("focus.id", "").startswith("ruleset_") else None
-        expected = self.original.get("preset") or (label if label not in ("unknown", "") else None)
-        preset = self._challenge(phase+"-preset", ("rules",), ("x",), {"preset":expected, "style":"Stock",
-                                 "stocks":3 if first else 1, "clock":self.original.get("clock")}, navigation=("observe",))
+        state = self._read("rules", qualified_menu=True)
+        label = self._preset_focus(state)["label"]
+        fields = {"preset": label, "style": "Stock", "clock": self.original["clock"]}
+        if not recovery:
+            fields["stocks"] = 3 if first else 1
+        preset = self._challenge(phase+"-preset", ("rules",), ("x",), fields,
+                                 navigation=("observe",), preset_focus=True)
         if first:
             self.original.update(preset)
         if first:
             # Read the untouched switch before changing any value. A only opens Edit or Advanced Rules.
             before = self._challenge("original-stage-hazards", ("rules",), ("observe",), {"hazards":None},
-                                     navigation=("up","down","a","b","observe"))
+                                     navigation=("up","down","a","b","observe"), rule_editor=True)
             if before["hazards"] not in ("On", "Off"):
                 raise RuntimeError("Original Stage Hazards must be read as On or Off")
             self.original.update(before)
+            self._reserve_ruleset()
         desired = "On" if first else self.original["hazards"]
         self._challenge(phase+"-hazards", ("rules",), ("observe",), {"hazards":desired},
-                        navigation=RULE_KEYS+("observe",))
+                        navigation=RULE_KEYS+("observe",), rule_editor=True)
         count = 1 if first else 3
         self._challenge(phase+"-stock", ("rules",), ("observe",), {"style":"Stock","stocks":count,"clock":preset["clock"]},
-                        navigation=RULE_KEYS+("observe",))
+                        navigation=RULE_KEYS+("observe",), rule_editor=True)
         self._challenge(phase+"-save", ("rules",), ("a",), {"focus":"Save"},
-                        navigation=("up","down","left","right","b","observe"))
+                        navigation=("up","down","left","right","b","observe"), rule_editor=True)
         self._keyboard(preset["preset"])
-        next_screen = self._read("rules", "stage_select").values["screen"]
+        next_screen = self._read("rules", "stage_select", qualified_menu=True).values["screen"]
         if next_screen == "rules":
             self._challenge(phase+"-select-saved-preset", ("rules",), ("a",),
-                            {"preset":preset["preset"],"stocks":count,"clock":preset["clock"]}, navigation=("observe",))
+                            {"preset":preset["preset"],"stocks":count,"clock":preset["clock"]},
+                            navigation=("observe",), preset_focus=True)
 
     def _marker(self, boot, action):
         # A different row output can still address this same claimed guest and bout.
@@ -357,11 +470,14 @@ class LocalSmashRoute:
         self._begin()
         if first:
             self._from_main()
-            self._rules(True)
-            baseline = self._challenge("original-stage-cursor", ("stage_select",), ("observe",),
+            self.rules_focus = self._preset_focus(self._read("rules", qualified_menu=True))
+            original = self._challenge("original-preset-for-stage", ("rules",), ("a",),
+                                       {"preset":None, "style":"Stock", "stocks":3, "clock":None},
+                                       navigation=("observe",), preset_focus=True)
+            baseline = self._challenge("original-stage-cursor", ("stage_select",), ("b",),
                                        {"stage":None,"form":None}, navigation=("observe",), tile_use="stage")
-            self.original.update(baseline)
-            routes._save(self.ctx, "original-local-smash-settings", self.original)
+            self.original.update({**original, **baseline})
+            self._rules(True)
         self._challenge("one-stock-smashville", ("stage_select",), ("a",),
                         {"stage":"Smashville","form":"normal","stocks":1,"clock":self.original["clock"]},
                         navigation=("up","down","left","right","x","observe","stick-left","stick-right","stick-up","stick-down"),
@@ -401,23 +517,39 @@ class LocalSmashRoute:
         return routes._save(self.ctx, "local-smash-result-"+str(len(self.winners)),
                             {"winner":winner,"stage_select":sample(stage),"fighters":self.pair})
 
-    def restore(self):
-        if self.winners != [1, 0]:
-            raise RuntimeError("Restore requires both attended Results and the returned stage picker")
-        self._begin()
-        self._challenge("back-to-rules", ("stage_select",), ("b",),
-                        {"stocks":1,"clock":self.original["clock"]}, navigation=("observe",))
-        self._rules(False)
-        self._challenge("restored-three-stock-banner", ("stage_select",), ("b",),
+    def _restore_rules(self, current, *, recovery=False):
+        if current.values["screen"] == "stage_select":
+            expected = {"clock": self.original["clock"]}
+            if not recovery:
+                expected["stocks"] = 1
+            self._challenge("back-to-rules", ("stage_select",), ("b",), expected, navigation=("observe",))
+        else:
+            self._preset_focus(current)
+        if recovery:
+            self._rules(False, recovery=True)
+        else:
+            self._rules(False)
+        banner = self._challenge("restored-three-stock-banner", ("stage_select",), ("b",),
                         {"stocks":3, "clock":self.original["clock"], "stage":self.original["stage"],
                          "form":self.original["form"]}, navigation=("up","down","left","right","x",
                          "stick-left","stick-right","stick-up","stick-down","observe"), tile_use="stage")
         self._challenge("reopen-restored-preset", ("rules",), ("x",),
-                        {"preset":self.original["preset"],"stocks":3}, navigation=("observe",))
-        self._challenge("restored-persisted-hazards", ("rules",), ("observe",),
-                        {"hazards":self.original["hazards"]}, navigation=("up","down","a","b","observe"))
+                        {"preset":self.original["preset"],"stocks":3, "clock":self.original["clock"]},
+                        navigation=("observe",), preset_focus=True)
+        hazards = self._challenge("restored-persisted-hazards", ("rules",), ("observe",),
+                        {"hazards":self.original["hazards"]}, navigation=("up","down","a","b","observe"),
+                        rule_editor=True)
+        self._mark_ruleset_restored(banner, hazards)
+
+    def restore(self):
+        if self.winners != [1, 0]:
+            raise RuntimeError("Restore requires both attended Results and the returned stage picker")
+        self._begin()
+        self._restore_rules(self._read("stage_select"))
+        self._challenge("exit-restored-editor", ("rules",), ("b",), {},
+                        navigation=("b","observe"), rule_editor=True)
         self._challenge("leave-restored-rules", ("rules",), ("b",), {"preset":self.original["preset"],"stocks":3},
-                        navigation=("b","observe"))
+                        navigation=("observe",), preset_focus=True)
         current = self._read("main_menu")
         if current.values.get("screen.layer") == "submenu":
             if (current.values.get("screen.tab") != "smash" or current.values.get("input.owner") != "native"

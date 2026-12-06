@@ -68,8 +68,10 @@ class LocalSmashTests(unittest.TestCase):
         nav.winners = [1,0]
         nav.original = {"preset":"Stock rules","clock":"7:00","hazards":"Off","stage":"Battlefield","form":"normal"}
         top = Mock(values={"screen.layer":"top"}, clock=("0x123", 80, 90))
+        stage = Mock(values={"screen":"stage_select"})
         with patch.object(nav, "_challenge") as challenge, patch.object(nav, "_rules") as rules, \
-                patch.object(nav, "_read", return_value=top), patch.object(nav, "_ui", return_value=top), \
+                patch.object(nav, "_mark_ruleset_restored"), \
+                patch.object(nav, "_read", side_effect=[stage,top]), patch.object(nav, "_ui", return_value=top), \
                 patch.object(route.routes, "_main_top", return_value=True), patch.object(route.routes, "BridgePickerIO"), \
                 patch.object(route.routes, "_save", side_effect=lambda ctx, key, value: value):
             result = nav.restore()

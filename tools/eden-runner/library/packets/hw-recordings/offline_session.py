@@ -195,6 +195,22 @@ def guard_trials(ctx, start, cue, observer, predicate, boot, next_film):
 
 def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inventory=None, load_proof=None, load_counter=None,
         on_ready_timeout=None, guard_evidence=None):
+    route = LocalSmashRoute(ctx, lambda *args, **kwargs: None)
+    interrupted = RuntimeError("previous ordinary Smash row ended before ruleset checkout")
+    if route.recover_ruleset(interrupted):
+        raise RuntimeError("Previous ordinary Smash ruleset restored; the interrupted row remains failed") from interrupted
+    try:
+        return _run(ctx, route, on_match_start, on_pre_start, on_guard_sample, inventory, load_proof,
+                    load_counter, on_ready_timeout, guard_evidence)
+    except BaseException as failure:
+        # Requalify the current screen and check the stop signal before any recovery pad input.
+        route.cue = lambda *args, **kwargs: None
+        route.recover_ruleset(failure)
+        raise
+
+
+def _run(ctx, route, on_match_start, on_pre_start, on_guard_sample, inventory, load_proof, load_counter,
+         on_ready_timeout, guard_evidence):
     original = inventory(ctx) if callable(inventory) else inventory
     paths = take_paths(ctx, index_state(ctx), original)
     before = armed_library(ctx, paths)
@@ -218,17 +234,18 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
         start_count = release_load.sample(load_counter(ctx))
         release_load.delta(control["after"], start_count)
     notes = []
-    route = None
+    loss_takes = {}
     for bout, loser in ((1, 0), (2, 1)):
         with ExitStack() as films:
-            cue = films.enter_context(take(ctx, f"ordinary-smash-bout-{bout}", 595))
+            movie = f"ordinary-smash-bout-{bout}"
+            cue = films.enter_context(take(ctx, movie, 595))
 
             def next_film():
+                nonlocal movie
                 films.close()
-                return films.enter_context(take(ctx, "ordinary-smash-guard-2-and-ko", 595))
+                movie = "ordinary-smash-guard-2-and-ko"
+                return films.enter_context(take(ctx, movie, 595))
 
-            if route is None:
-                route = LocalSmashRoute(ctx, cue)
             route.cue = cue
             def before_plus(css):
                 if on_pre_start:
@@ -263,9 +280,11 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
             quiet = observe(ctx, "tr.menu", {}, quiet)
             require_quiet(quiet.values)
             finish = fight(ctx, initial, loser, routes.gameplay_button(ctx, "attack"), sample_quiet)
+            loss = "p1-lost-stock" if loser == 0 else "cpu-lost-stock"
+            cue(loss)
+            loss_takes[loss] = movie
             position = post_ko_landing(ctx, finish, landing)
             sample_quiet(finish)
-            cue("p1-lost-stock" if loser == 0 else "cpu-lost-stock", still=True)
         with take(ctx, f"ordinary-smash-results-{bout}", 415) as cue:
             route.cue = cue
             result = route.results(1 - loser)
@@ -288,5 +307,6 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
         route.cue = cue
         restored = route.restore()
     return save(ctx, "ordinary-smash-session-gate", {"bouts": notes, "restored": restored, "library": before,
+                "visual_film_takes": loss_takes,
                 "release_trace": "same counter as the positive Load" if start_count else "not exported on the physical console",
                 "film_review": "Read the unobstructed native HUD at both stock losses and check for a practice strip or notice."})

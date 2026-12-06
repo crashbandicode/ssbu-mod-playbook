@@ -86,6 +86,7 @@ class StockTests(unittest.TestCase):
             replace("observe", return_value=Mock(values=dict(row.QUIET), clock=("boot", 0, 7)))
             films = replace("take", side_effect=lambda *args: nullcontext(Mock()))
             route = replace("LocalSmashRoute").return_value
+            route.recover_ruleset.return_value = False
             route.enter.side_effect = [frame(10), frame(51)]
             route.results.side_effect = ["cpu won", "p1 won"]
             route.restore.return_value = "main"
@@ -109,7 +110,16 @@ class StockTests(unittest.TestCase):
             route.restore.assert_called_once()
             self.assertEqual(result["restored"], "main")
             self.assertEqual(len(films.call_args_list), 5)
+            self.assertEqual(result["visual_film_takes"], {"p1-lost-stock": "ordinary-smash-bout-1",
+                                                          "cpu-lost-stock": "ordinary-smash-bout-2"})
             self.assertTrue(all(c.args[2] <= film.NATIVE_MP4_MAX_SECONDS for c in films.call_args_list))
+            route.enter.side_effect = [frame(10), frame(51)]
+            route.results.side_effect = ["cpu won", "p1 won"]
+            attack.side_effect = [frame(25, (0, 1)), frame(67, (1, 0))]
+            with patch.object(row, "guard_trials", side_effect=lambda *args: args[-1]()):
+                extended = row.run(ctx, load_proof=proof)
+            self.assertEqual(extended["visual_film_takes"], {"p1-lost-stock": "ordinary-smash-guard-2-and-ko",
+                                                            "cpu-lost-stock": "ordinary-smash-bout-2"})
             proof["before"]["bound_save"] = "other"
             with self.assertRaisesRegex(RuntimeError, "same bound save"):
                 row.run(ctx, load_proof=proof)

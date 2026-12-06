@@ -223,7 +223,11 @@
           "check": true
         }
       ],
-      "outcome": "visual"
+      "outcome": "visual",
+      "visual_film_cues": [
+        "p1-lost-stock",
+        "cpu-lost-stock"
+      ]
     }
   ],
   "setup": [

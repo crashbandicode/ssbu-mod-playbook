@@ -104,6 +104,20 @@ class NativeRecorder:
         raise RuntimeError(f'1080p capture exceeded its limit: {self.output}')
 
 
+def extract_still(path, seconds):
+    """Decode the original movie at one registered cue as a PNG."""
+    command = [str(ffmpeg_path()), '-nostdin', '-hide_banner', '-loglevel', 'error',
+               '-ss', str(seconds), '-i', str(path), '-map', '0:v:0', '-frames:v', '1',
+               '-threads', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1']
+    try:
+        result = subprocess.run(command, capture_output=True, check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f'ffmpeg could not decode the film cue: {error}') from error
+    if not result.stdout.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise RuntimeError('ffmpeg produced no PNG at the registered film cue')
+    return result.stdout
+
+
 def film_probe(path, ffmpeg=None, timeout=600):
     path = Path(path)
     command = [str(ffmpeg or ffmpeg_path()), '-nostdin', '-hide_banner', '-loglevel', 'error', '-i', str(path),
