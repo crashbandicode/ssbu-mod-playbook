@@ -32,20 +32,28 @@ def root_row(ctx, name):
     return menu(ctx, open=1, page="fighters_stages", depth=0, row_id=name)
 
 
+def menu_tap(ctx, before, button, **fields):
+    ack = int(before["ack"]) + 1
+    touch(ctx, button)
+    return menu(ctx, **fields, ack=ack, **{"ack.result": "handled"})
+
+
 def open_grid(ctx, row):
-    root_row(ctx, row)
-    touch(ctx, "a")
-    return menu(ctx, open=1, page="fighters_stages", depth=1)
+    before = root_row(ctx, row)
+    return menu_tap(ctx, before, "a", open=1, page="fighters_stages", depth=1)
 
 
-def cell(ctx, target):
+def cell(ctx, target, *, current=None):
+    if current is None:
+        current = menu(ctx, open=1, page="fighters_stages", depth=1)
+
     def move(direction):
-        touch(ctx, direction)
-        return int(menu(ctx, open=1, depth=1)["editor.sel"])
+        nonlocal current
+        current = menu_tap(ctx, current, direction, open=1, page="fighters_stages", depth=1)
+        return int(current["editor.sel"])
 
-    start = int(menu(ctx, open=1, depth=1)["editor.sel"])
-    routes.tr_grid_walk(start, target, move)
-    return menu(ctx, open=1, depth=1, **{"editor.sel": target})
+    routes.tr_grid_walk(int(current["editor.sel"]), target, move)
+    return current
 
 
 def pick_grid(ctx, seat, tile):
@@ -54,8 +62,8 @@ def pick_grid(ctx, seat, tile):
 
 
 def close_grid(ctx):
-    touch(ctx, "b")
-    menu(ctx, open=1, depth=0)
+    before = menu(ctx, open=1, page="fighters_stages", depth=1)
+    menu_tap(ctx, before, "b", open=1, page="fighters_stages", depth=0)
     routes.tr_close(ctx)
 
 
@@ -300,19 +308,19 @@ def names(packed):
 
 
 def roster_grid(ctx, seat):
-    open_grid(ctx, "player_roster")
+    before = open_grid(ctx, "player_roster")
     if seat == 1:
-        touch(ctx, "zr")
-        menu(ctx, open=1, depth=1)
+        return menu_tap(ctx, before, "zr", open=1, page="fighters_stages", depth=1)
+    return before
 
 
 def modify_list(ctx, seat, operations):
-    roster_grid(ctx, seat)
+    current = roster_grid(ctx, seat)
     for button, name in operations:
         target = 86 if name == "All" else routes.fighter_entry(name)["tile"]
-        cell(ctx, target)
-        touch(ctx, button)
-        menu(ctx, open=1, depth=1, **{"editor.sel": target})
+        current = cell(ctx, target, current=current)
+        current = menu_tap(ctx, current, button, open=1, page="fighters_stages", depth=1,
+                           **{"editor.sel": target})
     close_grid(ctx)
 
 
@@ -330,22 +338,55 @@ def set_list(ctx, seat, choices):
 
 def restore_lists(ctx, baseline):
     original = json.loads(baseline)["menu"]
-    root_row(ctx, "player_roster")
-    touch(ctx, "y")  # restores the saved defaults, preserving implicit costume slots
-    routes.tr_close(ctx)
-    for seat, key in enumerate(ROLE_ROSTERS):
-        current = json.loads(settings(ctx))["menu"][key]
-        if current == original[key]:
-            continue
-        old, wanted = names(current), names(original[key])
-        # Retain the default prefix in its stored representation whenever possible.
-        kept = [name for name in old if name in wanted]
-        if old != ["All"] and kept and kept == wanted[:len(kept)]:
-            edits = [("r", name) for name in old if name not in kept]
-            edits.extend(("a", name) for name in wanted[len(kept):])
+    saved = json.loads(settings(ctx))
+    current = saved["menu"]
+    changed = [seat for seat, key in enumerate(ROLE_ROSTERS) if current[key] != original[key]]
+    if not changed:
+        return
+    catalog = routes.tables()["roster_catalog"]
+    rank_end = 1 + len(catalog)
+    factory = [1] + [0] * (2 * len(catalog))
+    defaults = saved.get("defaults_menu", {})
+    if all(defaults.get(key, factory) == original[key] for key in ROLE_ROSTERS):
+        before = root_row(ctx, "player_roster")
+        # The native Y action resets both packed rosters. Only use it when both targets are the entry bytes.
+        menu_tap(ctx, before, "y", open=1, page="fighters_stages", depth=0, row_id="player_roster")
+        routes.tr_close(ctx)
+    else:
+        # Plan all edits before opening a role. All can retain shared actor starts and costume bytes.
+        plans = []
+        for seat in changed:
+            key = ROLE_ROSTERS[seat]
+            old, wanted = names(current[key]), names(original[key])
+            kept = [name for name in old if name in wanted]
+            if old != ["All"] and kept and kept == wanted[:len(kept)]:
+                edits = [("r", name) for name in old if name not in kept]
+                additions = wanted[len(kept):]
+            else:
+                kept, edits = [], [("a", "All")]
+                additions = wanted if wanted != ["All"] else []
+
+            shared = {36, 37, 38, 90, 91}
+            safe = True
+            for index, fighter in enumerate(catalog):
+                name, kind = fighter["name"], fighter["kind"]
+                before_form = current[key][rank_end + index]
+                wanted_form = original[key][rank_end + index]
+                if wanted == ["All"]:
+                    safe &= not (kind in shared and (current[key][index + 1] or original[key][index + 1]))
+                    safe &= before_form == wanted_form
+                elif name in kept:
+                    safe &= kind not in shared and before_form == wanted_form
+                elif name in additions:
+                    # Confirming a costume tile with no saved preview stores explicit group one.
+                    safe &= kind not in shared and (before_form or int(kind in routes.ROSTER_FORM_COUNTS)) == wanted_form
+                elif name in old and edits[0][0] == "r":
+                    safe &= kind not in shared
+            if not safe:
+                raise RuntimeError(f"Cannot restore exact {key} through this grid without resetting the other role")
+            plans.append((seat, [*edits, *(("a", name) for name in additions)]))
+        for seat, edits in plans:
             modify_list(ctx, seat, edits)
-        else:
-            set_list(ctx, seat, wanted)
     after = json.loads(settings(ctx))["menu"]
     if any(after[key] != original[key] for key in ROLE_ROSTERS):
         raise RuntimeError("The two ranked cycle lists and stored forms did not return to baseline")
