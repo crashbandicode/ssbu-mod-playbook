@@ -177,7 +177,7 @@ class PilotRecordingFootprintTests(TestCase):
                 aux = self.sd / path
                 aux.write_bytes(b"inherited live bytes")
                 try:
-                    with self.assertRaisesRegex(RuntimeError, "exists before Record"):
+                    with self.assertRaisesRegex(RuntimeError, "exists before pad action|Native recording names differ"):
                         self.reserve()
                     self.assertFalse(rows.batch.journal(self.ctx).exists())
                     self.assertEqual(aux.read_bytes(), b"inherited live bytes")
@@ -188,7 +188,7 @@ class PilotRecordingFootprintTests(TestCase):
         for path in self.auxiliaries:
             with self.subTest(path=path):
                 self.baseline({path: b"original bytes"})
-                with self.assertRaisesRegex(RuntimeError, "inherited or previously reserved"):
+                with self.assertRaisesRegex(RuntimeError, "inherited or previously reserved|Native recording names differ"):
                     self.reserve()
                 self.assertFalse(rows.batch.journal(self.ctx).exists())
 
@@ -199,6 +199,14 @@ class PilotRecordingFootprintTests(TestCase):
             self.reserve()
         self.assertFalse(rows.batch.journal(self.ctx).exists())
         self.assertTrue(unexpected.is_file())
+
+    def test_pilot_does_not_adopt_an_index_created_after_checkout(self):
+        index = b'{"active":{}}'
+        (self.sd / "recording-index.json").write_bytes(index)
+        with self.assertRaisesRegex(RuntimeError, "differs from the baseline"):
+            self.reserve(index)
+        self.assertFalse(rows.batch.journal(self.ctx).exists())
+        self.assertEqual((self.sd / "recording-index.json").read_bytes(), index)
 
     def test_an_unrelated_inherited_macro_backup_cannot_be_recovered_by_record(self):
         path = "macros/another-macro.json.bak"

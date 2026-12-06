@@ -11,13 +11,13 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from console_fixtures import declared_path
 import deluxe_picture
 import physical_bridge
 import pilot_picture_b4
 import routes
 
 import recording_batch as batch
+from record_placement import confirm_index, index_doc
 from hw_recordings import file_bytes, menu, pair, read, save, set_role, take, training
 from record_take import output_ids, set_popup_role
 from recording_inputs import temporary_option
@@ -26,8 +26,8 @@ from recording_inputs import temporary_option
 CAPTURE = "record-pilot-capture"
 REFUSAL = "record-pilot-play-refusal"
 NOTICE = "P1 is controlled by an AI: Play on Player 1 is off"
-QUICK_RESET = ("Not proven: the known route uses Online Quickplay Waiting practice, which this run never enters. "
-               "Needs an operator hand test or a native operation-CPU witness in a local mode.")
+QUICK_RESET = ("Not proven: the only known route is an online match, which automated runs never enter; "
+               "needs the operator’s hand test or a native operation-CPU witness in a local mode.")
 PILOT_INI = "ultimate/ssbu-cpu-pilot/config.ini"
 RECORDING_ROOT = "ultimate/TrainingRooms"
 RECORDING_INDEX = "recording-index.json"
@@ -343,30 +343,12 @@ def _reserve_capture(ctx, profile, token, paths, originals, first_index):
             or originals != {name: stamp["sha256"] for name, stamp in initial["files"].items()}):
         raise RuntimeError("Pilot recording inventory disagrees with the owned fixture checkout")
 
-    # The released writer appends these suffixes to the complete primary filename,
-    # including the binary position track. A successful transaction can unlink an
-    # existing .bak and opening .tmp truncates it, so both must be absent.
-    auxiliaries = [declared_path(path + suffix) for path in (*paths, RECORDING_INDEX)
-                   for suffix in (".tmp", ".bak")]
-    reserved = batch.load(ctx)["files"]
-    owned = batch.shared_owners(ctx)
-    known = originals.keys() | reserved.keys() | owned.keys() | initial.get("directories", {}).keys()
-    for path in (*paths, *auxiliaries):
-        if path in known:
-            raise RuntimeError(f"Recording would overlap an inherited or previously reserved path: {path}")
-        if _sd_file(profile, f"{RECORDING_ROOT}/{path}").exists(follow_symlinks=False):
-            raise RuntimeError(f"Planned recording path exists before Record: {path}")
-    _verify_capture_catalog(profile, originals.keys() | owned.keys())
+    _verify_capture_catalog(profile, originals.keys() | batch.shared_owners(ctx).keys())
     if _regular_bytes(_sd_file(profile, f"{RECORDING_ROOT}/{RECORDING_INDEX}")) != first_index:
         raise RuntimeError("Recording index changed before Record")
 
     outputs = paths if first_index is not None else [*paths, RECORDING_INDEX]
     batch.reserve(ctx, CAPTURE, outputs, originals)
-    journal = batch.load(ctx)
-    files = journal["files"]
-    files.setdefault(RECORDING_INDEX, {"row": CAPTURE, "state": "reserved", "restore": "baseline"})
-    files.update({path: {"row": CAPTURE, "state": "reserved", "restore": "remove-owned"} for path in auxiliaries})
-    batch.write(ctx, journal)
     return outputs
 
 
@@ -395,6 +377,7 @@ def capture(ctx):
         try:
             with take(ctx, CAPTURE, 100) as cue, _pilot_control(ctx, cue, profile, token, CAPTURE, boot):
                 cue("Record P1 with the game pad otherwise released")
+                batch.reserve(ctx, CAPTURE, outputs, originals)
                 try:
                     ctx.play("record-player")
                     active = menu(ctx, **{"recording.capture.role": "player", "recording.indicator": "player"})
@@ -424,7 +407,7 @@ def capture(ctx):
     payloads = batch.readback(ctx, outputs)
     macro = json.loads(payloads[paths[0]])
     start_save = json.loads(payloads[paths[2]])
-    observed = batch.index_receipt(ctx, CAPTURE)
+    observed = confirm_index(ctx, index_doc(first_index), recording=(key, start), label=CAPTURE)
     after = observed["active"]
     if (after.get("player") != key or after.get("cpu") != before.get("cpu")
             or macro["start_save"] != start or not payloads[paths[1]]

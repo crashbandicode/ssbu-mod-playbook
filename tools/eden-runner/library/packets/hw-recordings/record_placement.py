@@ -119,7 +119,7 @@ def apply_index_uses(expected, actual, updates):
         expected["hot"][kind] = sorted(uses, key=lambda item: (-uses[item], item))[:5]
 
 
-def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False, restore=None):
+def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False, restore=None, label=ROW):
     raw = file_bytes(ctx, batch.INDEX, missing=True)
     if raw is None:
         raise RuntimeError("No recording index after the native placement action")
@@ -146,7 +146,7 @@ def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False,
     apply_index_uses(expected, current, updates)
     if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise RuntimeError("Recording index changed outside the qualified placement action")
-    batch.index_receipt(ctx, ROW, expected=raw)
+    return batch.index_receipt(ctx, label, expected=raw)
 
 
 def restore_active(ctx, key, original, *, io, anchor, start=None):
