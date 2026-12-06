@@ -22,12 +22,23 @@ def change(ctx, seat, name, other_kind):
     return roster.settled(ctx, [fighter["kind"], other_kind] if seat == 0 else [other_kind, fighter["kind"]])
 
 
-def new_name(ctx, folder, prefix):
-    occupied = set(batch.originals(ctx)) | set(batch.shared_owners(ctx))
+def new_name(ctx, folder, prefix, *, library=None):
+    occupied = {**batch.originals(ctx), **batch.shared_owners(ctx)}
+    if library is None:
+        library = {}
+        for path, digest in occupied.items():
+            if path.startswith(folder + "/") and path.endswith(".json"):
+                raw = file_bytes(ctx, path)
+                if hashlib.sha256(raw).hexdigest() != digest:
+                    raise RuntimeError("Recording library file changed since admission: " + path)
+                library[Path(path).stem] = json.loads(raw)
+    names = {file["name"] for file in library.values()}
     number = 1
-    while any(f"{folder}/{prefix}-{number}{ext}" in occupied for ext in (".json", ".json.bak")):
+    while True:
+        name = f"{prefix}-{number}"
+        if name not in names and all(f"{folder}/{name}{ext}" not in occupied for ext in (".json", ".json.bak")):
+            return name
         number += 1
-    return f"{prefix}-{number}"
 
 
 def positive_contact(ctx, attack, segment):
