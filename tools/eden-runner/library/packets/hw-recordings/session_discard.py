@@ -116,8 +116,9 @@ def coordinates(bodies):
     return [(float(bodies[seat]["x"]), float(bodies[seat]["y"])) for seat in (0, 1)]
 
 
-def poses(ctx):
-    return coordinates(pair(ctx)["positions"])
+def fresh_pair(sample, previous):
+    return (sample["frame"] > previous["frame"] and all(
+        int(sample["positions"][i]["frame"]) > int(previous["positions"][i]["frame"]) for i in (0, 1)))
 
 
 def settled_pose(ctx):
@@ -140,12 +141,12 @@ def pose_matches(actual, expected):
                for a, b in zip(pair_a, pair_b, strict=True))
 
 
-def await_pose(ctx, expected):
+def await_pose(ctx, expected, previous):
     end = time.monotonic() + 8
     while time.monotonic() < end:
         ctx.check_stop()
-        actual = poses(ctx)
-        if pose_matches(actual, expected):
+        actual = pair(ctx)
+        if fresh_pair(actual, previous) and pose_matches(coordinates(actual["positions"]), expected):
             return actual
     raise RuntimeError(f"Both grounded fighters did not reach {expected}; last observed {actual}")
 
@@ -167,30 +168,40 @@ def bound_pair(ctx, boot, key, inventory, proof):
     return actors
 
 
-def accepted_placement(ctx, saved):
-    """Fence the actual external Load; both native placements must match the bound file."""
-    cursor = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
-    placed = {}
-    lines = []
-    def receive(line):
-        if "state costume" in line:
-            raise RuntimeError("Costume restore observed during the ordinary Load control")
-        found = re.search(r"\[TrainingRooms\] state placed entry=([01]) x=(\S+) y=(\S+) lr=(-?[0-9.]+)", line)
-        if found:
-            seat = int(found[1])
-            actor = saved[("player", "cpu")[seat]]
-            pose = dict(zip(("x", "y", "lr"), found.groups()[1:], strict=True))
-            if any(not same_f32(value, actor[key]) for key,value in pose.items()):
-                raise RuntimeError("Accepted placement differs from the native bound save")
-            placed[seat] = pose
-            lines.append(found[0])
-        return placed if len(placed) == 2 else None
-    try:
-        digest = routes.play(ctx, "tr-load")
-        routes._wait_bridge_lines(ctx, cursor, time.monotonic()+10, receive, "both accepted external Load placements")
-        return {"chord":"tr-load", "sha256":digest, "line":lines[-1], "lines":lines, "placed":placed}
-    finally:
-        cursor.close()
+def accepted_placement(ctx, saved, *, boot, trace_witness=None):
+    """Observe a manually dispatched Load from two displaced bodies to the saved native poses."""
+    screen = {"screen": "training", "input.owner": "native"}
+    if observe(ctx, "ssbu.ui", screen).clock[0] != boot:
+        raise RuntimeError("Load input belongs to another boot")
+    before = pair(ctx)
+    actors = [saved[name] for name in ("player", "cpu")]
+    for seat, actor in enumerate(actors):
+        body = before["positions"][seat]
+        if int(body["kind"]) != actor["fighter_kind"] or all(
+                same_f32(body[key], actor[key]) for key in ("x", "y")):
+            raise RuntimeError(f"Seat {seat} must be its displaced saved fighter before manual Load: {body}")
+
+    chord = routes.play(ctx, "tr-load")
+    samples = [before]
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        ctx.check_stop()
+        sample = pair(ctx)
+        samples.append(sample)
+        if fresh_pair(sample, before) and all(
+               int(sample["positions"][i]["kind"]) == actor["fighter_kind"]
+               and int(sample["positions"][i]["situation"]) == 0
+               and all(same_f32(sample["positions"][i][key], actor[key]) for key in ("x", "y", "lr"))
+               for i, actor in enumerate(actors)):
+            if observe(ctx, "ssbu.ui", screen).clock[0] != boot:
+                raise RuntimeError("Load landing belongs to another boot")
+            result = {"chord": "tr-load", "sha256": chord, "boot": boot, "before_load": before,
+                      "landing": sample, "pose_sequence": samples,
+                      "restored_poses": coordinates(sample["positions"])}
+            if trace_witness is not None:
+                result["trace"] = trace_witness(ctx, boot, before, sample)
+            return result
+    raise RuntimeError(f"No strictly fresh two-seat bound Save landing on boot {boot}: {samples}")
 
 
 def restore_role(ctx, original, boot):
@@ -219,7 +230,7 @@ def role_cleanup(ctx, original, boot):
             raise RuntimeError("Could not restore the original popup role in idle Training")
 
 
-def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=None):
+def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=None, trace_witness=None):
     if event not in ("reset", "quit", "load"):
         raise ValueError(f"Unknown retirement event {event}")
     role = "cpu"
@@ -256,17 +267,25 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
         label = "recording-discard-" + event
         with role_cleanup(ctx, original_role, first.clock[0]), take(ctx, label, 240 if event == "quit" else 70) as cue:
             ready = observe(ctx, "tr.menu", {**ready_fields,"recording.popup.role":role}, first, io=io)
+            if event == "load":
+                # P1 owns this first movement. During the recording the same pad drives the CPU.
+                ctx.stick(-.75, 0, ms=270)
+                p1_away = pair(ctx)
+                if float(p1_away["positions"][0]["x"]) >= float(saved["player"]["x"]):
+                    raise RuntimeError("The idle P1 did not walk left of the saved position")
             ctx.play("record-cpu")
             active = observe(ctx, "tr.menu", {"scene":"training","recording.capture.role":role}, ready, io=io)
-            start = poses(ctx)
+            capture_start = pair(ctx)
             ctx.stick(.75, 0, ms=270)
-            moved = poses(ctx)
-            if moved[1][0] <= start[1][0]:
+            capture_moved = pair(ctx)
+            start, moved = (coordinates(sample["positions"]) for sample in (capture_start, capture_moved))
+            if not fresh_pair(capture_moved, capture_start) or moved[1][0] <= start[1][0]:
                 raise RuntimeError("The recorded CPU did not move right under its rightward input")
             cue("take-active")
             active = observe(ctx, "tr.menu", {"scene":"training","recording.capture.role":role}, active, io=io)
             witness = {"event":event, "role":role, "before":before, "active_clock":active.clock,
-                       "active_values":active.values, "start":start, "moved":moved, "inventory_before":original}
+                       "active_values":active.values, "start":start, "moved":moved, "inventory_before":original,
+                       "cpu_input_samples":[capture_start, capture_moved]}
             save(ctx, label, witness)
             if event == "quit":
                 transition = routes.quit_training(ctx)
@@ -284,11 +303,15 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
                 if pose_matches(moved, expected):
                     raise RuntimeError("No displacement from the destination before the event")
                 if event == "load":
-                    transition = accepted_placement(ctx, saved)
+                    saved = bound_pair(ctx, active.clock[0], index_state(ctx).get("bound_save"), admitted, load_proof)
+                    transition = accepted_placement(ctx, saved, boot=active.clock[0], trace_witness=trace_witness)
+                    transition["saved_positions"] = bodies
+                    transition["p1_displaced"] = p1_away
                 else:
                     ctx.play("quick-reset")
                     transition = {"chord":"quick-reset"}
-                transition["restored_poses"] = await_pose(ctx, expected)
+                    transition["landing"] = await_pose(ctx, expected, capture_moved)
+                    transition["restored_poses"] = coordinates(transition["landing"]["positions"])
             save(ctx, label, {**witness, "transition":transition})
             after = observe(ctx, "tr.menu", ready_fields, active, io=io)
             cue("capture-ended")
@@ -300,7 +323,8 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
             same_inventory(original, final_inventory)
         return save(ctx, label, {"event":event, "role":role, "restored_popup_role":original_role,
                     "before":before, "after":final, "active_clock":active.clock, "idle_clock":after.clock,
-                    "start":start, "moved":moved, "transition":transition, "load_proof":load_proof,
+                    "start":start, "moved":moved, "cpu_input_samples":[capture_start, capture_moved],
+                    "transition":transition, "load_proof":load_proof,
                     "inventory_before":original, "inventory_after":final_inventory})
     except Exception as primary:
         if original is not None and callable(inventory):
@@ -323,5 +347,5 @@ def quit(ctx, reentry_fighters=("Mario", "Kazuya"), inventory=None):
     return discard(ctx, "quit", reentry_fighters=reentry_fighters, inventory=inventory)
 
 
-def accepted_load(ctx, inventory=None, load_proof=None):
-    return discard(ctx, "load", inventory=inventory, load_proof=load_proof)
+def accepted_load(ctx, inventory=None, load_proof=None, trace_witness=None):
+    return discard(ctx, "load", inventory=inventory, load_proof=load_proof, trace_witness=trace_witness)

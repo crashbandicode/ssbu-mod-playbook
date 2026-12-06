@@ -94,28 +94,56 @@ class DiscardTests(unittest.TestCase):
         with patch.object(row.time,"monotonic",side_effect=[0,0,.1,2]), self.assertRaisesRegex(RuntimeError, "did not reach"):
             row.observe(Mock(),"tr.menu",self.empty,cap=1,io=io)
 
-    def test_real_external_chord_needs_matching_placement_for_each_actor(self):
-        saved = {k:{"x":i,"y":0,"lr":1} for i,k in enumerate(("player","cpu"))}
-        lines = [f"[TrainingRooms] state placed entry={i} x={i} y=0 lr=1" for i in (0,1)]
-        ctx = Mock()
-        def dispatch(_,cursor,until,receive,label):
-            result=None
-            for line in current:
-                result=receive(line)
-                if result:
-                    return result
-            raise RuntimeError("missing second placement")
-        with (patch.object(row.routes,"LogCursor"), patch.object(row.routes,"instance_path"),
-              patch.object(row.routes,"play",return_value="actual-input") as play,
-              patch.object(row.routes,"_wait_bridge_lines",side_effect=dispatch)):
-            current=lines
-            actual=row.accepted_placement(ctx,saved)
-            self.assertEqual(actual["lines"],lines)
-            play.assert_called_once_with(ctx,"tr-load")
-            for current in ([lines[0]],[lines[0],lines[1].replace("x=1","x=0")],
-                            ["[TrainingRooms] state costume reload",*lines]):
-                with self.subTest(lines=current), self.assertRaises(RuntimeError):
-                    row.accepted_placement(ctx,saved)
+    def test_release_load_requires_both_displaced_then_both_newer_native_landings(self):
+        saved = {name: {"fighter_kind":i+8,"x":i,"y":0,"lr":1}
+                 for i,name in enumerate(("player","cpu"))}
+
+        def report(frame, xs, *, frames=None, facing=(1,1), ground=(0,0)):
+            return {"frame":frame,"positions":{i:{
+                "kind":str(i+8),"x":str(xs[i]),"y":"0","lr":str(facing[i]),
+                "situation":str(ground[i]),"frame":str((frames or (frame,frame))[i])} for i in (0,1)}}
+
+        before = report(11,(-5,7))
+        landed = report(16,(0,1))
+        trace = Mock(return_value={"external":1})
+        with (patch.object(row, "pair", side_effect=[before,report(12,(0,7)),landed]),
+              patch.object(row,"observe",return_value=row.MenuSample({},("one",0,3))),
+              patch.object(row.routes,"play",return_value="real-chord") as play):
+            result = row.accepted_placement(Mock(), saved, boot="one", trace_witness=trace)
+        self.assertEqual(result["before_load"],before)
+        self.assertEqual(result["landing"],landed)
+        self.assertEqual(result["restored_poses"],[(0.,0.),(1.,0.)])
+        self.assertEqual([sample["frame"] for sample in result["pose_sequence"]],[11,12,16])
+        self.assertEqual(result["trace"],{"external":1})
+        self.assertEqual(trace.call_args.args[1:],("one",before,landed))
+        play.assert_called_once()
+
+        for incumbent in (report(11,(0,7)),report(11,(-5,1)),landed):
+            with (self.subTest(incumbent=incumbent),
+                patch.object(row,"pair",return_value=incumbent),
+                patch.object(row,"observe",return_value=row.MenuSample({},("one",0,3))),
+                patch.object(row.routes,"play") as play, self.assertRaisesRegex(RuntimeError,"displaced")):
+                row.accepted_placement(Mock(),saved,boot="one")
+            play.assert_not_called()
+
+        for bad in (report(12,(0,1),frames=(12,11)),report(12,(0,1),facing=(1,-1)),
+                    report(12,(0,1),ground=(0,1)),report(12,(0,7))):
+            with (self.subTest(bad=bad),
+                patch.object(row,"pair",side_effect=[before,bad]),
+                patch.object(row,"observe",return_value=row.MenuSample({},("one",0,3))),
+                patch.object(row.routes,"play"),patch.object(row.time,"monotonic",side_effect=[0,0,30]),
+                self.assertRaisesRegex(RuntimeError,"landing")):
+                row.accepted_placement(Mock(),saved,boot="one")
+
+    def test_new_boot_cannot_supply_the_landing(self):
+        before = {"frame":7,"positions":{i:{"kind":"8","x":"2","y":"0","lr":"1","situation":"0","frame":"7"}
+                                         for i in (0,1)}}
+        landing = {"frame":9,"positions":{i:{**v,"x":"0","frame":"9"} for i,v in before["positions"].items()}}
+        saved = {name:{"fighter_kind":8,"x":0,"y":0,"lr":1} for name in ("player","cpu")}
+        with (patch.object(row,"pair",side_effect=[before,landing]),
+              patch.object(row,"observe",side_effect=[row.MenuSample({},("one",0,1)),row.MenuSample({},("two",0,2))]),
+              patch.object(row.routes,"play"),self.assertRaisesRegex(RuntimeError,"boot")):
+            row.accepted_placement(Mock(),saved,boot="one")
 
     def test_all_three_entries_use_a_moving_cpu_and_recheck_the_same_full_inventory(self):
         here=Path(__file__).resolve().parent
@@ -140,8 +168,12 @@ class DiscardTests(unittest.TestCase):
                 mock(row,"library_snapshot",return_value=self.baseline)
                 mock(row,"set_popup_role",return_value="player")
                 mock(row,"settled_pose",return_value=bodies)
-                positions=mock(row,"poses",side_effect=[[(0.,0.),(1.,0.)],moved])
-                mock(row,"await_pose",return_value=[(0.,0.),(1.,0.)])
+                def sample(frame, p1, cpu):
+                    return {"frame":frame, "positions":{i:{"frame":str(frame),"x":x,"y":0}
+                                                         for i,x in enumerate((p1,cpu))}}
+                samples = ([sample(11,-1,1)] if event == "load" else []) + [sample(12,0,1),sample(13,0,8)]
+                positions=mock(row,"pair",side_effect=samples)
+                mock(row,"await_pose",return_value=sample(22,0,1))
                 mock(row,"save",side_effect=lambda _,label,data:data)
                 mock(row,"take",return_value=nullcontext(Mock()))
                 mock(row,"accepted_placement",return_value={"line":"accepted"})
@@ -158,12 +190,14 @@ class DiscardTests(unittest.TestCase):
                 self.assertEqual(inventory.call_count,2)
                 self.assertEqual(result["role"],"cpu")
                 self.assertEqual(result["moved"],moved)
-                self.assertEqual(positions.call_count,2)
+                self.assertEqual(positions.call_count,len(samples))
                 self.assertEqual(reenter.call_count,int(event=="quit"))
                 inputs=[c.args[0] for c in ctx.play.call_args_list]
                 self.assertEqual(inputs.count("record-cpu"),1)
                 self.assertEqual(inputs.count("quick-reset"),2 if event=="reset" else 0)
-                ctx.stick.assert_called_once_with(.75,0,ms=270)
+                self.assertEqual([c.args for c in ctx.stick.call_args_list],
+                                 ([(-.75,0)] if event == "load" else []) + [(.75,0)])
+                self.assertTrue(all(c.kwargs == {"ms":270} for c in ctx.stick.call_args_list))
 
 
 if __name__ == "__main__":
