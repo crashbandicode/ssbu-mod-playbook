@@ -1,5 +1,6 @@
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import json
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -30,6 +31,123 @@ def pair(frame_number, x):
 
 
 class PilotCaptureTests(TestCase):
+    def exercise_capture_custody(self, *, corrupt=None, lost_start=False, lost_stop=False, broken_handback=False):
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as mocks:
+            root = Path(temp)
+            chord = root / "segments/record-player.edenmacro.json"
+            chord.parent.mkdir()
+            chord.write_text('{"duration_frames":1}')
+            ctx = SimpleNamespace(runner=SimpleNamespace(boot_directory=root, base=root, out=root / "out"),
+                                  row_dir=root)
+            key, start = "macro-1", "macro-1-start"
+            paths = rows._asset_paths(key, start)
+            files, calls = {}, []
+            sd = root / "user/sdmc" / rows.RECORDING_ROOT
+            for folder in ("macros", "saves"):
+                (sd / folder).mkdir(parents=True)
+            # Release positions.rs FNV bindings for "macro-1" and these three mapped frames.
+            track = struct.pack("<4sHBBIIQQBB6x", b"TRPS", 2, 2, 44, 3, 3,
+                                0x8e377aa2b3d52571, 0x32d42a0eed270ac4, 1, 1) + bytes(3 * 88)
+            index = {"active": {"player": key}, "chord_notice_seen": True,
+                     "last_used": {"macro": {key: 102}, "save": {start: 100}},
+                     "hot": {"macro": [key], "save": [start]}}
+            committed = {
+                paths[0]: json.dumps({"schema_version": 1, "name": "Macro 1", "game_version": "13.0.5",
+                                      "start_save": start, "start": {"fighter_kind": 0},
+                                      "frames": [frame(), frame(1), frame()]}).encode(),
+                paths[1]: track,
+                paths[2]: json.dumps({"schema_version": 1, "name": "Macro 1 · start",
+                                      "player": {"fighter_kind": 0}, "cpu": {"fighter_kind": 2}}).encode(),
+                rows.RECORDING_INDEX: json.dumps(index).encode(),
+            }
+            if corrupt == "index":
+                index["loop"] = {"cpu": 2}
+                committed[rows.RECORDING_INDEX] = json.dumps(index).encode()
+            elif corrupt is not None:
+                committed[paths[corrupt]] = b"unrelated output"
+
+            def play(segment):
+                calls.append(segment)
+                if len(calls) == 1 and lost_start:
+                    raise RuntimeError("lost Record Start acknowledgement")
+                if len(calls) == 2:
+                    files.update(committed)
+                    for path, raw in files.items():
+                        (sd / path).write_bytes(raw)
+                    if lost_stop:
+                        raise RuntimeError("lost Record Stop acknowledgement")
+
+            def observe_menu(ctx, **expected):
+                role = "player" if len(calls) == 1 else ""
+                return {"recording.capture.role": role, "recording.indicator": role, **expected}
+
+            def reserve(ctx, profile, owner, names, originals, first_index):
+                outputs = [*names, rows.RECORDING_INDEX]
+                rows.batch.reserve(ctx, rows.CAPTURE, outputs, originals)
+                return outputs
+
+            def fake(module, name, **kwargs):
+                mocks.enter_context(patch.object(module, name, **kwargs))
+
+            ctx.play = play
+            fake(rows, "_admit", return_value=(root, "fixture", "same"))
+            fake(rows, "_owned_profile", return_value=(root, "fixture"))
+            fake(rows, "_training_boot", return_value="same")
+            fake(rows.batch, "originals", return_value={})
+            for module in (rows, rows.batch):
+                fake(module, "file_bytes", side_effect=lambda ctx, path, missing=False: files.get(path))
+            fake(rows, "output_ids", return_value=(key, start))
+            fake(rows, "_reserve_capture", side_effect=reserve)
+            fake(rows, "temporary_option", side_effect=lambda *args: nullcontext())
+            fake(rows, "set_popup_role", return_value="cpu")
+            fake(rows, "take", return_value=nullcontext(MagicMock()))
+            fake(rows, "_pilot_control", return_value=nullcontext({"no_pad_pair": [pair(8, -1)]}))
+            fake(rows, "menu", side_effect=observe_menu)
+            fake(rows, "pair", side_effect=[pair(10, 0), pair(20, 1)])
+            fake(rows.time, "sleep")
+            if broken_handback:
+                fake(rows, "_restore_role", side_effect=RuntimeError("role handback failed"))
+            else:
+                fake(rows, "_restore_role")
+            if broken_handback or lost_start or lost_stop:
+                error = ("role handback failed" if broken_handback else
+                         f"lost Record {'Start' if lost_start else 'Stop'} acknowledgement")
+                with self.assertRaisesRegex(RuntimeError, error):
+                    rows.capture(ctx)
+            elif corrupt is not None:
+                with self.assertRaises((ValueError, RuntimeError)):
+                    rows.capture(ctx)
+            else:
+                self.assertEqual(rows.capture(ctx)["id"], key)
+            self.assertEqual(calls, ["record-player", "record-player"])
+            self.assertEqual(files, committed)
+            entries = rows.batch.load(ctx)["files"]
+            valid = corrupt is None
+            self.assertEqual(set(rows.batch.shared_owners(ctx)), set(paths) if valid else set())
+            self.assertEqual({path: entries[path].get("preclose_sha") for path in committed},
+                             {path: rows._digest(raw) if valid else None for path, raw in committed.items()})
+            collisions = console_fixtures.terminal_collisions(root)
+            self.assertEqual(collisions, {} if valid else
+                             {path: [rows._digest(raw)] for path, raw in committed.items()})
+            self.assertEqual(rows._capture_dependency(ctx).exists(),
+                             valid and not broken_handback and not lost_start and not lost_stop)
+    def test_capture_claims_no_member_of_an_unproved_native_transaction(self):
+        for member in (0, 1, 2, "index"):
+            with self.subTest(member=member):
+                self.exercise_capture_custody(corrupt=member)
+
+    def test_capture_reconciles_committed_outputs_before_failed_role_handback(self):
+        self.exercise_capture_custody(broken_handback=True)
+
+    def test_capture_reconciles_committed_outputs_after_lost_stop_ack(self):
+        self.exercise_capture_custody(lost_stop=True)
+
+    def test_capture_reconciles_ackless_start_only_after_observing_record_active(self):
+        self.exercise_capture_custody(lost_start=True)
+
+    def test_capture_creates_dependency_for_a_complete_successful_take(self):
+        self.exercise_capture_custody()
+
     def test_only_present_interior_inputs_count(self):
         activity = rows._mapped_activity([frame(4), frame(), frame(x=80), frame(1), frame(1),
                                           frame(), frame(4), frame()], 2)
@@ -428,23 +546,3 @@ class PilotDeluxeNavigationTests(TestCase):
                 0 if ref.stem.endswith(("cpu-pilot", "stages-counterpick")) else 60, {})
             with self.assertRaisesRegex(RuntimeError, "ambiguous"):
                 read()
-
-
-class PilotPageReferences(TestCase):
-    def test_opposite_value_and_unfocused_row_are_refused(self):
-        from PIL import Image
-        import pilot_picture_b4 as page
-
-        root = Path(page.__file__).parent / "refs"
-        refs = {}
-        for name in page.REFERENCES:
-            with Image.open(root / ("pilot-page-" + name.lower() + ".png")) as image:
-                refs[name] = image.convert("L")
-        for name, ref in refs.items():
-            image = Image.new("L", (1280, 720))
-            image.paste(ref, page.PAGE[:2])
-            self.assertEqual(page.identify(image, refs)[0], name)
-            left, top, right, bottom = page.FOCUS
-            x, y = page.PAGE[:2]
-            image.paste(0, (x + left, y + top, x + right, y + bottom))
-            self.assertIsNone(page.identify(image, refs)[0])

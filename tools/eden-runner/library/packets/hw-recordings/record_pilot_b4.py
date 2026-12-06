@@ -2,9 +2,11 @@
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import stat
+import struct
 import sys
 import tempfile
 import time
@@ -18,7 +20,7 @@ import pilot_picture_b4
 import routes
 
 import recording_batch as batch
-from record_placement import confirm_index, index_doc
+from record_placement import index_doc, validate_index
 from hw_recordings import file_bytes, menu, pair, read, save, set_role, take, training
 from record_take import output_ids, set_popup_role
 from recording_inputs import temporary_option
@@ -368,11 +370,84 @@ def _restore_role(ctx, original):
     menu(ctx, **{"recording.popup.open": "0", "recording.popup.role": original})
 
 
+def _fnv64(raw):
+    value = 0xcbf29ce484222325
+    for byte in raw:
+        value = ((value ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    return value
+
+
+def _recorded_track(key, frames, raw):
+    # TrainingRooms 0.5.3 positions.rs writes TRPS v2, 44 bytes per fighter.
+    header = struct.Struct("<4sHBBIIQQBB6x")
+    if len(raw) < header.size:
+        return False
+    fields = header.unpack_from(raw)
+    magic, version, fighters, row, count, inputs, recording, digest, source, moves = fields
+    if ((magic, version, fighters, row, source, moves) != (b"TRPS", 2, 2, 44, 1, 1)
+            or not 0 < count <= inputs == len(frames) or (header.size + count * 2 * row) != len(raw)
+            or recording != _fnv64(key.encode("ascii"))):
+        return False
+    mapped = bytearray()
+    for sample in frames:
+        words = [sample[k] for k in ("buttons", *INPUT_AXES)]
+        if (any(type(value) is not int for value in words) or not 0 <= words[0] <= 0xffffffff
+                or any(not -128 <= value <= 127 for value in words[1:])):
+            return False
+        mapped.extend(struct.pack("<I4b", *words))
+    return digest == _fnv64(mapped) and all(
+        math.isfinite(value)
+        for at in range(header.size, len(raw), row)
+        for value in struct.unpack_from("<f8x4f", raw, at + 8)
+    )
+
+
+def _capture_assets(ctx, boot, before, key, start, paths, chord_frames, fighters, active):
+    checked = {}
+
+    def validate(payloads):
+        macro_path, track_path, save_path = paths
+        macro = json.loads(payloads[macro_path])
+        linked = json.loads(payloads[save_path])
+        if (not active or fighters is None or _training_boot(ctx) != boot):
+            raise RuntimeError("Pilot payloads lack capture ownership on the original Training boot")
+        if (macro.get("schema_version") != 1 or macro.get("game_version") != "13.0.5"
+                or macro.get("start_save") != start
+                or macro["start"]["fighter_kind"] != int(fighters[0]["kind"])
+                or not _recorded_track(key, macro["frames"], payloads[track_path])
+                or linked.get("schema_version") != 1 or not isinstance(macro.get("name"), str)
+                or linked.get("name") != macro["name"] + " · start"
+                or linked["player"]["fighter_kind"] != int(fighters[0]["kind"])
+                or linked["cpu"]["fighter_kind"] != int(fighters[1]["kind"])):
+            raise RuntimeError("Pilot recording, position track and linked Save do not agree")
+        checked["activity"] = _mapped_activity(macro["frames"], chord_frames)
+        checked["index"] = validate_index(payloads[RECORDING_INDEX], before, recording=(key, start))
+
+    if _training_boot(ctx) != boot:
+        raise RuntimeError("Run changed boot during CPU Pilot recording")
+    payloads = batch.readback(ctx, [*paths, RECORDING_INDEX], validate=validate)
+    return payloads, checked
+
+
+def _protect_unproved_capture(ctx, profile, token, paths, first_index):
+    # Reservations name the possible write footprint. A failed readback must
+    # keep any actually present unresolved bytes out of terminal removal.
+    if _owned_profile(ctx) != (profile, token):
+        raise RuntimeError("Lost the owned profile before protecting unresolved Pilot output")
+    primaries = [*paths, RECORDING_INDEX]
+    companions = [path + ext for path in primaries for ext in (".tmp", ".bak")]
+    for path in (*primaries, *companions):
+        raw = _regular_bytes(_sd_file(profile, f"{RECORDING_ROOT}/{path}"))
+        baseline = first_index if path == RECORDING_INDEX else None
+        if raw != baseline:
+            batch.protect_pre_dispatch(ctx, path, raw)
+
+
 def capture(ctx):
     profile, token, boot = _admit(ctx)
     originals = batch.originals(ctx)
     first_index = file_bytes(ctx, "recording-index.json", missing=True)
-    before = json.loads(first_index)["active"] if first_index is not None else {}
+    before = index_doc(first_index)
     key, start = output_ids(ctx, originals)
     paths = _asset_paths(key, start)
     chord = Path(ctx.runner.base) / "segments/record-player.edenmacro.json"
@@ -381,23 +456,61 @@ def capture(ctx):
     with temporary_option(ctx, "recording_place", "Off"), temporary_option(ctx, "recording_crop", "Off"):
         original_role = set_popup_role(ctx, "player")
         try:
-            with take(ctx, CAPTURE, 100) as cue, _pilot_control(ctx, cue, profile, token, CAPTURE, boot):
+            with take(ctx, CAPTURE, 100) as cue, _pilot_control(ctx, cue, profile, token, CAPTURE, boot) as pilot:
                 cue("Record P1 with the game pad otherwise released")
+                if _training_boot(ctx) != boot:
+                    raise RuntimeError("Run changed boot before Pilot Record Start")
+                menu(ctx, **{"recording.capture.role": "", "recording.indicator": ""})
                 batch.reserve(ctx, CAPTURE, outputs, originals)
+                first = active = ended = None
+
+                def reconcile():
+                    try:
+                        # A lost Stop acknowledgement still requires a fresh
+                        # inactive capture read; never send Stop a second time.
+                        if ended is None:
+                            menu(ctx, **{"recording.capture.role": "", "recording.indicator": ""})
+                        fighters = (first or pilot["no_pad_pair"][-1])["positions"]
+                        return _capture_assets(ctx, boot, before, key, start, paths, chord_frames, fighters, active)
+                    except Exception as failure:
+                        try:
+                            _protect_unproved_capture(ctx, profile, token, paths, first_index)
+                        except Exception as protection_error:
+                            raise RuntimeError(f"{failure}; unresolved Pilot files could not be protected: "
+                                               f"{protection_error}") from failure
+                        raise
+
                 try:
-                    ctx.play("record-player")
-                    active = menu(ctx, **{"recording.capture.role": "player", "recording.indicator": "player"})
-                    cue("REC P1 during autonomous movement", still=True)
-                    first = pair(ctx)
-                    time.sleep(3)
-                    during = pair(ctx)
-                    _same_pair(first, during)
-                    if _fighter_pose(first["positions"][0]) == _fighter_pose(during["positions"][0]):
-                        raise RuntimeError("P1 did not change pose inside the input-free recording")
-                finally:
-                    if menu(ctx)["recording.capture.role"] == "player":
+                    try:
                         ctx.play("record-player")
-                    ended = menu(ctx, **{"recording.capture.role": "", "recording.indicator": ""})
+                        active = menu(ctx, **{"recording.capture.role": "player", "recording.indicator": "player"})
+                        cue("REC P1 during autonomous movement", still=True)
+                        first = pair(ctx)
+                        time.sleep(3)
+                        during = pair(ctx)
+                        _same_pair(first, during)
+                        if _fighter_pose(first["positions"][0]) == _fighter_pose(during["positions"][0]):
+                            raise RuntimeError("P1 did not change pose inside the input-free recording")
+                    finally:
+                        if _training_boot(ctx) != boot:
+                            raise RuntimeError("Run changed boot before Pilot Record Stop")
+                        current = menu(ctx)
+                        if current["recording.capture.role"] == "player":
+                            if current.get("recording.indicator") == "player":
+                                active = active or current
+                            ctx.play("record-player")
+                        ended = menu(ctx, **{"recording.capture.role": "", "recording.indicator": ""})
+                except BaseException as failure:
+                    try:
+                        reconcile()
+                    except Exception as recovery_error:
+                        reason = f"Pilot Record output reconciliation failed: {recovery_error}"
+                        if isinstance(failure, Exception):
+                            raise RuntimeError(f"{failure}; {reason}") from failure
+                        failure.add_note(reason)
+                    raise
+                else:
+                    inputs, checked = reconcile()
                 cue("REC P1 ended", still=True)
         except BaseException as failure:
             try:
@@ -410,23 +523,10 @@ def capture(ctx):
 
     if _training_boot(ctx) != boot:
         raise RuntimeError("Run changed boot during CPU Pilot recording")
-    payloads = batch.readback(ctx, outputs)
-    macro = json.loads(payloads[paths[0]])
-    start_save = json.loads(payloads[paths[2]])
-    observed = confirm_index(ctx, index_doc(first_index), recording=(key, start), label=CAPTURE)
-    after = observed["active"]
-    if (after.get("player") != key or after.get("cpu") != before.get("cpu")
-            or macro["start_save"] != start or not payloads[paths[1]]
-            or macro["start"]["fighter_kind"] != int(first["positions"][0]["kind"])):
-        raise RuntimeError("Pilot recording's exact ID, role, start association, track or fighter does not match")
-    activity = _mapped_activity(macro["frames"], chord_frames)
-    inputs = {p: payloads[p] for p in paths}
-    inputs["recording-index.json"] = file_bytes(ctx, "recording-index.json")
-    if json.loads(inputs["recording-index.json"]) != observed or not start_save.get("name"):
-        raise RuntimeError("Pilot recording's final index/start file could not be bound")
     witness = {"row": CAPTURE, "boot": boot, "id": key, "start_id": start, "paths": _fingerprints(inputs),
-               "active_before": before, "active_after": after, "capture_role": active, "capture_ended": ended,
-               "first": first, "during": during, "activity": activity}
+               "active_before": before["active"], "active_after": checked["index"]["active"],
+               "capture_role": active, "capture_ended": ended,
+               "first": first, "during": during, "activity": checked["activity"]}
     save(ctx, CAPTURE + "-proof", witness)
     physical_bridge.atomic_json(_capture_dependency(ctx), witness)
     return witness

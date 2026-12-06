@@ -123,6 +123,12 @@ def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False,
     raw = file_bytes(ctx, batch.INDEX, missing=True)
     if raw is None:
         raise RuntimeError("No recording index after the native placement action")
+    validate_index(raw, before, recording=recording, loop_count=loop_count, notice=notice, restore=restore)
+    return batch.index_receipt(ctx, label, expected=raw)
+
+
+def validate_index(raw, before, *, recording=None, loop_count=None, notice=False, restore=None):
+    """Check the whole native transition without publishing a custody receipt."""
     current = index_doc(raw)
     expected = deepcopy(before)
     updates = {}
@@ -146,7 +152,7 @@ def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False,
     apply_index_uses(expected, current, updates)
     if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise RuntimeError("Recording index changed outside the qualified placement action")
-    return batch.index_receipt(ctx, label, expected=raw)
+    return current
 
 
 def restore_active(ctx, key, original, *, io, anchor, start=None):
