@@ -1,6 +1,7 @@
 """Shared pad actions and structured evidence for the CPU/visualization packet."""
 from contextlib import contextmanager
-from hashlib import file_digest
+from hashlib import file_digest, sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -30,11 +31,12 @@ def save(ctx, label, data):
     return routes._save(ctx, label, data)
 
 
-def settings(ctx):
+def settings(ctx, *, cap=8):
     if routes.on_switch(ctx):
-        return json.loads(routes._fetch_settings(ctx))["menu"]
-    path = routes.instance_path(ctx, "sdmc:ultimate/TrainingRooms/settings.json")
-    return json.loads(path.read_bytes())["menu"]
+        data = routes._fetch_settings(ctx, cap=cap)
+    else:
+        data = routes.instance_path(ctx, "sdmc:ultimate/TrainingRooms/settings.json").read_bytes()
+    return json.loads(data)["menu"]
 
 
 def menu(ctx, cap=6):
@@ -145,32 +147,69 @@ def select_train(ctx, stage="Battlefield", pair=P1_CPU):
         return verify_stage(ctx, stage, pair)
 
 
+def training_checkpoint(io, previous=None, *, admitted=False):
+    picker = routes.native_picker
+    until = time.monotonic() + 8
+    here = picker.wait_sample(io, picker.UI, until, previous, in_flight=True)
+    if previous is not None:
+        picker.same_epoch(previous, here, in_flight=True)
+    screen = routes._reach_training_screen(here)
+    if screen == "training":
+        require(here.values.get("pause.open") == "no", "temporary Training requires an unpaused visit")
+    elif not admitted and screen in ("css.training", "stage_select", "main_menu"):
+        require(screen != "main_menu" or routes._reach_training_main_checkpoint(here),
+                "temporary Training lost its admissible Main Menu checkpoint")
+    else:
+        raise RuntimeError("temporary Training lost native ownership of its visit")
+    return here
+
+
 @contextmanager
-def training_fixture(ctx, stage, pair):
+def training_fixture(ctx, stage=None, pair=P1_CPU):
     """Return a partial stock CSS route and its saved CPU pick to the admitted Training fixture."""
-    _, cpu = roles(ctx)
-    baseline = settings(ctx)
-    player = baseline["player_character"]
-    admission = (f"cannot restore CPU selector {baseline.get('cpu_character')!r}; "
-                 "expected Link alone at value 1")
+    io = routes.BridgePickerIO(ctx)
     try:
-        saved_cpu = routes._roster_value({"menu": baseline}, "cpu_character", cpu["kind"])
-    except RuntimeError as exc:
-        raise ValueError(f"{admission} ({exc})") from exc
-    require(sum(saved_cpu) == 1, admission)
-    try:
-        select_train(ctx, stage, pair)
-        yield
+        here = training_checkpoint(io, admitted=True)
+        _, cpu = roles(ctx)
+        baseline = settings(ctx)
+        player = baseline["player_character"]
+        admission = (f"cannot restore CPU selector {baseline.get('cpu_character')!r}; "
+                     "expected Link alone at value 1")
+        try:
+            saved_cpu = routes._roster_value({"menu": baseline}, "cpu_character", cpu["kind"])
+        except RuntimeError as error:
+            raise ValueError(f"{admission} ({error})") from error
+        require(sum(saved_cpu) == 1, admission)
+        here = training_checkpoint(io, here, admitted=True)
+        failure = None
+        try:
+            if stage is not None:
+                select_train(ctx, stage, pair)
+                here = training_checkpoint(io, here, admitted=True)
+            yield lambda: training_checkpoint(io, here, admitted=True)
+        except Exception as error:
+            failure = error
+            raise
+        finally:
+            try:
+                here = training_checkpoint(io, here)
+                routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=210)
+                here = training_checkpoint(io, here, admitted=True)
+                roles(ctx)
+                if settings(ctx)["cpu_character"] != saved_cpu:
+                    here = training_checkpoint(io, here, admitted=True)
+                    routes.set_cpu(ctx, P1_CPU[1])
+                restored = settings(ctx)
+                require(restored["cpu_character"] == saved_cpu and restored["player_character"] == player,
+                        "native Training roster selectors differ from their baseline")
+                roles(ctx)
+                training_checkpoint(io, here, admitted=True)
+            except Exception as cleanup:
+                if failure is None:
+                    raise
+                failure.add_note(f"Training fixture restoration unconfirmed: {cleanup}")
     finally:
-        # A setup acknowledgement can fail on CSS before either effect or filming begins.
-        routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=210)
-        roles(ctx)
-        if settings(ctx)["cpu_character"] != saved_cpu:
-            routes.set_cpu(ctx, P1_CPU[1])
-        restored = settings(ctx)
-        require(restored["cpu_character"] == saved_cpu and restored["player_character"] == player,
-                "native Training roster selectors differ from their baseline")
-        roles(ctx)
+        io.cursor.close()
 
 
 def play(ctx, name):
@@ -202,12 +241,16 @@ def tap_action(ctx, action, milliseconds=88):
 @contextmanager
 def held(ctx, *buttons, until=3500):
     acquired = []
+    failure = None
     try:
         for button in buttons:
             acquired.append(button)
             ctx.call("input.button", {"button": button, "state": "press",
                                       "duration_ms": until, "lease_ms": until})
         yield
+    except Exception as error:
+        failure = error
+        raise
     finally:
         failures = []
         for button in reversed(acquired):
@@ -217,7 +260,10 @@ def held(ctx, *buttons, until=3500):
             except Exception as error:
                 failures.append(f"{button}: {error}")
         if failures:
-            raise RuntimeError(f"could not confirm chord release: {failures}")
+            message = f"could not confirm chord release: {failures}"
+            if failure is None:
+                raise RuntimeError(message)
+            failure.add_note(message)
 
 
 def speed_popup(ctx, label, prior=None, *, boot=None):
@@ -263,7 +309,7 @@ def speed_chord(ctx):
     return held(ctx, "r", "up", until=9000)
 
 
-def select_speed(ctx, initial, target, on_open=None, *, boot=None):
+def select_speed(ctx, initial, target, on_open=None, *, boot=None, on_observed=None):
     # A read-only probe and every same-boot continuation start at a closed popup.
     before = speed_popup(ctx, None, boot=boot) if boot is not None or target is None else None
     with speed_chord(ctx):
@@ -271,6 +317,8 @@ def select_speed(ctx, initial, target, on_open=None, *, boot=None):
         opened = current = speed_popup(ctx, initial, before)
         if on_open:
             on_open()
+        if on_observed is not None:
+            on_observed(opened)
         if target is not None:
             start, end = SPEED_LABELS.index(speed_choice(current)), SPEED_LABELS.index(target)
             step = 1 if end > start else -1
@@ -280,14 +328,14 @@ def select_speed(ctx, initial, target, on_open=None, *, boot=None):
     return opened, current, speed_popup(ctx, None, current)
 
 
-def normal_speed(ctx, *, restore=False):
-    _, _, closed = select_speed(ctx, SPEED_LABELS if restore else "x1", "x1")
+def normal_speed(ctx, *, restore=False, boot=None):
+    _, _, closed = select_speed(ctx, SPEED_LABELS if restore else "x1", "x1", boot=boot)
     return closed
 
 
-def speed(ctx, direction, expected, *, on_open=None):
+def speed(ctx, direction, expected, *, on_open=None, boot=None, on_observed=None):
     initial, target = {("left", .25): ("x1", "1/4"), ("right", 1): ("1/4", "x1")}[direction, expected]
-    opened, selected, closed = select_speed(ctx, initial, target, on_open)
+    opened, selected, closed = select_speed(ctx, initial, target, on_open, boot=boot, on_observed=on_observed)
     actual = measure_speed(ctx, closed["boot"])
     actual["ratio"] = actual["fps"] / 60
     require(abs(actual["ratio"] - expected) < SPEED_RATE_TOLERANCE,
@@ -310,6 +358,33 @@ def measure_speed(ctx, boot):
     require(frames > 0 and ms > 0, "no measured continuous native game progression")
     fps = frames * 1000 / ms
     return {"fps": fps, "frames": frames, "ms": ms, "start": before, "end": after}
+
+
+@contextmanager
+def recorded_quarter(ctx, proof=None, restored_key=None, *, slow_key="slow"):
+    """Arm from the witnessed x1 popup before sending any speed adjustment."""
+    boot = None
+
+    def own_speed(opened):
+        nonlocal boot
+        boot = opened["boot"]
+
+    try:
+        selected = speed(ctx, "left", .25, on_observed=own_speed)
+        if proof is not None:
+            proof[slow_key] = selected
+        yield selected
+        if restored_key is None:
+            normal_speed(ctx, restore=True, boot=boot)
+        else:
+            proof[restored_key] = speed(ctx, "right", 1, boot=boot)
+    except Exception as error:
+        if boot is not None:
+            try:
+                normal_speed(ctx, restore=True, boot=boot)
+            except Exception as cleanup:
+                error.add_note(f"Game speed restoration unconfirmed: {cleanup}")
+        raise
 
 
 @contextmanager
@@ -497,15 +572,20 @@ def edit_option(ctx, page, row, kind, previous, target, labels, delay_editor):
             value = here.values.get("list.value", "").strip(" <>")
         require(value == wanted, f"{row}: live dropdown did not reach {wanted}")
     elif kind == "direction":
+        depth = routes._tr_depth(here)
         here = tap_menu(ctx, here, "tap-a1")
-        require(here.values.get("row_id") == row, "direction editor did not open")
-        cursor = 8
+        require(here.values.get("row_id") == row and routes._tr_depth(here) == depth + 1,
+                "direction editor did not open")
+        cursor, here = direction_focus(ctx, here)
         for index, (old, new) in enumerate(zip(previous, target)):
             if old == new:
                 continue
             for direction in direction_path(cursor, index):
                 here = tap_menu(ctx, here, f"main-menu-{direction}")
             for _ in range((new - old) % 6):
+                focused, here = direction_focus(ctx, here)
+                require(focused == index and here.values.get("row_id") == row,
+                        f"{row}: live direction cell does not match {index}")
                 here = tap_menu(ctx, here, "tap-a1")
             cursor = index
         tap_menu(ctx, here, "tap-b1")
@@ -538,18 +618,68 @@ def edit_option(ctx, page, row, kind, previous, target, labels, delay_editor):
 
 def await_setting(ctx, row, target):
     until = time.monotonic() + 8
-    while time.monotonic() < until:
-        value = settings(ctx)[row]
+    value = None
+    while (remaining := until - time.monotonic()) > 0:
+        value = settings(ctx, cap=remaining)[row]
         if value == target:
             return value
         time.sleep(.12)
     raise RuntimeError(f"{row}: expected persisted {target}, saw {value}")
 
 
+# Native CHIP_POS, chip_xy, CHIP_SIZE and ACCENT from the released UI.
+DIRECTION_CELLS = ((2, 1), (2, 0), (1, 0), (0, 0), (0, 1), (0, 2),
+                   (1, 2), (2, 2), (1, 1), (3, 0), (3, 1))
+
+
+def direction_focus(ctx, before):
+    from PIL import Image
+
+    io = routes.BridgePickerIO(ctx)
+    try:
+        start = routes._tr_current(io, time.monotonic() + 6)
+        keys = ("ack", "open", "page", "row_id", "depth", "focus")
+        require(start.block["boot"] == before.block["boot"] and start.values.get("ack", "").isdigit()
+                and all(start.values.get(k) == before.values.get(k) for k in keys),
+                "Direction editor changed before its focus picture")
+        path = ctx.shot("direction-cell")
+        raw = Path(path).read_bytes()
+        record = ctx.runner._still_record(path) or {}
+        with Image.open(BytesIO(raw)) as source:
+            cell = direction_cell(source.convert("RGB"))
+        after = routes._tr_current(io, time.monotonic() + 6)
+        routes.native_picker.same_epoch(start, after, in_flight=True)
+        require(record.get("status") in ("fresh", "same") and record.get("sha256") == sha256(raw).hexdigest()
+                and record.get("boot") == start.block["boot"] and type(record.get("frame")) is int
+                and start.block["frame"] <= record["frame"] <= after.block["frame"]
+                and all(start.values.get(k) == after.values.get(k) for k in keys),
+                "Direction cell picture is outside the current native focus")
+        return cell, after
+    finally:
+        io.cursor.close()
+
+
+def direction_cell(image):
+    width, height = image.size
+    require(width * 9 == height * 16 and height >= 360, "direction cell needs a 16:9 game image")
+    def accent(x, y):
+        r, g, b = image.getpixel((round(x * width / 1920), round(y * height / 1080)))
+        return r >= 110 and r > 2 * max(g, b)
+    focused = []
+    for index, (col, row) in enumerate(DIRECTION_CELLS):
+        x = 660 + 206 * col + (70 if col == 3 else 0)
+        y = 323 + 206 * row
+        # The 184-unit tile covers a 200-unit accent square. Sample inside
+        # its exposed ring and outside the four corners to reject red scenery.
+        if all(accent(x + dx * 96, y + dy * 96) and not accent(x + dx * 103, y + dy * 103)
+               for dx in (-1, 1) for dy in (-1, 1)):
+            focused.append(index)
+    require(len(focused) == 1, "direction cell focus ring is missing or ambiguous")
+    return focused[0]
+
+
 def direction_path(start, goal):
-    # Pinned release starts the direction editor at the Neutral tile (8).
-    cells = ((2, 1), (2, 0), (1, 0), (0, 0), (0, 1), (0, 2),
-             (1, 2), (2, 2), (1, 1), (3, 0), (3, 1))
+    cells = DIRECTION_CELLS
     queue = [(start, [])]
     seen = {start}
     for here, path in queue:
@@ -583,8 +713,12 @@ def restoring(ctx, proof):
         if row == "hitbox_vis":
             target[3] = original[3]
         changes.append(set_option(ctx, page, row, kind, target, labels))
+    failure = None
     try:
         yield set_value
+    except Exception as error:
+        failure = error
+        raise
     finally:
         failures = []
         for args in reversed(tuple(old.values())):
@@ -596,4 +730,7 @@ def restoring(ctx, proof):
                     if attempt:
                         failures.append(f"{args[1]}: {error}")
         if failures:
-            raise RuntimeError(f"option restoration failed: {failures}")
+            message = f"option restoration failed: {failures}"
+            if failure is None:
+                raise RuntimeError(message)
+            failure.add_note(message)

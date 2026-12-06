@@ -1,4 +1,5 @@
 """Native Local Wireless host, discovery and already-joined match hooks."""
+from contextlib import ExitStack
 import json
 import math
 from pathlib import Path
@@ -46,10 +47,14 @@ def waiting(block, role, nodes="2/8"):
     return network_key(block, nodes)
 
 
-def joined(host, guest):
+def joined(host, guest, *, require_guest_input=False):
     token = waiting(host, "host")
     if waiting(guest, "guest") != token or host["boot"] == guest["boot"]:
         raise RuntimeError("Host and guest must be different boots in the same native room")
+    if require_guest_input:
+        fields = guest["values"]
+        if tuple(fields.get(key) for key in ("input.owner", "input.ready", "dialog")) != ("native", "yes", "none"):
+            raise RuntimeError("Guest Waiting input ownership is unconfirmed")
     return {"room": token, "boots": {"host": host["boot"], "guest": guest["boot"]}}
 
 
@@ -328,11 +333,11 @@ def _return(seats, visit, profiles, limit, write):
                 continue
             if native_match(routes.native_state(ctx, fresh=("scene",), cap=5)):
                 continue
-            state, path, matches = _picture(ctx, profiles[role], "paired-return")
+            state, _, _ = _picture(ctx, profiles[role], "paired-return")
             if state is None:
                 # Progressing match/transition gets time. Never send input on an unknown view.
                 continue
-            remaining[role] = (state, path, matches)
+            remaining[role] = state
         if len(states) == 2:
             if joined(states["host"], states["guest"]) != visit:
                 raise RuntimeError("Native return did not match the original two-seat visit")
@@ -340,12 +345,18 @@ def _return(seats, visit, profiles, limit, write):
             _still_ready(seats, profiles, "paired-returned-ready", picture)
             write("returned", {"members": states, "ready": picture})
             return states
-        for role, (state, path, matches) in remaining.items():
+        for role, state in remaining.items():
             if state == "ready" or state in sent[role]:
                 continue
             ctx = seats[role]
-            same_visit(_ui(ctx), visit, role)
-            # Positive image classification is per device. One native press per page.
+            current = _ui(ctx)
+            same_visit(current, visit, role)
+            if current["values"].get("screen") == WAITING:
+                continue
+            active, path, matches = _picture(ctx, profiles[role], "paired-return-dispatch")
+            if active != state:
+                continue
+            # Requalify the page after the other seat's reads. One native press per page.
             sent[role].add(state)
             button = "plus" if state == "css-ready" else "a"
             write(f"{role}-dispatch-{state}", {"picture": path, "match": matches, "button": button})
@@ -360,6 +371,14 @@ def already_joined(ctx, return_cap=720, guest_native_film=False, guest_panel=Fal
         raise ValueError("The native result cap must be 30–900 seconds")
     settings, profiles = _pair_settings()
     seats = {role: StepContext(ctx.runner, val["instance"]) for role, val in settings.items()}
+
+    def conduct(cue=lambda _: None):
+        with ExitStack() as recovery:
+            result = _already_joined(ctx, return_cap, settings, profiles, seats, cue,
+                                     guest_panel=guest_panel, guest_speed=guest_speed, recovery=recovery)
+            recovery.pop_all()
+            return result
+
     if guest_native_film:
         import film
 
@@ -367,11 +386,31 @@ def already_joined(ctx, return_cap=720, guest_native_film=False, guest_panel=Fal
             raise ValueError("Eden match film needs the local guest's native recorder")
         with film.take(seats["guest"], "owned-guest-native-match", return_cap + 90,
                        stop_after_body=True, backend="native") as cue:
-            return _already_joined(ctx, return_cap, settings, profiles, seats, cue, guest_panel=guest_panel, guest_speed=guest_speed)
-    return _already_joined(ctx, return_cap, settings, profiles, seats, guest_panel=guest_panel, guest_speed=guest_speed)
+            return conduct(cue)
+    return conduct()
 
 
-def _already_joined(ctx, return_cap, settings, profiles, seats, cue=lambda _: None, *, guest_panel=False, guest_speed=False):
+def restore_waiting_option(seats, visit, profiles, write, name, restore, initial, *, may_be_open=False):
+    try:
+        for seat in seats.values():
+            seat.check_stop()
+        if joined(_ui(seats["host"]), _ui(seats["guest"])) != visit:
+            raise RuntimeError("The original Waiting visit is unavailable")
+        def ready():
+            pictures = {}
+            _still_ready(seats, profiles, name + "-cleanup-ready", pictures)
+            write(name + "-cleanup-ready", pictures)
+
+        if may_be_open:
+            restore(seats, visit, initial, write, ready=ready)
+        else:
+            ready()
+            restore(seats, visit, initial, write)
+    except Exception as error:
+        write(name + "-cleanup-handback", {"reason": str(error)})
+
+
+def _already_joined(ctx, return_cap, settings, profiles, seats, cue, *, guest_panel, guest_speed, recovery):
     if ctx.on != seats["host"].on:
         raise RuntimeError("Run paired effects through the host instance")
     host_instance, guest_instance = seats["host"].instance, seats["guest"].instance
@@ -408,11 +447,15 @@ def _already_joined(ctx, return_cap, settings, profiles, seats, cue=lambda _: No
     write("room-options-before", room_before)
     if guest_speed:
         import joined_speed
-        half_rate = joined_speed.before(seats, visit, write)
+        half_rate = joined_speed.before(seats, visit, write, preserve=lambda initial:
+            recovery.callback(restore_waiting_option, seats, visit, profiles, write,
+                              "speed", joined_speed.restore_after_error, initial))
     if guest_panel:
         import joined_panel
         cue("Two guest training partners attack before the match")
-        panel_settings = joined_panel.before(seats, visit, write)
+        panel_settings = joined_panel.before(seats, visit, write, preserve=lambda initial:
+            recovery.callback(restore_waiting_option, seats, visit, profiles, write,
+                              "partners", joined_panel.restore_after_error, initial, may_be_open=True))
     # Re-read the two native roles after acquiring both pictures.
     if joined(_ui(seats["host"]), _ui(seats["guest"])) != visit:
         raise RuntimeError("Membership changed before native Start")

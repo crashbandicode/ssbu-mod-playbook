@@ -1,16 +1,20 @@
 
 """Budget and hash receipts for controller-created recording fixtures in this session."""
+from copy import deepcopy
 import hashlib
 import json
 import time
 from pathlib import Path
 
-from console_fixtures import RECORDING_INDEX_COMPANIONS, protect_collision, session_root
+import routes
+from console_fixtures import (RECORDING_INDEX as INDEX, RECORDING_INDEX_COMPANIONS,
+                              RECORDING_STARTUP, protect_collision, qualified_recording_index,
+                              qualify_recording_index, recording_startup)
 from hw_recordings import file_bytes
 
 
 def journal(ctx):
-    return session_root(ctx.runner) / "recording-footprint.json"
+    return routes.fixture_directory(ctx) / "recording-footprint.json"
 
 
 def load(ctx):
@@ -26,12 +30,12 @@ def write(ctx, data):
 
 
 def shared_owners(ctx):
-    p = session_root(ctx.runner) / "parity-owned-files.json"
+    p = routes.fixture_directory(ctx) / "parity-owned-files.json"
     return json.loads(p.read_bytes()) if p.exists() else {}
 
 
 def mark_shared(ctx, paths):
-    p = session_root(ctx.runner) / "parity-owned-files.json"
+    p = routes.fixture_directory(ctx) / "parity-owned-files.json"
     entries = shared_owners(ctx)
     entries.update(paths)
     pending = p.with_suffix(".tmp")
@@ -51,14 +55,11 @@ def removed(ctx, row, path, digest):
     if owners.pop(path) != digest:
         raise RuntimeError(f"Removal differs from the shared owner: {path}")
     from physical_bridge import atomic_json
-    atomic_json(session_root(ctx.runner) / "parity-owned-files.json", owners)
+    atomic_json(routes.fixture_directory(ctx) / "parity-owned-files.json", owners)
 
 
-INDEX = "recording-index.json"
-
-
-def index_doc(raw):
-    """Apply the pinned native index's defaults before comparing a transition."""
+def parse_index(raw):
+    """Parse the native index without silently replacing repeated keys."""
     def unique(items):
         doc = dict(items)
         if len(doc) != len(items):
@@ -68,6 +69,12 @@ def index_doc(raw):
     doc = json.loads(raw, object_pairs_hook=unique) if raw is not None else {}
     if not isinstance(doc, dict) or type(doc.get("schema_version", 1)) is not int or doc.get("schema_version", 1) != 1:
         raise RuntimeError("Expected a native recording index")
+    return doc
+
+
+def index_doc(raw):
+    """Apply the pinned native index's defaults before comparing a transition."""
+    doc = parse_index(raw)
     kinds = ("macro", "save", "sequence", "combo")
     normalized = {
         "schema_version": 1, "migrated": False, "bound_save": None, "drill": None, "migration": None,
@@ -95,6 +102,29 @@ def apply_index_uses(expected, actual, updates):
     for kind in {kind for kind, _ in updates}:
         uses = expected["last_used"][kind]
         expected["hot"][kind] = sorted(uses, key=lambda item: (-uses[item], item))[:5]
+
+
+def verify_index_transition(ctx, raw, expected, reason, *, uses=None):
+    """Preserve a rejected native index so stopped checkout cannot overwrite it."""
+    try:
+        current = index_doc(raw)
+        if uses:
+            apply_index_uses(expected, current, uses)
+        if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise RuntimeError(reason)
+    except Exception:
+        protect_pre_dispatch(ctx, INDEX, raw)
+        raise
+    return current
+
+
+def recorded_index(ctx, before, raw, role, key, start):
+    """Require the native Record transition, including the other role and all untouched fields."""
+    expected = deepcopy(before)
+    expected["chord_notice_seen"] = True
+    expected["active"][role] = key
+    return verify_index_transition(ctx, raw, expected, "Recording index changed outside the qualified native Record action",
+                                   uses={("save", start): 0, ("macro", key): 2})
 
 
 def selection_uses(state, bound_save):
@@ -125,6 +155,69 @@ def protect_pre_dispatch(ctx, path, raw):
     protect_collision(journal(ctx).parent, path, digest)
 
 
+def startup_index(ctx):
+    from console_rows import RowChecks
+    from eden_checkout import EdenRowChecks
+
+    checks = getattr(ctx.runner, "session_checks", None)
+    if isinstance(checks, RowChecks):
+        baseline = checks.baseline
+    elif isinstance(checks, EdenRowChecks) and checks.tool is ctx.runner and checks.instance == ctx.on:
+        baseline = checks.session / "data"
+    else:
+        return None
+    if (baseline / RECORDING_STARTUP).is_file():
+        return recording_startup(baseline, routes.fixture_directory(ctx), routes.instance_path(ctx, "bridge_log"))
+
+
+def admitted_index(ctx, originals, prior_index, *, read=None):
+    """Return the live bytes and any pre-dispatch refusal, leaving the collision protected."""
+    read = read or file_bytes
+    refusals = []
+    fresh = INDEX not in originals
+    if fresh:
+        expected = qualified_recording_index(routes.fixture_directory(ctx))
+    else:
+        expected = prior_index.get("preclose_sha", prior_index.get("before_sha", originals[INDEX]))
+    startup_boot = prior_index.get("startup_boot")
+    # A reservation that witnessed absence cannot acquire startup authority later.
+    startup = startup_index(ctx) if fresh and expected is None and (not prior_index or startup_boot) else None
+    if startup:
+        from native_picker import same_epoch
+        io = routes.BridgePickerIO(ctx)
+        try:
+            first = io.read("ssbu.ui", 6)
+            raw = read(ctx, INDEX, missing=True)
+            try:
+                same_epoch(first, io.read("ssbu.ui", 6), in_flight=True)
+            except RuntimeError:
+                protect_pre_dispatch(ctx, INDEX, raw)
+                raise
+        finally:
+            io.cursor.close()
+        if first.block["boot"] == startup["boot"] and (startup_boot is None or startup_boot == startup["boot"]):
+            expected = startup["sha256"]
+            startup_boot = startup["boot"]
+        else:
+            protect_pre_dispatch(ctx, INDEX, raw)
+            refusals.append("Recording index startup belongs to a different native boot")
+    else:
+        raw = read(ctx, INDEX, missing=True)
+        if fresh and startup_boot and expected is None:
+            protect_pre_dispatch(ctx, INDEX, raw)
+            refusals.append("Recording index startup custody no longer matches the admitted boot")
+    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    if digest != expected:
+        protect_pre_dispatch(ctx, INDEX, raw)
+        if not prior_index:
+            refusals.append("Recording index differs from the baseline before its first reservation")
+        elif digest is None and INDEX in originals:
+            refusals.append("The inherited recording index disappeared during the recording session")
+        else:
+            refusals.append("Recording index changed before dispatch")
+    return raw, digest, expected, startup_boot, refusals
+
+
 def reserve(ctx, label, paths, originals, *, confirm_owner=None):
     """Check each native write target before recording any part of its terminal footprint."""
     paths = tuple(paths)
@@ -138,7 +231,7 @@ def reserve(ctx, label, paths, originals, *, confirm_owner=None):
         raise RuntimeError("An earlier recording exceeded the batch limit")
 
     owners = shared_owners(ctx)
-    intent_path = session_root(ctx.runner) / "parity-file-intents.json"
+    intent_path = routes.fixture_directory(ctx) / "parity-file-intents.json"
     other_intents = json.loads(intent_path.read_bytes()) if intent_path.exists() else {}
     primary = {p for p in paths if not p.endswith((".tmp", ".bak"))} | {INDEX}
     footprint = set(paths) | primary | {p + ext for p in primary for ext in (".tmp", ".bak")}
@@ -169,6 +262,9 @@ def reserve(ctx, label, paths, originals, *, confirm_owner=None):
     if prior_index and prior_index.get("restore") != "baseline":
         raise RuntimeError("Recording index has a conflicting custody receipt")
 
+    if confirm_owner is not None:
+        confirm_owner()
+
     def observed(path):
         raw = file_bytes(ctx, path, missing=True)
         if confirm_owner is not None:
@@ -189,19 +285,12 @@ def reserve(ctx, label, paths, originals, *, confirm_owner=None):
 
     # All writers share one index. An unissued reservation, even for another
     # output, cannot vouch for a change. Advance only from native readback.
-    raw = observed(INDEX)
-    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    _, digest, expected, startup_boot, index_refusals = admitted_index(ctx, originals, prior_index)
+    refusals.extend(index_refusals)
+    if confirm_owner is not None:
+        confirm_owner()
     outputs = primary - {INDEX}
-    expected = prior_index.get("preclose_sha", originals.get(INDEX))
-    if digest != expected:
-        protect_pre_dispatch(ctx, INDEX, raw)
-        if not prior_index:
-            refusals.append("Recording index differs from the baseline before its first reservation")
-        elif digest is None and INDEX in originals:
-            refusals.append("The inherited recording index disappeared during the recording session")
-        else:
-            refusals.append("Recording index changed before dispatch")
-    elif any(path in files and files[path].get("index_before_sha", expected) != digest for path in outputs):
+    if not index_refusals and any(path in files and files[path].get("index_before_sha", expected) != digest for path in outputs):
         # A separate confirmed write may have advanced the global receipt while
         # this specific output still had an earlier unissued reservation.
         refusals.append("Recording index changed since the output was reserved")
@@ -214,6 +303,8 @@ def reserve(ctx, label, paths, originals, *, confirm_owner=None):
     for path in outputs:
         files[path].setdefault("index_before_sha", digest)
     files[INDEX]["before_sha"] = digest
+    if startup_boot:
+        files[INDEX]["startup_boot"] = startup_boot
     write(ctx, batch)
 
 
@@ -250,6 +341,8 @@ def readback(ctx, paths, *, expected=None, validate=None):
                 raise RuntimeError(f"Recording output changed before custody readback: {path}")
     if validate is not None:
         validate(data)
+        # Validation may have published a qualified index receipt for the same action.
+        batch = load(ctx)
     if defer_claim:
         for path, raw in data.items():
             claim(path, raw)
@@ -277,6 +370,8 @@ def remember(ctx, role, identifier):
 
 
 def index_receipt(ctx, label, *, expected=None, confirm_owner=None):
+    if confirm_owner is not None:
+        confirm_owner()
     raw = file_bytes(ctx, INDEX)
     if confirm_owner is not None:
         confirm_owner()
@@ -286,16 +381,28 @@ def index_receipt(ctx, label, *, expected=None, confirm_owner=None):
     state = json.loads(raw)
     if not isinstance(state, dict):
         raise ValueError("Native recording index readback is not an object")
-    if "recording-index.json" in load(ctx)["files"]:
-        value = hashlib.sha256(raw).hexdigest()
+    value = hashlib.sha256(raw).hexdigest()
+    if expected is not None:
+        qualify_recording_index(routes.fixture_directory(ctx), label, value)
+    if INDEX in load(ctx)["files"]:
         data = load(ctx)
-        data["files"]["recording-index.json"].update(bytes=len(raw), preclose_sha=value)
+        data["files"][INDEX].update(bytes=len(raw), preclose_sha=value)
         write(ctx, data)
     receipt = {"row": label, "path": "recording-index.json", "restore": "baseline",
-               "bytes": len(raw), "preclose_sha": hashlib.sha256(raw).hexdigest()}
+               "bytes": len(raw), "preclose_sha": value}
     (Path(ctx.row_dir) / "recording-index-footprint.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return state
 
 def originals(ctx):
-    session = session_root(ctx.runner) / "parity-session.json"
+    session = routes.fixture_directory(ctx) / "parity-session.json"
     return json.loads(session.read_bytes())["file_inventory"]
+
+
+def owned_bytes(ctx, name):
+    expected = shared_owners(ctx).get(name)
+    if not expected or name in originals(ctx):
+        raise RuntimeError(f"Expected a run-owned file: {name}")
+    data = file_bytes(ctx, name)
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise RuntimeError(f"Owned file hash changed before the pad action: {name}")
+    return data

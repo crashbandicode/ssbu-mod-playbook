@@ -10,6 +10,7 @@
     "editor_hooks.py",
     "menu_steps.py",
     "smoke_common.py",
+    "layout_load.py",
     "smoke_terrain.py",
     "smoke_trace.py",
     "smoke_one_frame.py",

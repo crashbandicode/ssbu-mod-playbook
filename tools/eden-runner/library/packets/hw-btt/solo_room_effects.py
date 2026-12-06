@@ -9,11 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import course_io
 import editor_hooks as editor
 from hw_recordings import file_bytes
+from layout_load import select_owned_course
 import room_display
 import routes
 import smoke_common as common
 import smoke_room as room
-from smoke_terrain import ordered_course_index
 
 
 STAGE_RANK = {0: 2, 2: 4}
@@ -256,18 +256,10 @@ def course(ctx):
         ctx.press("b", 88)
         data["removed"] = editor.placement(ctx, 0)
 
-        index, data["layouts_before_load"] = ordered_course_index(target, course_io.inventory(ctx), stage=2)
-        room_action(ctx, "btt_layouts")
-        lobby_menu(ctx, editor="Layouts")
-        for _ in range(index):
-            ctx.press("down", 88)
-            lobby_menu(ctx, editor="Layouts")
-        data["layout_name_still"] = common.still(ctx, "native-saved-big-battlefield-layout")
-        ctx.press("a", 88)
-        data["load_action_still"] = common.still(ctx, "native-room-layout-load-action")
-        cue("Load the exact native saved layout; recover the same one target")
-        ctx.press("a", 88)
-        data["loaded"] = course_io.accept_used(ctx, target, saved["layout"])
+        select_owned_course(ctx, saved, data, cue, stage=2, scene="lobby",
+                            open_layouts=lambda: room_action(ctx, "btt_layouts"),
+                            observe_layouts=lambda: lobby_menu(ctx, editor="Layouts", keyboard=0),
+                            tap=lambda key: ctx.press(key, 88))
         routes.tr_menu_in_room(ctx, then="close")
         data["placed_after_load"] = editor.placement(ctx, 1)
         data["after_load_still"] = common.still(ctx, "native-room-red-restored")

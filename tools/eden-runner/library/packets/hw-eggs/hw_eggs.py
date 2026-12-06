@@ -11,8 +11,9 @@ import smoke_common as common
 import smoke_trace
 from eggs_contact import cpu, disc, prepare_jolt, settle
 from eggs_menu import (GAME, HITBOXES, PRECISION, PROJECTILES, area, choose_trace, clear,
-                       focus, menu, options, remove_second, require, rules, scalar,
-                       see, select, settings, setup, start, stop)
+                       focus, menu, options, remember_selections, remove_second,
+                       require, require_owned_round, require_owned_selections, rules, scalar, see, select,
+                       settings, setup, start, stop)
 
 
 def admit(ctx):
@@ -48,6 +49,7 @@ def trace(ctx):
 def selected(ctx):
     data = {"rule": rules(ctx)}
     require(data["rule"] == common.read_prior(ctx, "eggs-trace", "kept"), "Expected exact retained inner Jab")
+    require_owned_selections(ctx, data["rule"]["selections"])
     with common.take(ctx, "eggs-same-disc", data, cap=420) as cue:
         disc(ctx, data, cue)
         stop(ctx)
@@ -56,10 +58,11 @@ def selected(ctx):
 
 def any_hit(ctx):
     data = {}
+    keys = common.read_prior(ctx, "eggs-trace", "kept")["selections"]
+    require_owned_selections(ctx, keys)
     with common.take(ctx, "eggs-any-special", data, cap=420) as cue:
         data["rule"] = options(ctx, "Any hit")
-        require(data["rule"]["selections"] == common.read_prior(ctx, "eggs-trace", "kept")["selections"],
-                "Any hit changed the stored Jab key")
+        require(data["rule"]["selections"] == keys, "Any hit changed the stored Jab key")
         disc(ctx, data, cue, weapon=True)
         stop(ctx)
     return common.save(ctx, "score", data["attacks"][-1]["after"])
@@ -85,6 +88,7 @@ def live_disc_reset(ctx, cue):
     before = see(ctx, **live, score=1)
     positions_before = routes.fenced_positions(ctx)
     cue("live disc with one point before physical L+R+A")
+    require_owned_round(ctx, before)
     routes.play(ctx, "reset-lra")
     after = see(ctx, **live, score=0)
     positions_after = routes.fenced_positions(ctx)
@@ -112,6 +116,7 @@ def reset(ctx):
                 [(s["number"], s["key"]["kind"], s["key"]["slot"], s["key"]["part"])
                  for s in rule.get("selections", [])] == [(0, 8, 0, 0), (1, 8, 1, 0)],
                 "Expected the two numbered Pikachu jab parts under Random per target")
+        require_owned_selections(ctx, rule["selections"])
         before = settings(ctx)
         data["reset"] = live_disc_reset(ctx, cue)
         after = settings(ctx)
@@ -166,9 +171,10 @@ def terminal(ctx):
 
 def timed(ctx):
     data = {}
+    key = common.read_prior(ctx, "eggs-projectile", "jolt")["selections"]
+    require_owned_selections(ctx, key)
     with common.take(ctx, "eggs-three-timers", data, cap=510) as cue:
         setup(ctx, target="CPU", clock="1 minute")
-        key = common.read_prior(ctx, "eggs-projectile", "jolt")["selections"]
         for n, enabled in enumerate((True, False, True)):
             rule = options(ctx, projectiles="On" if enabled else "Off")
             require(rule["selections"] == key, "Timed filter changed its Jolt")
@@ -213,6 +219,7 @@ def cold_set(ctx):
         restored = settings(ctx)
         require(all(restored["file"][section].get(k)==v for k,v in fields.items()
                     for section in ("menu", "defaults_menu")), "Y did not restore both owned fields")
+        remember_selections(ctx, fields[PRECISION]["selections"])
         select(ctx, *HITBOXES, "btt_review_trace")
         cue("review the restored jab")
         ctx.press("r", 75)

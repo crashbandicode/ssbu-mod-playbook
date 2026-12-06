@@ -1,5 +1,5 @@
 """Reservation and stopped-checkout regression cases for native recording transactions."""
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +15,8 @@ sys.path[:0] = [str(HERE), str(HERE.parents[2])]
 import console_fixtures as fixtures
 from console_rows import terminal_footprint
 from eden_checkout import ProfileFiles
+import record_drills
+import record_notices
 import record_placement
 import record_take
 import recording_batch as batch
@@ -79,6 +81,39 @@ class RecordingTransactions(unittest.TestCase):
 
     def files(self):
         return batch.load(self.ctx)["files"]
+
+    def test_rejected_record_index_blocks_stopped_checkout_before_payload_removal(self):
+        from console_session import Console
+
+        self.boot = self.root / "rig"
+        self.boot.mkdir()
+        self.ctx.runner.boot_directory = self.boot
+
+        self.put(INDEX, INDEX_BYTES)
+        originals = self.admit()
+        batch.reserve(self.ctx, "first-reminder", TAKE, originals)
+        before = batch.index_doc(INDEX_BYTES)
+        for path in TAKE:
+            self.put(path, b"unclaimed native output")
+        rejected = json.dumps({"active": {"player": "macro-1"}, "chord_notice_seen": True,
+                               "hot": {"save": ["macro-1-start"], "macro": ["macro-1"]},
+                               "last_used": {"save": {"macro-1-start": 100}, "macro": {"macro-1": 101}}}).encode()
+        for raw, error in ((rejected, "native use timestamps"), (b"not JSON", "Expecting value"),
+                           (b'{"last_used":[]}', "Invalid recording index last_used")):
+            with self.subTest(error=error):
+                self.put(INDEX, raw)
+                with self.assertRaisesRegex((RuntimeError, ValueError), error):
+                    batch.recorded_index(self.ctx, before, raw, "player", "macro-1", "macro-1-start")
+                state = fixtures.inventory(self.disk)
+                session = Mock(out=self.root, baseline=self.data, history=[])
+                session.sd.return_value = nullcontext(self.disk)
+                with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision"):
+                    Console.restore(session)
+                self.assertIn(hashlib.sha256(raw).hexdigest(), fixtures.terminal_collisions(self.boot)[INDEX])
+                self.assertEqual(fixtures.inventory(self.disk), state)
+                self.assertFalse((self.data / "terminal-removed").exists())
+                self.assertEqual({entry["state"] for entry in self.files().values()}, {"reserved"})
+                self.assertEqual(batch.shared_owners(self.ctx), {})
 
     def test_reserve_all_named_outputs_and_companions(self):
         paths = (*TAKE, "combos/combo-1.json", "sequences/sequence-1.json", INDEX)
@@ -155,6 +190,45 @@ class RecordingTransactions(unittest.TestCase):
             batch.reserve(self.ctx, "third", ("sequences/sequence-1.json",), originals)
         self.assertEqual(batch.journal(self.ctx).read_bytes(), previous)
 
+    def training_menu(self, _io, _until):
+        return record_take.routes.native_picker.Sample({
+            "name": "tr.menu", "schema": "tr.menu/1", "rev": 1,
+            "filtered": False, "boot": "recording-test", "values": {
+                "scene": "training", "open": "0", "keyboard": "0", "place.phase": "idle",
+                "recording.capture.role": "", "recording.popup.open": "0",
+                "recording.popup.role": "player", "playback.indicator": "",
+            },
+        }, 0)
+
+    def qualify_early_take_reservation(self):
+        paths = (*TAKE, INDEX)
+        self.assertEqual(set(self.files()), set(paths).union(*(companions(path) for path in paths)))
+        self.assertEqual({entry["state"] for entry in self.files().values()}, {"reserved"})
+
+    @contextmanager
+    def record_context(self, cue, *, after_setup=None):
+        def setup(*_):
+            self.qualify_early_take_reservation()
+            if after_setup is not None:
+                after_setup()
+
+        def read_menu(provider, _timeout):
+            self.assertEqual(provider, "tr.menu")
+            return self.training_menu(None, None)
+
+        io = Mock(ctx=self.ctx)
+        io.read.side_effect = read_menu
+        with (patch.object(record_take, "training"),
+              patch.object(record_take, "require_roster", return_value=(8, 2)),
+              patch.object(record_take, "contact_setup", side_effect=setup),
+              patch.object(record_take, "controls", return_value={"attack": "a"}),
+              patch.object(record_take, "temporary_record_role", return_value=nullcontext("player")),
+              patch.object(record_take.routes, "BridgePickerIO", return_value=io),
+              patch.object(record_take, "take", return_value=nullcontext(cue)),
+              patch.object(record_take.routes, "_fetch_settings", return_value=b"settings"),
+              patch.object(record_take, "save")):
+            yield io
+
     def record_until_chord(self):
         def observe_at_dispatch(chord, **_):
             self.assertEqual(chord, "record-player")
@@ -164,16 +238,7 @@ class RecordingTransactions(unittest.TestCase):
             raise InterruptedError("interrupted at Record")
 
         self.ctx.play.side_effect = observe_at_dispatch
-        with (patch.object(record_take, "training"), patch.object(record_take, "contact_setup"),
-              patch.object(record_take, "controls", return_value={"attack": "a"}),
-              patch.object(record_take, "set_popup_role", return_value=None),
-              patch.object(record_take, "menu", return_value={
-                  "recording.capture.role": "", "recording.popup.open": "0",
-                  "recording.popup.role": "player"}),
-              patch.object(record_take, "take", return_value=nullcontext(Mock())),
-              patch.object(record_take.routes, "_fetch_settings", return_value=b"settings"),
-              patch.object(record_take, "save"),
-              self.assertRaisesRegex(InterruptedError, "interrupted at Record")):
+        with self.record_context(Mock()), self.assertRaisesRegex(InterruptedError, "interrupted at Record"):
             record_take.record(self.ctx, "player")
         self.ctx.play.assert_called_once()
 
@@ -187,6 +252,20 @@ class RecordingTransactions(unittest.TestCase):
         self.assertEqual(self.at_dispatch[INDEX]["before_sha"], hashlib.sha256(INDEX_BYTES).hexdigest())
         self.assertNotIn(INDEX, batch.shared_owners(self.ctx))
 
+    def test_output_readback_keeps_index_receipt_for_the_next_reservation(self):
+        originals = self.admit()
+        batch.reserve(self.ctx, "record-player", TAKE, originals)
+        index = b'{"active":{"player":"take"}}'
+        self.put(INDEX, index)
+        for path in TAKE:
+            self.put(path, b"owned")
+        batch.readback(self.ctx, TAKE, validate=lambda _: batch.index_receipt(
+            self.ctx, "record-player", expected=index))
+        expected = hashlib.sha256(index).hexdigest()
+        self.assertEqual(self.files()[INDEX]["preclose_sha"], expected)
+        batch.reserve(self.ctx, "next", ["macros/next.json"], originals)
+        self.assertEqual(self.files()["macros/next.json"]["index_before_sha"], expected)
+
     def test_record_reserves_missing_index_and_its_companions_before_chord(self):
         self.admit()
         self.record_until_chord()
@@ -194,6 +273,77 @@ class RecordingTransactions(unittest.TestCase):
         self.assertLessEqual(companions(INDEX), self.at_dispatch.keys())
         self.assertEqual(self.at_dispatch[INDEX]["restore"], "baseline")
         self.assertIsNone(self.at_dispatch[INDEX]["before_sha"])
+
+    def test_record_rechecks_reservation_after_the_film_cue(self):
+        self.admit()
+        sidecar = TAKE[1] + ".bak"
+
+        def cue(_label):
+            self.put(sidecar, b"unexplained bytes")
+
+        with self.record_context(cue), self.assertRaisesRegex(RuntimeError, re.escape(sidecar)):
+            record_take.record(self.ctx, "player")
+        self.ctx.play.assert_not_called()
+        self.assertEqual((self.card / sidecar).read_bytes(), b"unexplained bytes")
+
+    def test_first_reminder_reserves_before_crop_and_rechecks_before_record(self):
+        self.admit()
+        sidecar = TAKE[2] + ".tmp"
+
+        def crop(*_):
+            self.qualify_early_take_reservation()
+            return nullcontext()
+
+        def cue(_label):
+            self.put(sidecar, b"unexplained bytes")
+
+        with (patch.object(record_notices, "training"),
+              patch.object(record_notices, "require_roster", return_value=(8, 2)),
+              patch.object(record_notices.routes, "BridgePickerIO"),
+              patch.object(record_notices.routes, "_tr_current", side_effect=self.training_menu),
+              patch.object(record_notices, "temporary_option", side_effect=crop),
+              patch.object(record_notices, "contact_setup"),
+              patch.object(record_notices, "temporary_record_role", return_value=nullcontext("player")),
+              patch.object(record_notices, "take", return_value=nullcontext(cue)),
+              self.assertRaisesRegex(RuntimeError, re.escape(sidecar))):
+            record_notices.first_reminder(self.ctx)
+        self.ctx.play.assert_not_called()
+        self.assertEqual((self.card / sidecar).read_bytes(), b"unexplained bytes")
+
+    def test_live_combo_reserves_before_setup_and_rechecks_before_the_applet(self):
+        self.admit()
+        self.ctx.press = Mock()
+        output = "combos/combo-1.json"
+        sidecar = output + ".tmp"
+
+        def option(*_):
+            self.assertEqual(set(self.files()), {output, INDEX} | companions(output) | companions(INDEX))
+            return nullcontext()
+
+        def focus(*_):
+            self.put(sidecar, b"unexplained bytes")
+
+        with (patch.object(record_drills, "training"),
+              patch.object(record_drills, "require_roster", return_value=(8, 2)),
+              patch.object(record_drills, "new_name", return_value="combo-1"),
+              patch.object(record_drills, "controls", return_value={"attack": "a"}),
+              patch.object(record_drills.routes, "BridgePickerIO"),
+              patch.object(record_drills.routes, "_tr_current", side_effect=self.training_menu),
+              patch.object(record_drills, "roster_checkout", return_value=nullcontext()),
+              patch.object(record_drills, "temporary_option", side_effect=option),
+              patch.object(record_drills, "change"),
+              patch.object(record_drills, "positive_contact"),
+              patch.object(record_drills, "section"),
+              patch.object(record_drills, "at", side_effect=focus),
+              patch.object(record_drills, "take", return_value=nullcontext(Mock())),
+              patch.object(record_drills.routes, "_fetch_settings", return_value=b"settings"),
+              patch.object(record_drills, "save"),
+              patch.object(record_drills, "keyboard_cursor") as keyboard,
+              self.assertRaisesRegex(RuntimeError, re.escape(sidecar))):
+            record_drills.saved(self.ctx)
+        self.ctx.press.assert_not_called()
+        keyboard.assert_not_called()
+        self.assertEqual((self.card / sidecar).read_bytes(), b"unexplained bytes")
 
     def test_aborted_checkout_archives_sidecars_before_removing_them(self):
         private = "macros/private.json"
@@ -308,10 +458,8 @@ class RecordingTransactions(unittest.TestCase):
         self.assertFalse((self.card / partial).exists())
 
     def test_record_refuses_first_use_index_changed_between_setup_and_dispatch(self):
-        from contextlib import ExitStack
-
         for index_at_early_check in (None, INDEX_BYTES):
-            with self.subTest(index_at_early_check=index_at_early_check), ExitStack() as stack:
+            with self.subTest(index_at_early_check=index_at_early_check):
                 (self.boot / "parity-session.json").unlink(missing_ok=True)
                 batch.journal(self.ctx).unlink(missing_ok=True)
                 (self.boot / "pre-dispatch-collisions.json").unlink(missing_ok=True)
@@ -321,30 +469,20 @@ class RecordingTransactions(unittest.TestCase):
                     self.put(INDEX, index_at_early_check)
                     originals[INDEX] = hashlib.sha256(index_at_early_check).hexdigest()
                 (self.boot / "parity-session.json").write_text(json.dumps({"file_inventory": originals}))
-
                 foreign = b'{"active":{"player":"foreign","cpu":null}}'
-                def setup(*_):
+
+                def replace_index():
                     self.assertEqual(self.files()[INDEX]["before_sha"], originals.get(INDEX))
                     self.put(INDEX, foreign)
 
-                closed = {"scene": "training", "open": "0", "place.phase": "idle",
-                          "recording.capture.role": "", "recording.popup.open": "0",
-                          "recording.popup.role": "player", "playback.indicator": ""}
-                for name, provider in {
-                    "training": Mock(), "contact_setup": Mock(side_effect=setup),
-                    "controls": Mock(return_value={"attack": "a"}), "menu": Mock(return_value=closed),
-                    "take": Mock(return_value=nullcontext(Mock())), "save": Mock(),
-                    "set_popup_role": Mock(return_value="player"),
-                    "require_roster": Mock(return_value=(8, 2)),
-                    "temporary_record_role": Mock(return_value=nullcontext("player")),
-                }.items():
-                    stack.enter_context(patch.object(record_take, name, provider, create=True))
-                menu = record_take.routes.native_picker.Sample({"boot": "recording-test", "values": closed}, 0)
-                stack.enter_context(patch.object(record_take.routes, "BridgePickerIO"))
-                stack.enter_context(patch.object(record_take.routes, "_tr_current", return_value=menu))
-                stack.enter_context(patch.object(record_take.routes, "_fetch_settings", return_value=b"settings"))
-                with self.assertRaisesRegex(RuntimeError, "Recording index changed before dispatch"):
-                    record_take.record(self.ctx, "player")
+                self.ctx.play.side_effect = AssertionError("Record dispatched with a foreign recording index")
+                cue = Mock()
+                with self.record_context(cue, after_setup=replace_index) as io:
+                    with self.assertRaisesRegex(RuntimeError, "Recording index changed before dispatch"):
+                        record_take.record(self.ctx, "player")
+                cue.assert_called_once_with("start-position")
+                io.read.assert_called()
+                io.cursor.close.assert_called_once()
                 self.ctx.play.assert_not_called()
                 self.assertEqual((self.card / INDEX).read_bytes(), foreign)
                 self.assertEqual(fixtures.terminal_collisions(self.boot), {INDEX: [hashlib.sha256(foreign).hexdigest()]})
@@ -355,7 +493,8 @@ class RecordingTransactions(unittest.TestCase):
         rig = self.root / "rig"
         self.boot = rig / "boot-2"
         self.boot.mkdir(parents=True)
-        self.ctx.runner.boot_directory = self.boot
+        self.ctx.runner.session_checks = SimpleNamespace(directory=self.boot)
+        self.ctx.instance["socket"] = "switch://test"
         originals = self.admit()
         batch.reserve(self.ctx, "first", (TAKE[0],), originals)
         before = batch.journal(self.ctx).read_bytes()
@@ -409,7 +548,7 @@ class RecordingTransactions(unittest.TestCase):
         self.put(TAKE[0], b"claimed macro")
         self.put(INDEX, INDEX_BYTES)
         batch.readback(self.ctx, (TAKE[0],))
-        batch.index_receipt(self.ctx, "record-player")
+        batch.index_receipt(self.ctx, "record-player", expected=INDEX_BYTES)
 
         path = "combos/combo-1.json"
         batch.reserve(self.ctx, "recording-live-combo", (path,), originals)

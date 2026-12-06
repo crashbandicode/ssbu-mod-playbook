@@ -34,8 +34,6 @@ def project(plan, instance, *, hardware=False):
         if tag == "training":
             row["steps"][0]["args"]["fixture_save"] = False
             row["steps"].insert(0, {"run": "btt_effects.py:private_inventory", "check": True})
-        if hardware and tag in {"training", "c1-solid", "c3-edges", "c-one-frame-snap",
-                                "f-one-frame-save", "solo-room-motion"}:
             row["footprint"] = [{"path": "settings.json", "restore": "baseline"}]
         if tag == "c1-solid":
             rows.append(supplemental("footer-menu", "footer_menu", "menu-verified", 4))
@@ -55,7 +53,7 @@ def project(plan, instance, *, hardware=False):
                     ("solo-room-panel", "room_panel.py:run", "solo-room-panel-restored", 6)):
                 control = supplemental(row_name, "run", end, minutes)
                 control["steps"][0]["run"] = fn
-                if hardware and row_name in {"solo-room-entry", "solo-room-items", "solo-room-panel"}:
+                if row_name in {"solo-room-entry", "solo-room-items", "solo-room-panel"}:
                     control["footprint"] = [{"path": "settings.json", "restore": "baseline"}]
                 rows.append(control)
             row["steps"][0].setdefault("args", {})["after_controls"] = True
@@ -63,8 +61,7 @@ def project(plan, instance, *, hardware=False):
         if tag == "f-one-frame-save":
             step = supplemental("f-step-control", "run", "fresh-preview-steps-proved", 9)
             step["steps"][0]["run"] = "step_control.py:run"
-            if hardware:
-                step["footprint"] = [{"path": "settings.json", "restore": "baseline"}]
+            step["footprint"] = [{"path": "settings.json", "restore": "baseline"}]
             rows.append(step)
         if tag == "solo-room-motion":
             rows.append(supplemental("solo-room-return", "room_return", "training-after-solo-room", 6))

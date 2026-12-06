@@ -1,5 +1,6 @@
 """DBI SD-only checkout for a physical console session. Baselines live on the host."""
 import hashlib
+from io import BytesIO
 import re
 import json
 from pathlib import Path, PurePosixPath
@@ -28,7 +29,21 @@ MIGRATION = "migration.json"
 NATIVE_OUTPUTS = {DIAGNOSTIC, PREVIOUS, GATES, MIGRATION}
 ROOT_BOOKKEEPING |= NATIVE_OUTPUTS
 APPEND_LOGS = {"events.log", DIAGNOSTIC, GATES}
-RECORDING_INDEX_COMPANIONS = {"recording-index.json.tmp", "recording-index.json.bak"}
+
+RECORDING_INDEX = "recording-index.json"
+RECORDING_INDEX_COMPANIONS = {RECORDING_INDEX + suffix for suffix in (".tmp", ".bak")}
+# v0.5.3 hot.rs write_locked + migrate.rs empty import, including the final LF.
+VIRGIN_RECORDING_INDEX_SHA = "8fa068872193d11971a5f3c617b3d329bc90c60b457a391976b4d51fc4a71c1b"
+RECORDING_STARTUP = "recording-index-startup.json"
+RECORDING_INDEX_QUALIFIED = "recording-index-qualified.json"
+
+# Native replace_file uses .bak; the preload cache names its previous copy .previous.
+ROOT_TRANSACTIONS = RECORDING_INDEX_COMPANIONS | {
+    primary + suffix
+    for primary in ("settings.json", "save_states.json",
+                    "button_config.ini", "replay_capture.ini", MIGRATION, "cycle_preload.ini")
+    for suffix in (".tmp", ".previous" if primary == "cycle_preload.ini" else ".bak")
+}
 
 
 def components(relative):
@@ -111,12 +126,45 @@ def inventory(ftp, contents=None):
     return {"directories": dirs, "files": files}
 
 
-def checkout(ftp, out):
+def admit_transaction_files(out, manifest):
+    """Declare known native outputs before launching. Leave an existing recovery file with its owner."""
+    files = manifest["files"]
+    present = set(files) | set(manifest["directories"])
+    occupied = sorted(name for name in present if name.casefold() in ROOT_TRANSACTIONS)
+    if occupied:
+        raise RuntimeError("native transaction path already occupied: " + ", ".join(occupied))
+
+    # Store scans repair valid orphaned backups by renaming them during catalog discovery.
+    for path in sorted(files):
+        folder, _, filename = path.partition("/")
+        folder = folder.casefold()  # The Switch may open a differently cased directory on FAT.
+        if (folder not in {"macros", "saves", "combos", "sequences", "layouts", "setups"}
+                or "/" in filename or not filename.endswith(".json.bak") or path[:-4] in files):
+            continue
+        stem = filename[:-len(".json.bak")]
+        if folder == "combos":
+            shareable = (0 < len(stem) <= 64 and not stem.startswith(".") and stem.strip() == stem
+                         and not any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in '\\:*?"<>|' for c in stem))
+        else:
+            shareable = re.fullmatch(r"[a-z0-9_-]{1,48}", stem) is not None
+        if shareable:
+            raise RuntimeError("native catalog has an unresolved backup: " + path)
+
+    declared = set(ROOT_TRANSACTIONS)
+    # The native boot creates the default shortcuts file if it is missing.
+    if "button_config.ini" not in {name.casefold() for name in present}:
+        declared.add("button_config.ini")
+    atomic_json(Path(out) / "fixture-footprint.json", {"native-startup": sorted(declared)})
+
+
+def checkout(ftp, out, *, before_launch=False):
     out = Path(out)
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     manifest = inventory(ftp, out / "contents")
     atomic_json(out / "baseline.json", manifest)
     atomic_json(out / "owned.json", {})
+    if before_launch:
+        admit_transaction_files(out, manifest)
     return manifest
 
 
@@ -144,10 +192,70 @@ def startup_files(out, boot, observe):
     """Claim a known game-created root file only after baseline absence and a fresh read."""
     out = Path(out)
     original = json.loads((out / "baseline.json").read_bytes())["files"]
-    for name in sorted(ROOT_BOOKKEEPING - NATIVE_OUTPUTS - original.keys()):
+    for name in sorted(ROOT_BOOKKEEPING - NATIVE_OUTPUTS - {RECORDING_INDEX} - original.keys()):
         digest = observe(name, allow_absent=True)
         if digest:
             record_owned(out, "startup-" + boot, name, digest)
+
+
+def recording_baseline_absent(out):
+    baseline = json.loads((Path(out) / "baseline.json").read_bytes())
+    return not any(name.casefold() == RECORDING_INDEX
+                   for name in (*baseline["files"], *baseline["directories"]))
+
+
+def observe_recording_startup(out, run, log, first, observe, last):
+    """One post-launch read in the first owned native startup interval."""
+    out, run, log = Path(out).resolve(), Path(run).resolve(), Path(log).resolve()
+    receipt = out / RECORDING_STARTUP
+    if receipt.exists() or not recording_baseline_absent(out):
+        return
+    # The startup interval ends before recording rows can create this journal.
+    if (run / "recording-footprint.json").exists():
+        return
+    # A failed observation consumes this startup. A restart or later read cannot relabel it.
+    boot = first.block["boot"]
+    if not re.fullmatch(r"0x[0-9a-f]{16}", boot):
+        raise RuntimeError("Recording startup requires a native boot identity")
+    context = {"boot": boot, "run": str(run), "log": str(log)}
+    atomic_json(receipt, {**context, "state": "observing"})
+    from console_observe import FileEvidenceConflict
+    from native_picker import same_epoch
+    try:
+        digest = observe(RECORDING_INDEX, allow_absent=True)
+    except FileEvidenceConflict as error:
+        protect_collision(run, RECORDING_INDEX, error.native_sha256)
+        raise
+    try:
+        same_epoch(first, last(), in_flight=True)
+    except BaseException:
+        if digest is not None:
+            protect_collision(run, RECORDING_INDEX, digest)
+        raise
+    if digest != VIRGIN_RECORDING_INDEX_SHA:
+        if digest is not None:
+            protect_collision(run, RECORDING_INDEX, digest)
+        atomic_json(receipt, {**context, "state": "absent" if digest is None else "refused",
+                              "sha256": digest})
+        return
+    baseline_sha = hashlib.sha256((out / "baseline.json").read_bytes()).hexdigest()
+    record_owned(out, "startup-" + boot, RECORDING_INDEX, digest)
+    atomic_json(receipt, {**context, "state": "verified", "sha256": digest,
+                          "baseline_sha256": baseline_sha})
+
+
+def recording_startup(out, run, log):
+    """Read only startup provenance bound to this actual checkout and capture."""
+    path = Path(out) / RECORDING_STARTUP
+    if not path.is_file() or not recording_baseline_absent(out):
+        return None
+    witness = json.loads(path.read_bytes())
+    if (witness.get("state") == "verified" and witness.get("sha256") == VIRGIN_RECORDING_INDEX_SHA
+            and witness.get("run") == str(Path(run).resolve())
+            and witness.get("log") == str(Path(log).resolve())
+            and witness.get("baseline_sha256") == hashlib.sha256(
+                (Path(out) / "baseline.json").read_bytes()).hexdigest()):
+        return witness
 
 
 def preclose_log(out, name, path, digest):
@@ -236,9 +344,39 @@ def observe_native_outputs(out, boot, read_bytes):
 
 def declared_path(name):
     parts = components(name)
-    if name not in ROOT_BOOKKEEPING | RECORDING_INDEX_COMPANIONS and (len(parts) != 2 or parts[0] not in OWNED_DIRS):
+    if (name not in ROOT_BOOKKEEPING and name not in ROOT_TRANSACTIONS and name != "button_config.ini"
+            and (len(parts) != 2 or parts[0] not in OWNED_DIRS)):
         raise ValueError("fixture path is outside declared TrainingRooms data: " + name)
     return name
+
+
+def layout_recency(document):
+    """Fingerprint every course field apart from the native unsigned use timestamp."""
+    used = document["used"]
+    if type(used) is not int or not 0 <= used < 1 << 64:
+        raise ValueError("invalid native Layout use timestamp")
+    content = {key: value for key, value in document.items() if key != "used"}
+    canonical = json.dumps(content, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return {"used": used, "content_sha256": hashlib.sha256(canonical).hexdigest()}
+
+
+def read_layout(raw):
+    def fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate native Layout field")
+        return result
+    return json.loads(raw, object_pairs_hook=fields)
+
+
+def terminal_claim_kind(name):
+    if re.fullmatch(r"layouts/[^/]+\.json", name):
+        return "Layout"
+    if re.fullmatch(r"saves/[^/]+\.json", name):
+        return "Save"
+    if re.fullmatch(r"(?:macros/[^/]+\.(?:json|pos)|(?:combos|sequences)/[^/]+\.json)", name):
+        return "recording"
+    return None
 
 
 COLLISION_JOURNAL = "pre-dispatch-collisions.json"
@@ -280,7 +418,47 @@ def protect_collision(boot_directory, relative, observed_sha):
         atomic_json(Path(boot_directory) / COLLISION_JOURNAL, collisions)
 
 
-def restore(ftp, out, declared=(), *, claimed_saves=None, collisions=None):
+def qualify_recording_index(boot_directory, row, digest):
+    """Persist the exact result of a caller's verified native index transition."""
+    if not isinstance(row, str) or not row or digest is None:
+        raise ValueError("incomplete recording index transition receipt")
+    _collision_digest(digest)
+    atomic_json(Path(boot_directory) / RECORDING_INDEX_QUALIFIED, {"row": row, "sha256": digest})
+
+
+def qualified_recording_index(boot_directory):
+    path = Path(boot_directory) / RECORDING_INDEX_QUALIFIED
+    if not path.exists():
+        return None
+    receipt = json.loads(path.read_bytes())
+    digest = receipt["sha256"]
+    if not isinstance(receipt["row"], str) or not receipt["row"] or digest is None:
+        raise ValueError("incomplete recording index transition receipt")
+    _collision_digest(digest)
+    return digest
+
+
+def terminal_recording_index(out, boot_directories):
+    """Use startup and the last qualified transition from the admitted boot order."""
+    expected = None
+    path = out / RECORDING_STARTUP
+    startup = json.loads(path.read_bytes()) if path.exists() else {}
+    if startup.get("state") == "verified":
+        run, log = Path(startup["run"]), Path(startup["log"])
+        if run in boot_directories and recording_startup(out, run, log):
+            expected = startup["sha256"]
+    for directory in boot_directories:
+        digest = qualified_recording_index(directory)
+        if digest is not None:
+            expected = digest
+    state = startup.get("state")
+    if state == "refused" and startup.get("sha256") is None:
+        state = "absent"  # The original startup receipt encoded a witnessed absence this way.
+    return expected, state
+
+
+def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pending_loads=None,
+            recording_index_boots=()):
     """Return a stopped, exclusively claimed fixture to its pre-title baseline."""
     from tempfile import TemporaryDirectory
 
@@ -307,6 +485,22 @@ def restore(ftp, out, declared=(), *, claimed_saves=None, collisions=None):
                     "closed": current.get(p, "directory" if p in current_dirs else None)} for p in protected]
         mark("pre-dispatch-collision", entries=entries)
         raise RuntimeError("closed TrainingRooms pre-dispatch collision: " + ", ".join(protected))
+    fresh_index = RECORDING_INDEX not in original
+    expected_index = None
+    if fresh_index:
+        expected_index, startup_state = terminal_recording_index(
+            out, tuple(Path(directory).resolve() for directory in recording_index_boots))
+        unqualified = {name for name in RECORDING_INDEX_COMPANIONS & current.keys() if name not in original}
+        if RECORDING_INDEX in current and current[RECORDING_INDEX]["sha256"] != expected_index:
+            if startup_state == "observing" and expected_index is None and not unqualified:
+                mark("interrupted-recording-startup", RECORDING_INDEX, closed=current[RECORDING_INDEX])
+                raise RuntimeError("closed recording index has an interrupted startup observation")
+            unqualified.add(RECORDING_INDEX)
+        if unqualified:
+            names = sorted(unqualified)
+            mark("unqualified-recording-index", entries={name: current[name] for name in names},
+                 qualified_sha256=expected_index, startup_state=startup_state)
+            raise RuntimeError("unqualified closed recording index files: " + ", ".join(names))
     foreign = (changed - allowed) | (changed_dirs - parents) | (current.keys() & original_dirs) | (original.keys() & current_dirs)
     if foreign:
         entries = [{"path": p, "baseline": original.get(p, "directory" if p in original_dirs else None),
@@ -314,21 +508,52 @@ def restore(ftp, out, declared=(), *, claimed_saves=None, collisions=None):
         mark("out-of-footprint", entries=entries)
         raise RuntimeError("closed TrainingRooms changes outside the declared footprint: " + ", ".join(sorted(foreign)))
 
-    claims = dict(claimed_saves or {})
+    claims = dict(claimed_files or {})
     owned_path, preclose_path = out / "owned.json", out / "preclose.json"
     owned = json.loads(owned_path.read_bytes()) if owned_path.exists() else {}
     preclose = json.loads(preclose_path.read_bytes()) if preclose_path.exists() else {}
     for name, entry in owned.items():
-        if name in original or not re.fullmatch(r"saves/[^/]+\.json", name):
+        kind = terminal_claim_kind(name)
+        if name in original or kind is None:
+            continue
+        # An admitted Load can have advanced an owned Layout since the last row or cold preclose.
+        if kind == "Layout" and name in claims:
             continue
         digest = entry["sha256"]
         if claims.get(name, digest) != digest or preclose.get(name, digest) != digest:
-            raise RuntimeError("inconsistent claimed Save digest: " + name)
+            raise RuntimeError(f"inconsistent claimed {kind} digest: {name}")
         claims[name] = digest
 
+    removing = {op["path"] for op in journal if op["operation"] == "removing"}
+    archives = {op["path"]: (op["bytes"], op["sha256"]) for op in journal if op["operation"] == "archived"}
+    accepted_loads = {(op["path"], op["before"]): op["after"] for op in journal
+                      if op["operation"] == "qualified-layout-load"}
     for relative, digest in claims.items():
-        if relative not in original and relative in current and current[relative]["sha256"] != digest:
-            raise RuntimeError("closed file differs from claimed Save digest: " + relative)
+        if relative in original:
+            continue
+        kind = terminal_claim_kind(relative)
+        pending = (pending_loads or {}).get(relative)
+        if kind == "Layout" and pending and pending["before"] == digest:
+            if relative in current and current[relative]["sha256"] != digest:
+                raw = BytesIO()
+                closed = retrieve(ftp, relative, current[relative]["bytes"], raw)
+                recency = layout_recency(read_layout(raw.getvalue()))
+                if (closed != current[relative]["sha256"] or recency["used"] <= pending["used"]
+                        or recency["content_sha256"] != pending["content_sha256"]):
+                    raise RuntimeError("closed file differs from claimed Layout content: " + relative)
+                mark("qualified-layout-load", relative, before=digest, after=closed)
+                claims[relative] = digest = closed
+            elif relative in removing:
+                claims[relative] = digest = accepted_loads.get((relative, digest), digest)
+        if relative in current and current[relative]["sha256"] != digest:
+            raise RuntimeError(f"closed file differs from claimed {kind} digest: {relative}")
+        if (kind == "Layout" and relative not in current and relative not in removing
+                and not (pending and pending["before"] == digest
+                         and (current.get(relative + ".bak", {}).get("sha256") == digest
+                              or (relative + ".bak" in removing and archives.get(relative + ".bak", (0, None))[1] == digest)))):
+            raise RuntimeError("closed file is missing for claimed Layout digest: " + relative)
+        if kind == "recording" and relative not in current and relative not in removing:
+            raise RuntimeError(f"closed file is missing for claimed {kind} digest: {relative}")
 
     for relative, file in original.items():
         with (out / "contents" / relative).open("rb") as copy:
@@ -336,15 +561,16 @@ def restore(ftp, out, declared=(), *, claimed_saves=None, collisions=None):
                 raise RuntimeError("local baseline changed: " + relative)
 
     # Validate retained copies even if an interrupted delete already completed.
-    archives = {op["path"]: (op["bytes"], op["sha256"]) for op in journal if op["operation"] == "archived"}
     removed = out / "terminal-removed"
-    omitted = {op["path"] for op in journal if op["operation"] == "removing"} - archives.keys() - current.keys()
+    omitted = removing - archives.keys() - current.keys()
     if omitted:
         raise RuntimeError("terminal removal has no retained archive: " + ", ".join(sorted(omitted)))
     for relative, (size, digest) in archives.items():
+        if fresh_index and relative == RECORDING_INDEX and digest != expected_index:
+            raise RuntimeError("archived file differs from the qualified recording index digest")
         claimed = claims.get(relative)
         if claimed is not None and claimed != digest:
-            raise RuntimeError("archived file differs from claimed Save digest: " + relative)
+            raise RuntimeError(f"archived file differs from claimed {terminal_claim_kind(relative)} digest: {relative}")
         path = removed / relative
         with path.open("rb") as copy:
             if path.stat().st_size != size or hashlib.file_digest(copy, "sha256").hexdigest() != digest:

@@ -124,6 +124,7 @@ def _arm(ctx, cue, arm):
     arm["focused_tile"] = roster.cell(ctx, routes.fighter_entry(fighter)["tile"])
     cue(f"{label}: read the existing cycle numbers; {fighter} is unnumbered")
     time.sleep(.5)
+    owned = roster.begin_list_edit(ctx, 0, before)
     roster.touch(ctx, "a")
     arm["added_tile"] = roster.menu(ctx, open=1, depth=1, **{
         "editor.sel": routes.fighter_entry(fighter)["tile"]
@@ -140,6 +141,7 @@ def _arm(ctx, cue, arm):
         arm["ordered_cycle"] = roster.names(after[key])
         if arm["ordered_cycle"] != expected or after[other] != before[other]:
             raise RuntimeError(f"{label} cycle edit did not append only {fighter} to Player 1")
+        owned[key] = list(after[key])
     arm["before_cycle"] = roster.settled(ctx, kinds)
     cue(f"{label}: read Fighters notice with {current} still on screen, before any cycle press")
     time.sleep(.7)
