@@ -4,6 +4,10 @@ These results cover the original TrainingRooms v0.5.1 shared procedures and the 
 
 [Console testing](CONSOLE-TESTING.md) · [Running Eden](../tools/eden-test/README.md) · [Roster, Eggs-ercise, hitbox choice and recordings](PRACTICE-ROW-STATUS.md)
 
+## TrainingRooms v0.5.4 candidate
+
+Use the opt-in `hw-session-gate` packet to check whether an active take is discarded on Training Reset, Quit and an accepted manual Save load. The fourth row leaves Training with KO auto-load enabled and a bound Save. It needs an observer for two ordinary offline one-stock matches against the same CPU, one loss and one win. The row records both Results screens and checks the restored Stock 3 preset at checkout. Each backend has its own verdict. [Packet setup and evidence](../tools/eden-runner/library/packets/hw-session-gate/README.md) · [Offline Smash route](ROUTES.md#two-one-stock-matches-in-local-smash) · [Row status](PRACTICE-ROW-STATUS.md#candidate-session-gate)
+
 ## Results by family
 
 The counts cover the original 165 procedures, including setup. The v0.5.2 additions and the v0.5.3 timing and tether rechecks are listed separately below. All 165 Switch entries await their first shared-runner session. “Machine-verdict rows” counts rows whose checks decide the outcome, including rows that failed a check.
