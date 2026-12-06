@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hashlib
 import json
 
-from console_fixtures import components, session_root
+from console_fixtures import components
 from console_observe import Observations
 from physical_bridge import atomic_json
 from c_predicates import f32, residual
@@ -27,7 +27,7 @@ def observed_file(ctx, name, allow_absent=False):
 
 
 def session_path(ctx, name):
-    return session_root(ctx.runner)/name
+    return routes.fixture_directory(ctx) / name
 
 
 def ledger(ctx, name):
@@ -35,20 +35,21 @@ def ledger(ctx, name):
     return json.loads(path.read_bytes()) if path.exists() else {}
 
 
-def reserve(ctx, name):
+def reserve(ctx, name, *, transaction_files=False):
     parts = components(name)
     if len(parts) != 2 or parts[0] not in ("saves","setups") or not parts[1].endswith(".json"):
         raise ValueError("expected a named save or setup")
     original = json.loads(session_path(ctx, "parity-session.json").read_bytes())["file_inventory"]
     reserved = ledger(ctx,"parity-file-intents.json")
     intent = {"row": Path(ctx.row_dir).name, "was_absent": True}
-    previous = reserved.get(name)
-    if (name in original or (previous is not None and previous != intent)
-            or name in ledger(ctx, "parity-owned-files.json")
-            or observed_file(ctx, name, allow_absent=True) is not None):
-        raise RuntimeError("name is already occupied: " + name)
-    if previous is None:
-        reserved[name] = intent
+    paths = (name, name + ".tmp", name + ".bak") if transaction_files else (name,)
+    owners = ledger(ctx, "parity-owned-files.json")
+    for path in paths:
+        if (path in original or (path in reserved and reserved[path] != intent) or path in owners
+                or observed_file(ctx, path, allow_absent=True) is not None):
+            raise RuntimeError("name is already occupied: " + path)
+    if any(path not in reserved for path in paths):
+        reserved.update({path: intent for path in paths})
         atomic_json(session_path(ctx, "parity-file-intents.json"), reserved)
 
 
