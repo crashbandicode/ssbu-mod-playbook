@@ -124,6 +124,78 @@
           "gap_frames": 4
         }
       ]
+    },
+    "grade-cdown-a": {
+      "file": "segments/grade-cdown-a.edenmacro.json",
+      "sha256": "5885d85416f64a5f7e16b3e7d62d58730c9f1270713beb6bc4b4410cc748d301"
+    },
+    "grade-cdown-x": {
+      "file": "segments/grade-cdown-x.edenmacro.json",
+      "sha256": "9c6a2f2dc1995fac68c0df74f75cde3add15fa57b73080c42e85cafb0c558c00"
+    },
+    "grade-cdown-y": {
+      "file": "segments/grade-cdown-y.edenmacro.json",
+      "sha256": "588e5432ba585a221e28a6692800258e885b2085b0121d92a08a0f57a90e0530"
+    },
+    "grade-cup-a": {
+      "file": "segments/grade-cup-a.edenmacro.json",
+      "sha256": "e28a5671366f003ace0ac1e31dd9e13829e28eed15e3fa437d958e8c681c6cc6"
+    },
+    "grade-cup-x": {
+      "file": "segments/grade-cup-x.edenmacro.json",
+      "sha256": "859fe497cf6375be6addd2f47f349f3809ac86a4419a274ace2a8cbbe3afeb50"
+    },
+    "grade-cup-y": {
+      "file": "segments/grade-cup-y.edenmacro.json",
+      "sha256": "f1c63ba7f859d8cfddbd373c0292b0218bed8b96d14c2579886c093c0b0ae0d5"
+    },
+    "grade-drift-a": {
+      "file": "segments/grade-drift-a.edenmacro.json",
+      "sha256": "d0054e3abec17841f970bb03cc322e3935536f1d43078f942c24290217d2b278"
+    },
+    "grade-drift-x": {
+      "file": "segments/grade-drift-x.edenmacro.json",
+      "sha256": "b2a5b18d6cfd7223a073e0a93dfa7765b8fa78751fe5ccd94e539ee9285e6d42"
+    },
+    "grade-drift-y": {
+      "file": "segments/grade-drift-y.edenmacro.json",
+      "sha256": "318428c9377121ad6698948645ab2f2f89663e15804e8b8abea94ac8dd078d63"
+    },
+    "grade-dash-a": {
+      "file": "segments/grade-dash-a.edenmacro.json",
+      "sha256": "9fe77d308338ee1641aa9e47677b1fd125dea6e655f4ee509c1ec80889a0b45d"
+    },
+    "grade-dash-x": {
+      "file": "segments/grade-dash-x.edenmacro.json",
+      "sha256": "30c7f0cd301f1684a49844db13bb57134a4e4002e02fb2c857fde1a8c2e8be3c"
+    },
+    "grade-dash-y": {
+      "file": "segments/grade-dash-y.edenmacro.json",
+      "sha256": "a8a1a0d93fad27af202a08c2a23c17de8eda8aaeb2b60f8b7ef1805ea6b19257"
+    },
+    "grade-no-dash-a": {
+      "file": "segments/grade-no-dash-a.edenmacro.json",
+      "sha256": "b68969cbfa3df616a0ebff820e10f5a6514b582e68b653d1f8e9d721de211fd4"
+    },
+    "grade-no-dash-x": {
+      "file": "segments/grade-no-dash-x.edenmacro.json",
+      "sha256": "1e43096c817fd0b90d0199aa62a1b897da79c1b356f7045c65f57bece81fa61b"
+    },
+    "grade-no-dash-y": {
+      "file": "segments/grade-no-dash-y.edenmacro.json",
+      "sha256": "27282529321ebc14b4b643704be699d49f8b8fa274e242e6b9f16bc0086d137b"
+    },
+    "grade-drop-a": {
+      "sha256": "e34538f9afbf364d09a1c14d97a90272320abc5d3697e8b17cdebadd23e9a4dc",
+      "file": "segments/grade-drop-a.edenmacro.json"
+    },
+    "grade-drop-x": {
+      "sha256": "3a5a72b050466b6b5a352a82ac5c4188126522d493c19e97713c7d3e7f2703da",
+      "file": "segments/grade-drop-x.edenmacro.json"
+    },
+    "grade-drop-y": {
+      "sha256": "bf63476cb6cd8d8a4de811ded430d08425e5d2ca4ed54fb3b318de4d608de415",
+      "file": "segments/grade-drop-y.edenmacro.json"
     }
   },
   "rows": [
@@ -154,11 +226,116 @@
       ]
     },
     {
+      "id": "recording-grade-cstick",
+      "variant_of": "recording-combo-grade",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "recording-cstick-observed",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/cdown.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_event_grade.py:event_grade",
+          "args": {
+            "name": "cdown"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-grade-dash",
+      "variant_of": "recording-combo-grade",
+      "on": "offline",
+      "role": "test",
+      "start": "recording-cstick-observed",
+      "end": "recording-dash-observed",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/dash.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_event_grade.py:event_grade",
+          "args": {
+            "name": "dash"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-grade-drop",
+      "variant_of": "recording-combo-grade",
+      "on": "offline",
+      "role": "test",
+      "start": "recording-dash-observed",
+      "end": "recording-drop-observed",
+      "on_failure": "stop",
+      "budget_min": 7,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/drop.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_event_grade.py:event_grade",
+          "args": {
+            "name": "drop"
+          },
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
       "id": "recording-hot-five",
       "variant_of": "recording-popup-roles",
       "role": "test",
       "on": "offline",
-      "start": "battlefield-training",
+      "start": "recording-drop-observed",
       "end": "recording-hot-tested",
       "on_failure": "stop",
       "budget_min": 6,

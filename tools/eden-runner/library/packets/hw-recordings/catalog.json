@@ -151,6 +151,27 @@
       "coverage": "Promote Macro 1 into a full hot five. Check both active roles, complete insertion and eviction, unchanged native focus and recording-index bytes after Y, and restoration of Place first and both active roles.",
       "review": "In recording-hot-five read the cold name at cold-recording-before-use. At new-first-row-before-y and same-first-row-after-y confirm the same name is first and the visible hot entries retain their order while Place first changes. Read the complete hot five and eviction from recording-hot-proof.json. Submit the original film basename and actual cue time with record-read.",
       "remaining": "Read the visible name and separator at the three cues in the original movie. The plain-popup provider publishes its focus index and count."
+    },
+    {
+      "procedure": "#41",
+      "row": "recording-grade-cstick",
+      "coverage": "Fresh Mario Jab 1 to Jab 2 with a down C-stick event and real Attack release and press. Compare an upward C-stick and between-input forward drift.",
+      "review": "Read grade-cdown at cdown, cup and drift. The first must show clean 1 of 1. The upward C-stick must give a new L1 C-stick wrong direction. The drift attempt must show forward drift and the same clean result as cdown. Record a separate outcome for each comparison; a different move fault cannot pass the C-stick or drift clause. Sign the original movie basename and actual time with record-read.",
+      "remaining": "The file and contact witness establish the fixture. Grade the native helper from this release. Release timing, a clean non-TRUE link counting, and wrong move are separate clauses."
+    },
+    {
+      "procedure": "#41",
+      "row": "recording-grade-dash",
+      "coverage": "Fresh Mario Jab 1 to Jab 2 with a recorded forward dash flick and Attack edges; compare its matched attempt against the same second Attack without forward input.",
+      "review": "Read grade-dash at dash and no-dash. Require clean 1 of 1 then the actual new L1 dash missing reason. Retain the real reason if a different fault takes precedence. Neither a visible stick input nor an unchanged prior grade passes this comparison. Sign the original movie basename and actual time with record-read.",
+      "remaining": "The file and contact witness establish the fixture. Grade the native helper from this release. Release timing, a clean non-TRUE link counting, and wrong move are separate clauses."
+    },
+    {
+      "procedure": "#41",
+      "row": "recording-grade-drop",
+      "coverage": "A newly authored, saved non-TRUE Mario jab pair can complete cleanly and increment the streak.",
+      "review": "In grade-drop read the streak at streak-before-drop. At drop, require a new DROP with clean input, zero true links out of one, and streak exactly one higher. Compare the actual link verdict with event-reference.json. Sign the film name and actual times. A DROP accompanied by a release error is a separate result.",
+      "remaining": "A named release fault or wrong move needs its own current observation."
     }
   ]
 }
