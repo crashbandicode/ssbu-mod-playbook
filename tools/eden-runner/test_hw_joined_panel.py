@@ -77,6 +77,58 @@ class JoinedPanelTests(unittest.TestCase):
         self.assertEqual(events, ["plus", "right", "left", "b"])
         ready.assert_not_called()
 
+    def test_open_panel_recovery_requires_guest_ownership_at_the_picture_and_each_press(self):
+        for unknown_at, expected in ((1, []), (3, []), (4, ["left"]), (None, ["left", "b"])):
+            with self.subTest(unknown_at=unknown_at), TemporaryDirectory() as root:
+                host, guest = MagicMock(), MagicMock()
+                host_ui = self.member("host")
+                guest_ui = self.member("guest")
+                visit = joined_panel.paired.joined(host_ui, guest_ui)
+                buttons = []
+                guest_reads = 0
+
+                def ui(seat):
+                    nonlocal guest_reads
+                    if seat is host:
+                        return host_ui
+                    guest_reads += 1
+                    values = guest_ui["values"].copy()
+                    if unknown_at is not None and guest_reads >= unknown_at:
+                        values.update({"input.owner": "unknown", "input.ready": "unknown", "dialog": "unknown"})
+                    return {**guest_ui, "frame": 11, "values": values}
+
+                def read(name, cap):
+                    values = ({"open": "0", "keyboard": "0", "scene": "lobby"} if name == "tr.menu"
+                              else {"game": "none", "phase": "idle"})
+                    return MagicMock(block={"boot": guest_ui["boot"], "filtered": False, "values": values})
+
+                raw = b"registered open stock panel at frame eleven"
+                still = Path(root) / "panel.png"
+                still.write_bytes(raw)
+                guest.shot.return_value = still
+                guest.runner._still_record.return_value = {
+                    "status": "fresh", "boot": guest_ui["boot"], "frame": 11, "sha256": sha256(raw).hexdigest()}
+                ready = MagicMock(side_effect=AssertionError("panel already open"))
+                with (patch.object(joined_panel.paired, "_ui", side_effect=ui),
+                      patch.object(joined_panel.routes, "BridgePickerIO") as io,
+                      patch.object(joined_panel.time, "sleep"),
+                      patch.object(joined_panel.panel, "caption_distances", side_effect=lambda *_:
+                                   dict.fromkeys(joined_panel.ONE if buttons else joined_panel.TWO_STOP, 0)),
+                      patch.object(joined_panel.panel, "tap", side_effect=lambda _, button: buttons.append(button)),
+                      patch.object(joined_panel.routes, "_fetch_settings", return_value=b"original")):
+                    io.return_value.read.side_effect = read
+                    def recover():
+                        joined_panel.restore_after_error({"host": host, "guest": guest}, visit,
+                                                         {"changed": True, "settings": b"original"},
+                                                         MagicMock(), ready=ready)
+                    if unknown_at is None:
+                        recover()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "ownership is unconfirmed"):
+                            recover()
+                self.assertEqual(buttons, expected)
+                ready.assert_not_called()
+
     def test_recovery_picture_must_match_current_boot_frame_and_digest(self):
         guest = MagicMock()
         state = {"boot": "guest", "frame": 10, "values": {"screen": "ldn.waiting", "screen.gen": "2"}}

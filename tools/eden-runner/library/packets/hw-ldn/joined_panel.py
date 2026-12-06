@@ -17,7 +17,7 @@ TWO_STOP = (*PARTNERS_FOCUS, "two_unselected", "stop_unselected")
 CAPTIONS = tuple(dict.fromkeys((*ONE, *TWO)))
 
 
-def admit(seats, visit, *, stock_input=True):
+def admit(seats, visit):
     guest = seats["guest"]
     io = routes.BridgePickerIO(guest)
     try:
@@ -30,7 +30,7 @@ def admit(seats, visit, *, stock_input=True):
     finally:
         io.cursor.close()
     host_ui, guest_ui = paired._ui(seats["host"]), paired._ui(guest)
-    if paired.joined(host_ui, guest_ui, require_guest_input=stock_input) != visit:
+    if paired.joined(host_ui, guest_ui, require_guest_input=True) != visit:
         raise RuntimeError("Partner options belong to a different Waiting visit")
     return guest_ui
 
@@ -88,12 +88,12 @@ def after(seats, visit, initial, write):
 
 
 def recovery_picture(seats, visit, label, write):
-    before = admit(seats, visit, stock_input=False)
+    before = admit(seats, visit)
     guest = seats["guest"]
     time.sleep(.24)
     still = Path(guest.shot(label))
     record = guest.runner._still_record(still) or {}
-    after = admit(seats, visit, stock_input=False)
+    after = admit(seats, visit)
     frame = record.get("frame")
     fields = ("screen", "screen.gen", "input.owner", "input.ready", "dialog")
     raw = still.read_bytes()
@@ -112,6 +112,12 @@ def recovery_picture(seats, visit, label, write):
 
 def restore_after_error(seats, visit, initial, write, *, ready):
     guest = seats["guest"]
+
+    def tap(button):
+        guest.check_stop()
+        admit(seats, visit)
+        panel.tap(guest, button)
+
     found = recovery_picture(seats, visit, "partners-cleanup-focus", write)
     if "leave" not in found:
         ready()
@@ -120,33 +126,28 @@ def restore_after_error(seats, visit, initial, write, *, ready):
             if routes._fetch_settings(guest) != initial["settings"]:
                 raise RuntimeError("joined native partner cleanup changed TrainingRooms settings")
             return
-        guest.check_stop()
-        panel.tap(guest, "plus")
+        tap("plus")
         found = recovery_picture(seats, visit, "partners-cleanup-reopened", write)
     if initial["changed"]:
         if set(TWO_STOP) <= found:
             # Right landed while Partners was still focused. Only its inverse is needed.
-            guest.check_stop()
-            panel.tap(guest, "left")
+            tap("left")
         elif not set(ONE) <= found:
             if not set(TWO) <= found:
                 if not set(PARTNERS_FOCUS) <= found or "two_unselected" not in found or "stop_unselected" in found:
                     raise RuntimeError("Stock panel recovery focus is unknown")
-                guest.check_stop()
-                panel.tap(guest, "down")
+                tap("down")
                 found = recovery_picture(seats, visit, "partners-cleanup-behavior", write)
                 if not set(TWO) <= found:
                     raise RuntimeError("Stock panel recovery behavior did not qualify")
             for button in ("right", "up", "left"):
-                guest.check_stop()
-                panel.tap(guest, button)
+                tap(button)
         found = recovery_picture(seats, visit, "partners-cleanup-restored", write)
         if not set(ONE) <= found:
             raise RuntimeError("Stock panel recovery did not restore one stopped partner")
     if not (set(PARTNERS_FOCUS) <= found or set(TWO) <= found):
         raise RuntimeError("Stock panel recovery can no longer prove the open panel")
-    guest.check_stop()
-    panel.tap(guest, "b")
+    tap("b")
     admit(seats, visit)
     if routes._fetch_settings(guest) != initial["settings"]:
         raise RuntimeError("joined native partner cleanup changed TrainingRooms settings")
