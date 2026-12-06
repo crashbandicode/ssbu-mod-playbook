@@ -1,5 +1,5 @@
 """Executable visualization rows with native inputs and marked film review."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import partial
 import json
 from pathlib import Path
@@ -9,8 +9,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import predicates as p
-from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, await_setting, held, menu, observe, play, reset, restoring,
-                    roles, save, select_train, set_option, settings, speed, speed_popup, state, taking, tap, tap_action, tap_menu)
+from native import (DISPLAY, action_button, action_positions, approach, await_setting, held, menu, normal_speed, observe, play, reset, restoring,
+                    roles, save, select_train, set_option, settings, speed, speed_popup, state, taking, tap, tap_action, tap_menu, training_fixture)
 from rows_cpu import jab_from, jab_trial, quiet_options
 import routes
 
@@ -138,11 +138,24 @@ def fighter_action(ctx, proof, mark, read, label, action, move, milliseconds=100
     return frame
 
 
+@contextmanager
+def recorded_quarter(ctx, proof, restored_key):
+    with ExitStack() as rollback:
+        def own_speed():
+            rollback.callback(normal_speed, ctx, restore=True)
+
+        proof["slow"] = speed(ctx, "left", .25, on_open=own_speed)
+        rollback.pop_all()
+    try:
+        yield
+    finally:
+        proof[restored_key] = speed(ctx, "right", 1)
+
+
 def hit_grab(ctx):
     pair = ("Mario", "Link")
     read = partial(roles, ctx, "Battlefield", pair)
-    select_train(ctx, "Battlefield", pair)
-    try:
+    with training_fixture(ctx, "Battlefield", pair):
         with taking(ctx, "display-hit-hurt-grab", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             adjust("hitbox_vis", (0, 1, 2, 6), "checklist", DISPLAY)
@@ -155,27 +168,21 @@ def hit_grab(ctx):
             with held(ctx, action_button(ctx, "shield"), until=1500):
                 observe(ctx, shield, partial(action_positions, ctx, shield[0]), .78)
                 proof["shield"] = p.action(shield, 28)
-            proof["slow"] = speed(ctx, "left", .25)
-            try:
+            with recorded_quarter(ctx, proof, "normal"):
                 proof["attack"] = fighter_action(ctx, proof, mark, read,
                                                  "Quarter speed grounded Jab", "attack", 39, 120, 3)
                 proof["grab"] = fighter_action(ctx, proof, mark, read,
                                                "Quarter speed grounded Grab", "grab", 55, 150, 3)
-            finally:
-                proof["normal"] = speed(ctx, "right", 1)
             adjust("hitbox_vis", (6,), "checklist", DISPLAY)
             mark("Main hurtboxes and hitboxes Off; native shield and fighters remain")
             time.sleep(.65)
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
 
 def fireball(ctx):
     pair = ("Mario", "Link")
     read = partial(roles, ctx, "Battlefield", pair)
-    select_train(ctx, "Battlefield", pair)
-    try:
+    with training_fixture(ctx, "Battlefield", pair):
         with taking(ctx, "display-mario-fireball", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             proof["moves"] = []
@@ -184,8 +191,6 @@ def fireball(ctx):
                 reset(ctx, read)
                 label = "Hitboxes On; Mario fireball" if on else "Hitboxes Off; stock fireball control"
                 proof["moves"].append(fighter_action(ctx, proof, mark, read, label, "special", 476))
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
 def save_notice(ctx):
@@ -238,20 +243,18 @@ def save_notice(ctx):
 def ganondorf_wind(ctx):
     pair = ("Ganondorf", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "display-ganondorf-wind", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             proof["normal_control"] = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
             p.require(abs(proof["normal_control"]["ratio"] - 1) < .08, "expected normal game speed")
-            proof["slow"] = speed(ctx, "left", .25)
-            try:
+            with recorded_quarter(ctx, proof, "restored_speed"):
                 for enabled in (True, False):
                     adjust("hitbox_vis", (5,) if enabled else (), "checklist", DISPLAY)
                     reset(ctx, read)
                     ctx.stick(-1, 0, 300)
                     label = "Windboxes On" if enabled else "Windboxes Off"
-                    proof["samples"][label] = trace = [read()]
+                    proof["samples"][label] = trace = [idle(ctx, read)]
                     mark(label + "; grounded Up Tilt whiff")
                     ctx.call("input.stick", {"stick": "left", "x": 0, "y": .5, "lease_ms": 1350})
                     try:
@@ -262,10 +265,6 @@ def ganondorf_wind(ctx):
                         ctx.call("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100})
                     observe(ctx, trace, read, 4)
                 proof["moves"] = p.wind_whiffs(proof["samples"]["Windboxes On"], proof["samples"]["Windboxes Off"])
-            finally:
-                proof["restored_speed"] = speed(ctx, "right", 1)
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
 def gameplay_taunts(ctx, proof, mark):

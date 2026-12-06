@@ -254,7 +254,7 @@ class NativeGateTests(unittest.TestCase):
 
         stop = RuntimeError("stop after recorder request")
         ctx = object()
-        with (patch("rows_grid.select_train"),
+        with (patch("rows_grid.training_fixture"),
               patch("rows_grid.taking", side_effect=stop) as taking):
             for comparator in ("di", "air-dodge", "getup", "hide"):
                 with self.subTest(comparator=comparator):
@@ -265,6 +265,26 @@ class NativeGateTests(unittest.TestCase):
                     self.assertLessEqual(seconds, NATIVE_MP4_MAX_SECONDS)
                     self.assertGreaterEqual(seconds, .1)
 
+    def test_display_speed_setup_restores_only_a_witnessed_normal_start(self):
+        from rows_display import recorded_quarter
+
+        for opened in (False, True):
+            with self.subTest(opened=opened):
+                def partial_change(ctx, direction, expected, *, on_open):
+                    if opened:
+                        on_open()
+                    raise RuntimeError("popup changed during setup")
+
+                with (patch("rows_display.speed", side_effect=partial_change),
+                      patch("rows_display.normal_speed") as restore):
+                    with self.assertRaisesRegex(RuntimeError, "popup changed"):
+                        with recorded_quarter(None, {}, "normal"):
+                            self.fail("partial setup entered the gameplay trial")
+                    if opened:
+                        restore.assert_called_once_with(None, restore=True)
+                    else:
+                        restore.assert_not_called()
+
     def test_ganondorf_enables_saved_windbox_slot_then_clears_it(self):
         from contextlib import nullcontext
         from unittest.mock import Mock, call
@@ -272,16 +292,18 @@ class NativeGateTests(unittest.TestCase):
 
         ctx, adjust = Mock(), Mock()
         proof = {"samples": {}}
-        with (patch("rows_display.select_train"),
+        with (patch("rows_display.training_fixture"),
               patch("rows_display.taking", return_value=nullcontext((proof, Mock()))),
               patch("rows_display.restoring", return_value=nullcontext(adjust)),
               patch("rows_display.quiet_options"),
               patch("rows_display.routes.native_state", return_value={"speed": {"ratio": 1}}),
               patch("rows_display.speed"), patch("rows_display.reset"),
-              patch("rows_display.roles"), patch("rows_display.time.sleep"),
+              patch("rows_display.roles"), patch("rows_display.idle", side_effect=["on-idle", "off-idle"]),
+              patch("rows_display.time.sleep"),
               patch("rows_display.tap_action"), patch("rows_display.observe"),
               patch("rows_display.p.wind_whiffs")):
             ganondorf_wind(ctx)
+        self.assertEqual(proof["samples"], {"Windboxes On": ["on-idle"], "Windboxes Off": ["off-idle"]})
         self.assertEqual(adjust.call_args_list, [
             call("hitbox_vis", (5,), "checklist", "display_controls"),
             call("hitbox_vis", (), "checklist", "display_controls"),
@@ -540,6 +562,100 @@ class NativeGateTests(unittest.TestCase):
                 predicates.wind_whiffs([start, tilt, settle], bad)
 
 
+    def test_partial_stock_roster_setup_restores_bodies_and_both_native_selectors(self):
+        from contextlib import ExitStack
+        import native
+        import rows_display
+        import rows_grid
+
+        cases = [rows_display.hit_grab, rows_display.fireball, rows_display.ganondorf_wind,
+                 lambda ctx: rows_grid.grid_cpu(ctx, "air-dodge"),
+                 lambda ctx: rows_grid.grid_cpu(ctx, "di"),
+                 lambda ctx: rows_grid.grid_cpu(ctx, "getup"),
+                 lambda ctx: rows_grid.grid_cpu(ctx, "hide")]
+        for entry in cases:
+            with self.subTest(row=entry), ExitStack() as stack:
+                ctx = object()
+                prior = {"player_character": [0, 2], "cpu_character": [0, 1]}
+                current = prior.copy()
+                calls = []
+
+                def setup(*args):
+                    current["cpu_character"] = [1, 0]
+                    calls.append("CSS")
+                    raise RuntimeError("setup acknowledgement lost")
+
+                def return_route(*args, **kwargs):
+                    self.assertEqual((kwargs["stage"], kwargs["p1"], kwargs["cpu"]),
+                                     ("Battlefield", "Pikachu", "Link"))
+                    calls.append("Training")
+
+                def restore_cpu(ctx, name):
+                    self.assertEqual(name, "Link")
+                    current["cpu_character"] = prior["cpu_character"]
+
+                def roles(*args):
+                    calls.append("baseline pair")
+                    return [{"kind": 8}, {"kind": 2}]
+
+                for module in (native, rows_display, rows_grid):
+                    stack.enter_context(patch.object(module, "select_train", side_effect=setup, create=True))
+                stack.enter_context(patch.object(native, "roles", side_effect=roles))
+                stack.enter_context(patch.object(native, "settings", side_effect=lambda _: current.copy()))
+                stack.enter_context(patch.object(native.routes, "_roster_value",
+                                                 return_value=prior["cpu_character"]))
+                stack.enter_context(patch.object(native.routes, "reach_training", side_effect=return_route))
+                setter = stack.enter_context(patch.object(native.routes, "set_cpu", side_effect=restore_cpu))
+                with self.assertRaisesRegex(RuntimeError, "setup acknowledgement lost"):
+                    entry(ctx)
+                self.assertEqual(calls, ["baseline pair", "CSS", "Training", "baseline pair", "baseline pair"])
+                setter.assert_called_once_with(ctx, "Link")
+                self.assertEqual(current, prior)
+
+    def test_unrestorable_cpu_selector_refuses_before_setup_and_foreign_player_change_refuses_handback(self):
+        import native
+
+        ctx = object()
+        prior = {"cpu_character": [0, 1], "player_character": [0, 2]}
+        with (patch.object(native, "roles", return_value=[{"kind": 8}, {"kind": 2}]),
+              patch.object(native, "settings", return_value=prior) as settings,
+              patch.object(native.routes, "_roster_value") as selector,
+              patch.object(native, "select_train") as setup,
+              patch.object(native.routes, "reach_training") as restore,
+              patch.object(native.routes, "set_cpu") as set_cpu):
+            selector.return_value = [0, 2]
+            with self.assertRaisesRegex(ValueError, "cannot restore"):
+                with native.training_fixture(ctx, "Training", ("Mario", "Mario")):
+                    self.fail("invalid fixture was admitted")
+            setup.assert_not_called()
+            restore.assert_not_called()
+            selector.return_value = prior["cpu_character"]
+            changed = {**prior, "player_character": [1, 0]}
+            settings.side_effect = [prior, changed, changed]
+            with self.assertRaisesRegex(ValueError, "selectors"):
+                with native.training_fixture(ctx, "Training", ("Mario", "Mario")):
+                    pass
+            set_cpu.assert_not_called()
+
+    def test_getup_and_hide_refuse_inherited_cpu_selector_before_input(self):
+        import native
+        import rows_grid
+
+        for action in ("getup", "hide"):
+            for actual in ([0, 2], [1, 1]):
+                with (self.subTest(action=action, actual=actual),
+                      patch.object(native, "roles", return_value=[{"kind": 8}, {"kind": 2}]),
+                      patch.object(native, "settings", return_value={"player_character": [0, 2],
+                                                                    "cpu_character": actual}),
+                      patch.object(native.routes, "tables", return_value={"roster_catalog": [
+                          {"kind": 8}, {"kind": 2}]}),
+                      patch.object(native, "select_train") as enter,
+                      patch.object(native.routes, "reach_training") as leave):
+                    with self.assertRaisesRegex(ValueError, "CPU selector .*expected Link alone at value 1"):
+                        rows_grid.grid_cpu(object(), action)
+                    enter.assert_not_called()
+                    leave.assert_not_called()
+
     def test_followup_restores_partial_speed_selection_only_after_identifying_x1(self):
         from contextlib import nullcontext
         import rows_cpu
@@ -765,6 +881,19 @@ class InputDelayTests(unittest.TestCase):
               native.restoring(None, {"settings": []}) as adjust):
             adjust("input_delay", (0,), "number", native.DISPLAY, ("0", "1", "2"))
         edit.assert_not_called()
+
+    def test_mash_trigger_checklist_uses_only_the_shared_setter_for_navigation(self):
+        import native
+
+        previous, target = [1, 1, 0], [1, 0, 0]
+        with (patch.object(native.routes, "tr_goto") as goto,
+              patch.object(native, "menu") as menu,
+              patch.object(native.routes, "tr_set", return_value={"verified": target}) as setter):
+            result = native.edit_option(None, native.CPU, "mash_triggers", "checklist", previous, target, None, False)
+        self.assertEqual(result, target)
+        setter.assert_called_once_with(None, page=native.CPU, path=["mash_triggers"], kind="checklist", value=target)
+        goto.assert_not_called()
+        menu.assert_not_called()
 
     def test_delay_tick_requires_the_correct_native_list_and_preserves_range_handles(self):
         import native

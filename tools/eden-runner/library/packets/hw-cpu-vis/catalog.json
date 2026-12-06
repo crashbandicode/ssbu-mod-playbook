@@ -1053,6 +1053,36 @@
       "coverage": "full",
       "physical": "not yet run",
       "remaining": []
+    },
+    {
+      "procedure": "TR-7",
+      "row": "frame-advantage-on-shield",
+      "description": "Read the on-shield frame advantage after a shielded attack.",
+      "review": [
+        "Follow the on-shield number after each shield contact."
+      ],
+      "coverage": "full",
+      "physical": "not yet run"
+    },
+    {
+      "procedure": "TR-87",
+      "row": "deluxe-menu-input",
+      "description": "Check input ownership while editing a Deluxe menu value.",
+      "review": [
+        "Watch the Deluxe value change while the TrainingRooms recording editor stays closed, then open that editor with the same chord after closing Deluxe."
+      ],
+      "coverage": "full",
+      "physical": "not yet run"
+    },
+    {
+      "procedure": "TR-58",
+      "row": "cpu-fixed-seats",
+      "description": "Change the CPU count in stock Pause and check the fighter seats after closing it.",
+      "review": [
+        "Read the chosen CPU count before each return to Training."
+      ],
+      "coverage": "full",
+      "physical": "not yet run"
     }
   ],
   "recipe_rows": {

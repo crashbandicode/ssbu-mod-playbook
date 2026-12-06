@@ -55,7 +55,8 @@ class RecordingRows(unittest.TestCase):
         (sd / paths[-1]).write_bytes(b"partial")
         (sd / "settings.json").write_bytes(b"changed")
         declared = terminal_footprint(data, rig)
-        self.assertEqual(declared, set(paths))
+        self.assertEqual(declared, {p + suffix for p in [*paths, "recording-index.json"]
+                                    for suffix in ("", ".tmp", ".bak")})
         restore(disk, data, declared)
         self.assertEqual((data / "terminal-removed" / paths[-1]).read_bytes(), b"partial")
         self.assertEqual((sd / "settings.json").read_bytes(), b"original")
@@ -146,7 +147,7 @@ class RecordingRows(unittest.TestCase):
         self.assertEqual(mark["restore"],"baseline")
         self.assertEqual(mark["preclose_sha"],hashlib.sha256(b"recording-index.json").hexdigest())
         counts=json.loads((self.row/"recording-counts.json").read_bytes())
-        self.assertEqual((counts["logical_assets"],counts["asset_bearing_paths"],counts["total_footprint_paths"]),(1,2,5))
+        self.assertEqual((counts["logical_assets"],counts["asset_bearing_paths"],counts["total_footprint_paths"]),(1,2,13))
         self.assertEqual(set(counts["row_created_paths"]),set(names))
 
     def test_name_allocation_uses_file_names_and_retained_collision_suffixes(self):
@@ -199,22 +200,24 @@ class RecordingRows(unittest.TestCase):
             read(found.replace(digest, "1" * 64))
         with self.assertRaises(RuntimeError):
             read(missing.replace("514", "516"))
-        for unrelated in ("macros/a.json.tmp", "saves/../a.json.tmp", "saves/a.tmp"):
+        for unrelated in ("macros/a.pos.tmp.bak", "saves/../a.json.tmp", "saves/a.tmp"):
             with self.subTest(unrelated=unrelated), self.assertRaises(ValueError):
                 hw.file_bytes(self.ctx, unrelated, missing=True)
 
-    def test_failed_contact_setup_leaves_no_output_reservation(self):
+    def test_failed_contact_setup_leaves_reserved_paths_and_no_created_outputs(self):
         closed = {"recording.popup.role": "player", "recording.popup.open": "0"}
         with patch.object(record_take, "training", return_value=closed), \
              patch.object(record_take, "file_bytes", return_value=None), \
              patch.object(record_take, "menu", return_value=closed), \
              patch.object(routes, "_fetch_settings", return_value=b"{}"), \
              patch.object(record_take, "contact_setup", side_effect=RuntimeError("No contact")), \
-             patch.object(batch, "reserve") as reserve:
+             patch.object(batch, "file_bytes", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "No contact"):
                 record_take.record(self.ctx, "player")
-        reserve.assert_not_called()
-        self.assertFalse(batch.journal(self.ctx).exists())
+        files = batch.load(self.ctx)["files"]
+        self.assertIn("macros/macro-1.pos.tmp", files)
+        self.assertIn("recording-index.json.bak", files)
+        self.assertEqual({item["state"] for item in files.values()}, {"reserved"})
 
     def test_recording_toggle_uses_native_library_groups_before_checkbox(self):
         import record_chain

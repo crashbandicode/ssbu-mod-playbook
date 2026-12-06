@@ -120,13 +120,16 @@ class DisplayRowsTests(unittest.TestCase):
         def observe(_ctx, samples, read, _seconds):
             samples.append(read())
 
-        def speed(_ctx, _direction, _target):
+        def speed(_ctx, _direction, _target, *, on_open=None):
             self.assertFalse(active)
+            if on_open is not None:
+                on_open()
             return {}
 
         with (patch.object(rows_display, "taking", return_value=nullcontext((proof, Mock()))),
               patch.object(rows_display, "restoring", return_value=nullcontext(Mock())),
-              patch.object(rows_display, "select_train"), patch.object(rows_display, "reset"),
+              patch.object(rows_display, "training_fixture", return_value=nullcontext()),
+              patch.object(rows_display, "reset"),
               patch.object(rows_display, "roles", return_value=initial),
               patch.object(rows_display, "action_button", return_value="zl"),
               patch.object(rows_display, "held", side_effect=holding),
