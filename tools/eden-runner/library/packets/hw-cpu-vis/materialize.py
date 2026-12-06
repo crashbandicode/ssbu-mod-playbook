@@ -63,7 +63,7 @@ def materialize(out, instance, tree, bridge_tree, pins, hardware=False, *, commi
         segment = roster_segments[name]
         shutil.copyfile(roster / segment["file"], out / segment["file"])
         plan["segments"][name] = segment
-    for name in ("roster.py", "preload.py"):
+    for name in ("roster.py", "preload.py", "roster_custody.py"):
         shutil.copyfile(roster / name, out / name)
     for name in ("c_predicates.py", "course_io.py", "editor_hooks.py", "record-binding.json"):
         shutil.copyfile(src.with_name("tr-smoke") / name, out / name)

@@ -97,12 +97,14 @@ class WarmupCheckoutTests(unittest.TestCase):
         self.ctx = Mock()
         self.baseline_menu = {
             "player_character": [0, 1],
+            "player_roster": [1, 0, 0, 0, 0],
+            "cpu_roster": [1, 0, 0, 0, 0],
             "trio_practice": [0, 1],
             "cycle_preload_slots": [0, 0, 0, 1],
             "cycle_preload_ready_fighters": [0, 1],
             "cycle_preload_sources": [0, 0, 1],
         }
-        self.evidence = {}
+        self.evidence = {"ui": {"boot": "0x123"}}
         catalog = [{"kind": 0}, {"kind": 8}]
         table = patch.object(warmup_b3.routes, "tables", return_value={"roster_catalog": catalog})
         self.start = Mock(side_effect=lambda _: (json.dumps({"menu": self.baseline_menu}).encode(), self.evidence))
@@ -166,3 +168,7 @@ class WarmupCheckoutTests(unittest.TestCase):
         self.assertTrue(any("native picker lost" in note for note in original.__notes__))
         self.assertTrue(any("receipt write failed" in note for note in original.__notes__))
         self.calls.save.assert_called_once()
+        self.ctx.log.assert_called_once_with({
+            "row": "fighters-cycle-warmup", "restore_failure": repr(self.calls.pick.side_effect),
+            "receipt_error": repr(self.calls.save.side_effect),
+        })

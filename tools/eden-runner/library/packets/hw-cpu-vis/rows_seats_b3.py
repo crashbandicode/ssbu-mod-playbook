@@ -104,6 +104,7 @@ def run(ctx):
     # Imported here so the shared dependency is needed only by this variant.
     import preload
     import roster
+    import roster_custody
 
     primary = {entry: routes.fighter_entry(name)["kind"] for entry, name in enumerate(P1_CPU)}
     raised = {**primary, **{entry: routes.fighter_entry(name)["kind"] for entry, name in enumerate(MEMBERS, 2)}}
@@ -112,9 +113,10 @@ def run(ctx):
     if seat_kinds(snapshot(ctx)) != primary:
         raise RuntimeError("Expected stock Battlefield Training with one active CPU")
     original_menu = json.loads(original)["menu"]
+    custody = roster_custody.admit(ctx, original, boot)
     slots = original_menu["cycle_preload_slots"].index(1)
     with taking(ctx, "cpu-fixed-seats", 260) as (proof, cue):
-        proof.update(baseline=baseline, expected={"initial": primary, "raised": raised},
+        proof.update(baseline=baseline, roster_custody=custody, expected={"initial": primary, "raised": raised},
                      scope=["fixed seats", "raise and lower on one close"])
         try:
             roster.set_list(ctx, 1, list(MEMBERS))
