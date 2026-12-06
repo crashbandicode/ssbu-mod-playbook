@@ -68,7 +68,7 @@ class CPUSeats(unittest.TestCase):
         initial = {"menu": {"player_roster": ["unchanged"], "cpu_roster": ["original"],
                             "cycle_preload_slots": [1, 0]},
                    "defaults_menu": {"player_roster": ["unchanged"], "cpu_roster": ["original"]}}
-        current = {"menu": dict(initial["menu"])}
+        current = {**initial, "menu": dict(initial["menu"])}
         paused = False
         selected = active = 1
         frame = 0
