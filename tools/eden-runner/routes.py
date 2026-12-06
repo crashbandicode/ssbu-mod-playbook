@@ -30,6 +30,7 @@ Library files: library/routes/index.json (macros with sha256 and provenance) and
 (stage tiles and fighter kinds, each with its source). Rows don't copy them.
 """
 import hashlib
+from console_fixtures import session_root
 import json
 import math
 import os
@@ -962,7 +963,7 @@ def host_network(ctx, interface=None, lan_online=False, ldn_mitm=False, room=Non
     if (ctx.call('status') or {}).get('running'):
         raise RuntimeError('host_network runs before game.load: core.network_interface is not changeable at run time')
     if not interface:
-        config = Path(ctx.runner.out).parent / 'config.json'
+        config = session_root(ctx.runner) / 'config.json'
         if config.is_file():
             interface = json.loads(config.read_text()).get('network_interface')
     if not interface:
@@ -2345,7 +2346,7 @@ def load_game(ctx, gdb_port=None, cap=900, min_fps=30):
     continue within cap, a game still loading at cap, or Eden that stops running, raises with what it saw."""
     out = {}
     runner_out = getattr(getattr(ctx, 'runner', None), 'out', None)
-    config_path = Path(runner_out).parent / 'config.json' if runner_out is not None else None
+    config_path = session_root(ctx.runner) / 'config.json' if runner_out is not None else None
     if config_path is not None and config_path.is_file():
         check = json.loads(config_path.read_text()).get('network_check')
         if isinstance(check, dict) and check.get('no_lobby') is False and check.get('interface'):
@@ -7767,7 +7768,7 @@ def parity_main(ctx, *, room_setup=None, packet_dir=None):
     packet_dir = Path(ctx.runner.base) if packet_dir is None else packet_dir
     pins = json.loads((packet_dir / "card-pins.json").read_bytes())["plugins"]
     if on_switch(ctx):
-        admission = json.loads((Path(ctx.runner.out).parent/"journal.json").read_bytes())["lineup"]
+        admission = json.loads((session_root(ctx.runner)/"journal.json").read_bytes())["lineup"]
         if (admission["release_sha256"] != target["nro_sha256"] or admission["plugin_count"] != 21
                 or admission.get("plugins") != pins):
             raise RuntimeError("Physical admission differs from the packet release or plugin lineup")

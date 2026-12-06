@@ -141,7 +141,7 @@ class Host:
             raise ValueError("peer capture belongs to a different run")
         entry["bridge_log"] = str(log)
         entry["screenshot_target"] = self.expected["screenshot_target"]
-        self.tool = runner.Runner(self.manifest, instances, self.run/"out", 15)
+        self.tool = runner.Runner(self.manifest, instances, self.run/"out", 15, boot_directory=self.run)
         self.tool.row_dir = self.run / "out/mixed-peer"
         self.tool.row_dir.mkdir(exist_ok=True)
         self.ctx = runner.StepContext(self.tool, self.key)

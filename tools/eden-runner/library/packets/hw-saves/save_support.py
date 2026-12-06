@@ -5,7 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hashlib
 import json
 
-from console_fixtures import components
+from console_fixtures import components, session_root
 from console_observe import Observations
 from physical_bridge import atomic_json
 from c_predicates import f32, residual
@@ -27,7 +27,7 @@ def observed_file(ctx, name, allow_absent=False):
 
 
 def session_path(ctx, name):
-    return Path(ctx.runner.out).parent/name
+    return session_root(ctx.runner)/name
 
 
 def ledger(ctx, name):
