@@ -32,6 +32,17 @@ spec.loader.exec_module(packet)
 
 
 class BttPacket(unittest.TestCase):
+    def test_first_idle_sample_requires_the_boot_of_the_witnessed_room(self):
+        scene = {"identity": {"boot": "first", "room": "host-room"}}
+        ctx = object()
+        with (patch.object(room_controls.room, "waiting", return_value=scene) as waiting,
+              patch.object(room_controls.editor, "state",
+                           side_effect=[{"boot": "first"}, {"boot": "later"}])):
+            self.assertIs(room_controls.idle(ctx, None), scene)
+            with self.assertRaisesRegex(RuntimeError, "different boots"):
+                room_controls.idle(ctx, None)
+        self.assertEqual(waiting.call_args_list, [call(ctx, None, stock=True)] * 2)
+
     def test_catalog_and_state_chain_use_real_effects(self):
         project = packet.project(json.loads((SHARED / "rows.json").read_bytes()), "sw")
         rows = {row["id"]: row for row in project["rows"]}

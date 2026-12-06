@@ -28,7 +28,7 @@ def identity(ctx, owner):
 def idle(ctx, owner):
     scene = room.waiting(ctx, owner, stock=True)
     practice = editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
-    if practice["boot"] != owner["boot"]:
+    if practice["boot"] != scene["identity"]["boot"]:
         raise RuntimeError("Idle practice and stock Waiting come from different boots")
     return scene
 
