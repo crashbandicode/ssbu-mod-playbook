@@ -50,7 +50,7 @@ def terminal_footprint(baseline, *directories):
         # The course helper inserts the path before sending Save, then attaches its measured digest.
         names.update(read(directory / "parity-course-cleanup.json", {}))
         for name, entry in read(directory / "recording-footprint.json", {}).get("files", {}).items():
-            if entry.get("state") in ("reserved", "created"):
+            if entry.get("state") in ("reserved", "created", "removed"):
                 names.add(name)
     return {files.declared_path(name) for name in names}
 
@@ -150,6 +150,19 @@ class RowChecks:
             outcomes[name] = {"preclose_sha": digest, "boot": self.observer.boot, "restore": item["restore"],
                               "checkout": "present" if name in self.original else "absent",
                               "observed": "present" if digest else "absent"}
+        recording = read(self.directory / "recording-footprint.json", {})
+        for name, item in recording.get("files", {}).items():
+            if item.get("state") != "removed" or item.get("removed_by") != key:
+                continue
+            owned = read(self.baseline / "owned.json", {})
+            if (name in self.original or name in native_owned(self.directory)
+                    or self.observer.file_digest(name, allow_absent=True) is not None):
+                raise RuntimeError("native removal has no matching absence: " + name)
+            if name in owned:
+                if owned[name]["sha256"] != item["preclose_sha"]:
+                    raise RuntimeError("native removal differs from its creation receipt: " + name)
+                del owned[name]
+                atomic_json(self.baseline / "owned.json", owned)
         for name, expected in native_owned(self.directory).items():
             owned = read(self.baseline / "owned.json", {})
             if owned.get(name, {}).get("sha256") == expected:

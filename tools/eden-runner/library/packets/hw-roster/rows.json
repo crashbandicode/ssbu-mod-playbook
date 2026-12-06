@@ -5,8 +5,8 @@
   "target": {
     "plugin": {
       "tree": "",
-      "commit": "22126d5dd8f106ebde0d182f5f6eb87785bdd336",
-      "nro_sha256": "2847b32cef2d5805073781175dac8c4dcbad0cf8ff9daeb6d489ea44e494f2e1"
+      "commit": "8023a6f1f58307f1dc595488560a4ba499e93e22",
+      "nro_sha256": "cc5728de0a3d0728fe170f7a29f58aa7184c3a5ea518146a7669e961c431660d"
     },
     "settings": "record-binding.json"
   },
@@ -1011,6 +1011,33 @@
         },
         {
           "path": "events.log",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "swap-capacity-help",
+      "on": "offline",
+      "role": "test",
+      "start": "original-climbers-owned-complete",
+      "end": "original-climbers-owned-complete",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [
+        "tr.menu:list",
+        "tr.menu:list.index",
+        "tr.menu:row"
+      ],
+      "steps": [
+        {
+          "run": "preload.py:capacity_help",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
           "restore": "baseline"
         }
       ]
