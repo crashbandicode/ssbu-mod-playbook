@@ -20,8 +20,8 @@ from predicates import require
 from save_support import claim, ledger, near_pose, observed_file, reserve, session_path
 
 
-def index(ctx):
-    raw = observed_file(ctx, "recording-index.json", allow_absent=True)
+def index(ctx, *, expected_boot=None, until=None):
+    raw = observed_file(ctx, "recording-index.json", allow_absent=True, expected_boot=expected_boot, until=until)
     return json.loads(raw) if raw else {}
 
 
@@ -141,7 +141,7 @@ def binding(ctx, records, target, enable, *, unread=None, require_unbound=False,
 
 def restore_numbered_binding(ctx, records, original, scratch, boot, save_attempted, before_unbind, crumb):
     require(native.menu(ctx).block["boot"] == boot, "Training boot changed before Save binding checkout")
-    bound = index(ctx).get("bound_save")
+    bound = index(ctx, expected_boot=boot).get("bound_save")
     require(bound in (original, scratch, None), "another Save owns the binding during checkout")
     if bound == original:
         return
@@ -156,7 +156,7 @@ def restore_numbered_binding(ctx, records, original, scratch, boot, save_attempt
     if original is not None:
         require(crumb is not None, "original Save title was not captured before unbinding")
         binding(ctx, records, original, True, unread=unread, require_unbound=True, boot=boot, crumb=crumb)
-    require(index(ctx).get("bound_save") == original, "original Save binding did not return")
+    require(index(ctx, expected_boot=boot).get("bound_save") == original, "original Save binding did not return")
 
 
 NUMBERED_PATH = "save_states.json"
@@ -233,6 +233,22 @@ def confirm_numbered_write(ctx, target, expected):
         time.sleep(.08)
 
 
+def wait_numbered_binding(ctx, scratch, boot):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        ctx.check_stop()
+        bound = index(ctx, expected_boot=boot, until=deadline).get("bound_save")
+        if time.monotonic() >= deadline:
+            break
+        if bound == scratch:
+            return
+        require(bound is None, "native Save did not bind the reserved name: another Save owns the binding")
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(.08, remaining))
+    raise RuntimeError("native Save did not bind the reserved name within eight seconds")
+
+
 @contextmanager
 def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, after_chord=None):
     """Reserve a temporary numbered Save and restore its starting native binding."""
@@ -242,8 +258,12 @@ def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, a
     require(index(ctx).get("bound_save") == original, "a numbered Save is still bound or the original binding changed")
     target = numbered_target(ctx, chords=True)
     boot = target[0]
-    attempted = save_attempted = False
+    unbind_attempted = save_attempted = binding_wait_started = binding_observed = False
     crumb = None
+
+    def arm_save():
+        nonlocal save_attempted
+        save_attempted = True
 
     def remember(title):
         nonlocal crumb
@@ -257,7 +277,7 @@ def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, a
             original_label = " ".join(records[original]["name"].casefold().split())
             require(original_label and names.count(original_label) == 1,
                     "Cannot identify the original Save for later rebinding")
-            attempted = True
+            unbind_attempted = True
             binding(ctx, records, original, False, boot=boot, remember=remember)
         if prepare is not None:
             prepare()
@@ -267,15 +287,12 @@ def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, a
         require(native.menu(ctx).block["boot"] == boot, "Training boot changed before numbered Save")
         require(index(ctx).get("bound_save") is None, "a numbered Save is still bound")
         ctx.check_stop()
-        attempted = save_attempted = True
-        chord(ctx, "down")
+        chord(ctx, "down", before_direction=arm_save)
         if after_chord is not None:
             after_chord()
-        deadline = time.monotonic() + 8
-        while (bound := index(ctx).get("bound_save")) is None and time.monotonic() < deadline:
-            ctx.check_stop()
-            time.sleep(.08)
-        require(bound == scratch, "native Save did not bind the reserved name")
+        binding_wait_started = True
+        wait_numbered_binding(ctx, scratch, boot)
+        binding_observed = True
         raw = observed_file(ctx, path)
         digest = claim(ctx, path, raw)
         doc = json.loads(raw)
@@ -285,11 +302,24 @@ def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, a
         yield scratch, digest
         require(observed_file(ctx, path) == raw, "disposable Save bytes changed after Load")
     except BaseException as failure:
-        if attempted:
+        if unbind_attempted or save_attempted:
             try:
+                if save_attempted and not binding_observed:
+                    if binding_wait_started:
+                        raise RuntimeError(f"Numbered Save publication remains unconfirmed: {failure}") from failure
+                    # A lost tap reply or failed notice can precede the native writer.
+                    # Only observe the reserved binding; a second Down could overwrite it.
+                    wait_numbered_binding(ctx, scratch, boot)
                 restore_numbered_binding(ctx, records, original, scratch, boot, save_attempted, before_unbind, crumb)
             except Exception as error:
                 failure.add_note(f"Save binding awaits terminal checkout: {error}")
+                if save_attempted:
+                    try:
+                        atomic_json(Path(ctx.row_dir) / "numbered-save-terminal-recovery.json",
+                                    {"status": "required", "boot": boot, "path": path,
+                                     "original_binding": original, "reason": str(error)})
+                    except Exception as receipt_error:
+                        failure.add_note(f"Could not write the Save recovery receipt: {receipt_error}")
         raise
     else:
         restore_numbered_binding(ctx, records, original, scratch, boot, save_attempted, before_unbind, crumb)
@@ -348,9 +378,11 @@ def cloud_value(ctx, wanted):
             "Cloud change did not read back in exactly the Player cell")
 
 
-def chord(ctx, direction):
+def chord(ctx, direction, *, before_direction=None):
     ctx.call("input.button",{"button":"zl","state":"press","lease_ms":650})
     try:
+        if before_direction is not None:
+            before_direction()
         ctx.press(direction, 120)
     finally:
         ctx.call("input.button",{"button":"zl","state":"release","lease_ms":100})

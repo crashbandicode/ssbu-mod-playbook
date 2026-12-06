@@ -170,6 +170,52 @@ class StockSaves(unittest.TestCase):
                     with self.subTest(entry=entry, initially_bound=initially_bound, failure=failure):
                         self.unfinished_save(entry, failure, initially_bound=initially_bound)
 
+    def test_ack_lost_numbered_save_waits_for_native_publication_then_restores_binding(self):
+        for entry, initially_bound in (("controls", False), ("controls", True), ("named", False), ("cloud", True)):
+            with self.subTest(entry=entry, initially_bound=initially_bound):
+                self.unfinished_save(entry, "delayed", initially_bound=initially_bound)
+
+    def test_unsettled_numbered_save_marks_terminal_recovery_at_deadline(self):
+        for initially_bound in (False, True):
+            with self.subTest(initially_bound=initially_bound):
+                self.unfinished_save("controls", "unsettled", initially_bound=initially_bound)
+
+    def test_failed_zl_before_down_never_waits_for_a_save(self):
+        for initially_bound in (False, True):
+            with self.subTest(initially_bound=initially_bound):
+                self.unfinished_save("controls", "before-down", initially_bound=initially_bound)
+
+    def test_numbered_binding_observation_shares_deadline_with_same_boot_file_read(self):
+        clock = [0.]
+        io = Mock()
+        log = Path("/unused/bridge.log")
+
+        def read_boot(provider, cap):
+            self.assertEqual((provider, cap), ("ssbu.ui", 6))
+            clock[0] = 5.5
+            return SimpleNamespace(block={"boot": boot})
+
+        io.read.side_effect = read_boot
+        with (patch.object(save_support.time, "monotonic", side_effect=lambda: clock[0]),
+              patch.object(save_support.routes, "instance_path", return_value=log),
+              patch.object(save_support.routes, "BridgePickerIO", return_value=io),
+              patch.object(save_support, "Observations") as observations):
+            observations.return_value.file_digest.return_value = None
+            boot = "same"
+            self.assertEqual(cloud.index(Mock(), expected_boot="same", until=8.), {})
+            observations.assert_called_once_with(log.parent, "same", cap=2.5)
+            observations.return_value.file_digest.assert_called_once_with("recording-index.json", allow_absent=True)
+            observations.reset_mock()
+            boot = "another"
+            clock[0] = 0.
+            with self.assertRaisesRegex(RuntimeError, "Training boot changed"):
+                cloud.index(Mock(), expected_boot="same", until=8.)
+            observations.assert_not_called()
+        self.assertEqual(io.cursor.close.call_count, 2)
+
+    def test_failed_notice_callback_after_down_waits_before_binding_cleanup(self):
+        self.unfinished_save("notice", "notice-failed", initially_bound=False)
+
     def test_foreign_native_binding_is_never_toggled_after_the_save_chord(self):
         for entry in ("controls", "named", "cloud"):
             with self.subTest(entry=entry):
@@ -344,9 +390,10 @@ class StockSaves(unittest.TestCase):
                     return raw_table() if present else None
                 return named[path]
 
-            def send(_, direction):
+            def send(_, direction, *, before_direction):
                 nonlocal created, present
                 self.assertEqual(direction, "down")
+                before_direction()
                 created += 1
                 present = True
                 key = f"save-{created}"
@@ -362,7 +409,7 @@ class StockSaves(unittest.TestCase):
                 self.assertEqual(active["bound_save"], key)
                 active["bound_save"] = None
 
-            with (patch.object(cloud, "index", side_effect=lambda _: dict(active)),
+            with (patch.object(cloud, "index", side_effect=lambda _, **_options: dict(active)),
                   patch.object(cloud, "reserve"), patch.object(cloud, "binding", side_effect=unbind),
                   patch.object(cloud, "observed_file", side_effect=observed),
                   patch.object(cloud.console_fixtures, "protect_collision", create=True) as protect,
@@ -402,7 +449,8 @@ class StockSaves(unittest.TestCase):
         self.unfinished_save("controls", "wrong-title", initially_bound=True)
 
     def unfinished_save(self, entry, failure, *, initially_bound):
-        ctx = Mock()
+        row_dir = Path(self.enterContext(TemporaryDirectory()))
+        ctx = Mock(row_dir=row_dir)
         prior = "operator" if initially_bound else None
         names = {"operator": "Operator", "kiwi": "Kiwi", "zebra": "Zebra", "apple": "apple", "crab": "Crab",
                  "date": "date", "acorn": "acorn", "mango": "Mango"}
@@ -413,6 +461,8 @@ class StockSaves(unittest.TestCase):
         cursor = ack = 0
         selected = None
         actions = []
+        clock = [0.]
+        wait_reads = []
 
         def ids():
             hot = live["hot"]["save"]
@@ -461,13 +511,36 @@ class StockSaves(unittest.TestCase):
                 self.fail(f"Unexpected native input {button}")
             return state(ctx)
 
-        def send(_, direction):
-            self.assertEqual(direction, "down")
+        def publish(key):
+            live["bound_save"] = key
+            live["hot"]["save"] = [key, *live["hot"]["save"][:4]]
+
+        def modifier(method, params):
+            self.assertEqual((method, params["button"]), ("input.button", "zl"))
+            if failure == "before-down" and params["state"] == "press":
+                raise RuntimeError("ZL refused before Down")
+
+        def send(direction, duration):
+            self.assertEqual((direction, duration), ("down", 120))
             self.assertEqual(actions[0], ("reserve", f"saves/{scratch}.json"))
             self.assertIsNone(live["bound_save"])
             actions.append(("save", scratch))
-            live["bound_save"] = "foreign" if failure == "foreign" else scratch
-            live["hot"]["save"] = [live["bound_save"], *live["hot"]["save"][:4]]
+            if failure in ("delayed", "unsettled"):
+                raise RuntimeError("lost Down reply")
+            if failure != "notice-failed":
+                publish("foreign" if failure == "foreign" else scratch)
+
+        def read_index(_, *, expected_boot=None, until=None):
+            if until is not None:
+                self.assertEqual((expected_boot, until), ("boot-1", 8.))
+                wait_reads.append(clock[0])
+            if (failure in ("delayed", "notice-failed") and clock[0] >= .16
+                    and actions[-1] == ("save", scratch)):
+                publish(scratch)
+            return copy.deepcopy(live)
+
+        ctx.call.side_effect = modifier
+        ctx.press.side_effect = send
 
         def read(_, path):
             self.assertEqual(path, f"saves/{scratch}.json")
@@ -495,10 +568,11 @@ class StockSaves(unittest.TestCase):
             for obj, key, options in (
                 (cloud, "saves", {"return_value": records}),
                 (named_setup, "saves", {"return_value": records}),
-                (cloud, "index", {"side_effect": lambda _: copy.deepcopy(live)}),
+                (cloud, "index", {"side_effect": read_index}),
                 (cloud, "reserve", {"side_effect": reserve}),
                 (cloud, "numbered_target", {"return_value": ("boot-1", 0, None)}),
-                (cloud, "chord", {"side_effect": send}),
+                (cloud.time, "monotonic", {"side_effect": lambda: clock[0]}),
+                (cloud.time, "sleep", {"side_effect": lambda delay: clock.__setitem__(0, clock[0] + delay)}),
                 (cloud, "save_crumb", {"side_effect": crumb}),
                 (cloud, "observed_file", {"side_effect": read}),
                 (cloud, "claim", {"side_effect": claim}),
@@ -520,30 +594,56 @@ class StockSaves(unittest.TestCase):
                 stack.enter_context(patch.object(cloud.routes, "_roster_value"))
 
             message = {"read": "lost file reply", "claim": "lost claim reply", "parse": "Expecting value",
-                       "foreign": "did not bind the reserved name", "wrong-title": "lost file reply"}[failure]
+                       "foreign": "did not bind the reserved name", "wrong-title": "lost file reply",
+                       "delayed": "lost Down reply", "unsettled": "lost Down reply",
+                       "before-down": "ZL refused before Down", "notice-failed": "lost Save notice"}[failure]
             with self.assertRaisesRegex((ValueError, RuntimeError), message) as error:
                 if entry == "cloud":
                     cloud.run(ctx)
                 else:
-                    control = controls.disposable(ctx, {}) if entry == "controls" else (
-                        named_setup.binding_control(ctx, None, {}, Mock()))
+                    if entry == "controls":
+                        control = controls.disposable(ctx, {})
+                    elif entry == "named":
+                        control = named_setup.binding_control(ctx, None, {}, Mock())
+                    else:
+                        control = cloud.numbered_save(
+                            ctx, records, prior, after_chord=Mock(side_effect=RuntimeError(message)))
                     with control:
                         self.fail("An unfinished Save reached the row body")
-            if failure == "foreign":
-                self.assertIn("another Save owns", error.exception.__notes__[0])
-            elif failure == "wrong-title":
-                self.assertIn("identify the original Save", error.exception.__notes__[0])
+            cleanup_failure = {"foreign": "another Save owns", "wrong-title": "identify the original Save",
+                               "unsettled": "within eight seconds"}.get(failure)
+            recovery = row_dir / "numbered-save-terminal-recovery.json"
+            if cleanup_failure is not None:
+                self.assertIn(cleanup_failure, error.exception.__notes__[0])
+                receipt = json.loads(recovery.read_bytes())
+                self.assertEqual((receipt["status"], receipt["boot"], receipt["path"], receipt["original_binding"]),
+                                 ("required", "boot-1", f"saves/{scratch}.json", prior))
+                self.assertIn(cleanup_failure, receipt["reason"])
+            else:
+                self.assertFalse(recovery.exists())
 
-        expected = [("reserve", f"saves/{scratch}.json")]
+        reservation = ("reserve", f"saves/{scratch}.json")
+        expected = [reservation]
         if prior is not None:
-            expected.append(("unbind", prior))
-        expected.append(("save", scratch))
-        if failure != "foreign":
-            expected.append(("unbind", scratch))
-            if prior is not None and failure != "wrong-title":
-                expected.append(("bind", prior))
+            expected.extend((("unbind", prior), reservation))
+        if failure == "before-down":
+            ctx.press.assert_not_called()
+            self.assertEqual(wait_reads, [])
+        else:
+            ctx.press.assert_called_once_with("down", 120)
+            expected.append(("save", scratch))
+            if failure not in ("foreign", "unsettled"):
+                expected.append(("unbind", scratch))
+        if prior is not None and failure not in ("foreign", "unsettled", "wrong-title"):
+            expected.append(("bind", prior))
+        if failure in ("delayed", "notice-failed"):
+            self.assertEqual(wait_reads, [0., .08, .16])
+        elif failure == "unsettled":
+            self.assertEqual(clock[0], 8.)
+            self.assertTrue(wait_reads and wait_reads[0] == 0. and wait_reads[-1] < 8.)
         self.assertEqual(actions, expected)
-        self.assertEqual(live["bound_save"], {"foreign": "foreign", "wrong-title": None}.get(failure, prior))
+        self.assertEqual(live["bound_save"],
+                         {"foreign": "foreign", "unsettled": None, "wrong-title": None}.get(failure, prior))
         self.assertNotIn(scratch, records)
 
     def test_load_damage_ignores_matching_positions_from_before_the_load(self):

@@ -4,6 +4,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hashlib
 import json
+import time
 
 import console_fixtures
 from console_observe import Observations
@@ -12,14 +13,22 @@ from c_predicates import f32, residual
 import routes
 
 
-def observed_file(ctx, name, allow_absent=False):
+def observed_file(ctx, name, allow_absent=False, *, expected_boot=None, until=None):
+    def cap():
+        remaining = 6 if until is None else until - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"Native file observation deadline expired: {name}")
+        return min(6, remaining)
+
     log = routes.instance_path(ctx, "bridge_log")
     io = routes.BridgePickerIO(ctx)
     try:
-        boot = io.read("ssbu.ui", 6).block["boot"]
+        boot = io.read("ssbu.ui", cap()).block["boot"]
     finally:
         io.cursor.close()
-    obs = Observations(log.parent, boot)
+    if expected_boot is not None and boot != expected_boot:
+        raise RuntimeError(f"Training boot changed before reading {name}")
+    obs = Observations(log.parent, boot, cap=cap())
     obs.log = log
     digest = obs.file_digest(name, allow_absent=allow_absent)
     if digest is None:
