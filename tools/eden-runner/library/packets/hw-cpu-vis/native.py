@@ -145,6 +145,34 @@ def select_train(ctx, stage="Battlefield", pair=P1_CPU):
         return verify_stage(ctx, stage, pair)
 
 
+@contextmanager
+def training_fixture(ctx, stage, pair):
+    """Return a partial stock CSS route and its saved CPU pick to the admitted Training fixture."""
+    _, cpu = roles(ctx)
+    baseline = settings(ctx)
+    player = baseline["player_character"]
+    admission = (f"cannot restore CPU selector {baseline.get('cpu_character')!r}; "
+                 "expected Link alone at value 1")
+    try:
+        saved_cpu = routes._roster_value({"menu": baseline}, "cpu_character", cpu["kind"])
+    except RuntimeError as exc:
+        raise ValueError(f"{admission} ({exc})") from exc
+    require(sum(saved_cpu) == 1, admission)
+    try:
+        select_train(ctx, stage, pair)
+        yield
+    finally:
+        # A setup acknowledgement can fail on CSS before either effect or filming begins.
+        routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=210)
+        roles(ctx)
+        if settings(ctx)["cpu_character"] != saved_cpu:
+            routes.set_cpu(ctx, P1_CPU[1])
+        restored = settings(ctx)
+        require(restored["cpu_character"] == saved_cpu and restored["player_character"] == player,
+                "native Training roster selectors differ from their baseline")
+        roles(ctx)
+
+
 def play(ctx, name):
     return routes.play(ctx, name)
 
