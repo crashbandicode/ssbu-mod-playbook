@@ -617,12 +617,53 @@ class NativeGateTests(unittest.TestCase):
                 if item["row"] is not None:
                     self.assertTrue(item["review"])
                     linked = rows[item["row"]]
-                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn", "cpu-level-entry"}:
+                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn", "cpu-level-entry",
+                                                           "input-delay-frames", "dodge-staling-reset"}:
                         self.assertNotIn("outcome", linked)
                         self.assertTrue(linked["steps"][0]["effect"])
                     else:
                         self.assertEqual(linked["outcome"], "visual")
                     self.assertTrue(linked["reads"])
+
+
+class InputDelayTests(unittest.TestCase):
+    def test_numeric_delay_moves_back_to_its_saved_value(self):
+        import native
+
+        for start, end in ((0, 18), (18, 0), (29, 0)):
+            with self.subTest(start=start, end=end):
+                value = start
+                labels = tuple(map(str, range(30)))
+                def selected(index):
+                    return [int(i == index) for i in range(len(labels))]
+                def menu():
+                    return SimpleNamespace(values={"row_id": "input_delay", "list.value": str(value)})
+                def move(ctx, here, button):
+                    nonlocal value
+                    value = max(0, min(29, value + {"main-menu-right": 1, "main-menu-left": -1}[button]))
+                    return menu()
+                with (patch.object(native, "settings", side_effect=lambda ctx: {"input_delay": selected(value)}),
+                      patch.object(native.routes, "tr_close"), patch.object(native.routes, "tr_goto"),
+                      patch.object(native, "menu", side_effect=lambda ctx: menu()),
+                      patch.object(native, "tap_menu", side_effect=move)):
+                    receipt = native.set_option(None, native.DISPLAY, "input_delay", "number", selected(end), labels)
+                self.assertEqual(receipt["after"], selected(end))
+
+    def test_delay_must_be_distinguishable_from_the_zero_control(self):
+        import rows_timing
+
+        for control, delayed, expected in (
+                ([1, 3], [19, 21], [16, 20]),
+                ([1, 4], [1, 4], None),
+                ([0, 15], [16, 35], None)):
+            with self.subTest(control=control, delayed=delayed), patch.object(
+                    rows_timing, "jab_interval", side_effect=[control, delayed]):
+                if expected is None:
+                    with self.assertRaises(ValueError):
+                        rows_timing.count_input(None, MagicMock(), None, "normal")
+                else:
+                    proof = rows_timing.count_input(None, MagicMock(), None, "normal")
+                    self.assertEqual(proof["extra_frames"], expected)
 
 
 class PhysicalAdapterTests(unittest.TestCase):

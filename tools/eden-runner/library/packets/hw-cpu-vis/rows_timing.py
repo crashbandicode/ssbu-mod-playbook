@@ -1,0 +1,173 @@
+"""Measure player delay, CPU timing and the lifetime of a connected tether."""
+from contextlib import contextmanager
+from functools import partial
+from statistics import median
+import time
+
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import routes
+from native import (DISPLAY, action_positions,
+                    observe, reset, restoring, roles, select_train, speed, state, taking, tap_action)
+from predicates import require
+from rows_cpu import mash, quiet_options, YES_NO
+from rows_display import idle
+
+
+@contextmanager
+def quarter(ctx):
+    speed(ctx, "left", .25)
+    try:
+        yield
+    finally:
+        speed(ctx, "right", 1)
+
+
+def game_count(ctx):
+    values = state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
+    return int(values["cpu.1.ai_thinks"])
+
+
+def jab_interval(ctx, mark, label):
+    base = idle(ctx, partial(roles, ctx))
+    mark(label)
+    before = game_count(ctx)
+    tap_action(ctx, "attack", 88)
+    after = game_count(ctx)
+    last_idle = before
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        lower = game_count(ctx)
+        fighter = action_positions(ctx, base)[0]
+        upper = game_count(ctx)
+        if fighter["status"] == 0x27:
+            return [max(0, last_idle - after), upper - before]
+        require(fighter["status"] == 0, f"P1 left idle with status {fighter['status']} before Jab")
+        last_idle = lower
+    raise RuntimeError("no jab in the native observation interval")
+
+
+def count_input(ctx, adjust, mark, label):
+    intervals = []
+    for delay in (0, 18):
+        adjust("input_delay", (delay,), "number", DISPLAY, tuple(map(str, range(30))))
+        intervals.append(jab_interval(ctx, mark, f"{label}: tap Attack with delay {delay}"))
+    control, delayed = intervals
+    lo, hi = delayed[0] - control[1], delayed[1] - control[0]
+    require(0 < lo <= 18 <= hi and hi - lo < 18,
+            f"{label}: observations do not separate an 18-frame delay from the control: {intervals}")
+    return {"zero": control, "eighteen": delayed, "extra_frames": [lo, hi]}
+
+
+def input_delay(ctx):
+    with taking(ctx, "input-delay-frames", 240) as (proof, mark), restoring(ctx, proof) as adjust:
+        proof["samples"]["x1"] = count_input(ctx, adjust, mark, "x1")
+        with quarter(ctx):
+            proof["samples"]["quarter"] = count_input(ctx, adjust, mark, "quarter speed")
+    return proof
+
+
+def jump(ctx, adjust, mark, label):
+    # Start the jump only after finding a grounded, still CPU on this stage.
+    base = idle(ctx, partial(roles, ctx))
+    mash(adjust, (1,), (11,))
+    trace = []
+    try:
+        mark(label)
+        start = time.monotonic()
+        end = start + 9
+        while time.monotonic() < end:
+            ctx.check_stop()
+            lower = game_count(ctx)
+            cpu = action_positions(ctx, base)[1]
+            trace.append({"seconds_from_cue": time.monotonic() - start, "game_before": lower, "game_after": game_count(ctx), "cpu": cpu})
+    finally:
+        adjust("mash_state", ())
+    ys = [sample["cpu"]["y"] for sample in trace]
+    air = [sample["cpu"]["situation"] != 0 for sample in trace]
+    require(ys and max(ys) > base[1]["y"] and any(not a and b for a, b in zip(air, air[1:]))
+            and any(a and not b for a, b in zip(air, air[1:])), f"{label}: no takeoff and landing")
+    return trace
+
+
+def fast_fall(ctx):
+    with taking(ctx, "fast-fall-delay-frames", 330) as (proof, mark), restoring(ctx, proof) as adjust:
+        quiet_options(adjust)
+        adjust("mash_state", ())
+        adjust("full_hop", (0,), "list", labels=YES_NO)
+        adjust("fast_fall", (0,), "list", labels=YES_NO)
+        def compare(label):
+            for delay in (0, 10):
+                adjust("fast_fall_delay", (delay,))
+                cue = f"{label}, {delay} game frames after apex"
+                proof["samples"][cue] = jump(ctx, adjust, mark, cue)
+        compare("x1")
+        with quarter(ctx):
+            compare("quarter speed")
+    return proof
+
+
+def dodge_series(ctx, proof, mark, label):
+    base = roles(ctx)
+    mark(label)
+    samples = []
+    observe(ctx, samples, partial(action_positions, ctx, base), 8)
+    proof.setdefault("states", {})[label] = [(cpu["frame"], cpu["status"]) for _, cpu in samples]
+    starts = [(a[1]["frame"] + 1, b[1]["frame"]) for a, b in zip(samples, samples[1:])
+              if a[1]["status"] != 31 and b[1]["status"] == 31]
+    require(len(starts) >= 6, f"{label}: only {len(starts)} observed spot dodges")
+    return [(b[0] - a[1], b[1] - a[0]) for a, b in zip(starts, starts[1:])]
+
+
+def dodge_staling(ctx):
+    with taking(ctx, "dodge-staling-reset", 320) as (proof, mark), restoring(ctx, proof) as adjust:
+        quiet_options(adjust)
+        for label, pick in (("Off", 1), ("On", 0), ("Off after reset", 1)):
+            adjust("mash_state", ())
+            adjust("stale_dodges", (pick,), "toggle")
+            reset(ctx, partial(roles, ctx))
+            mash(adjust, (3,), (16,))
+            proof["samples"][label] = dodge_series(ctx, proof, mark, label)
+        gaps = proof["samples"]
+        def window(gaps):
+            return (median(lo for lo, _ in gaps), median(hi for _, hi in gaps))
+        fresh = [window(gaps[label][:3]) for label in ("Off", "Off after reset")]
+        fresh.extend(window(gaps[label][-3:]) for label in ("Off", "Off after reset"))
+        require(max(lo for lo, _ in fresh) <= min(hi for _, hi in fresh),
+                f"fresh dodge intervals diverged before and after reset: {fresh}")
+        require(window(gaps["On"][-3:])[0] > max(hi for _, hi in fresh),
+                f"no separate stale interval with the setting On: {gaps}")
+    return proof
+
+
+def tether(ctx):
+    pair = ("Samus", "Mario")
+    read = partial(roles, ctx, "Training", pair)
+    select_train(ctx, "Training", pair)
+    try:
+        with taking(ctx, "samus-tether-lifetime", 180) as (proof, mark), restoring(ctx, proof) as adjust:
+            quiet_options(adjust)
+            adjust("hitbox_vis", (1,), "checklist", DISPLAY)
+            reset(ctx, read)
+            ctx.stick(.60, 0, 250)
+            base = idle(ctx, read)
+            require(base[0]["x"] < base[1]["x"] and base[0]["lr"] > 0,
+                    "Samus must face Mario before the grab")
+            with quarter(ctx):
+                base = idle(ctx, read)
+                mark("Samus extends the tether toward Mario")
+                samples = [base]
+                tap_action(ctx, "grab", 180)
+                observe(ctx, samples, partial(action_positions, ctx, base), 5)
+                statuses = [a["status"] for a, _ in samples]
+                require(55 in statuses and 56 in statuses[statuses.index(55)+1:],
+                        "no connected grab followed by CATCH_PULL")
+                require(any(abs(b["x"] - a["x"]) < abs(base[1]["x"] - base[0]["x"]) and b["status"] in (65, 66) for a, b in samples),
+                        "Mario did not move toward Samus in capture")
+                proof["samples"]["grab_then_pull"] = samples
+    finally:
+        select_train(ctx)
+    return proof

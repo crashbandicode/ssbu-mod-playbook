@@ -370,7 +370,10 @@ def set_option(ctx, page, row, kind, target, labels=None):
         for _ in labels:
             if value == wanted:
                 break
-            here = tap_menu(ctx, here, "main-menu-right")
+            direction = "main-menu-right"
+            if kind == "number" and labels.index(value) > labels.index(wanted):
+                direction = "main-menu-left"
+            here = tap_menu(ctx, here, direction)
             require(here.values.get("row_id") == row, f"left dropdown {row}")
             value = here.values.get("list.value", "").strip(" <>")
         require(value == wanted, f"{row}: live dropdown did not reach {wanted}")
@@ -387,7 +390,7 @@ def set_option(ctx, page, row, kind, target, labels=None):
                 here = tap_menu(ctx, here, "tap-a1")
             cursor = index
         tap_menu(ctx, here, "tap-b1")
-    elif kind == "checklist" and row in ("throw_delay", "pummel_delay"):
+    elif kind == "checklist" and row in ("throw_delay", "pummel_delay", "fast_fall_delay"):
         here = tap_menu(ctx, here, "tap-a1")
         depth = routes._tr_depth(here)
         io = routes.BridgePickerIO(ctx)

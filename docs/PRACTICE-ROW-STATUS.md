@@ -12,6 +12,17 @@ When the native gates pass and the row says `RAN-UNVERIFIED`, use `record-read` 
 python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACKET/out --rows ROW-ID --reader "Your name" --verdict PASS --text "What appeared at the cue" --film PACKET/out/ROW-ID/FILM.mp4 --at SECONDS
 ```
 
+## TrainingRooms v0.5.3
+
+The CPU and display packet uses release `a0ce2f68`. The four rows share their pad inputs and checks between Eden and Switch.
+
+| Ledger feature | Row | Eden | Switch | Wall time | Observation |
+| --- | --- | --- | --- | ---: | --- |
+| 93 | `input-delay-frames` | Not repaired after two rounds | Not yet run | 43.39 s | Both normal-speed Jab cues were recorded. The numeric picker stopped at its maximum on restoration, so the run did not prove the delay at both speeds. A focused test covers moving the picker back to zero. |
+| 94 | `fast-fall-delay-frames` | PASS (graded) | Not yet run | 368.01 s | At quarter speed, Link drops from the apex toward the right platform at 159.910–160.660 s with zero delay. With ten frames selected, his fast-fall flash appears above the top platform at 202.756 s. Both settings also produced takeoff and landing at normal speed. |
+| 97 | `dodge-staling-reset` | Not repaired after two rounds | Not yet run | 147.28 s | All 73 samples from the first Off series showed Spot Dodge. The bridge samples did not distinguish successive dodges, so the row could not compare their timing across reset. |
+| 103 | `samus-tether-lifetime` | PASS (graded) | Not yet run | 188.55 s | The magenta capsule and claw disc appear at contact (31.224622 s) and disappear in the next captured frame (31.241244 s). Mario moves toward Samus in the pull. |
+
 ## TrainingRooms v0.5.2
 
 | Ledger feature | Row | Eden | Switch | Wall time | What to look for |

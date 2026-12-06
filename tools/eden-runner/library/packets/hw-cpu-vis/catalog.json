@@ -1007,6 +1007,50 @@
       "coverage": "full",
       "physical": "not yet run",
       "remaining": []
+    },
+    {
+      "procedure": "TR-093",
+      "row": "input-delay-frames",
+      "description": "Measure an 18-frame player input delay at normal and quarter speed against zero delay.",
+      "review": [
+        "Read the zero and eighteen frame timing intervals at each speed."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
+    },
+    {
+      "procedure": "TR-094",
+      "row": "fast-fall-delay-frames",
+      "description": "Compare the CPU full hop with immediate fast fall and with ten frames of delay.",
+      "review": [
+        "Compare the descent after the apex in each pair of jumps."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
+    },
+    {
+      "procedure": "TR-097",
+      "row": "dodge-staling-reset",
+      "description": "Compare repeated CPU spot dodges with staling off, on and off after reset.",
+      "review": [
+        "Compare the early and late spot-dodge intervals, including the fresh series after reset."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
+    },
+    {
+      "procedure": "TR-103",
+      "row": "samus-tether-lifetime",
+      "description": "Follow a connected Samus tether from extension through pull.",
+      "review": [
+        "Watch the single grab capsule extend, then disappear as Mario is pulled in."
+      ],
+      "coverage": "full",
+      "physical": "not yet run",
+      "remaining": []
     }
   ],
   "recipe_rows": {

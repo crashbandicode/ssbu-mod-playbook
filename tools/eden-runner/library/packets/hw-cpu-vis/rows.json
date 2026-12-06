@@ -6,8 +6,8 @@
   "target": {
     "plugin": {
       "tree": "",
-      "commit": "8023a6f1f58307f1dc595488560a4ba499e93e22",
-      "nro_sha256": "cc5728de0a3d0728fe170f7a29f58aa7184c3a5ea518146a7669e961c431660d"
+      "commit": "a0ce2f68b8650428d9dc1a85772720808716477a",
+      "nro_sha256": "53e4e4746a234ba6407a8feb523229eb0581b6757ce042375b6d9bfdea4d6ba9"
     },
     "bridge_sha256": "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b",
     "settings": "bindings.json",
@@ -1234,6 +1234,108 @@
           "restore": "baseline"
         }
       ]
+    },
+    {
+      "id": "input-delay-frames",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [
+        "tr.menu:open",
+        "tr.practice:cpu.1.ai_thinks"
+      ],
+      "steps": [
+        {
+          "run": "rows_timing.py:input_delay",
+          "check": true,
+          "effect": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "fast-fall-delay-frames",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [
+        "tr.menu:open",
+        "tr.practice:cpu.1.ai_thinks"
+      ],
+      "steps": [
+        {
+          "run": "rows_timing.py:fast_fall",
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "dodge-staling-reset",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [
+        "tr.menu:open"
+      ],
+      "steps": [
+        {
+          "run": "rows_timing.py:dodge_staling",
+          "check": true,
+          "effect": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "samus-tether-lifetime",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [
+        "tr.menu:open"
+      ],
+      "steps": [
+        {
+          "run": "rows_timing.py:tether",
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
     }
   ]
 }
