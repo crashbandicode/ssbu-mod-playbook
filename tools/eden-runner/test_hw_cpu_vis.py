@@ -761,7 +761,7 @@ class InputDelayTests(unittest.TestCase):
                     ticks[index] ^= 1
                 return SimpleNamespace(values=current.copy())
             with (self.subTest(wrong=wrong),
-                  patch.object(native, "settings", side_effect=lambda _: {row: ticks.copy(), row + "_range": []}),
+                  patch.object(native, "settings", side_effect=lambda _: {row: ticks.copy()}),
                   patch.object(native.routes, "tr_close"), patch.object(native.routes, "tr_goto"),
                   patch.object(native.routes, "LogCursor"), patch.object(native.routes, "instance_path"),
                   patch.object(native.routes, "_wait_writer"),
@@ -779,6 +779,24 @@ class InputDelayTests(unittest.TestCase):
                   patch.object(native.routes, "tr_goto") as enter, self.assertRaisesRegex(ValueError, "range or weights")):
                 native.set_option(None, native.CPU, row, "checklist", target)
             enter.assert_not_called()
+
+    def test_fast_fall_admits_the_release_encoding_for_an_unset_range(self):
+        from contextlib import nullcontext
+        import rows_timing
+
+        for limits in ({}, {"fast_fall_delay_range": []}, {"fast_fall_delay_range": [0, 10]}):
+            config = {"fast_fall_delay": [0] * 31, **limits}
+            with (patch.object(rows_timing, "taking", return_value=nullcontext(({"samples": {}}, MagicMock()))),
+                  patch.object(rows_timing, "restoring", return_value=nullcontext(MagicMock())),
+                  patch.object(rows_timing, "normal_speed"), patch.object(rows_timing, "quarter", return_value=nullcontext()),
+                  patch.object(rows_timing, "settings", return_value=config), patch.object(rows_timing, "jump") as jump):
+                if limits.get("fast_fall_delay_range"):
+                    with self.assertRaisesRegex(ValueError, "inherited range"):
+                        rows_timing.fast_fall(None)
+                    jump.assert_not_called()
+                else:
+                    rows_timing.fast_fall(None)
+                    self.assertEqual(jump.call_count, 4)
 
     def test_partial_speed_change_restores_only_after_normal_is_identified(self):
         import rows_timing

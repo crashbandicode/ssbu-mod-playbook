@@ -394,7 +394,7 @@ def set_option(ctx, page, row, kind, target, labels=None):
         return {"row": row, "before": previous, "after": target, "writer": "unchanged"}
     delay_editor = kind == "checklist" and row in ("throw_delay", "pummel_delay", "fast_fall_delay")
     if delay_editor:
-        require(not current[row + "_range"] and all(weight in (0, 1) for weight in previous),
+        require(current.get(row + "_range", []) == [] and all(weight in (0, 1) for weight in previous),
                 f"{row}: inherited range or weights cannot be restored by ticking boxes")
     routes.tr_close(ctx)
     writer = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)

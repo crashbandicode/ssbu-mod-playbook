@@ -118,7 +118,7 @@ def fast_fall(ctx):
     with taking(ctx, "fast-fall-delay-frames", 330) as (proof, mark), restoring(ctx, proof) as adjust:
         normal_speed(ctx)
         original = settings(ctx)
-        require(not original["fast_fall_delay_range"] and len(original["fast_fall_delay"]) == 31
+        require(original.get("fast_fall_delay_range", []) == [] and len(original["fast_fall_delay"]) == 31
                 and all(weight in (0, 1) for weight in original["fast_fall_delay"]),
                 "fast-fall comparison requires editable delay ticks without an inherited range or weights")
         quiet_options(adjust)
