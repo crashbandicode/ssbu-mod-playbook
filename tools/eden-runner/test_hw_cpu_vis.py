@@ -301,8 +301,8 @@ class NativeGateTests(unittest.TestCase):
                 "notice.body": f"\ue07b {label} \ue07c" if show else "",
             }}
 
-        def practice(counter, revision, identity=boot):
-            return {"boot": identity, "rev": revision, "filtered": False, "values": {
+        def practice(counter, revision, wall, identity=boot):
+            return {"boot": identity, "rev": revision, "wall": wall, "filtered": False, "values": {
                 "game": "none", "phase": "idle", "cpu.1.ai_thinks": str(counter),
             }}
 
@@ -324,7 +324,7 @@ class NativeGateTests(unittest.TestCase):
                               after_count=last_counter, last_boot=last_boot, cpu=cpu_present):
                 responses = {"tr.menu": iter((opening, menu("2/3", 2), menu("1/2", 3),
                                              dict(selected, rev=4), dict(closing, rev=5))), "tr.practice": iter((
-                    practice(48706, 4), practice(last_counter, 5, last_boot),
+                    practice(48706, 4, 1000), practice(last_counter, 5, 3200, last_boot),
                 ))}
 
                 def request(on, provider, cap, judge, **_):
@@ -339,7 +339,7 @@ class NativeGateTests(unittest.TestCase):
                       patch("native.held", return_value=nullcontext()),
                       patch("native.time.sleep"),
                       patch("native.routes.fenced_positions", side_effect=[
-                          position(1000, 100), position(3200, 232, cpu_present),
+                          position(1167, 100), position(3294, 232, cpu_present),
                       ]),
                       patch("native.routes.native_state", return_value={"speed": {"ratio": 1.1693}}) as h1):
                     if good:
@@ -899,8 +899,8 @@ class NativeGateTests(unittest.TestCase):
         import native
 
         failure = RuntimeError("native effect failed")
-        def speed(ctx, direction, expected, *, on_open):
-            on_open({"boot": "measured-boot"})
+        def speed(ctx, direction, expected, *, on_observed):
+            on_observed({"boot": "measured-boot"})
             return {"ratio": .25}
 
         with (patch.object(native, "speed", side_effect=speed),
@@ -918,9 +918,9 @@ class NativeGateTests(unittest.TestCase):
 
         start = sample(10)
         for identified in (False, True):
-            def fail_speed(ctx, direction, expected, *, on_open=None):
-                if identified and on_open:
-                    on_open({"boot": "native-before"})
+            def fail_speed(ctx, direction, expected, *, on_observed=None):
+                if identified and on_observed:
+                    on_observed({"boot": "native-before"})
                 raise RuntimeError("speed popup readback lost")
 
             with (self.subTest(identified=identified),
@@ -1201,9 +1201,9 @@ class InputDelayTests(unittest.TestCase):
         import rows_timing
 
         for admitted in (True, False):
-            def fail(ctx, direction, expected, on_open):
+            def fail(ctx, direction, expected, on_observed):
                 if admitted:
-                    on_open({"boot": "native-before"})
+                    on_observed({"boot": "native-before"})
                 raise RuntimeError("missing speed readback")
             with (patch("native.speed", side_effect=fail),
                   patch("native.normal_speed") as restore, self.assertRaises(RuntimeError),
