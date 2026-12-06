@@ -206,6 +206,9 @@ class BttPacket(unittest.TestCase):
             self.assertTrue(accept(current)[0])
             gamecube = current["values"] | {"notice.body": "\ue20b 1/4 \ue20c"}
             self.assertTrue(accept(current | {"values": gamecube})[0])
+            self.assertTrue(accept(current | {"values": gamecube | {"notice.body": "< 1/4 >"}})[0])
+            for label in ("\ue20b 1/4 \ue07c", "\ue20b\ue20b 1/4 \ue20c"):
+                self.assertFalse(accept(current | {"values": gamecube | {"notice.body": label}})[0])
             self.assertFalse(accept(current | {"values": gamecube | {"notice.body": "x1.5"}})[0])
             return current, ""
         ctx.runner._state_block.side_effect = checked
@@ -454,18 +457,21 @@ class BttPacket(unittest.TestCase):
             cold_btt.preserved(before, same)
 
     def test_solo_rate_separates_a_live_quarter_speed_and_a_frozen_counter(self):
-        def sample(value):
-            return {"values": {"cpu.4.ai_thinks": str(value)}}
+        def sample(value, wall):
+            return {"values": {"cpu.4.ai_thinks": str(value)}, "wall": wall}
         ctx = object()
         with (patch.object(room_controls, "identity"),
               patch.object(room_controls.time, "sleep"),
               patch.object(room_controls, "callback_count",
-                           side_effect=[(30., sample(90)), (32.4, sample(126)),
-                                        (33., sample(126)), (35.4, sample(126)),
-                                        (36., sample(126)), (38.4, sample(127))])):
+                           side_effect=[sample(90, 30000), sample(126, 32400),
+                                        sample(126, 33000), sample(126, 35400),
+                                        sample(126, 36000), sample(127, 38400),
+                                        sample(127, 39000), sample(127, 39000)])):
             self.assertAlmostEqual(room_controls.measured_rate(ctx, {})["callbacks_per_second"], 15)
             self.assertEqual(room_controls.measured_rate(ctx, {})["delta"], 0)
             self.assertEqual(room_controls.measured_rate(ctx, {})["delta"], 1)
+            with self.assertRaisesRegex(RuntimeError, "clock did not advance"):
+                room_controls.measured_rate(ctx, {})
         def measurement(rate):
             return {"callbacks_per_second": rate, "delta": rate * 2.4}
         ordered = [measurement(rate) for rate in (60.05, 40.07, 29.45, 14.67, 0)]
@@ -475,6 +481,37 @@ class BttPacket(unittest.TestCase):
         for wrong in (ordered[:-1] + [measurement(.4)], [ordered[0], ordered[0], *ordered[2:]]):
             with self.assertRaisesRegex(RuntimeError, "Expected ordered live CPU rates"):
                 room_controls.verify_speed_series(wrong, measurement(58))
+
+    def test_solo_items_restore_setting_after_speed_failure(self):
+        owner = {"boot": "first"}
+        for changed in (False, True):
+            with self.subTest(direction_attempted=changed):
+                def select(_ctx, _owner, target, data, **kw):
+                    if target == "1/4":
+                        if changed:
+                            data["direction_attempted"] = True
+                        raise RuntimeError("quarter selection refused")
+                    raise RuntimeError("speed restore refused")
+
+                with (patch.object(room_controls, "require_chord", return_value={"lobby_items": [0, 1]}),
+                      patch.object(room_controls, "idle", return_value={"identity": owner}),
+                      patch.object(room_controls.item_ram, "attest"),
+                      patch.object(room_controls.item_ram, "attest_factory"),
+                      patch.object(room_controls.common, "take", return_value=nullcontext(Mock())),
+                      patch.object(room_controls.common, "save"),
+                      patch.object(room_controls, "item_interval",
+                                   side_effect=[[{"items": []}], [{"items": [{"id": 4}]}]]),
+                      patch.object(room_controls, "lobby_items") as option,
+                      patch.object(room_controls, "select_speed", side_effect=select) as speed):
+                    ctx = Mock()
+                    error = "speed restore refused" if changed else "quarter selection refused"
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        room_controls.items(ctx)
+                    self.assertEqual([entry.args[2] for entry in speed.call_args_list],
+                                     ["1/4", "x1"] if changed else ["1/4"])
+                    self.assertEqual(option.call_args_list, [call(ctx, False, owner),
+                                                             call(ctx, True, owner),
+                                                             call(ctx, False, owner)])
 
     def test_two_exact_release_plugins_in_full_lineup(self):
         pins = json.loads((SOURCE / "card-pins.json").read_bytes())["plugins"]

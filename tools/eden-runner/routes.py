@@ -4373,6 +4373,14 @@ def waiting_speed_popup(ctx, direction, steps, opening, selected):
         selected()
 
 
+def speed_choice(block):
+    body = block["values"].get("notice.body", "").strip()
+    for left, right in (("\ue07b", "\ue07c"), ("\ue20b", "\ue20c"), ("<", ">")):
+        if body.startswith(left) and body.endswith(right):
+            return body[1:-1].strip()
+    return body
+
+
 def verify_room_speed_series(series, restored):
     rates = [sample["callbacks_per_second"] for sample in series]
     if (series[-1]["delta"] != 0 or rates[-2] <= 0 or restored["delta"] <= 0
