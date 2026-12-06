@@ -101,3 +101,12 @@ python3 tools/eden-runner/runner.py record-read <rows.json> --out <out> --rows <
 ```
 
 To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)
+
+
+### Six-recording hot list (ledger #30)
+
+Opt in with `--variant recording-hot-five` and select `recordings-training,recording-hot-five` for the flight. Use a dedicated private profile. The original index has seen its recording reminder, so use a separate profile for first-reminder verification. The [fixture provenance](fixtures/hot-five/PROVENANCE.md) and [byte hashes](fixtures/hot-five/originals.json) identify the native index, its six Mario recordings and six linked Saves.
+
+On Eden, run `python3 -I -B RUN/rows/hot_fixture.py RUN --instance offline` after ordinary private preparation and before Up. It checks the source bytes and declares the 13 private files in the prepared instance. Take the standard closed-title baseline after Up and before title load, then run `python3 -I -B RUN/rows/hot_fixture.py SESSION --baseline`. On a physical target, admission requires an independently approved private checkout with those same originals. Pass `--fixture-session SESSION` to the row runner. The row rechecks original hashes, native IDs, frame lengths and native menu count before A. A mismatch stops the row.
+
+In the `recording-hot-five` film, read the highlighted Macro 1 below the hot group at `cold-recording-before-use`. At `new-first-row-before-y`, Macro 1 must be the first visible entry. Compare the other visible names with the native index in `recording-hot-proof.json`. The complete hot list must be 1, 6, 5, 4, 3, with Macro 2 evicted. At `same-first-row-after-y` check that Macro 1 stays first while the Place first footer changes. The row must restore the previous Place first value before leaving the popup. Enter the film basename, cue time and what the picture shows with `record-read`. The provider reports the native list, role, row count and selected ordinal. `recording-hot-proof.json` supplies the saved index order and before/after Y frame and hash. The row restores the active role selections. Close the title and use the session checkout to restore the original index bytes, including use stamps, and verify the full baseline before releasing the profile.

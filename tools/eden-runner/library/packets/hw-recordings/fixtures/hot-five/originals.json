@@ -1,0 +1,54 @@
+{
+  "recording-index.json": {
+    "bytes": 1059,
+    "sha256": "92d0f7c7720623e008cd3278ef344408f794455bfb6f84eaa880bf00db507411"
+  },
+  "macros/macro-1.json": {
+    "bytes": 3115,
+    "sha256": "06d755f6ef23deb0896e5488a8e1c1c6a88a35b6c84acd681416ce972cce3765"
+  },
+  "macros/macro-2.json": {
+    "bytes": 3332,
+    "sha256": "c93f2ad63e5560fe954420615bc70bfdf618353cf05e41638d6d575edbbe72d8"
+  },
+  "macros/macro-3.json": {
+    "bytes": 3185,
+    "sha256": "4f1596248e96def7351d88711843ae9c37c03459f0a7e6e49c0d1f344895169f"
+  },
+  "macros/macro-4.json": {
+    "bytes": 3337,
+    "sha256": "eab5e951f84561d12580d1cc41bee41d8ec26b8b18c17327d774c97086733550"
+  },
+  "macros/macro-5.json": {
+    "bytes": 3515,
+    "sha256": "4ea139a3bf45fb09cd52206b94474bf01d1d3a6817b931d7cf3c2aa461c62781"
+  },
+  "macros/macro-6.json": {
+    "bytes": 3271,
+    "sha256": "ff7c4c8fbea5c400c98fb61a489d1384997e10aeb39a1f49141214998c187bd3"
+  },
+  "saves/macro-1-start.json": {
+    "bytes": 1225,
+    "sha256": "726146a9bd6f2205efda81eb927dda77f54a15220e20d40e96669dd7ff161dcc"
+  },
+  "saves/macro-2-start.json": {
+    "bytes": 1225,
+    "sha256": "8ff1f2b148faffd69dc7e4bc5a7cd78a4280a0d18806cc4e3a24c1d78a2712f0"
+  },
+  "saves/macro-3-start.json": {
+    "bytes": 1222,
+    "sha256": "7bf714aa10f44b0bf93c7a8be2b37c67a1e1a32d247892ad95631993fe096ae9"
+  },
+  "saves/macro-4-start.json": {
+    "bytes": 1226,
+    "sha256": "bd726f2de1a568f5bb51a1f1821945d2358a7c61a8cfa7614f547a44e631396d"
+  },
+  "saves/macro-5-start.json": {
+    "bytes": 1226,
+    "sha256": "de8f3b850522ed3af94a0e5f2d566a66f6e192aa4487f8caf737b570aeff329f"
+  },
+  "saves/macro-6-start.json": {
+    "bytes": 1225,
+    "sha256": "8254202e48c985dfa1995c16650d79ae5dd11ca5fbbacc7476e0f595f5c20994"
+  }
+}
