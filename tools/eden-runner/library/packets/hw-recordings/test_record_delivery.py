@@ -45,7 +45,7 @@ class PlaybackOutcomes(unittest.TestCase):
                       for role, kind, x in [("player", 8, 28.0), ("cpu", 2, 40.0)]}
 
     def sample(self, frame, status=(0, 0), damage=(0.0, 0.0), x=(28.0, 40.0), indicator="player"):
-        return {"playback": indicator, "positions": {
+        return {"playback": indicator, "linked_load": status == (0, 0), "positions": {
             i: {"frame": frame, "kind": kind, "status": status[i], "dmg": damage[i], "x": x[i], "y": 24.0}
             for i, kind in enumerate((8, 2))}}
 
@@ -76,6 +76,112 @@ class PlaybackOutcomes(unittest.TestCase):
                         [warp, hit], [hit, ended]):
             with self.subTest(samples=samples), self.assertRaises(ValueError):
                 check_outcome("player", self.start, samples)
+
+class RetainedPlayback(unittest.TestCase):
+    # Selected original lines 21644–22047 of the Yoga bridge log (b3e8b573…).
+    lines = """[State] tr.menu fed p1=0 cpu=0 run.p1=1 run.cpu=0 preview=0 hides=0 ev=629 frame=9693 wall=1541455974
+[Bridge] fighter entry=0 kind=8 x=28.084953 y=24.129 lr=1 dmg=0 status=0 situation=0 stock=0 dead=1 item=-1 eb=0 ab=0 cpu=0 ev=654 frame=9699 wall=1541456103
+[Bridge] fighter entry=1 kind=2 x=40 y=24.129 lr=-1 dmg=0 status=0 situation=0 stock=0 dead=1 item=-1 eb=1 ab=1 cpu=1 ev=655 frame=9699 wall=1541456103
+[TrainingRooms] save_state loaded ledge=false p1_pilot=false ev=662 frame=9699 wall=1541456109
+[State] tr.menu fed p1=1 cpu=0 run.p1=1 run.cpu=0 preview=0 hides=0 ev=664 frame=9700 wall=1541456166
+[TrainingRooms] state pos entry=0 kind=8 x=31.009357 y=24.129 lr=1 dmg=0 status=39 situation=0 ev=713 frame=9738 wall=1541456672
+[TrainingRooms] state pos entry=1 kind=2 x=41.91886 y=24.129 lr=-1 dmg=1.7639999 status=71 situation=0 ev=714 frame=9738 wall=1541456673
+[State] tr.menu fed p1=69 cpu=0 run.p1=1 run.cpu=0 preview=0 hides=0 ev=752 frame=9768 wall=1541457170""".splitlines()
+    boot = "0x306076da628d49a3"
+    start = {"player": {"fighter_kind": 8, "x": 28.084953, "y": 24.129, "percent": 0},
+             "cpu": {"fighter_kind": 2, "x": 40, "y": 24.129, "percent": 0}}
+
+    def grade(self, lines, role="player", ended=9769):
+        from record_delivery import play_window, check_outcome
+        samples = play_window(lines, self.boot, (0, 0), role, 9686, ended)
+        return check_outcome(role, self.start, samples)
+
+    def test_exact_pair_between_requests_with_real_idle_frame(self):
+        self.assertEqual(self.grade(self.lines), {"warp": 9699, "effect": 9738, "ended": 9769})
+
+    def test_rejects_other_epoch_role_or_play_generation(self):
+        for data, role in ((self.lines[:2] + ["[Bridge] hello boot=0x987"] + self.lines[2:], "player"),
+                           (self.lines, "cpu"),
+                           ([x.replace("run.p1=1", "run.p1=2") for x in self.lines], "player"),
+                           (self.lines[1:4] + self.lines[:1] + self.lines[4:], "player")):
+            with self.subTest(data=data, role=role), self.assertRaises(ValueError):
+                self.grade(data, role)
+
+    def test_unequal_stale_unpaired_or_foreign_seat_never_qualifies(self):
+        for index, old, new in ((1, "x=28.084953", "x=28.084951"),
+                                (2, "frame=9699", "frame=9700"), (2, "entry=1", "entry=2"),
+                                (2, "kind=2", "kind=9"), (2, "cpu=1", "cpu=0"),
+                                (2, "[Bridge] fighter ", "[TrainingRooms] state pos ")):
+            with self.subTest(old=old,new=new), self.assertRaises(ValueError):
+                lines = self.lines.copy()
+                lines[index] = lines[index].replace(old, new)
+                self.grade(lines)
+
+    def test_missing_load_effect_or_terminal_read_stays_incomplete(self):
+        for omitted in (1, 3, 5, 6):
+            with self.subTest(omitted=omitted), self.assertRaises(ValueError):
+                self.grade(self.lines[:omitted] + self.lines[omitted+1:])
+        with self.assertRaises(ValueError):
+            self.grade(self.lines, ended=None)
+
+    def test_cpu_run_after_an_earlier_player_take(self):
+        from record_delivery import check_outcome, play_window
+        # The previous Player run finished with 69 frames and never feeds again here.
+        data = [line.replace("run.cpu=0", "run.cpu=2").replace("run.p1=1", "run.p1=4")
+                    for line in self.lines]
+        for i, count in ((0, 0), (4, 1), (7, 69)):
+            data[i] = data[i].replace(f"fed p1={count} cpu=0", f"fed p1=69 cpu={count}")
+        data[5] = data[5].replace("x=31.009357", "x=28.084953").replace("status=39", "status=0")
+        data[6] = data[6].replace("status=71", "status=471")
+        samples = play_window(data, self.boot, (4, 1), "cpu", 9686, 9769)
+        self.assertEqual(check_outcome("cpu", self.start, samples)["effect"], 9738)
+        data[4] = data[4].replace("fed p1=69", "fed p1=70")
+        with self.assertRaises(ValueError):
+            play_window(data, self.boot, (4, 1), "cpu", 9686, 9769)
+
+    def test_single_real_play_is_bracketed_by_cursor_and_checked_idle(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        import routes
+        from record_delivery import check_outcome, observe_play
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bridge.log"
+            path.write_text("[Bridge] hello boot=" + self.boot + " event_latest=0\n")
+            def append(lines):
+                with path.open("a") as sink:
+                    sink.write("\n".join(lines) + "\n")
+            def position(ctx, entries, cap, after_arm=None):
+                if after_arm:
+                    after_arm()
+                else:
+                    append(self.lines[5:])
+                return {"frame": 9686}
+            io = Mock()
+            io.read.side_effect = [SimpleNamespace(block={"boot": self.boot, "frame": f},
+                                    values={"scene": "training", "playback.indicator": active})
+                                   for f, active in ((9681, ""), (9716, "player"), (9769, ""))]
+            ctx = Mock()
+            ctx.play.side_effect = lambda *a, **kw: append(self.lines[:5])
+            samples = []
+            with patch.object(routes, "instance_path", return_value=path), patch.object(
+                    routes, "BridgePickerIO", return_value=io), patch.object(routes, "fenced_positions", position):
+                observe_play(ctx, "player", self.boot, samples)
+            ctx.play.assert_called_once_with("play-player", among=("play-player", "play-cpu"))
+            self.assertEqual(check_outcome("player", self.start, samples)["warp"], 9699)
+
+    def test_run_baseline_is_from_the_current_boot(self):
+        from record_delivery import prior_runs
+        hello = "[Bridge] hello boot=" + self.boot + " event_latest=0"
+        self.assertEqual(prior_runs(["[Bridge] hello boot=other", self.lines[0], hello], self.boot), (0, 0))
+        self.assertEqual(prior_runs([hello, self.lines[0]], self.boot), (1, 0))
+        for lines in (["[Bridge] hello boot=other", self.lines[0]],
+                      [hello, self.lines[0], "[Bridge] since result=gap"],
+                      [hello, self.lines[0], "[Bridge] hello boot=" + self.boot + " event_latest=14"]):
+            with self.subTest(lines=lines), self.assertRaises(ValueError):
+                prior_runs(lines, self.boot)
+
 
 class RegisterEvidence(unittest.TestCase):
     names = {

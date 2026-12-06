@@ -42,6 +42,11 @@ def check_outcome(role, start, samples):
     previous = -1
     active = False
     for sample in samples:
+        if "positions" not in sample:
+            if sample["playback"] != "" or sample["frame"] <= previous or not active:
+                raise ValueError("Missing ordered playback-to-idle provider read")
+            ended = previous = sample["frame"]
+            continue
         p1, cpu = (sample["positions"][i] for i in (0, 1))
         frame = int(p1["frame"])
         if frame != int(cpu["frame"]) or frame <= previous:
@@ -59,7 +64,7 @@ def check_outcome(role, start, samples):
             raise ValueError(f"Unexpected playback owner {indicator!r} at frame {frame}")
         active = True
         if warp is None:
-            if all(same_f32(body["x"], record["x"]) and same_f32(body["y"], record["y"])
+            if sample["linked_load"] and all(same_f32(body["x"], record["x"]) and same_f32(body["y"], record["y"])
                    and same_f32(body["dmg"], record["percent"]) for body, record in bodies):
                 warp = frame
             continue
@@ -109,40 +114,154 @@ def owned_take(ctx, role):
     return key, recording, start, pins
 
 
+FED = "[State] tr.menu fed "
+BODIES = ("[Bridge] fighter ", "[TrainingRooms] state pos ")
+LOAD = "[TrainingRooms] save_state loaded "
+
+
+def prior_runs(lines, boot, known=None):
+    """The counters count library loads since boot; the initial bridge snapshot starts at zero."""
+    from physical_bridge import fields
+
+    from native_picker_io import REPLAY, RING_LOSS
+
+    current = boot if known is not None else None
+    for line in lines:
+        if line.startswith("[Bridge] hello "):
+            header = fields(line)
+            known = (0, 0) if header.get("event_latest") == "0" else None
+            current = header["boot"]
+        elif REPLAY.search(line) or RING_LOSS.search(line):
+            known = None
+        elif current == boot and line.startswith(FED):
+            values = fields(line)
+            known = None if "lost" in values else (int(values["run.p1"]), int(values["run.cpu"]))
+    if current != boot or known is None:
+        raise ValueError("Missing same-boot library run baseline before Play")
+    return known
+
+
+def play_window(lines, boot, before, role, arm, ended):
+    """Use the role's load counter at the time of a pose, then the actual idle provider frame."""
+    from physical_bridge import fields
+    from native_picker_io import REPLAY, RING_LOSS
+    from state_gate import BOUNDARY
+
+    seat = {"player": 0, "cpu": 1}[role]
+    expected = tuple(count + (i == seat) for i, count in enumerate(before))
+    started = False
+    previous_fed = None
+    loaded = first_delivery = last_delivery = None
+    previous = arm
+    pairs = {}
+    if ended is None or ended <= arm:
+        raise ValueError("Play has no fresh idle provider frame")
+    for line in lines:
+        if BOUNDARY.search(line) or REPLAY.search(line) or RING_LOSS.search(line):
+            raise ValueError("Bridge continuity changed during Play")
+        if line.startswith(("[Bridge] req providers ", "[Bridge] state begin ")):
+            if fields(line).get("boot") != boot:
+                raise ValueError("Bridge boot changed during Play")
+        if not line.startswith((FED, LOAD, *BODIES)):
+            continue
+        values = fields(line)
+        frame = int(values["frame"])
+        if frame > ended:
+            break
+        if frame < previous:
+            raise ValueError("Playback frame went backwards")
+        previous = frame
+        if line.startswith(FED):
+            if ("lost" in values or values["preview"] != "0"
+                    or (int(values["run.p1"]), int(values["run.cpu"])) != expected):
+                raise ValueError("Playback run does not belong to the requested role")
+            fed = (int(values["p1"]), int(values["cpu"]))
+            delivered = fed[seat]
+            if previous_fed and (fed[1-seat] != previous_fed[1-seat] or delivered < previous_fed[seat]):
+                raise ValueError("Delivered counters changed outside the owned role or went backwards")
+            previous_fed = fed
+            if not started and delivered:
+                raise ValueError("First frame of the role's new run was already delivered")
+            started = True
+            if delivered:
+                if first_delivery is None:
+                    first_delivery = frame
+                last_delivery = frame
+        elif line.startswith(LOAD):
+            if not started or first_delivery is not None or loaded is not None:
+                raise ValueError("Save Load outside the requested run's initial linked start")
+            loaded = frame
+        elif started:
+            entry = int(values["entry"])
+            if entry not in (0, 1):
+                continue
+            source = line.startswith(BODIES[0])
+            if source and int(values["cpu"]) != entry:
+                raise ValueError("Native fighter does not own the expected seat")
+            bodies = pairs.setdefault((frame, source), {})
+            if entry in bodies:
+                raise ValueError("Duplicate seat in one native frame")
+            bodies[entry] = values
+    if loaded is None or first_delivery is None:
+        raise ValueError("Missing accepted initial linked Save Load before delivery")
+    samples = []
+    for (frame, native), bodies in pairs.items():
+        if len(bodies) != 2 or not (frame == loaded or first_delivery <= frame <= last_delivery):
+            continue
+        if samples and samples[-1]["frame"] == frame:
+            # Two sources can report the same frame. Preserve one coherent pair and prefer native fighter events.
+            if samples[-1]["source"] == "fighter":
+                continue
+            samples.pop()
+        samples.append({"frame": frame, "positions": bodies, "playback": role, "linked_load": frame == loaded,
+                        "source": "fighter" if native else "pos"})
+    samples.append({"frame": ended, "playback": ""})
+    return samples
+
+
 def observe_play(ctx, role, boot, samples):
-    """Fence both seats before issuing Play once and collect through the native stop."""
+    """Keep one cursor across the owned Play; position requests also sample quiet fighters."""
     import time
     import routes
 
     io = routes.BridgePickerIO(ctx)
+    cursor = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), from_start=True, hold=False)
     try:
         def indicator():
             reply = io.read("tr.menu", 5)
             if reply.block["boot"] != boot or reply.values.get("scene") != "training":
                 raise ValueError("Training session changed during the playback observation")
-            return reply.values["playback.indicator"]
+            return reply.values["playback.indicator"], reply.block["frame"]
 
-        if indicator() != "":
+        if indicator()[0] != "":
             raise ValueError("Another playback was already active before Play")
+        baseline = prior_runs(cursor.read(), boot)
+
         def press():
+            nonlocal baseline
+            baseline = prior_runs(cursor.read(), boot, baseline)
             ctx.play("play-" + role, among=("play-player", "play-cpu"))
 
-        sample = routes.fenced_positions(ctx, entries=(0, 1), cap=8, after_arm=press)
+        armed = routes.fenced_positions(ctx, entries=(0, 1), cap=8, after_arm=press)
         deadline = time.monotonic() + 12
         seen = False
         while True:
-            sample["playback"] = indicator()
-            samples.append(sample)
-            if sample["playback"] not in ("", role):
-                raise ValueError(f"Play activated the wrong role: {sample['playback']}")
-            if seen and sample["playback"] == "":
+            active, frame = indicator()
+            if active not in ("", role):
+                raise ValueError(f"Play activated the wrong role: {active}")
+            if seen and active == "":
+                lines = cursor.read()
+                if cursor.rotations:
+                    raise ValueError("Bridge capture changed during Play")
+                samples.extend(play_window(lines, boot, baseline, role, armed["frame"], frame))
                 return
-            seen |= sample["playback"] == role
+            seen |= active == role
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"Missing {role} playback transition to idle")
             ctx.check_stop()
-            sample = routes.fenced_positions(ctx, entries=(0, 1), cap=min(8, deadline-time.monotonic()))
+            routes.fenced_positions(ctx, entries=(0, 1), cap=min(8, deadline-time.monotonic()))
     finally:
+        cursor.close()
         io.cursor.close()
 
 
