@@ -520,24 +520,29 @@ class BttPacket(unittest.TestCase):
             (advanced | {"targets": [[-80., -16.98]]}, True, False),
             (original | {"used": 17}, True, False),
         ):
+            raw = json.dumps(current).encode()
             with self.subTest(current=current, good_hash=good_hash), patch.object(
-                    course_io, "file_bytes", return_value=(raw := json.dumps(current).encode())), patch.object(
+                    course_io, "file_bytes", side_effect=lambda ctx, name, **kwargs: raw if name == path else None), patch.object(
                     course_io, "ledger", return_value={path: course_io.digest(raw) if good_hash else "unknown"}), patch.object(
-                    course_io, "inventory", return_value={path: current}), patch.object(
+                    course_io, "inventory", return_value={path: current}), patch.object(course_io, "prepare_load") as prepare, patch.object(
                     course_io, "accept_used", return_value=current | {"used": current["used"] + 1}) as accept, patch.object(
                     smoke_terrain.common, "choose") as choose, patch.object(
-                    smoke_terrain.common, "menu_state", return_value={}), patch.object(
+                    smoke_terrain.editor, "state", return_value={"boot": "test", "frame": 5,
+                                                                "values": {"ack": "9", "editor": "Layouts"}}), patch(
+                    "layout_load.layout_load_witness", return_value={"boot": "test", "frame": 5}), patch.object(
                     smoke_terrain.common, "still"), patch.object(smoke_terrain.routes, "play"), patch.object(
                     smoke_terrain.routes, "tr_close"):
                 ctx = Mock()
                 data = {}
                 if allowed:
                     smoke_terrain.load_saved_course(ctx, saved, data, Mock())
+                    prepare.assert_called_once_with(ctx, path)
                     accept.assert_called_once_with(ctx, path, current)
                     self.assertEqual(data["course_before_load"]["layout"], current)
                 else:
                     with self.assertRaisesRegex(RuntimeError, "checksum|recency"):
                         smoke_terrain.load_saved_course(ctx, saved, data, Mock())
+                    prepare.assert_not_called()
                     choose.assert_not_called()
                     accept.assert_not_called()
 
