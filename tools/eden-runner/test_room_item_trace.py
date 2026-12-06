@@ -1,18 +1,23 @@
 """Offline contracts for the closed-room item trace collector."""
+from contextlib import nullcontext
 from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path
 import struct
+import sys
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 SOURCE = Path(__file__).resolve().parent / "library" / "packets" / "hw-btt" / "room_item_trace.py"
 spec = importlib.util.spec_from_file_location("hw_room_item_trace", SOURCE)
 room_item_trace = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(room_item_trace)
+sys.path[:0] = [str(SOURCE.parent), str(SOURCE.parent.parent / "tr-smoke")]
+import room_controls
 
 BEFORE = "main+0x10"
 AFTER = "main+0x14"
@@ -328,6 +333,51 @@ class RoomItemTraceTests(unittest.TestCase):
                 self.assertIn("disarm reply lost", str(raised.exception))
                 self.assertEqual(str(raised.exception.__cause__), original)
                 call.assert_called_once_with("trace.disarm", {"id": "17"}, job_cap=2)
+
+    def test_items_keeps_disarm_and_no_spawn_errors_if_restore_fails(self):
+        ctx = SimpleNamespace(runner=SimpleNamespace(base=self.points.parent))
+        owner = {"boot": "owned"}
+        data = {}
+        call = self.server.call
+
+        def unavailable(method, args=None, **kwargs):
+            if method == "trace.disarm" and self.trace.ids[args["id"]]["target"] == BEFORE:
+                raise OSError("persistent disarm reply lost")
+            return call(method, args, **kwargs)
+
+        def observe(_ctx, _owner, data, _cue, trace):
+            self.enter_off(trace)
+            self.enter_on(trace)
+            data["on_attempted"] = True
+            return []
+
+        with (patch.dict(sys.modules, {"room_item_trace": room_item_trace}),
+              patch.object(room_item_trace, "RoomItemTrace", return_value=self.trace),
+              patch.object(self.server, "call", side_effect=unavailable),
+              patch.object(room_controls.routes, "on_switch", return_value=False),
+              patch.object(room_controls.room, "entered_identity", return_value=owner),
+              patch.object(room_controls, "idle"),
+              patch.object(room_controls.item_ram, "attest"),
+              patch.object(room_controls.item_ram, "attest_factory"),
+              patch.object(room_controls, "lobby_items"),
+              patch.object(room_controls, "select_speed"),
+              patch.object(room_controls.common, "take", return_value=nullcontext(Mock())),
+              patch.object(room_controls, "observe_natural_items", side_effect=observe),
+              patch.object(room_controls, "restore_items", side_effect=RuntimeError("Off handback failed")) as restore,
+              patch.object(room_controls.common, "save") as save,
+              self.assertRaises(RuntimeError) as raised):
+            room_controls.traced_items(ctx, [0, 1], data)
+
+        message = str(raised.exception)
+        self.assertIn("No active item before the native recording cap: inconclusive", message)
+        self.assertIn("persistent disarm reply lost", message)
+        self.assertIn("Off handback failed", message)
+        self.assertIn("Room item trace disarm failed", str(raised.exception.__cause__))
+        restore.assert_called_once_with(ctx, owner, [0, 1], data)
+        save.assert_called_once_with(ctx, "solo-room-natural-item-clear", data)
+        self.assertEqual(len(data["trace"]["cleanup_errors"]), 1)
+        self.assertEqual(len(self.trace.active), 1)
+        self.assertNotIn(self.server.foreign, self.server.disarmed)
 
     def test_unqualified_module_never_arms_a_point(self):
         self.server.modules[0]["build_id"] = "c" * 64

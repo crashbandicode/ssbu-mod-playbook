@@ -365,6 +365,7 @@ def traced_items(ctx, initial, data):
     select_speed(ctx, owner, "x1", data["initial_speed"], initial="x1", label="room-items-initial-x1")
     paths = Path(ctx.runner.base)
     trace = RoomItemTrace(ctx, paths / "room-item-trace-contract.json", paths / "room-item-trace-samples.json")
+    failure = None
     try:
         with trace:
             spawn = {}
@@ -385,13 +386,28 @@ def traced_items(ctx, initial, data):
                 original = {item["id"] for item in active} & witnessed
                 if not original.intersection(trace.report()["removal_ids"]):
                     raise RuntimeError("The native removal trace did not witness an active item kept through the Off edge")
+    except BaseException as error:
+        failure = error
+        raise
     finally:
+        checkout = []
         try:
+            data["trace"] = trace.report()
+        except Exception as error:
+            checkout.append(("trace report", error))
+        if data.get("on_attempted"):
             try:
-                data["trace"] = trace.report()
-            finally:
-                if data.get("on_attempted"):
-                    restore_items(ctx, owner, initial, data)
-        finally:
+                restore_items(ctx, owner, initial, data)
+            except Exception as error:
+                checkout.append(("Items handback", error))
+        try:
             common.save(ctx, "solo-room-natural-item-clear", data)
+        except Exception as error:
+            checkout.append(("receipt write", error))
+        if checkout:
+            if failure is None and len(checkout) == 1:
+                raise checkout[0][1]
+            detail = " ".join(f"{action} failed ({error})." for action, error in checkout)
+            reason = detail if failure is None else f"{failure}. {detail}"
+            raise RuntimeError(reason) from (failure if failure is not None else checkout[0][1])
     return data
