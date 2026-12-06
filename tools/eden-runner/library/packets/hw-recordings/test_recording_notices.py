@@ -104,7 +104,11 @@ class RecordingNotices(unittest.TestCase):
         self.check_first_record("player", foreign_loop=True)
 
     def check_first_record(self, original_role, *, foreign_loop=False):
-        ctx = Mock()
+        from tempfile import TemporaryDirectory
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        ctx = Mock(row_dir=Path(temp.name))
+        ctx.runner.session_checks.directory = ctx.row_dir
         raw = {"active": {"player": None, "cpu": None}}
         index = {"active": {"player": "owned", "cpu": None}, "chord_notice_seen": True,
                  "loop": {"player": 1, "cpu": 3 if foreign_loop else 1},
@@ -151,6 +155,8 @@ class RecordingNotices(unittest.TestCase):
                     rows.first_reminder(ctx)
                 rows.batch.index_receipt.assert_not_called()
                 remember.assert_not_called()
+                protected = json.loads((ctx.row_dir / "pre-dispatch-collisions.json").read_bytes())
+                self.assertEqual(protected, {rows.batch.INDEX: [hashlib.sha256(after_bytes).hexdigest()]})
                 return
             result = rows.first_reminder(ctx)
         self.assertEqual([c.args[0] for c in ctx.play.call_args_list], ["record-player", "record-player", "play-player"])

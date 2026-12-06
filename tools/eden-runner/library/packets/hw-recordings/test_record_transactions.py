@@ -219,6 +219,20 @@ class RecordingTransactions(unittest.TestCase):
         self.assertEqual(self.at_dispatch[INDEX]["before_sha"], hashlib.sha256(INDEX_BYTES).hexdigest())
         self.assertNotIn(INDEX, batch.shared_owners(self.ctx))
 
+    def test_output_readback_keeps_index_receipt_for_the_next_reservation(self):
+        originals = self.admit()
+        batch.reserve(self.ctx, "record-player", TAKE, originals)
+        index = b'{"active":{"player":"take"}}'
+        self.put(INDEX, index)
+        for path in TAKE:
+            self.put(path, b"owned")
+        batch.readback(self.ctx, TAKE, validate=lambda _: batch.index_receipt(
+            self.ctx, "record-player", expected=index))
+        expected = hashlib.sha256(index).hexdigest()
+        self.assertEqual(self.files()[INDEX]["preclose_sha"], expected)
+        batch.reserve(self.ctx, "next", ["macros/next.json"], originals)
+        self.assertEqual(self.files()["macros/next.json"]["index_before_sha"], expected)
+
     def test_record_reserves_missing_index_and_its_companions_before_chord(self):
         self.admit()
         self.record_until_chord()

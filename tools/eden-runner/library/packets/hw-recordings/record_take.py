@@ -156,7 +156,7 @@ def record(ctx, role):
                         raise RuntimeError("CPU take did not contain three separate mapped Up taunts")
                 observe()
                 raw = file_bytes(ctx, batch.INDEX)
-                after = batch.recorded_index(before, raw, role, key, start)
+                after = batch.recorded_index(ctx, before, raw, role, key, start)
                 observe()
                 batch.index_receipt(ctx, label, expected=raw)
 

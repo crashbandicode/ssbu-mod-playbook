@@ -81,7 +81,7 @@ def first_reminder(ctx):
                 verify_track(key, frames, payloads[track])
                 observe()
                 raw = file_bytes(ctx, batch.INDEX)
-                recorded = batch.recorded_index(batch.index_doc(previous), raw, "player", key, start)
+                recorded = batch.recorded_index(ctx, batch.index_doc(previous), raw, "player", key, start)
                 observe()
                 batch.index_receipt(ctx, "first-reminder", expected=raw)
 

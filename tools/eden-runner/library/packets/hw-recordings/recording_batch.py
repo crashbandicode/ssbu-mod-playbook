@@ -99,7 +99,7 @@ def apply_index_uses(expected, actual, updates):
         expected["hot"][kind] = sorted(uses, key=lambda item: (-uses[item], item))[:5]
 
 
-def recorded_index(before, raw, role, key, start):
+def recorded_index(ctx, before, raw, role, key, start):
     """Require the native Record transition, including the other role and all untouched fields."""
     current = index_doc(raw)
     expected = deepcopy(before)
@@ -107,6 +107,7 @@ def recorded_index(before, raw, role, key, start):
     expected["active"][role] = key
     apply_index_uses(expected, current, {("save", start): 0, ("macro", key): 2})
     if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
+        protect_collision(journal(ctx).parent, INDEX, hashlib.sha256(raw).hexdigest())
         raise RuntimeError("Recording index changed outside the qualified native Record action")
     return current
 
@@ -258,6 +259,8 @@ def readback(ctx, paths, *, expected=None, validate=None):
                 raise RuntimeError(f"Recording output changed before custody readback: {path}")
     if validate is not None:
         validate(data)
+        # Validation may have published a qualified index receipt for the same action.
+        batch = load(ctx)
     if defer_claim:
         for path, raw in data.items():
             claim(path, raw)
