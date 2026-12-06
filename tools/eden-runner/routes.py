@@ -4189,7 +4189,7 @@ def _wait_tr_menu(io, until, opened, after=None, *, strict=False):
     expected = {'scene': 'training', 'keyboard': '0', 'open': str(int(opened))}
     with native_picker_io.ProviderWait(io, 'tr.menu', until, expected) as wait:
         while (remaining := until - time.monotonic()) > 0:
-            state = _remember(io, io.read('tr.menu', remaining))
+            state = _remember(io, wait.read(remaining))
             block = state.block
             if block['schema'] != 'tr.menu/1' or block['rev'] <= 0 or block['filtered']:
                 raise RuntimeError(f'expected complete tr.menu/1 reply; saw {block!r}')
@@ -5599,7 +5599,7 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
         acknowledged = None
         while (remaining := deadline - time.monotonic()) > 0:
             try:
-                after = _remember(io, io.read('tr.menu', remaining))
+                after = _remember(io, report.read(remaining))
             except RuntimeError as error:
                 if acknowledged is not None and native_picker_io.no_reply(error, 'state tr.menu'):
                     raise scene_timeout() from error
@@ -5654,7 +5654,7 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
     expected = {'ack': str(old_ack + 1), 'ack.result': 'handled', 'scene': scene, 'keyboard': '0'}
     if opened is not None:
         expected['open'] = str(int(opened))
-    with native_picker_io.ProviderWait(io, 'tr.menu', until, expected) as report:
+    with native_picker_io.ProviderWait(io, 'tr.menu', until, expected, action=macro) as report:
         after = _send_with_retry(io, macro, until, wait)
         if after is None:
             raise RuntimeError(f'expected {macro} handled ACK; {report.report()}')

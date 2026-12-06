@@ -79,10 +79,11 @@ def _reply_reason(asked, spool, folder, lines, fences, elapsed):
 class ProviderWait:
     """Describe expiry of a predicate wait. The caller owns its polling, checks and deadline."""
 
-    def __init__(self, io, provider, deadline, expected, *, fields=()):
+    def __init__(self, io, provider, deadline, expected, *, fields=(), action=None):
         self.io, self.provider, self.deadline = io, provider, deadline
         self.expected = {key: self.field_value(key, value) for key, value in expected.items()}
         self.fields = tuple(fields)
+        self.action = action
         self.complete = 0
         self.last = None
         self.poll = None
@@ -103,14 +104,21 @@ class ProviderWait:
     def __exit__(self, kind, error, traceback):
         if isinstance(self.io, BridgePickerIO):
             self.io.wait_report = self.previous
-        if isinstance(error, RuntimeError) and no_reply(error, f'state {self.provider}'):
+        if (isinstance(error, RuntimeError) and no_reply(error, f'state {self.provider}')
+                and time.monotonic() >= self.deadline):
             raise RuntimeError(self.report(final_status=str(error))) from None
+
+    def read(self, cap):
+        sample = self.io.read(self.provider, cap)
+        if not isinstance(self.io, BridgePickerIO):
+            self.received(sample)
+        return sample
 
     def received(self, sample):
         self.complete += 1
         self.last = sample
 
-    def capture_events(self, folder):
+    def capture_events(self, folder, expired_ns):
         # Rotation bounds this scan. The capture may still be appending its last line.
         events = []
         for filename in ('bridge.timing.jsonl.1', 'bridge.timing.jsonl'):
@@ -122,7 +130,7 @@ class ProviderWait:
                 for line in stream:
                     if line.endswith(b'\n'):
                         event = json.loads(line)
-                        if event['t_ns'] >= self.poll['publish_start_ns']:
+                        if self.poll['publish_start_ns'] <= event['t_ns'] <= expired_ns:
                             events.append(event)
         return events
 
@@ -132,15 +140,18 @@ class ProviderWait:
         last = None
         if self.last is not None:
             block = self.last.block
+            values = block.get('values', getattr(self.last, 'values', {}))
             names = ('scene', 'screen', 'focus', 'action', 'ack', 'ack.result', *self.fields)
             names += tuple(self.expected)
             last = {k: block[k] for k in ('name', 'rev', 'frame', 'wall') if k in block}
-            last['values'] = {key: self.field_value(key, self.last.values.get(key))
+            last['values'] = {key: self.field_value(key, values.get(key))
                               for key in dict.fromkeys(names)
-                              if key in self.last.values or key in self.fields or key in self.expected}
+                              if key in values or key in self.fields or key in self.expected}
 
         detail = (f'{self.provider} did not reach {self.expected}; {self.complete} complete replies; '
                   f'last complete state: {last}')
+        if self.action:
+            detail = f'{self.action}: {detail}'
         if self.fields:
             detail += f'; required fields: {self.fields}'
         poll = self.poll
@@ -154,14 +165,19 @@ class ProviderWait:
                 f'no fenced bridge reply for state {self.provider}: ')
 
         if isinstance(self.io, BridgePickerIO):
-            receipt = {'provider': self.provider, 'expected': self.expected, 'fields': self.fields,
+            receipt = {'provider': self.provider, 'expected': self.expected, 'fields': self.fields, 'action': self.action,
                        'complete_replies': self.complete, 'last_complete': last, 'final_poll': poll,
                        'deadline_ns': round(self.deadline * 1e9), 'expired_ns': time.monotonic_ns(),
                        'utc_epoch_ns': time.time_ns(), 'final_status': final_status}
             folder = self.io.cursor.path.parent
             try:
+                receipt['log_bytes_at_expiry'] = self.io.cursor.path.stat().st_size
                 if poll and poll.get('spool_id'):
-                    receipt['capture_events'] = self.capture_events(folder)
+                    try:
+                        receipt['spool_bytes_at_expiry'] = (folder / 'bridge' / poll['spool_id']).stat().st_size
+                    except FileNotFoundError:
+                        receipt['spool_bytes_at_expiry'] = None
+                    receipt['capture_events'] = self.capture_events(folder, receipt['expired_ns'])
                     sent = next((e for e in receipt['capture_events'] if e.get('spool_id') == poll['spool_id']
                                  and e.get('command') == 'state' and e['event'] == 'send'), None)
                     if sent:
@@ -169,11 +185,6 @@ class ProviderWait:
                         detail += f"; {sent['transport']} send at {sent['t_ns']} ns with {left_ms:.3f} ms remaining"
                     else:
                         detail += '; transport send not observed at expiry'
-                    try:
-                        receipt['spool_bytes_at_expiry'] = (folder / 'bridge' / poll['spool_id']).stat().st_size
-                    except FileNotFoundError:
-                        receipt['spool_bytes_at_expiry'] = None
-                receipt['log_bytes_at_expiry'] = self.io.cursor.path.stat().st_size
                 with (folder / 'provider-waits.jsonl').open('a', encoding='utf-8') as stream:
                     stream.write(json.dumps(receipt) + '\n')
             except (OSError, ValueError, KeyError) as error:

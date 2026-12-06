@@ -48,7 +48,7 @@ def observe(ctx, provider, expected, previous=None, cap=8, *, io=None):
         with routes.native_picker_io.ProviderWait(io, provider, deadline, expected) as wait:
             while time.monotonic() < deadline:
                 ctx.check_stop()
-                reply = io.read(provider, deadline - time.monotonic())
+                reply = wait.read(deadline - time.monotonic())
                 state = MenuSample(reply.values, (reply.block["boot"], reply.connection, reply.block["rev"]),
                                    reply.block.get("frame"))
                 if previous:

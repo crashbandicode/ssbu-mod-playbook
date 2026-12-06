@@ -76,3 +76,9 @@ class ProviderWaitTests(unittest.TestCase):
         self.assertEqual(result.values['open'], '1')
         self.assertEqual(len(self.publications), 3)
         self.assertFalse((self.folder / 'provider-waits.jsonl').exists())
+
+    def test_shorter_transport_read_preserves_its_own_failure(self):
+        with self.assertRaisesRegex(RuntimeError, '^no fenced bridge reply for state tr.menu'):
+            with native_picker_io.ProviderWait(self.io, 'tr.menu', self.until, {'open': '1'}) as wait:
+                wait.read(.1)
+        self.assertFalse((self.folder / 'provider-waits.jsonl').exists())

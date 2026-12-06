@@ -23,7 +23,7 @@ def state(ctx, provider, expected=None, cap=5, *, fields=()):
         while (remaining := until-time.monotonic()) > 0:
             ctx.check_stop()
             try:
-                block = io.read(provider, remaining).block
+                block = wait.read(remaining).block
             except RuntimeError as error:
                 if missing and routes.native_picker_io.no_reply(error, "state " + provider):
                     break
