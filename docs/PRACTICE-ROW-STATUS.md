@@ -27,6 +27,34 @@ These rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). Each grade app
 | 97 · `dodge-staling-reset` | Not repaired after two rounds | Not yet run | First 155.62 s, 50.16 FPS. Repair 147.28 s, 57.83 FPS. Confirmation 150.58 s, 49.98 FPS. Zero encoder drops. | Every Off sample showed Spot Dodge (73 in the repair, 72 in confirmation). No transition was available to time. The On comparison and return to the native reset positions remain unverified. The final Off cue reported 42.98 guest FPS. |
 | 103 · `samus-tether-lifetime` | Not repaired after two rounds | Not yet run | First 195.24 s, 59.45 FPS. Repair 188.55 s, 59.78 FPS. Confirmation 145.66 s, 53.27 FPS. Zero encoder drops. | The earlier film showed the displayed tether disappearing between two captured images. In confirmation the row could not verify the mash trigger setting after closing the menu. It recorded no grab or pull, so removal on the first advanced game pose is unverified. No game-speed cue preceded the setup failure. |
 
+### Displays and Grid CPU on v0.5.3
+
+The XPS ran these seven rows in one Training session on published v0.5.3 with 21 plugins. Four display comparisons were graded from their registered Eden recordings. Air Dodge was graded from the native fighter samples. All seven await a shared Switch run.
+
+| Row | Eden | Wall time | Captured FPS | Encoder drops | Observation |
+| --- | --- | ---: | ---: | ---: | --- |
+| `display-hud` | PASS (graded) | 24.72 s | 59.93 | 0 | The portraits, percentages and pointers are visible at 1.0 s, absent at 7.4 s and back at 13.5 s. The Training panel and top strip stay visible. |
+| `display-reset` | PASS (graded) | 48.68 s | 54.3 | 0 | Link has 1.7% damage beside Pikachu at 22.2 s. At 25.8 s both fighters are back on their platforms at zero damage and both strip lanes are empty. |
+| `display-hit-hurt-grab` | PASS (graded) | 170.01 s | 56.54 | 0 | Grey hurtboxes and a pink-red jab appear at 29.78 s, a violet grab with grey own-body hurtboxes at 33.68 s, and ordinary fighter colours at 48.15 s. The grab whiffs. A successful hold and the exact first and last active frames remain untested. |
+| `display-fireball` | PASS (graded) | 157.43 s | 55.58 | 0 | At 24.05 and 24.15 s a pink disc travels with Mario’s fireball. At 35.11 s the Off trial shows the stock orange projectile. |
+| `display-ganondorf` | Not repaired | 211.31 s | 59.94 | 2 | Both Up Tilts whiffed from the same settled positions. Four sky-blue discs are visible with the display On at 29.95–31.25 s and absent at 49.95 s with it Off. The separate olive area and white direction marker remain unverified. |
+| `cpu-air-dodge` | PASS (machine) | 298.19 s | 59.96 | 0 | The matching Up Smashes raised CPU damage from 40% to 57.64% in both trials. The first sampled Up Air Dodge was 7.79 world units higher than Neutral. The row restored stock damage to zero. |
+| `cpu-di` | Not repaired | 252.10 s | 59.97 | 0 | The first Default and Up launches both took Mario from 80% to 98.64548%. The last sampled damage-flight positions differed by 10.14 horizontal units. The matched-progress check stopped the row before pairs two and three. The blue marker received no grade. |
+
+The reset recording captured 54.30 FPS while both game-speed reads were about 60 FPS. The cause of that capture-rate difference was not isolated.
+
+Packet `c9e98a6` used manifest SHA-256 `b0598b99e4f4b77652b0a0a04a11a71e5ee1647bf334ab8cf2df28f98abbeb0f`. The receipt digests below refer to the final row records.
+
+| Row | Original MP4 SHA-256 | Row receipt SHA-256 |
+| --- | --- | --- |
+| `display-hud` | `0980a54846290a05d99a58747da53384a2e09c51001db262313eee96476d7275` | `b359172bf03bd93982fe4da1221d4d64945724aa0e24c10fb47bbf8d4cb53e45` |
+| `display-reset` | `9475e49a9a9e3dc850fa18bed941865b86a497c275a5ef9e07ff8c854f88d556` | `50af0dd0d2933d7e2d6e7aeb5d50df10e93695625129f258346146f95122d003` |
+| `display-hit-hurt-grab` | `c90a7e2bb07d4057dab229bf9cba9d2bf0b02ffaf740b09a17a7c1e81a9b0a16` | `d6f5d622f58fa2e652f70bcd9bf63b2c24b88c0665288b74def724bc42d83155` |
+| `display-fireball` | `282d89a7b3a6977d864ac67d4982fae319035dba5bde9ca3ee46d5b8f1a750f5` | `a1b9b9f4ce1855f68fb438ab26ac5a3096a549eda6d6d1f761dff0b42d28c940` |
+| `display-ganondorf` | `d73549ec90db1bc93daf70caaf0e325ba7273d3b54ae9f59e43dccf4394b7eb8` | `b1b6c1dd2ea88dde8f2cabb4739f1a681bf06efb766532d77f9d068fcf42372b` |
+| `cpu-air-dodge` | `7a14c7eb021a2dfe5e19b583072fee725512e3b463ad63a13ab833f6812b568e` | `226a1b32df56dd2f3a491ab2dc9c276b71fff8f1f2ec72a87cbfa64b87f99433` |
+| `cpu-di` | `fb9967983c410f68ee07d44333860620b8a6b97bebdf48361564717b5023ea69` | `f3eb40f439dbde7b478266f6bd1d9b89c5018c1012f82a7017c5ac8d00126b4f` |
+
 ### CPU behaviour on v0.5.3
 
 The seven `hw-cpu-vis` rows ran on Ally on 2026-12-06 with published TrainingRooms v0.5.3 (`a0ce2f68`), published Windows Eden (`c651c88f`) and Bridge `45d142da` (NRO SHA-256 `82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b`). The run used the full lineup of 21 plugins and 599 assets. All seven first attempts cleared the native gates, the independent reader graded six original MP4s and the runner decided Throw. Every recording reported zero encoder drops. The run restored its baseline when it stopped.
