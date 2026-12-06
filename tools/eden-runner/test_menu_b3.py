@@ -3,6 +3,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 PACKETS = Path(__file__).resolve().parent / "library/packets"
@@ -200,6 +201,8 @@ class DeluxeInputTests(unittest.TestCase):
         ctx.runner.plan = {"gates": {}}
         for switch in (False, True):
             with (self.subTest(switch=switch),
+                  patch.object(rows, "_deluxe_bridge",
+                               return_value=SimpleNamespace(values=rows.TRAINING, block={"boot": "current"})),
                   patch.object(rows.routes, "on_switch", return_value=switch),
                   self.assertRaisesRegex(RuntimeError, "approved Deluxe picture")):
                 rows.deluxe_menu_input(ctx)
@@ -208,12 +211,45 @@ class DeluxeInputTests(unittest.TestCase):
 
     def test_unexpected_starting_view_is_never_advanced(self):
         ctx = Mock()
+
+        def bridge(_ctx, provider):
+            values = rows.TRAINING if provider == "ssbu.ui" else {**rows.MENU, rows.POPUP: "0"}
+            return SimpleNamespace(values=values, block={"boot": "current"})
+
         with (patch.object(rows, "_deluxe_observer", return_value=lambda: ("window-options", None)),
-              patch.object(rows, "state", return_value=rows.TRAINING),
+              patch.object(rows, "_deluxe_bridge", side_effect=bridge),
               self.assertRaisesRegex(ValueError, "starts with native Deluxe Hidden")):
             rows.deluxe_menu_input(ctx)
         ctx.call.assert_not_called()
         ctx.press.assert_not_called()
+
+    def test_cleanup_without_current_boot_does_not_press_b_or_read_a_picture(self):
+        ctx, read = Mock(), Mock()
+        record = SimpleNamespace(values={**rows.MENU, rows.POPUP: "1"}, block={"boot": "foreign"})
+        with (patch.object(rows, "_deluxe_bridge", return_value=record),
+              self.assertRaisesRegex(ValueError, "lost the owned")):
+            rows._restore_deluxe(ctx, read, None, Mock(), "current")
+        ctx.press.assert_not_called()
+        read.assert_not_called()
+
+    def test_cleanup_cannot_read_a_picture_when_popup_did_not_close(self):
+        ctx, read = Mock(), Mock()
+        record = SimpleNamespace(values={**rows.MENU, rows.POPUP: "1"}, block={"boot": "current"})
+        with (patch.object(rows, "_deluxe_bridge", return_value=record),
+              self.assertRaisesRegex(ValueError, "popup did not close")):
+            rows._restore_deluxe(ctx, read, None, Mock(), "current")
+        ctx.press.assert_called_once_with("b", 88)
+        read.assert_not_called()
+
+    def test_cleanup_rejects_a_popup_close_on_a_different_boot(self):
+        ctx, read = Mock(), Mock()
+        before = SimpleNamespace(values={**rows.MENU, rows.POPUP: "1"}, block={"boot": "current"})
+        after = SimpleNamespace(values={**rows.MENU, rows.POPUP: "0"}, block={"boot": "foreign"})
+        with (patch.object(rows, "_deluxe_bridge", side_effect=[before, after]),
+              self.assertRaisesRegex(ValueError, "lost the owned")):
+            rows._restore_deluxe(ctx, read, None, Mock(), "current")
+        ctx.press.assert_called_once_with("b", 88)
+        read.assert_not_called()
 
     def exercise_deluxe(self, *, opens_when_hidden=True, fault=None, expect_success=False):
         ctx = Mock()
@@ -222,6 +258,7 @@ class DeluxeInputTests(unittest.TestCase):
         index = 0
         focus = "stealth"
         popup = False
+        missed_popup = False
 
         @contextmanager
         def taking(_ctx, _row, _cap):
@@ -232,6 +269,7 @@ class DeluxeInputTests(unittest.TestCase):
             yield
 
         def read():
+            self.assertFalse(popup, "a Recording popup cannot cover the Deluxe observation")
             return (views[index], focus if views[index] == "settings" else None)
 
         def cycle(_ctx):
@@ -263,21 +301,24 @@ class DeluxeInputTests(unittest.TestCase):
 
         ctx.press.side_effect = press
 
-        def state(_ctx, provider, wanted, **_kw):
-            if fault == "popup-read" and wanted.get(rows.POPUP) == "1":
-                raise ValueError("Recorded provider never reached the expected state")
-            current = {**rows.MENU, rows.POPUP: str(int(popup))} if provider == "tr.menu" else rows.TRAINING
-            if any(current.get(k) != v for k, v in wanted.items()):
-                raise ValueError("Recorded provider never reached the expected state")
-            return current
+        def bridge(_ctx, provider):
+            nonlocal missed_popup
+            if provider == "tr.menu":
+                if fault == "popup-read" and popup and not missed_popup:
+                    missed_popup = True
+                    raise ValueError("Recorded provider never reached the expected state")
+                current = {**rows.MENU, rows.POPUP: str(int(popup))}
+            else:
+                current = rows.TRAINING
+            return SimpleNamespace(values=current, block={"boot": "current"})
 
         with (patch.object(rows, "_deluxe_observer", return_value=read),
-              patch.object(rows, "taking", taking), patch.object(rows, "state", state),
+              patch.object(rows, "taking", taking), patch.object(rows, "_deluxe_bridge", side_effect=bridge),
               patch.object(rows, "held", held), patch.object(rows, "deluxe_toggle", cycle),
               patch.object(rows.time, "sleep"),
               patch.object(rows, "settings", return_value={"recording_popup": [int(i in (7, 11)) for i in range(16)]})):
             if not opens_when_hidden or (fault and not expect_success):
-                with self.assertRaisesRegex((ValueError, RuntimeError), "expected state|lost .* ACK"):
+                with self.assertRaisesRegex((ValueError, RuntimeError), "expected state|lost .* ACK|did not open"):
                     rows.deluxe_menu_input(ctx)
             else:
                 proof = rows.deluxe_menu_input(ctx)
