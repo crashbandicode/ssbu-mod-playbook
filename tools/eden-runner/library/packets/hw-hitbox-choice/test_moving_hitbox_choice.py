@@ -24,6 +24,35 @@ def layout():
 
 
 class MovingCourse(unittest.TestCase):
+    def test_cursor_requires_both_coordinates_on_one_placing_sample(self):
+        ctx = Mock(on="offline")
+        ctx.runner.parity_boots = {}
+        placing = {**moving.editor.PLACEMENT, "score": "0"}
+        samples = [placing, {**placing, "wizard.x": "-4"},
+                   {**placing, "wizard.y": "8"}, {**placing, "wizard.x": "-3", "wizard.y": "7"}]
+        with patch.object(moving.editor.routes, "BridgePickerIO") as io:
+            read = io.return_value.read
+            read.side_effect = [Mock(block={"schema": "tr.practice/1", "boot": "same", "rev": 1,
+                                            "values": values}) for values in samples]
+            self.assertEqual(moving.editor.cursor(ctx), [-3.0, 7.0])
+            self.assertEqual(read.call_count, 4)
+        ctx.stick.assert_not_called()
+
+    def test_absent_cursor_coordinates_expire_at_the_original_deadline(self):
+        ctx = Mock(on="offline")
+        ctx.runner.parity_boots = {}
+        block = {"schema": "tr.practice/1", "boot": "same", "rev": 1,
+                 "values": {**moving.editor.PLACEMENT, "score": "0"}}
+        with (patch.object(moving.editor.routes, "BridgePickerIO") as io,
+              patch.object(moving.editor.time, "monotonic", side_effect=[100, 100, 106]),
+              patch.object(moving.editor.time, "sleep")):
+            io.return_value.read.return_value.block = block
+            with self.assertRaises(moving.editor.harness.UnconfirmedBridgeState) as failed:
+                moving.editor.cursor(ctx)
+            self.assertEqual(failed.exception.field, "tr.practice.wizard.x")
+            io.return_value.read.assert_called_once_with("tr.practice", 5)
+        ctx.stick.assert_not_called()
+
     def test_real_selected_any_and_matched_feedback(self):
         baseline = layout()
         for any_hit, feedback in ((False, True), (True, True), (False, False)):
@@ -79,6 +108,27 @@ class MovingCourse(unittest.TestCase):
             opts[flag] = not opts.get(flag, False)
             with self.subTest(flag=flag), self.assertRaises(RuntimeError):
                 moving.verify_course(course, any_hit=False, feedback=True)
+
+
+class MovingCompletion(unittest.TestCase):
+    def test_waits_for_attempt_timer_on_completed_state(self):
+        ctx = Mock(on="offline")
+        ctx.runner.parity_boots = {}
+        done = {"game": "btt", "phase": "done", "score": "2", "target.count": "2"}
+        samples = [done, {**done, "score": "1", "attempt.frames": "64"},
+                   {**done, "attempt.frames": "65"}]
+        with (patch.object(moving, "arm"), patch.object(moving, "timed_strike"),
+              patch.object(moving.choice, "take", return_value=nullcontext(Mock())),
+              patch.object(moving.choice, "option"), patch.object(moving.common, "stop"),
+              patch.object(moving.course_io, "events"), patch.object(moving.terrain, "event"),
+              patch.object(moving.editor.routes, "BridgePickerIO") as io):
+            read = io.return_value.read
+            read.side_effect = [Mock(block={"schema": "tr.practice/1", "boot": "same",
+                                            "rev": rev, "values": values})
+                                for rev, values in enumerate(samples, 1)]
+            receipt = moving.ordinary(ctx)
+        self.assertEqual(receipt["done"], samples[-1])
+        self.assertEqual(read.call_count, 3)
 
 
 if __name__ == "__main__":

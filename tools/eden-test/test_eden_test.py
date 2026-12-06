@@ -30,6 +30,7 @@ import eden_test  # noqa: E402
 import card_lineup_snapshot  # noqa: E402
 import pending_prune  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'eden-runner'))
+import packet_gate  # noqa: E402
 import test_routes as runner_tests  # noqa: E402
 import test_setup_calls as setup_tests  # noqa: E402
 
@@ -388,6 +389,190 @@ class TargetStageTests(unittest.TestCase):
         self.assertEqual((cache / 'tracked.txt').stat().st_mode, mode)
         self.assertTrue(eden_test.probe_target(self.commit, runs=self.runs))
         self.assertEqual(eden_test.stage_target(self.commit, 'run-01', runs=self.runs)['cache'], 'reused')
+
+    def all_args(self, label, commits, *, tree=None):
+        config = self.root / 'base.json'
+        config.write_text(json.dumps({'instances': [], 'staged_targets': commits}))
+        packet = self.root / 'packet.json'
+        packet.write_text(json.dumps({'target': {
+            'plugin': {'tree': str(tree or self.root / 'foreign-checkout'), 'commit': self.commit,
+                       'nro_sha256': 'a' * 64},
+            'bridge': {'tree': str(self.root / 'foreign-bridge'), 'commit': self.parent},
+        }}))
+        return ['all', '--from', str(config), '--label', label, '--rows', str(packet)]
+
+    def seed_cache(self, commit):
+        pack = eden_test.pack_target(self.repo, commit, self.root / 'packs')
+        eden_test.stage_target(commit, 'original', pack['pack_file'], runs=self.runs)
+        return self.runs / '_eden-test' / 'target-cache' / commit
+
+    def test_all_stages_every_cached_target_for_the_new_label_before_up(self):
+        caches = {commit: self.seed_cache(commit) for commit in (self.commit, self.parent)}
+        label = 'next-label'
+        run = self.runs / label
+        destinations = self.runs / '_eden-test' / 'stage' / label / 'targets'
+
+        def admit(prepared, *_):
+            self.assertEqual(prepared, run)
+            for commit, cache in caches.items():
+                path = destinations / commit / 'tracked.txt'
+                self.assertEqual(path.stat().st_ino, (cache / 'tracked.txt').stat().st_ino)
+                self.assertEqual(path.stat().st_mode & 0o222, 0)
+            errors = []
+            packet = json.loads((run / 'rows' / 'rows.json').read_text())
+            repos, _ = packet_gate._target(packet, run / 'rows', errors)
+            self.assertEqual(errors, [])
+            self.assertEqual(repos['plugin']['tree'], str(destinations / self.commit))
+            self.assertEqual(repos['bridge']['tree'], str(destinations / self.parent))
+
+        with mock.patch.object(eden_test, 'RUNS', self.runs), \
+                mock.patch.object(eden_test, 'cmd_up', side_effect=admit) as up, \
+                mock.patch.object(eden_test, 'cmd_run', return_value=0) as rows, \
+                mock.patch.object(eden_test, 'cmd_down') as down, redirect_stdout(io.StringIO()):
+            self.assertEqual(eden_test.main(self.all_args(label, [self.commit, self.parent, self.commit])), 0)
+        up.assert_called_once_with(run, False, False)
+        rows.assert_called_once_with(run, fixture_session=None)
+        down.assert_called_once_with(run)
+
+    def assert_all_staging_refused(self, label, commits, problem, *, tree=None):
+        run = self.runs / label
+        args = self.all_args(label, commits, tree=tree)
+        with mock.patch.object(eden_test, 'RUNS', self.runs), \
+                mock.patch.object(eden_test, 'cmd_up') as up, \
+                mock.patch.object(eden_test, 'cmd_run') as rows, \
+                mock.patch.object(eden_test, 'cmd_down') as down, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, problem):
+                eden_test.main(args)
+            self.assertRegex((run / 'dry-run.log').read_text(), problem)
+            self.assertTrue((run / 'config.json').is_file())
+            with self.assertRaisesRegex(SystemExit, 'exists; pick a new label'):
+                eden_test.main(args)
+        up.assert_not_called()
+        rows.assert_not_called()
+        down.assert_not_called()
+
+    def test_all_refuses_missing_cache_even_with_a_local_checkout(self):
+        self.assert_all_staging_refused('missing-cache', [self.commit], f'{self.commit} is missing',
+                                        tree=self.repo)
+
+    def test_all_refuses_dirty_cache_and_keeps_it_at_its_cache_path(self):
+        cache = self.seed_cache(self.commit)
+        cache.chmod(cache.stat().st_mode | 0o700)
+        (cache / 'untracked.txt').write_text('changed')
+        self.assert_all_staging_refused('dirty-cache', [self.commit], 'changed after staging')
+        self.assertEqual((cache / 'untracked.txt').read_text(), 'changed')
+
+    def test_all_refuses_cache_at_the_wrong_commit(self):
+        cache = self.seed_cache(self.parent).rename(self.runs / '_eden-test' / 'target-cache' / self.commit)
+        self.assert_all_staging_refused('wrong-cache', [self.commit], f'is at {self.parent}, not {self.commit}')
+        self.assertTrue(cache.is_dir())
+
+    def test_all_refuses_a_symlinked_cache(self):
+        cache = self.seed_cache(self.parent)
+        symlink = cache.with_name(self.commit)
+        symlink.symlink_to(cache, target_is_directory=True)
+        self.assert_all_staging_refused('symlink-cache', [self.commit], 'not a checkout directory')
+        self.assertTrue(symlink.is_symlink())
+
+    def test_all_rejects_an_invalid_stage_label_before_creating_a_run(self):
+        args = self.all_args('../elsewhere', [self.commit])
+        with mock.patch.object(eden_test, 'RUNS', self.runs), mock.patch.object(eden_test, 'cmd_up') as up:
+            with self.assertRaisesRegex(SystemExit, 'invalid target stage label'):
+                eden_test.main(args)
+        up.assert_not_called()
+        self.assertFalse((self.root / 'elsewhere').exists())
+
+    def test_all_validates_run_ownership_with_empty_targets(self):
+        args = self.all_args('../elsewhere', [])
+        with mock.patch.object(eden_test, 'RUNS', self.runs), mock.patch.object(eden_test, 'cmd_up') as up:
+            with self.assertRaisesRegex(SystemExit, 'invalid .*label'):
+                eden_test.main(args)
+        up.assert_not_called()
+        self.assertFalse((self.root / 'elsewhere').exists())
+
+    def test_all_refuses_linked_runs_root_before_writing(self):
+        destination = self.root / 'destination'
+        destination.mkdir()
+        self.runs.symlink_to(destination, target_is_directory=True)
+        with mock.patch.object(eden_test, 'RUNS', self.runs), mock.patch.object(eden_test, 'cmd_up') as up:
+            with self.assertRaisesRegex(SystemExit, 'linked run root'):
+                eden_test.main(self.all_args('root-link', [self.commit]))
+        up.assert_not_called()
+        self.assertEqual(list(destination.iterdir()), [])
+
+    def test_all_rejects_invalid_existing_stage_before_up(self):
+        self.seed_cache(self.commit)
+        destination = self.runs / '_eden-test' / 'stage' / 'invalid-stage' / 'targets' / self.commit
+        destination.parent.mkdir(parents=True)
+        destination.write_text('belongs to an earlier preparation')
+        self.assert_all_staging_refused('invalid-stage', [self.commit], 'not a checkout directory')
+        self.assertEqual(destination.read_text(), 'belongs to an earlier preparation')
+
+    def test_all_missing_second_cache_does_not_publish_partial_set(self):
+        self.seed_cache(self.commit)
+        self.assert_all_staging_refused('partial-set', [self.commit, self.parent], 'is missing')
+        first = self.runs / '_eden-test' / 'stage' / 'partial-set' / 'targets' / self.commit
+        self.assertFalse(first.exists())
+
+    def test_all_requires_a_fully_observable_index(self):
+        cache = self.runs / '_eden-test' / 'target-cache' / self.commit
+        cache.parent.mkdir(parents=True)
+        subprocess.run(['git', 'clone', '-q', '--no-local', str(self.repo), str(cache)], check=True)
+        for flag in ('skip-worktree', 'assume-unchanged'):
+            with self.subTest(flag=flag):
+                update = ['git', '-C', str(cache), 'update-index']
+                subprocess.run([*update, '--' + flag, 'tracked.txt'], check=True)
+                self.assert_all_staging_refused(flag, [self.commit], 'index entries')
+                subprocess.run([*update, '--no-' + flag, 'tracked.txt'], check=True)
+
+    def test_all_refuses_tracked_and_ignored_changes_in_a_cache(self):
+        cache = self.runs / '_eden-test' / 'target-cache' / self.commit
+        cache.parent.mkdir(parents=True)
+        subprocess.run(['git', 'clone', '-q', '--no-local', str(self.repo), str(cache)], check=True)
+        tracked = cache / 'tracked.txt'
+        original = tracked.read_bytes()
+        tracked.write_text('modified')
+        self.assert_all_staging_refused('tracked-dirt', [self.commit], 'changed after staging')
+        self.assertEqual(tracked.read_text(), 'modified')
+        tracked.write_bytes(original)
+        (cache / '.git/info/exclude').write_text('local-only.txt\n')
+        ignored = cache / 'local-only.txt'
+        ignored.write_text('leave in place')
+        self.assert_all_staging_refused('ignored-dirt', [self.commit], 'changed after staging')
+        self.assertEqual(ignored.read_text(), 'leave in place')
+
+    def test_all_missing_second_cache_preserves_prepared_first_stage(self):
+        self.seed_cache(self.commit)
+        first = eden_test.stage_target(self.commit, 'already-staged', runs=self.runs)
+        staged = Path(first['staged'])
+        inode = staged.stat().st_ino
+        self.assert_all_staging_refused('already-staged', [self.commit, self.parent], 'is missing')
+        self.assertEqual(staged.stat().st_ino, inode)
+        self.assertEqual((staged / 'tracked.txt').read_text(), 'new\n')
+
+    def test_all_retains_the_actual_failed_dry_run_log(self):
+        label = 'incomplete-packet'
+        args = self.all_args(label, [])
+        with mock.patch.object(eden_test, 'RUNS', self.runs), \
+                mock.patch.object(eden_test, 'check_run', return_value=[]), \
+                mock.patch.object(eden_test, 'lifecycle') as lifecycle, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, 'dry run failed'):
+                eden_test.main(args)
+            log = self.runs / label / 'dry-run.log'
+            report = log.read_bytes()
+            self.assertTrue(report.strip())
+            with self.assertRaisesRegex(SystemExit, 'pick a new label'):
+                eden_test.main(args)
+            self.assertEqual(log.read_bytes(), report)
+        lifecycle.assert_not_called()
+
+    def test_all_refuses_invalid_staged_target_declarations(self):
+        for label, commits, problem in (
+                ('bad-list', self.commit, 'staged_targets must be a list'),
+                ('bad-commit', [self.commit, '../../elsewhere'], '40 lower-case hex characters')):
+            with self.subTest(label=label):
+                self.assert_all_staging_refused(label, commits, problem)
+        self.assertFalse((self.runs / '_eden-test').exists())
 
     def test_windows_remove_target_files_without_chmod(self):
         root = self.root / 'stage'
@@ -6821,12 +7006,60 @@ class WindowsControllerTests(unittest.TestCase):
                                                                    self.mux, [], self.dir), 0)
                 self.assertEqual('--block-https' in self.decode(relay.call_args.args[0]), enabled)
 
+    def test_explicit_windows_python_for_remote_up_and_recovery_down(self):
+        path = r"C:\Runner Work\O’Neill $tests\Pat's venv\Scripts\python.exe"
+        with mock.patch.object(eden_test, '_complete_pending_prunes'), \
+                mock.patch.object(eden_test, '_down_big_temp'), \
+                mock.patch.object(eden_test, '_relay_run', return_value=0) as relay:
+            for mode in ('up', 'down'):
+                self.assertEqual(eden_test.main(['remote', '--host', 'ally', '--ssh', 'ally-machine',
+                                                  '--label', 'demo', '--windows-python', path, mode]), 0)
+                command, host, args = relay.call_args.args
+                self.assertIn("& 'C:\\Runner Work\\O’’Neill $tests\\Pat''s venv\\Scripts\\python.exe' -u", self.decode(command))
+                self.assertEqual(args.windows_python, path)
+                self.assertEqual(host, 'ally-machine')
+        self.assertEqual(eden_test._remote_kind('xps')['python'], ['/usr/bin/python3', '-I', '-B'])
+
+    def test_prepare_prints_its_windows_python_for_the_next_command(self):
+        path = r"C:\Runner Work\O’Neill $tests\Pat's venv\Scripts\python.exe"
+        self.args.prepare = True
+        self.args.windows_python = path
+        output = io.StringIO()
+        with mock.patch.object(eden_test, 'PLAYBOOK', self.dir), \
+                mock.patch.object(eden_test, '_go_sh', return_value=0), \
+                mock.patch.object(eden_test, '_relay_run', return_value=0) as relay, \
+                mock.patch.object(eden_test._lifecycle_module, 'ssh_master_dead', return_value=False), \
+                redirect_stdout(output):
+            result = eden_test._go_remote_with_mux(self.args, None, 'ally-machine', self.mux, [], self.dir)
+        self.assertEqual(result, 0)
+        quoted = "'C:\\Runner Work\\O’’Neill $tests\\Pat''s venv\\Scripts\\python.exe'"
+        self.assertIn(f"& {quoted} -u", self.decode(relay.call_args.args[0]))
+        self.assertIn(f"--windows-python {quoted} fly", output.getvalue())
+
+    def test_relay_takes_interpreter_from_controller(self):
+        path = r'C:\Recording venv\Scripts\python.exe'
+        self.args.windows_python = path
+        config = {'host': 'ally', 'label': 'demo', 'windows_python': {'path': 'job-helper'}}
+        request = {'id': 'a', 'kind': 'lifecycle', 'mode': 'up', 'config': config,
+                   'windows_python': 'untrusted-request-value'}
+        process = types.SimpleNamespace(stdout=io.StringIO(eden_test.RELAY_PREFIX + json.dumps(request) + '\n'),
+                                        stdin=io.StringIO(), wait=lambda: 0)
+        forward = mock.Mock(return_value={})
+        eden_test._relay_run([], 'ally-machine', self.args, mock.Mock(return_value=process), forward)
+        self.assertEqual(forward.call_args.kwargs['windows_python'], path)
+        self.assertEqual(forward.call_args.args[2], config)
+
+    def test_linux_remote_command_keeps_its_original_arguments(self):
+        argv = ['/usr/bin/python3', '-I', '-B', "O’Neill's packet"]
+        self.assertEqual(eden_test._remote_command('host', self.mux, argv, False),
+                         ['ssh', *self.mux.rider_args, 'host', *argv[:3], "'O’Neill''s packet'"])
+
     def test_windows_remote_command_and_length(self):
         python = r'C:\Program Files\Python312\python.exe'
         command = eden_test._remote_command('host', self.mux, [python, '-u', 'a b', "it's"], True)
         self.assertEqual(command[:2], ['ssh', '-T'])
         self.assertEqual(self.decode(command),
-                         "$env:EDEN_TEST_RELAY='1'; & 'C:\\Program Files\\Python312\\python.exe' -u "
+                         eden_test._lifecycle_module.windows_python_check(python) + "$env:EDEN_TEST_RELAY='1'; & 'C:\\Program Files\\Python312\\python.exe' -u "
                          "'a b' 'it''s'; exit $LASTEXITCODE")
         self.assertIn('-NoLogo -NoProfile -NonInteractive -EncodedCommand', command[-1])
         with self.assertRaisesRegex(SystemExit, r'remote command too long for the Windows host: \d+ characters'):
@@ -7059,9 +7292,12 @@ class WindowsHostTests(unittest.TestCase):
                 mock.patch.object(eden_test, 'time_split', return_value={'setup': 0, 'test': 0}), \
                 mock.patch.object(eden_test, 'card_lineup_report', return_value='lineup'), \
                 mock.patch.object(eden_test, 'nro_lines', return_value=[]):
-            report = eden_test.report_md(self.run)
-        self.assertIn('eden_test.py remote --host ally --label demo down', report)
-        self.assertIn('eden_test.py remote --host ally --label demo run --rows <id>', report)
+            python = r"C:\Runner Work\Pat's venv\Scripts\python.exe"
+            with mock.patch.object(eden_test.host_os, 'WINDOWS', True), mock.patch.object(sys, 'executable', python):
+                report = eden_test.report_md(self.run)
+        command = r"eden_test.py remote --host ally --label demo --windows-python 'C:\Runner Work\Pat''s venv\Scripts\python.exe'"
+        self.assertIn(command + ' down', report)
+        self.assertIn(command + ' run --rows <id>', report)
 
     def test_relay_requires_opt_in_and_checks_reply_id(self):
         with mock.patch.dict(os.environ, {}, clear=True):
