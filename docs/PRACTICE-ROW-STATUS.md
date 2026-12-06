@@ -29,7 +29,7 @@ The speed packet ran on the v0.5.3 release file (`a0ce2f68`). [Training speed pa
 
 | Feature and row | Eden | Switch | Row wall time, captured FPS, encoder drops | Observation |
 | --- | --- | --- | --- | --- |
-| 81 · `training-speed-rates` | PASS (machine) | Not yet run | 17.28 s, 60.00 FPS, 0 drops | With Pikachu and Link on Battlefield and the speed popup closed, the observed CPU cadence was 63.33 callbacks/s at x1, 39.70 at 2/3 and 30.62 at 1/2. The slowed samples were 62.7% and 48.3% of the measured x1 cadence. The original x1 choice was restored. `training-speed-rates-1080p-capture.mp4` |
+| 81 · `training-speed-rates` | PASS (machine) | Not yet run | 17.28 s, 60.00 FPS, 0 drops | With Pikachu and Link on Battlefield and the speed popup closed, the CPU counter advanced by 152 in 2.473 s at x1 (61.46 callbacks/s), 96 in 2.411 s at 2/3 (39.82/s) and 74 in 2.415 s at 1/2 (30.64/s). The two slowed rates were 64.8% and 49.9% of x1. These intervals use the timestamps on the original counter replies. A low-priority test suite overlapped the measurement. The original x1 choice was restored. `training-speed-rates-1080p-capture.mp4` |
 | 83 · `training-speed-stopwatch` | PASS (graded) | Not yet run | 14.37 s, 59.91 FPS, 0 drops | The six registered stills and matching closed-popup film cues show the stopwatch at 2/3 (2.284 s), 1/2 (3.546 s), 1/4 (4.779 s), 1 Frame (Press ZL, 6.012 s) and x1.5 (8.363 s). At x1 (9.579 s), the damage HUD remains visible and the stopwatch is absent. The original x1 choice was restored. `training-speed-stopwatch-1080p-capture.mp4` |
 
 ## TrainingRooms v0.5.2

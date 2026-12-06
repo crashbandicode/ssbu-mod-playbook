@@ -76,8 +76,8 @@ class NativeGateTests(unittest.TestCase):
                 "notice.body": f"\ue07b {label} \ue07c" if show else "",
             }}
 
-        def practice(counter, revision, identity=boot):
-            return {"boot": identity, "rev": revision, "filtered": False, "values": {
+        def practice(counter, revision, wall, identity=boot):
+            return {"boot": identity, "rev": revision, "wall": wall, "filtered": False, "values": {
                 "game": "none", "phase": "idle", "cpu.1.ai_thinks": str(counter),
             }}
 
@@ -99,7 +99,7 @@ class NativeGateTests(unittest.TestCase):
                               after_count=last_counter, last_boot=last_boot, cpu=cpu_present):
                 responses = {"tr.menu": iter((opening, menu("2/3", 2), menu("1/2", 3),
                                              dict(selected, rev=4), dict(closing, rev=5))), "tr.practice": iter((
-                    practice(48706, 4), practice(last_counter, 5, last_boot),
+                    practice(48706, 4, 1000), practice(last_counter, 5, 3200, last_boot),
                 ))}
 
                 def request(on, provider, cap, judge, **_):
@@ -114,7 +114,7 @@ class NativeGateTests(unittest.TestCase):
                       patch("native.held", return_value=nullcontext()),
                       patch("native.time.sleep"),
                       patch("native.routes.fenced_positions", side_effect=[
-                          position(1000, 100), position(3200, 232, cpu_present),
+                          position(1167, 100), position(3294, 232, cpu_present),
                       ]),
                       patch("native.routes.native_state", return_value={"speed": {"ratio": 1.1693}}) as h1):
                     if good:
