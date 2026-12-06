@@ -5,11 +5,12 @@ import sys
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 PACKETS = Path(__file__).resolve().parent / "library/packets"
 sys.path[:0] = [str(PACKETS/p) for p in ("hw-saves","hw-cpu-vis","tr-smoke")]
 import cloud
+import console_rows
 from runner import StepContext
 import save_controls as controls
 import save_support
@@ -114,6 +115,70 @@ class StockSaves(unittest.TestCase):
             with patch.object(save_support, "observed_file", return_value=b"newly present"):
                 with self.assertRaisesRegex(RuntimeError, "already occupied"):
                     save_support.reserve(ctx, file)
+
+    def test_physical_reservations_follow_the_active_custody_boot(self):
+        with TemporaryDirectory() as base:
+            root = Path(base)
+            baseline = root / "baseline"
+            directory = root / "rig/boot-2"
+            baseline.mkdir()
+            directory.mkdir(parents=True)
+            original = "saves/operator.json"
+            disposable = "saves/save-1.json"
+            inventory = {original: "original-digest"}
+            (baseline / "baseline.json").write_text(json.dumps({"files": inventory}))
+            (directory / "parity-session.json").write_text(json.dumps({"file_inventory": inventory}))
+            checks = console_rows.RowChecks(baseline, directory, Mock())
+            out = root / "packets/hw-saves/out"
+            ctx = SimpleNamespace(runner=SimpleNamespace(out=out, session_checks=checks),
+                                  row_dir=out / "EF-SAV-01")
+            with patch.object(save_support, "observed_file", return_value=None):
+                with self.assertRaisesRegex(RuntimeError, "already occupied"):
+                    save_support.reserve(ctx, original)
+                save_support.reserve(ctx, disposable)
+            self.assertEqual(console_rows.terminal_footprint(baseline, root / "rig", directory), {disposable})
+            self.assertFalse((directory / "parity-owned-files.json").exists())
+            raw = b'{"name":"Save 1"}'
+            with patch.object(save_support, "observed_file", return_value=raw):
+                digest = save_support.claim(ctx, disposable, raw)
+            self.assertEqual(console_rows.native_owned(directory), {disposable: digest})
+            self.assertFalse((out.parent / "parity-file-intents.json").exists())
+
+    def test_disposable_save_refuses_an_existing_binding_at_dispatch(self):
+        ctx = Mock()
+        with (patch.object(controls.cloud, "saves", return_value={}),
+              patch.object(controls.cloud, "index", side_effect=[{}, {"bound_save": "operator"}]),
+              patch.object(controls, "reserve"), patch.object(controls.cloud, "chord") as chord,
+              patch.object(controls.cloud, "binding") as binding):
+            with self.assertRaisesRegex(ValueError, "still bound"), controls.disposable(ctx, {}):
+                self.fail("numbered Save accepted a live binding")
+        chord.assert_not_called()
+        binding.assert_not_called()
+
+    def test_load_damage_ignores_matching_positions_from_before_the_load(self):
+        player = {"kind": 8, "x": 10., "y": 0., "lr": 1., "situation": 0, "dmg": 0.}
+        cpu = dict(player, kind=2, x=20., dmg=80.)
+        pair = [player, cpu]
+        expected = [{"fighter_kind": actor["kind"], "situation_kind": 0,
+                     "x": actor["x"], "y": actor["y"], "lr": actor["lr"]} for actor in pair]
+        with TemporaryDirectory() as base:
+            log = Path(base) / "bridge.log"
+            log.write_text("[TrainingRooms] save_state loaded ledge=none frame=100\n")
+
+            def chord(ctx, direction):
+                self.assertEqual(direction, "up")
+                with log.open("a") as file:
+                    file.write("[TrainingRooms] save_state loaded ledge=none frame=130\n")
+
+            stale = [dict(actor, frame=130) for actor in pair]
+            fresh = [dict(player, frame=131), dict(cpu, frame=131, dmg=83.)]
+            with (patch.object(controls.routes, "instance_path", return_value=log),
+                  patch.object(controls.cloud, "chord", side_effect=chord),
+                  patch.object(controls.native, "roles", side_effect=[stale, fresh]) as read):
+                proof = controls.load_pair(Mock(), expected)
+            self.assertEqual(proof["loaded_frame"], 130)
+            self.assertEqual(proof["bodies"][1]["dmg"], 83.)
+            self.assertEqual(read.call_count, 2)
 
     def test_first_free_number_and_stem_collision(self):
         data = {"save-2":{"name":"Renamed"}, "saved":{"name":"Save 1"}, "save-2-2":{"name":"Other"}}
@@ -225,6 +290,11 @@ class StockSaves(unittest.TestCase):
         recovered = dict(p, frame=60378)
         bound_trace = [(fall,cpu),(recovered,cpu)]
         self.assertEqual(controls.ko_effect(bound_trace,saved,True,[60369])["settled"],recovered)
+        dead = dict(fall, y=-145.30588, frame=60364, situation=0, status=181)
+        proof = controls.ko_effect([(fall, cpu), (dead, cpu), (recovered, cpu)], saved, True, [60369])
+        self.assertEqual((proof["fall"], proof["lowest"]), (fall, dead))
+        with self.assertRaisesRegex(ValueError, "no airborne fall"):
+            controls.ko_effect([(dead, cpu), (recovered, cpu)], saved, True, [60369])
         for loads in ([], [60350], [60379], [60369,60370]):
             with self.subTest(loads=loads), self.assertRaises(ValueError):
                 controls.ko_effect(bound_trace,saved,True,loads)

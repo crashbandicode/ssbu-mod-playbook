@@ -27,7 +27,7 @@ def observed_file(ctx, name, allow_absent=False):
 
 
 def session_path(ctx, name):
-    return Path(ctx.runner.out).parent/name
+    return routes.fixture_directory(ctx) / name
 
 
 def ledger(ctx, name):

@@ -160,7 +160,7 @@ class NamedSetupTests(unittest.TestCase):
         with (patch.object(subject, "saves", return_value={}),
               patch.object(subject, "reserve") as reserve,
               patch.object(subject, "save_chord") as pad,
-              patch.object(subject, "binding", side_effect=["save-1", "save-1", None]),
+              patch.object(subject, "binding", side_effect=[None, "save-1", "save-1", None]),
               patch.object(subject, "observed_file", return_value=b'{"name":"Save 1"}'),
               patch.object(subject, "claim", return_value="frozen-digest") as claim,
               patch.object(subject, "set_binding") as setter):
@@ -172,3 +172,12 @@ class NamedSetupTests(unittest.TestCase):
         pad.assert_called_once_with(ctx, "down")
         claim.assert_called_once_with(ctx, "saves/save-1.json", b'{"name":"Save 1"}')
         setter.assert_called_once_with(ctx, {"save-1": {"name": "Save 1"}}, "save-1", False)
+
+    def test_new_binding_appearing_after_reservation_blocks_native_save(self):
+        ctx = Mock()
+        with (patch.object(subject, "saves", return_value={}), patch.object(subject, "reserve"),
+              patch.object(subject, "binding", return_value="operator"),
+              patch.object(subject, "save_chord") as pad):
+            with self.assertRaisesRegex(ValueError, "already bound"), subject.binding_control(ctx, None, {}, Mock()):
+                self.fail("numbered Save accepted a live binding")
+        pad.assert_not_called()

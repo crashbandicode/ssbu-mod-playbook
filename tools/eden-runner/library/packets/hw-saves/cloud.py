@@ -163,12 +163,14 @@ def run(ctx):
             require(original["save_state_mirroring"] == [1,0,0],"Cloud control requires mirrored placement Off")
             if original_binding:
                 binding(ctx,docs,original_binding,False)
-            require(not index(ctx).get("bound_save"),"a numbered save is still bound")
+            require(index(ctx).get("bound_save") is None, "a numbered Save is still bound")
+            ctx.check_stop()
             chord(ctx,"down")
             deadline = time.monotonic()+8
-            while time.monotonic() < deadline and index(ctx).get("bound_save") != scratch:
+            while (bound := index(ctx).get("bound_save")) is None and time.monotonic() < deadline:
+                ctx.check_stop()
                 time.sleep(.08)
-            require(index(ctx).get("bound_save")==scratch,"the native Save selected an unexpected file")
+            require(bound == scratch, "the native Save selected an unexpected file")
             raw = observed_file(ctx,name)
             proof["save_sha256"] = claim(ctx,name,raw)
             stored = docs[scratch] = json.loads(raw)

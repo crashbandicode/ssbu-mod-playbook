@@ -178,6 +178,8 @@ def binding_control(ctx, original, proof, set_value):
     scratch = next_save(records)
     path = f"saves/{scratch}.json"
     reserve(ctx, path)
+    require(binding(ctx) is None, "a numbered Save is already bound")
+    ctx.check_stop()
     try:
         save_chord(ctx, "down")
         deadline = time.monotonic() + 8
