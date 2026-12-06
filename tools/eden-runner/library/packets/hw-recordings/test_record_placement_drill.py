@@ -31,6 +31,38 @@ class PlacementDrill(unittest.TestCase):
             with self.subTest(stage=stage, seat=seat, field=field), self.assertRaises(RuntimeError):
                 place.check_replay(before, wrong, 5)
 
+    def test_change_placement_qualifies_the_open_menu_before_entering_picker(self):
+        ctx = Mock()
+        open_role = {"recording.popup.role": ""}
+        def focus(*_):
+            open_role["recording.popup.role"] = "player"
+        def destination(*_, **__):
+            if open_role["recording.popup.role"] != "player":
+                raise RuntimeError("closed model has no role")
+            return b"owned"
+        with patch.object(place, "focus_option", side_effect=focus), \
+                patch.object(place, "placement_target", side_effect=destination), \
+                patch.object(place, "menu", return_value={}), \
+                patch.object(place, "write_picker", return_value=(b"edited", [])):
+            self.assertEqual(place.edit(ctx, "mine", "saves/start.json", 1), (b"edited", []))
+        self.assertEqual([call.args[0] for call in ctx.press.call_args_list], ["down", "a"])
+
+    def test_picker_uses_active_placement_seat_and_checks_the_current_macro(self):
+        ctx = Mock()
+        for seat, active, allowed in (("p1", "mine", True), ("cpu", "mine", False), ("p1", "other", False)):
+            state = {"recording.popup.role": "", "place.phase":"pages","place.page":"spot","place.edit":seat}
+            with self.subTest(seat=seat, active=active), \
+                    patch.object(place, "menu", return_value=state), \
+                    patch.object(place, "index", return_value={"active":{"player":active}}), \
+                    patch.object(place, "macros", return_value={"mine":{"start_save":"start"}}), \
+                    patch.object(place, "owned_bytes", side_effect=[b'{"start_save":"start"}',b"start"]), \
+                    patch.object(place.batch, "originals", return_value={}), patch.object(place, "file_bytes", return_value=None):
+                if allowed:
+                    self.assertEqual(place.placement_target(ctx, "mine", "saves/start.json", picker=True), b"start")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        place.placement_target(ctx, "mine", "saves/start.json", picker=True)
+
     def test_each_picker_step_moves_only_selected_p1_one_unit(self):
         first = {"place.p1": "on -50 24.119 standard 0", "place.cpu":"on 40 24.129 standard 0"}
         for direction in (-1, 1):

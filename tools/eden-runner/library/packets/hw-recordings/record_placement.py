@@ -153,10 +153,16 @@ def replay(ctx, saved, cue, name):
     return {"reset": initial, "play": observed}
 
 
-def placement_target(ctx, key, start_path):
+def placement_target(ctx, key, start_path, *, picker=False):
     # The native action opens the popup role's active macro, by ID, even from the full menu.
-    if menu(ctx)["recording.popup.role"] != "player" or index(ctx)["active"].get("player") != key:
-        raise RuntimeError("The active player recording or pop-up role differs from the placement fixture")
+    state = menu(ctx)
+    if picker:
+        if (state["place.phase"], state["place.page"], state["place.edit"]) != ("pages", "spot", "p1"):
+            raise RuntimeError("The native picker is not editing the P1 spot")
+    elif state["recording.popup.role"] != "player":
+        raise RuntimeError("The open recording menu does not own the player role")
+    if index(ctx)["active"].get("player") != key:
+        raise RuntimeError("The active player recording differs from the placement fixture")
     macro = json.loads(owned_bytes(ctx, f"macros/{key}.json"))
     linked = macro.get("start_save")
     if not linked or start_path != f"saves/{linked}.json" or not macro.get("start_save_on", True):
@@ -171,10 +177,17 @@ def placement_target(ctx, key, start_path):
 
 
 def edit(ctx, key, start_path, direction, steps=5, *, surface_y=False):
-    original = placement_target(ctx, key, start_path)
     focus_option(ctx, "fighter_prompt")
-    ctx.press("down", 88)
-    menu(ctx, row="Change placement")
+    try:
+        ctx.press("down", 88)
+        menu(ctx, row="Change placement")
+        original = placement_target(ctx, key, start_path)
+    except Exception as error:
+        try:
+            routes.tr_close(ctx)
+        except Exception as cleanup_error:
+            error.add_note(f"Closing the recording menu: {cleanup_error}")
+        raise
     ctx.press("a", 88)
     menu(ctx, **{"place.page": "ask", "place.edit": "p1"})
     try:
@@ -216,7 +229,7 @@ def write_picker(ctx, key, start_path, original, direction, steps, surface_y):
         check_step(snap, after, direction)
         snap = after
         points.append(snap["place.p1"])
-    if placement_target(ctx, key, start_path) != original:
+    if placement_target(ctx, key, start_path, picker=True) != original:
         raise RuntimeError("Linked Save changed while the picker was open")
     # Retain exact pre-write bytes separately from the game profile and terminal ownership journal.
     archive = Path(ctx.row_dir) / ("placement-before-" + hashlib.sha256(original).hexdigest() + ".json")
