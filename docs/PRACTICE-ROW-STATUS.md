@@ -162,7 +162,13 @@ Packet `hw-recordings` · 11 rows and one optional hot-list check
 
 ## Solo room admission and return
 
-The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Waiting was never established. The four dependent rows (`solo-room-speed`, `solo-room-items`, `solo-room-panel` and `solo-room-return`) received no gameplay verdict.
+The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Those two boots ended before Waiting.
+
+The first follow-up reached top-level Main, Local Wireless and a single-host Waiting room. `solo-room-entry` passed. The old `solo-room-speed` check still required the fighter-manager values from the loading phase after the room had settled. The bridge returned 85 replies in 14.47 seconds, showing the same Waiting host with one member, no join request, and a live practice CPU. The final request timed out. The runner stopped before any speed change.
+
+The settled-room follow-up on Yoga used TrainingRooms v0.5.3 and playbook `66dd777a`. Entry and Speed passed from native reads and reviewed pictures. The six Game speed cues in `solo-room-five-game-speeds-1080p-capture.mp4` show x1, 2/3, 1/2, 1/4, 1 Frame and restored x1 in one Waiting room. Practice CPU callbacks were 60.31, 40.67, 30.42, 15.07, 0 and 61.41 per second. Eden reported median game FPS of 59.97 and 59.99 in the two x1 windows. The native MP4 captured at 60.00 FPS with zero drops, and no compiler was observed during the timed speed windows.
+
+`solo-room-items` enabled Lobby Items and confirmed the saved On setting. All 87 native item-manager samples in the 65-second window were empty. The runner restored Off and stopped before the partner panel, the motion and Leave dependency, and the return to Training. The earlier graded motion and Leave result remains in the console row table.
 
 On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
 
