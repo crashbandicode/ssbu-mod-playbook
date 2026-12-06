@@ -120,6 +120,13 @@
       "row": "recording-missing-start",
       "coverage": "After its linked start save is deleted, the recording plays at the current position and explains why.",
       "review": "The runner checks the exact missing-save notice, the active player recording and fenced positions before, during and after playback."
+    },
+    {
+      "procedure": "#30",
+      "row": "recording-hot-five",
+      "coverage": "Promote Macro 1 into a full hot five. Check both active roles, complete insertion and eviction, unchanged native focus and recording-index bytes after Y, and restoration of active roles.",
+      "review": "In recording-hot-five read the cold name at cold-recording-before-use. At new-first-row-before-y and same-first-row-after-y confirm the same name is first, the other four retain order and Y creates no pin or new sort. Compare the order with recording-hot-proof.json. Submit the original film basename and actual cue time with record-read.",
+      "remaining": "Read the visible name and separator at the three cues in the original movie. The plain-popup provider publishes its focus index and count."
     }
   ]
 }
