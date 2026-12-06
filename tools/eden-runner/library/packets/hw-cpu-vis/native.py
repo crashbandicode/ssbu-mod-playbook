@@ -190,15 +190,19 @@ def held(ctx, *buttons, until=3500):
             raise RuntimeError(f"could not confirm chord release: {failures}")
 
 
-def speed_popup(ctx, label, prior=None):
+def speed_choice(block):
+    return block["values"].get("notice.body", "").strip("\ue07b\ue07c\ue20b\ue20c<> \t")
+
+
+def speed_popup(ctx, label, prior=None, *, boot=None):
     def accept(block):
         values = block["values"]
         header = values.get("notice.header", "")
-        choice = values.get("notice.body", "").strip("\ue07b\ue07c \t")
+        choice = speed_choice(block)
         current = prior is None or (block["boot"] == prior["boot"] and block["rev"] > prior["rev"])
         labels = label if isinstance(label, tuple) else (label,)
         expected = header != "Game speed" if label is None else header == "Game speed" and choice in labels
-        return (not block["filtered"] and current and expected
+        return (not block["filtered"] and current and expected and boot in (None, block["boot"])
                 and values.get("scene") == "training" and values.get("open") == "0"), str(values)
 
     block, _ = ctx.runner._state_block(ctx.on, "tr.menu", 3, accept, ask_every=.12)
@@ -224,6 +228,7 @@ def speed_sample(ctx, boot):
 
 
 SPEED_LABELS = ("1 Frame", "1/4", "1/2", "2/3", "x1", "x1.5")
+SPEED_RATE_TOLERANCE = .08
 
 
 def speed_chord(ctx):
@@ -232,18 +237,20 @@ def speed_chord(ctx):
     return held(ctx, "r", "up", until=9000)
 
 
-def select_speed(ctx, initial, target, on_open=None):
+def select_speed(ctx, initial, target, on_open=None, *, boot=None):
+    # A read-only probe and every same-boot continuation start at a closed popup.
+    before = speed_popup(ctx, None, boot=boot) if boot is not None or target is None else None
     with speed_chord(ctx):
         time.sleep(.24)
-        opened = current = speed_popup(ctx, initial)
-        start = SPEED_LABELS.index(current["values"]["notice.body"].strip("\ue07b\ue07c \t"))
-        end = SPEED_LABELS.index(target)
+        opened = current = speed_popup(ctx, initial, before)
         if on_open:
             on_open()
-        step = 1 if end > start else -1
-        for index in range(start + step, end + step, step):
-            ctx.press("right" if step == 1 else "left", 108)
-            current = speed_popup(ctx, SPEED_LABELS[index], current)
+        if target is not None:
+            start, end = SPEED_LABELS.index(speed_choice(current)), SPEED_LABELS.index(target)
+            step = 1 if end > start else -1
+            for index in range(start + step, end + step, step):
+                ctx.press("right" if step == 1 else "left", 108)
+                current = speed_popup(ctx, SPEED_LABELS[index], current)
     return opened, current, speed_popup(ctx, None, current)
 
 
@@ -255,11 +262,20 @@ def normal_speed(ctx, *, restore=False):
 def speed(ctx, direction, expected, *, on_open=None):
     initial, target = {("left", .25): ("x1", "1/4"), ("right", 1): ("1/4", "x1")}[direction, expected]
     opened, selected, closed = select_speed(ctx, initial, target, on_open)
+    actual = measure_speed(ctx, closed["boot"])
+    actual["ratio"] = actual["fps"] / 60
+    require(abs(actual["ratio"] - expected) < SPEED_RATE_TOLERANCE,
+            f"native logic rate did not match {expected}: {actual}")
+    return {**actual, "opened": opened, "selected": selected, "closed": closed}
+
+
+def measure_speed(ctx, boot):
+    """Measure native CPU cadence with the popup closed."""
     # The bridge update ring ticks at engine rate, including updates in a slow game frame.
     # The CPU callback counter reflects the gameplay cadence once the popup has closed.
-    before = speed_sample(ctx, closed["boot"])
+    before = speed_sample(ctx, boot)
     time.sleep(2.2)
-    after = speed_sample(ctx, closed["boot"])
+    after = speed_sample(ctx, boot)
     require(after["practice"]["rev"] > before["practice"]["rev"]
             and all(after["positions"][entry]["kind"] == before["positions"][entry]["kind"] for entry in (0, 1)),
             "speed check lost its original live fighter roles")
@@ -267,9 +283,7 @@ def speed(ctx, direction, expected, *, on_open=None):
     ms = after["wall"] - before["wall"]
     require(frames > 0 and ms > 0, "no measured continuous native game progression")
     fps = frames * 1000 / ms
-    actual = {"fps": fps, "ratio": fps / 60, "frames": frames, "ms": ms}
-    require(abs(actual["ratio"] - expected) < .08, f"native logic rate did not match {expected}: {actual}")
-    return {**actual, "opened": opened, "selected": selected, "closed": closed, "start": before, "end": after}
+    return {"fps": fps, "frames": frames, "ms": ms, "start": before, "end": after}
 
 
 @contextmanager
