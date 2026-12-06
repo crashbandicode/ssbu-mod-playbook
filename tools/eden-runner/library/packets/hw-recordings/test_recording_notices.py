@@ -30,14 +30,14 @@ class RecordingNotices(unittest.TestCase):
         sha = hashlib.sha256(data).hexdigest()
         with patch.object(rows.batch, "originals", return_value={}), \
                 patch.object(rows.batch, "shared_owners", return_value={name: sha}), \
-                patch.object(rows, "file_bytes", return_value=data):
-            self.assertEqual(rows.owned_bytes(None, name), data)
+                patch.object(rows.batch, "file_bytes", return_value=data):
+            self.assertEqual(rows.batch.owned_bytes(None, name), data)
             with patch.object(rows.batch, "originals", return_value={name: sha}):
                 with self.assertRaisesRegex(RuntimeError, "owned"):
-                    rows.owned_bytes(None, name)
-            with patch.object(rows, "file_bytes", return_value=b"other"):
+                    rows.batch.owned_bytes(None, name)
+            with patch.object(rows.batch, "file_bytes", return_value=b"other"):
                 with self.assertRaisesRegex(RuntimeError, "hash"):
-                    rows.owned_bytes(None, name)
+                    rows.batch.owned_bytes(None, name)
 
     def test_wrong_open_file_cannot_authorize_delete(self):
         ctx = Mock()
@@ -64,7 +64,7 @@ class RecordingNotices(unittest.TestCase):
                                      "open_save":{}, "save_names":{"start":"My start", "other":"Private"},
                                      "menu":{}, "at":{}, "file_bytes":backup, "restore_binding":None}.items():
                     mocks.enter_context(patch.object(rows, name, return_value=result))
-                mocks.enter_context(patch.object(rows, "owned_bytes", side_effect=lambda ctx, path: paths[path]))
+                mocks.enter_context(patch.object(rows.batch, "owned_bytes", side_effect=lambda ctx, path: paths[path]))
                 mocks.enter_context(patch.object(rows.routes, "tr_close"))
                 mocks.enter_context(patch.object(rows.batch, "originals", return_value={}))
                 mocks.enter_context(patch.object(rows.batch, "shared_owners", return_value=owners))

@@ -37,16 +37,6 @@ def same_place(before, after):
             raise RuntimeError(f"Stationary playback changed seat {seat} position: {a} to {b}")
 
 
-def owned_bytes(ctx, name):
-    expected = batch.shared_owners(ctx).get(name)
-    if not expected or name in batch.originals(ctx):
-        raise RuntimeError(f"Expected a run-owned file: {name}")
-    data = file_bytes(ctx, name)
-    if hashlib.sha256(data).hexdigest() != expected:
-        raise RuntimeError(f"Owned file hash changed before the pad action: {name}")
-    return data
-
-
 def first_reminder(ctx):
     training(ctx)
     original_role = None
@@ -210,10 +200,10 @@ def missing_start(ctx):
     if index(ctx)["active"]["player"] != key:
         raise RuntimeError(f"The owned stationary take {key} is not active on Player")
     path = f"macros/{key}.json"
-    recording = owned_bytes(ctx, path)
+    recording = batch.owned_bytes(ctx, path)
     start = json.loads(recording)["start_save"]
     start_path = f"saves/{start}.json"
-    original = owned_bytes(ctx, start_path)
+    original = batch.owned_bytes(ctx, start_path)
     saved = json.loads(original)
     # Retain the native bytes before intentional Delete even if this row subsequently fails.
     archive = Path(ctx.row_dir) / "deleted-start-save.json"
@@ -236,30 +226,36 @@ def missing_start(ctx):
             or start == (prior.get("drill") or {}).get("id")):
         raise RuntimeError("The save ID is also selected as a macro, playback slot or drill")
     previous_loop = prior["loop"]["player"]
+    delete_dispatched = False
     try:
         loop(ctx, "player", 1)
         with take(ctx, "recording-missing-start", 65) as cue:
             open_save(ctx, names, start)
             bind_open_save(ctx, start)
             cue("delete-owned-start")
-            menu(ctx, **{"open": "1", "list": "recording/file", "list.count": "5", "list.index": "0", "list.value": "On"})
-            at(ctx, "recording/file", 4)
-            delete = menu(ctx, **{"open": "1", "list": "recording/file", "list.index": "4", "list.count": "5"})
-            if owned_bytes(ctx, start_path) != original:
+            if batch.owned_bytes(ctx, start_path) != original:
                 raise RuntimeError("Owned start changed after archival")
             # Store::delete also removes this sidecar. It must be absent before Delete.
             if start_path + ".bak" in batch.originals(ctx) or file_bytes(ctx, start_path + ".bak", missing=True) is not None:
                 raise RuntimeError("Start save has a backup outside the planned deletion")
             if index(ctx).get("bound_save") != start:
                 raise RuntimeError("The witnessed binding changed before Delete")
+            # Re-read Bind on the actual open file after the bridge transfers. The
+            # persisted binding alone can still name the donor while another file is open.
+            menu(ctx, **{"open": "1", "list": "recording/file", "list.count": "5", "list.index": "0", "list.value": "On"})
+            delete = at(ctx, "recording/file", 4)
             save(ctx, "delete-target", {"macro": key, "bound_save": start, "file": start_path,
                                        "sha256": hashlib.sha256(original).hexdigest(), "menu": delete})
+            menu(ctx, **{"open": "1", "list": "recording/file", "list.index": "4", "list.count": "5"})
+            delete_dispatched = True
             ctx.press("a", 88)
             routes.tr_close(ctx)
-            if file_bytes(ctx, start_path, missing=True) is not None or owned_bytes(ctx, path) != recording:
-                raise RuntimeError("Native Delete did not remove the linked start save while preserving the macro")
-            batch.removed(ctx, "recording-missing-start", start_path, hashlib.sha256(original).hexdigest())
+            if file_bytes(ctx, start_path, missing=True) is not None:
+                raise RuntimeError("Native Delete left the linked start save present")
             del names[start]
+            if batch.owned_bytes(ctx, path) != recording:
+                raise RuntimeError("Native Delete changed the recording macro")
+            batch.removed(ctx, "recording-missing-start", start_path, hashlib.sha256(original).hexdigest())
             remaining = save_names(ctx, removed=start_path)
             if remaining != names:
                 raise RuntimeError("A different save changed during native deletion")
@@ -283,6 +279,10 @@ def missing_start(ctx):
     finally:
         try:
             routes.tr_close(ctx)
+            if delete_dispatched and start in names and file_bytes(ctx, start_path, missing=True) is None:
+                # A lost acknowledgement can leave Delete applied. Use the stopped
+                # menu's current inventory to restore the binding without repeating A.
+                del names[start]
             restore_binding(ctx, names, binding)
         finally:
             loop(ctx, "player", previous_loop)

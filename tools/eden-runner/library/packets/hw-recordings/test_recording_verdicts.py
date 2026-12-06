@@ -78,7 +78,7 @@ class RecordingVerdicts(unittest.TestCase):
         self.replace(playback.batch, "write")
         self.replace(playback.batch, "index_receipt")
         self.replace(playback, "index", return_value={"active": {"player": "p"}})
-        self.replace(playback, "file_bytes", side_effect=lambda ctx, path: b'{"start_save":"start"}' if path.startswith("macros/") else b'{"cpu":{"percent":0}}')
+        self.replace(playback, "load_owned_macro", return_value=({"start_save": "start"}, {"cpu": {"percent": 0}}))
         self.replace(playback, "loop", return_value=1)
         def trace(damages):
             return {"samples": [{"positions": {1: body(damage=n)}} for n in damages]}
@@ -88,6 +88,30 @@ class RecordingVerdicts(unittest.TestCase):
             self.exercise("recording-player-replay", playback.replay)
         sample.side_effect = [trace([3]), trace([0]), trace([0, 3, 3, 5])]
         self.exercise("recording-player-replay", playback.replay)
+
+    def test_replay_refuses_tampered_take_or_start_before_controller_actions(self):
+        from hashlib import sha256
+
+        self.replace(playback, "training")
+        self.replace(playback, "index", return_value={"active": {"player": "p"}})
+        self.replace(playback.batch, "load", return_value={"roles": {"player": "p"}})
+        macro, start = "macros/p.json", "saves/start.json"
+        retained = {macro: b'{"start_save":"start"}', start: b'{"cpu":{"percent":0}}'}
+        files = retained.copy()
+        self.replace(playback.batch, "file_bytes", side_effect=lambda ctx, path: files[path])
+        self.replace(playback.batch, "originals", return_value={})
+        self.replace(playback.batch, "shared_owners",
+                     return_value={path: sha256(raw).hexdigest() for path, raw in retained.items()})
+        loop = self.replace(playback, "loop", side_effect=AssertionError("Controller action before byte verification"))
+        for path in (macro, start):
+            with self.subTest(path=path):
+                files.update(retained)
+                files[path] += b" "  # Same valid JSON and same logical ID, different file bytes.
+                with self.assertRaisesRegex(RuntimeError, "Owned file hash changed"):
+                    playback.replay(self.ctx)
+        loop.assert_not_called()
+        self.ctx.play.assert_not_called()
+        self.ctx.press.assert_not_called()
 
     def test_interruption_requires_airborne_jump_after_impact(self):
         self.film(cpu)
@@ -116,9 +140,9 @@ class RecordingVerdicts(unittest.TestCase):
                              (cpu, "menu"), (cpu, "displaced")):
             self.replace(module, name, return_value={})
         self.replace(cpu, "role_ids", return_value={"player": "p", "cpu": "c"})
-        self.replace(cpu, "file_bytes", side_effect=lambda ctx, path:
-                     b'{"start_save":"start","frames":[{"lstick_x":1}]}' if path.startswith("macros/") else
-                     b'{"player":{"x":0,"y":0},"cpu":{"x":0,"percent":0}}')
+        self.replace(cpu, "load_owned_macro",
+                     return_value=({"start_save": "start", "frames": [{"lstick_x": 1}]},
+                                   {"player": {"x": 0, "y": 0}, "cpu": {"x": 0, "percent": 0}}))
         self.replace(cpu, "pair", side_effect=[{"positions": {0: body(), 1: body(s, x=1)}} for s in (1,39,1,39)])
         joint = self.replace(cpu, "observe_both")
         for second in (0, 39):

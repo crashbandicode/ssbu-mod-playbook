@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import recording_batch as batch
-from hw_recordings import file_bytes, index, menu, pair, save, set_role, take, training
+from hw_recordings import index, menu, pair, save, set_role, take, training
 
 
 def same_f32(left, right):
@@ -109,13 +109,18 @@ def sample_play(ctx, start, cue, stop_at_move=False):
     return {"displaced": before, "samples": samples, "pressed_stop": stop_at_move}
 
 
+def load_owned_macro(ctx, identifier):
+    macro = json.loads(batch.owned_bytes(ctx, f"macros/{identifier}.json"))
+    start = json.loads(batch.owned_bytes(ctx, f"saves/{macro['start_save']}.json"))
+    return macro, start
+
+
 def replay(ctx):
     training(ctx)
     key = batch.load(ctx)["roles"]["player"]
     if index(ctx)["active"]["player"] != key:
         raise RuntimeError(f"Owned player fixture {key} is no longer selected")
-    recording = json.loads(file_bytes(ctx, f"macros/{key}.json"))
-    start = json.loads(file_bytes(ctx, "saves/" + recording["start_save"] + ".json"))
+    _, start = load_owned_macro(ctx, key)
     prior = loop(ctx, "player", 1)
     try:
         with take(ctx, "player-replay", 85) as cue:

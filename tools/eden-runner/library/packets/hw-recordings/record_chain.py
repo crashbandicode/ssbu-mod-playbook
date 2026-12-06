@@ -8,7 +8,7 @@ from pathlib import Path
 import routes
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
-from hw_recordings import file_bytes, index, menu, pair, save, take, training
+from hw_recordings import index, menu, pair, save, take, training
 from record_file import active_row, focus_macro, macros, open_active_control, restore_active, wait_active
 from record_drills import new_name
 from record_playback import displaced, loop, same_f32
@@ -93,7 +93,7 @@ def make(ctx):
     try:
         active(ctx, name)
         with take(ctx, "chain-playback", 60) as cue:
-            original = json.loads(file_bytes(ctx, "saves/" + lib[expected[0]]["start_save"] + ".json"))
+            original = json.loads(batch.owned_bytes(ctx, f"saves/{lib[expected[0]]['start_save']}.json"))
             single = batch.load(ctx)["player_single_damage"]
             before = displaced(ctx, original)
             ctx.play("play-player")

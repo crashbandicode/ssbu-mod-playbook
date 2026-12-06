@@ -10,9 +10,9 @@ from pathlib import Path
 import routes
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
-from hw_recordings import file_bytes, index, menu, pair, save, take, training
+from hw_recordings import index, menu, pair, save, take, training
 from recording_inputs import controls, option
-from record_playback import displaced, loop, same_f32
+from record_playback import displaced, load_owned_macro, loop, same_f32
 
 
 def flags(ctx, key):
@@ -93,8 +93,7 @@ def joint(ctx):
     from record_chain import active, toggle
     from record_file import restore_active
     p1 = selected["player"]
-    macro = json.loads(file_bytes(ctx, f"macros/{p1}.json"))
-    start = json.loads(file_bytes(ctx, "saves/" + macro["start_save"] + ".json"))
+    macro, start = load_owned_macro(ctx, p1)
     pc, cc = loop(ctx, "player", 1), loop(ctx, "cpu", 1)
     prompt = toggle(ctx,"recording","Ask before switching fighter","fighter_prompt",False)
     old_interrupt = option(ctx, "playback_mash", "OFF")

@@ -92,10 +92,17 @@ class FileIdentity(TestCase):
     def test_new_backup_during_film_cue_survives_and_prevents_delete(self):
         self.check_delete(["own", "prior"], binding=None, should_delete=False, late_backup=True)
 
+    def test_refocus_during_file_read_cannot_spend_an_earlier_binding(self):
+        self.check_delete(["own", "prior"], binding="prior", should_delete=False, late_refocus=True)
+
+    def test_delete_with_lost_ack_restores_the_inherited_binding(self):
+        self.check_delete(["own", "prior"], binding="prior", should_delete=True, lost_ack=True)
+
     def test_save_id_shared_with_a_playback_slot_is_refused(self):
         self.check_delete(["own", "prior"], binding=None, should_delete=False, slot="own")
 
-    def check_delete(self, ids, binding, should_delete, refocus=False, slot=None, late_backup=False):
+    def check_delete(self, ids, binding, should_delete, refocus=False, slot=None, late_backup=False,
+                     late_refocus=False, lost_ack=False):
         row = record_notices
         inherited = b'{"name":"apple","player":{}}'
         owned = b'{"name":"Zebra","player":{}}'
@@ -111,29 +118,42 @@ class FileIdentity(TestCase):
         position = {"positions": {i: {"x": i, "y": 0} for i in range(2)}}
         receipts = {}
         with TemporaryDirectory() as directory, ExitStack() as stack:
-            ctx = Mock(row_dir=Path(directory), press=rig.press)
+            def press(button, ms):
+                rig.press(button, ms)
+                if lost_ack and button == "a" and rig.deleted and rig.file is None:
+                    raise RuntimeError("Lost Delete acknowledgement")
+            ctx = Mock(row_dir=Path(directory), press=press)
             def cue(label, **kwargs):
                 if refocus and label == "delete-owned-start":
                     rig.file = "prior"
                 if late_backup and label == "delete-owned-start":
                     files["saves/own.json.bak"] = b"retain this backup"
+            def read_file(ctx, path, missing=False):
+                if late_refocus and path == "saves/own.json.bak":
+                    rig.file = "prior"
+                return files.get(path) if missing else files[path]
             for name, fn in {
                 "training": Mock(), "section": rig.section, "at": rig.at, "menu": rig.menu,
                 "index": lambda ctx: {"hot": {"save": []}, "loop": {"player": 1},
                                       "active": {"player": "take"}, "bound_save": rig.binding, "slots": [slot]},
-                "file_bytes": lambda ctx, path, missing=False: files.get(path) if missing else files[path],
+                "file_bytes": read_file,
                 "take": lambda *args: nullcontext(cue), "loop": Mock(),
                 "pair": lambda ctx: position, "displaced": lambda *args: position,
                 "save": lambda ctx, name, data: receipts.setdefault(name, data),
             }.items():
                 stack.enter_context(patch.object(row, name, fn))
             stack.enter_context(patch.object(row.routes, "tr_close", side_effect=lambda ctx: rig.section(ctx, 8, 0)))
+            stack.enter_context(patch.object(row.batch, "file_bytes", side_effect=read_file))
             stack.enter_context(patch.object(row.batch, "originals", return_value=original))
             stack.enter_context(patch.object(row.batch, "shared_owners", return_value=hashes))
             stack.enter_context(patch.object(row.batch, "load", return_value={"roles": {"player": "take"}, "files": entries}))
             stack.enter_context(patch.object(row.batch, "removed"))
             if should_delete:
-                row.missing_start(ctx)
+                if lost_ack:
+                    with self.assertRaisesRegex(RuntimeError, "Lost Delete acknowledgement"):
+                        row.missing_start(ctx)
+                else:
+                    row.missing_start(ctx)
                 self.assertEqual(rig.deleted, ["own"])
                 self.assertEqual(receipts["delete-target"]["bound_save"], "own")
                 self.assertNotIn("saves/own.json", files)
@@ -141,7 +161,7 @@ class FileIdentity(TestCase):
                 error = "intended save"
                 if slot:
                     error = "also selected"
-                if refocus:
+                if refocus or late_refocus:
                     error = "Native list.value"
                 if late_backup:
                     error = "backup"

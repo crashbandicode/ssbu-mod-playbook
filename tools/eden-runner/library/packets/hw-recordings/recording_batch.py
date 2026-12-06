@@ -141,3 +141,13 @@ def index_receipt(ctx, label):
 def originals(ctx):
     session = directory(ctx) / "parity-session.json"
     return json.loads(session.read_bytes())["file_inventory"]
+
+
+def owned_bytes(ctx, name):
+    expected = shared_owners(ctx).get(name)
+    if not expected or name in originals(ctx):
+        raise RuntimeError(f"Expected a run-owned file: {name}")
+    data = file_bytes(ctx, name)
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise RuntimeError(f"Owned file hash changed before the pad action: {name}")
+    return data
