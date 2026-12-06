@@ -453,8 +453,9 @@ def return_from_stage_picker(ctx, owner, data):
     routes.remember(ctx, stage_id=0)
 
 
-def room_return(ctx, resume_stage=False):
-    prior = common.read_prior(ctx, "solo-room-motion", "solo-room")
+def room_return(ctx, resume_stage=False, separate_leave=False):
+    row, receipt = ("solo-room-leave", "solo-room-departure") if separate_leave else ("solo-room-motion", "solo-room")
+    prior = common.read_prior(ctx, row, receipt)
     owner = prior["entered"]["identity"]["boot"]
     data = {}
     with common.take(ctx, "same-boot-main-to-ordinary-training", data, cap=240) as cue:
@@ -489,4 +490,4 @@ def room_return(ctx, resume_stage=False):
                                                     for role, kind in want.items())),
             fresh=("scene", "fighters"), cap=10)
         data["training_still"] = common.still(ctx, "returned-native-training-idle")
-    return data
+    return common.save(ctx, "solo-room-return", data) if separate_leave else data
