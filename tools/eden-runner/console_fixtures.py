@@ -1,5 +1,6 @@
 """DBI SD-only checkout for a physical console session. Baselines live on the host."""
 import hashlib
+from io import BytesIO
 import re
 import json
 from pathlib import Path, PurePosixPath
@@ -284,7 +285,28 @@ def declared_path(name):
     return name
 
 
+def layout_recency(document):
+    """Fingerprint every course field apart from the native unsigned use timestamp."""
+    used = document["used"]
+    if type(used) is not int or not 0 <= used < 1 << 64:
+        raise ValueError("invalid native Layout use timestamp")
+    content = {key: value for key, value in document.items() if key != "used"}
+    canonical = json.dumps(content, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return {"used": used, "content_sha256": hashlib.sha256(canonical).hexdigest()}
+
+
+def read_layout(raw):
+    def fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate native Layout field")
+        return result
+    return json.loads(raw, object_pairs_hook=fields)
+
+
 def terminal_claim_kind(name):
+    if re.fullmatch(r"layouts/[^/]+\.json", name):
+        return "Layout"
     if re.fullmatch(r"saves/[^/]+\.json", name):
         return "Save"
     if re.fullmatch(r"(?:macros/[^/]+\.(?:json|pos)|(?:combos|sequences)/[^/]+\.json)", name):
@@ -331,7 +353,7 @@ def protect_collision(boot_directory, relative, observed_sha):
         atomic_json(Path(boot_directory) / COLLISION_JOURNAL, collisions)
 
 
-def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None):
+def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None, pending_loads=None):
     """Return a stopped, exclusively claimed fixture to its pre-title baseline."""
     from tempfile import TemporaryDirectory
 
@@ -373,18 +395,40 @@ def restore(ftp, out, declared=(), *, claimed_files=None, collisions=None):
         kind = terminal_claim_kind(name)
         if name in original or kind is None:
             continue
+        # An admitted Load can have advanced an owned Layout since the last row or cold preclose.
+        if kind == "Layout" and name in claims:
+            continue
         digest = entry["sha256"]
         if claims.get(name, digest) != digest or preclose.get(name, digest) != digest:
             raise RuntimeError(f"inconsistent claimed {kind} digest: {name}")
         claims[name] = digest
 
     removing = {op["path"] for op in journal if op["operation"] == "removing"}
+    accepted_loads = {(op["path"], op["before"]): op["after"] for op in journal
+                      if op["operation"] == "qualified-layout-load"}
     for relative, digest in claims.items():
         if relative in original:
             continue
         kind = terminal_claim_kind(relative)
+        pending = (pending_loads or {}).get(relative)
+        if kind == "Layout" and pending and pending["before"] == digest:
+            if relative in current and current[relative]["sha256"] != digest:
+                raw = BytesIO()
+                closed = retrieve(ftp, relative, current[relative]["bytes"], raw)
+                recency = layout_recency(read_layout(raw.getvalue()))
+                if (closed != current[relative]["sha256"] or recency["used"] <= pending["used"]
+                        or recency["content_sha256"] != pending["content_sha256"]):
+                    raise RuntimeError("closed file differs from claimed Layout content: " + relative)
+                mark("qualified-layout-load", relative, before=digest, after=closed)
+                claims[relative] = digest = closed
+            elif relative in removing:
+                claims[relative] = digest = accepted_loads.get((relative, digest), digest)
         if relative in current and current[relative]["sha256"] != digest:
             raise RuntimeError(f"closed file differs from claimed {kind} digest: {relative}")
+        if (kind == "Layout" and relative not in current and relative not in removing
+                and not (pending and pending["before"] == digest
+                         and current.get(relative + ".bak", {}).get("sha256") == digest)):
+            raise RuntimeError("closed file is missing for claimed Layout digest: " + relative)
         if kind == "recording" and relative not in current and relative not in removing:
             raise RuntimeError(f"closed file is missing for claimed {kind} digest: {relative}")
 

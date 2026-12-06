@@ -497,11 +497,13 @@ class Console:
             raise RuntimeError("fixture footprint has no owned first boot directory")
         boots = [path for path in first.glob("boot-*")
                  if re.fullmatch(r"boot-[1-9][0-9]*", path.name) and path.is_dir() and path.resolve() == path]
+        boots.sort(key=lambda path: int(path.name.removeprefix("boot-")))
         declared = console_rows.terminal_footprint(self.baseline, first, *boots)
         claims = console_rows.terminal_file_claims(first, *boots)
         collisions = fixtures.terminal_collisions(first, *boots)
         with self.sd() as ftp:
-            fixtures.restore(ftp, self.baseline, declared, claimed_files=claims, collisions=collisions)
+            fixtures.restore(ftp, self.baseline, declared, claimed_files=claims, collisions=collisions,
+                             pending_loads=console_rows.terminal_layout_loads(first, *boots))
 
     def recover(self):
         if self.done("released"):

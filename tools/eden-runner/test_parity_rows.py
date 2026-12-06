@@ -348,6 +348,51 @@ class ParityRows(unittest.TestCase):
         self.assertEqual((archive / tmp.name).read_bytes(), partial)
         self.assertEqual((archive / bak.name).read_bytes(), old)
 
+    def test_stopped_layout_load_restores_only_exact_owned_bytes_or_its_dispatched_recency(self):
+        from console_fixtures import checkout, inventory, restore
+        from console_rows import terminal_file_claims, terminal_footprint, terminal_layout_loads
+        from eden_checkout import ProfileFiles
+
+        target = "layouts/layout-1-battlefield.json"
+        layout = {"stage": 0, "used": 4, "targets": [1, 2], "name": "Layout 1 · Battlefield"}
+        before = json.dumps(layout).encode()
+        for case in ("unarmed", "wrong-targets", "changed-type", "unchanged-clock", "valid", "exact"):
+            with self.subTest(case=case), TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.ctx.runner.session_checks.directory = root
+                disk = ProfileFiles(root / "sd", allow_missing=True)
+                baseline = root / "checkout"
+                original = checkout(disk, baseline, before_launch=True)
+                file = disk.root / target
+                file.parent.mkdir(parents=True)
+                course_io.mark(self.ctx, target, course_io.digest(before))
+                if case != "unarmed":
+                    course_io.arm_layout_load(self.ctx, target, before)
+                updated = {**layout, "used": 5}
+                if case == "wrong-targets":
+                    updated["targets"] = [2, 1]
+                if case == "changed-type":
+                    updated["targets"] = [True, 2]
+                if case == "unchanged-clock":
+                    updated["used"] = 4
+                actual = before if case == "exact" else json.dumps(updated, indent=2).encode()
+                file.write_bytes(actual)
+
+                def finish():
+                    restore(disk, baseline, terminal_footprint(baseline, root),
+                            claimed_files=terminal_file_claims(root), pending_loads=terminal_layout_loads(root))
+                if case in ("valid", "exact"):
+                    finish()
+                    finish()  # recover after archival and removal without a live bridge
+                    self.assertEqual(inventory(disk), original)
+                    self.assertEqual((baseline / "terminal-removed" / target).read_bytes(), actual)
+                else:
+                    closed = inventory(disk)
+                    with self.assertRaisesRegex(RuntimeError, "claimed Layout"):
+                        finish()
+                    self.assertEqual(inventory(disk), closed)
+                    self.assertFalse((baseline / "terminal-removed").exists())
+
     def test_dispatched_layout_write_leaves_partial_companions_for_checkout(self):
         path = "layouts/layout-1-battlefield.json"
         previous = {"name": "Layout 1 · Battlefield", "stage": 0, "used": 1}
@@ -568,11 +613,13 @@ class ParityRows(unittest.TestCase):
                 ("load", False, True, False, ["down", "a"]),
                 ("refocused", True, True, False, ["down", "a"]),
                 ("late-sidecar", True, True, False, ["down", "a"]),
+                ("late-primary", True, True, False, ["down", "a"]),
+                ("missing-primary", True, True, False, ["down", "a"]),
                 ("load", True, True, True, []),
                 ("load", True, True, False, ["down", "a", "a"])):
             with self.subTest(candidate=candidate, available=available, fresh=fresh, duplicate=duplicate):
                 tap = Mock()
-                source = refs["load" if candidate in ("refocused", "late-sidecar") else candidate]
+                source = refs["load" if candidate in ("refocused", "late-sidecar", "late-primary", "missing-primary") else candidate]
                 shot = source["reference"]
                 self.ctx.runner._still_record = Mock(return_value={**source, "status": "fresh", "boot": "same",
                                                                   "frame": 12 if fresh else 10})
@@ -588,8 +635,11 @@ class ParityRows(unittest.TestCase):
                     late = dict(zip(companions, (b"new temporary", b"new backup"), strict=True))
                 companion_reads = {path: iter((None, late.get(path))) for path in companions}
 
+                changed = json.dumps({**layout, "targets": ["replacement"]}).encode()
+                primary = iter((raw, changed if candidate == "late-primary" else
+                                None if candidate == "missing-primary" else raw))
                 def read(ctx, path, **kwargs):
-                    return raw if path == target else next(companion_reads[path])
+                    return next(primary) if path == target else next(companion_reads[path])
 
                 with patch.object(course_io, "ledger", return_value={target: sha}), \
                      patch.object(course_io, "file_bytes", side_effect=read), \
@@ -606,6 +656,11 @@ class ParityRows(unittest.TestCase):
                     if expected == ["down", "a", "a"]:
                         select()
                         accept.assert_called_once_with(self.ctx, target, layout)
+                    elif candidate in ("late-primary", "missing-primary"):
+                        with self.assertRaisesRegex(RuntimeError, "last accepted checksum"):
+                            select()
+                        late[target] = changed if candidate == "late-primary" else None
+                        accept.assert_not_called()
                     elif candidate == "late-sidecar":
                         with self.assertRaisesRegex(RuntimeError, "transaction path already exists"):
                             select()
@@ -615,7 +670,8 @@ class ParityRows(unittest.TestCase):
                             select()
                         accept.assert_not_called()
                 self.assertEqual([call.args for call in protect.call_args_list],
-                                 [(self.ctx.row_dir, path, course_io.digest(body)) for path, body in late.items()])
+                                 [(self.ctx.row_dir, path, course_io.digest(body) if body is not None else None)
+                                  for path, body in late.items()])
                 self.assertEqual([sent.args[0] for sent in tap.call_args_list], expected)
 
     def test_eden_packet_imports_without_a_usb_driver(self):

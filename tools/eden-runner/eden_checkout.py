@@ -220,8 +220,9 @@ def restore_private(run, session, instance, *, stopped):
             snapshot = Path(temp) / "terminal"
             fixtures.checkout(disk, snapshot)
             snapshot.rename(preserved)
-    from console_rows import terminal_footprint, terminal_file_claims
+    from console_rows import terminal_footprint, terminal_file_claims, terminal_layout_loads
     fixtures.restore(disk, data, terminal_footprint(data, run), claimed_files=terminal_file_claims(run),
+                     pending_loads=terminal_layout_loads(run),
                      collisions=fixtures.terminal_collisions(run))
     if old.get("root_absent") and disk.root.exists():
         disk.root.rmdir()  # Only an empty directory can return to its original absence.

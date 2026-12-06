@@ -70,6 +70,13 @@ def terminal_file_claims(*directories):
         for name, digest in read(directory / "parity-owned-files.json", {}).items():
             if kind := files.terminal_claim_kind(name):
                 collect(name, digest, kind)
+        for name, digest in read(directory / "parity-course-cleanup.json", {}).items():
+            if digest == "pending-native-save":
+                continue
+            if files.terminal_claim_kind(name) != "Layout" or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise RuntimeError("invalid claimed Layout digest: " + name)
+            # Each verified cold boot inherits the last course receipt and can legitimately advance it.
+            claims[files.declared_path(name)] = digest
         batch = read(directory / "recording-footprint.json", {}).get("files", {})
         for name, entry in batch.items():
             # A Save can be rewritten or deleted. Retain its latest parity receipt.
@@ -78,6 +85,13 @@ def terminal_file_claims(*directories):
                     and entry.get("state") == "created" and entry.get("restore") == "remove-owned"):
                 collect(name, entry.get("preclose_sha"), "recording")
     return claims
+
+
+def terminal_layout_loads(*directories):
+    loads = {}
+    for directory in directories:
+        loads.update(read(Path(directory) / "pending-layout-loads.json", {}))
+    return loads
 
 
 def native_owned(directory):

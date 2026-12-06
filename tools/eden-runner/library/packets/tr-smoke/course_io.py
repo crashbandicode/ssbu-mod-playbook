@@ -261,6 +261,22 @@ def prepare_save(ctx, stage=0, *, expected=None):
     return name
 
 
+def confirmed_layout(ctx, path, expected):
+    raw = file_bytes(ctx, path, missing_ok=True)
+    actual = digest(raw) if raw is not None else None
+    if actual != expected:
+        console_fixtures.protect_collision(routes.fixture_directory(ctx), path, actual)
+        raise RuntimeError("Run-owned course differs from its last accepted checksum: " + path)
+    return raw
+
+
+def arm_layout_load(ctx, path, raw):
+    journal = routes.fixture_directory(ctx) / "pending-layout-loads.json"
+    loads = json.loads(journal.read_bytes()) if journal.exists() else {}
+    loads[path] = {"before": digest(raw), **console_fixtures.layout_recency(console_fixtures.read_layout(raw))}
+    physical_bridge.atomic_json(journal, loads)
+
+
 def prepare_load(ctx, path):
     _, inherited = layout_baseline(ctx)
     if (not re.fullmatch(r"[0-9a-f]{64}", ledger(ctx).get(path, ""))
@@ -305,9 +321,11 @@ def accept_used(ctx, path, previous):
     until = time.monotonic()+8
     while time.monotonic() < until:
         raw = file_bytes(ctx, path)
-        new = json.loads(raw)
-        if new["used"] > previous["used"]:
-            if {**previous, "used":new["used"]} != new:
+        new = console_fixtures.read_layout(raw)
+        current = console_fixtures.layout_recency(new)
+        before = console_fixtures.layout_recency(previous)
+        if current["used"] > before["used"]:
+            if before["content_sha256"] != current["content_sha256"]:
                 raise RuntimeError("Native Load changed course content")
             require_absent(ctx, companions(path), after_dispatch=True)
             mark(ctx, path, digest(raw))

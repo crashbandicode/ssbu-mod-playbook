@@ -85,10 +85,8 @@ def select_owned_course(ctx, saved, data, cue, *, stage, scene, open_layouts, ob
     owned = course_io.ledger(ctx).get(target)
     if owned is None:
         raise RuntimeError("Expected a run-owned native course")
-    raw = course_io.file_bytes(ctx, target)
-    current = json.loads(raw)
-    if course_io.digest(raw) != owned:
-        raise RuntimeError("Run-owned course differs from its last accepted checksum")
+    raw = course_io.confirmed_layout(ctx, target, owned)
+    current = course_io.console_fixtures.read_layout(raw)
     original = saved["layout"]
     if (current["stage"] != stage or current["used"] < original["used"]
             or current != {**original, "used": current["used"]}
@@ -123,6 +121,7 @@ def select_owned_course(ctx, saved, data, cue, *, stage, scene, open_layouts, ob
     witness = layout_load_witness(ctx, data["load_action_still"], action, name, scene)
     # The second A can write recency. Record any newly observed companion before it.
     course_io.require_absent(ctx, course_io.companions(target))
+    raw = course_io.confirmed_layout(ctx, target, owned)
     latest = observe_layouts()
     before, after = action["values"], latest["values"]
     if (latest["boot"] != witness["boot"] or int(latest["frame"]) < witness["frame"]
@@ -132,5 +131,6 @@ def select_owned_course(ctx, saved, data, cue, *, stage, scene, open_layouts, ob
         raise UnconfirmedBridgeState("layouts.load-focus", "The native Layouts focus changed during its picture")
     data["load_focus"] = witness
     ctx.check_stop()
+    course_io.arm_layout_load(ctx, target, raw)
     tap("a")
     data["loaded"] = course_io.accept_used(ctx, target, current)
