@@ -128,17 +128,41 @@
   },
   "rows": [
     {
+      "id": "first-training-welcome",
+      "variant_of": "recordings-training",
+      "on": "offline",
+      "role": "test",
+      "start": "admitted",
+      "end": "tutorial-observed",
+      "on_failure": "stop",
+      "budget_min": 16,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_intro.py:welcome",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
       "id": "recordings-training",
       "on": "offline",
       "role": "setup",
-      "start": "admitted",
+      "start": "tutorial-observed",
       "end": "battlefield-training",
       "on_failure": "stop",
       "budget_min": 15,
       "reads": [],
       "steps": [
         {
-          "run": "routes:parity_training",
+          "run": "record_intro.py:recording_admission",
           "check": true
         },
         {
@@ -662,6 +686,41 @@
       "steps": [
         {
           "run": "record_connections.py:drill_footer",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-fighter-choices",
+      "on": "offline",
+      "role": "test",
+      "start": "combo-footer-closed",
+      "end": "drill-fighter-choices-restored",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/kirby-tilt-up-2.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/combo-1.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_fighter_choices.py:fighter_choices",
           "check": true
         }
       ],

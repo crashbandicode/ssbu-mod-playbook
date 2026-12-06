@@ -144,6 +144,20 @@
       "row": "recording-drill-footer",
       "coverage": "The drill footer identifies the recorded fighter and shows the entire focused link.",
       "review": "Compare both focused files and read the complete events and drift for the Kirby link."
+    },
+    {
+      "procedure": "#47",
+      "row": "recording-fighter-choices",
+      "coverage": "Both native Fighter Mismatch answers with Player Swapping Off. Keep preserves both kinds. Switch replaces only P1 with the second file’s recorded fighter. Both combo digests, active roles and restored roster/options are checked.",
+      "review": "In drill-fighter-choices at keep-answer and switch-answer confirm the native question and its highlighted answer; compare the two native-pair cues with the measured identities in drill-fighter-choice-proof.json. Submit the original film name and cue time with record-read.",
+      "remaining": "Flight and signed film read required."
+    },
+    {
+      "procedure": "#65",
+      "row": "first-training-welcome",
+      "coverage": "Fresh absent-settings checkout. Observe the six native first-visit notices in order, the persisted intro_seen flag, and a 30-second same-boot re-entry.",
+      "review": "In first-training-welcome from first-css-start to first-complete read the six plates at notice-1 through notice-6. On return-css-start through return-complete check for any repeated tutorial plate, including intervals between provider samples. Submit the original film and time.",
+      "remaining": "A later cold boot has a distinct identity and requires a separate receipt."
     }
   ]
 }

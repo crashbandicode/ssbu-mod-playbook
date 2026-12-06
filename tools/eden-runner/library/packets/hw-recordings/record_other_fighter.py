@@ -12,7 +12,8 @@ from hw_recordings import file_bytes, index, pair, save, take, training
 from record_connections import (COMBO_1_ID, DRILL_ROW, LABELS, PAGE, calibrated_combo, check_focus,
                                 focus_combo, verify_combo_label)
 from record_drills import change
-from record_mismatch import header
+import fighter_question
+from record_fighter_choices import verify_fighter_choice
 from recording_inputs import contact_setup, controls, temporary_option
 
 
@@ -71,7 +72,7 @@ def restore_fighter(ctx, original, cpu, trial):
 
 def record_index_if_present(ctx):
     if file_bytes(ctx, "recording-index.json", missing=True) is not None:
-        batch.index_receipt(ctx, ROW)
+        batch.index_receipt(ctx, Path(ctx.row_dir).name)
 
 
 def snapshot(io, anchor):
@@ -138,14 +139,19 @@ def read_selection(ctx):
 
 def close_drill_view(ctx, io, anchor):
     before = snapshot(io, anchor)
-    try:
-        header(ctx, "checkout-prompt", True)
-    except RuntimeError:
-        header(ctx, "checkout-no-prompt", False)
-    else:
-        check_focus(before, snapshot(io, anchor))
-        ctx.press("b", 88)
-        header(ctx, "checkout-cancelled-prompt", False)
+    if before.values["open"] == "1":
+        until = time.monotonic() + 8
+        choice, observed, proof = fighter_question.observed(ctx, io, before, until, "checkout-fighter-answer")
+        if choice is None and proof.get("panel"):
+            raise RuntimeError("Cannot dismiss an unidentified native panel during checkout")
+        if choice in ("keep", "switch"):
+            check_focus(observed, snapshot(io, anchor))
+            ctx.press("b", 88)
+            after = snapshot(io, anchor)
+            if after.values["open"] == "1":
+                active, _, _ = fighter_question.observed(ctx, io, after, until, "checkout-answer-cancelled")
+                if active is not None:
+                    raise RuntimeError("The native fighter question still owns the controls after B")
     routes._close_menu(io, time.monotonic() + 20, after=anchor)
 
 
@@ -153,7 +159,7 @@ def qualify_prior_drill(ctx, io, anchor, previous):
     prior = previous.get("drill")
     if prior is None:
         rows = ctx.runner.plan.get("rows", ())
-        if not any(row["id"] == ROW and row["on"] == ctx.on and
+        if not any(row["id"] == Path(ctx.row_dir).name and row["on"] == ctx.on and
                    {"path": "recording-index.json", "restore": "baseline"} in row.get("footprint", ())
                    for row in rows):
             raise RuntimeError("No declared terminal checkout for restoring the original empty drill")
@@ -238,16 +244,10 @@ def exercise(ctx, io, anchor, identifier, combo, selection):
         characters = ("Luigi", cpu["name"])
         reach = calibrate_jab(ctx, characters)
         ready = contact_setup(ctx, characters, face_target=True, measured_reach=reach)
-        header(ctx, "before-foreign-drill", False)
         focused = open_qualified_drill(ctx, io, anchor, identifier, selection)
         activated = True  # Cleanup owns this attempt even if the transport or bridge loses its acknowledgement.
         prompted = press_once(ctx, io, focused)
-        header(ctx, "foreign-drill-prompt", True)
-        cue("keep-current-luigi", still=True)
-        check_focus(prompted, snapshot(io, anchor))
-        # The released Fighter Mismatch dialog starts on Keep. No cursor input intervenes.
-        ctx.press("a", 88)
-        header(ctx, "after-foreign-keep", False)
+        fighter_question.answer(ctx, io, prompted, "keep", cue, "keep-current-luigi")
         routes._close_menu(io, time.monotonic() + 20, after=anchor)
         drill = index(ctx).get("drill")
         if drill != trial or calibrated_combo(ctx, identifier) != combo:

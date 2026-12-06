@@ -36,7 +36,7 @@ class OtherFighterCheckout(unittest.TestCase):
     def test_unacknowledged_activation_checks_out_fighter_and_all_options(self):
         row = {"id": drill.ROW, "on": "offline",
                "footprint": [{"path": "recording-index.json", "restore": "baseline"}]}
-        ctx, io = Mock(runner=SimpleNamespace(plan={"rows": [row]}), on="offline"), Mock()
+        ctx, io = Mock(runner=SimpleNamespace(plan={"rows": [row]}), on="offline", row_dir=Path("out") / drill.ROW), Mock()
         anchor = state()
         positions = {"positions": {0: {"kind": 0}, 1: {"kind": 2}}}
         selection = {"active": {"player": None, "cpu": None}}
@@ -56,7 +56,6 @@ class OtherFighterCheckout(unittest.TestCase):
               patch.object(drill, "change") as change,
               patch.object(drill, "calibrate_jab"),
               patch.object(drill, "contact_setup"),
-              patch.object(drill, "header"),
               patch.object(drill, "save"),
               patch.object(drill, "open_qualified_drill", return_value=anchor),
               patch.object(drill.routes, "_tr_current", side_effect=RuntimeError("no handled ACK")),

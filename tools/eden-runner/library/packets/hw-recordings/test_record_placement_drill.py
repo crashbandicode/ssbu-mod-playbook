@@ -191,6 +191,66 @@ class PlacementDrill(unittest.TestCase):
                     combos.focus_combo(ctx,"b")
             section.assert_not_called()
 
+    def test_mismatch_choice_requires_new_native_fighter_frames_same_cpu_and_unchanged_swap_option(self):
+        def sample(frame, player, cpu=2):
+            return {"positions": {seat: {"frame": frame, "kind": kind}
+                                  for seat, kind in enumerate((player, cpu))}}
+        selected = {"kind": "combo", "id": "combo-1"}
+        original, keep, switch = sample(10, 8), sample(11, 8), sample(20, 0)
+        drill.verify_fighter_choice("keep", original, keep, 0, "combo-1", selected, [0, 1])
+        drill.verify_fighter_choice("switch", original, switch, 0, "combo-1", selected, [0, 1])
+        for choice, result, saved, option in (
+                ("keep", switch, selected, [0, 1]), ("switch", keep, selected, [0, 1]),
+                ("switch", sample(10, 0), selected, [0, 1]), ("switch", sample(20, 0, 3), selected, [0, 1]),
+                ("switch", switch, {"kind": "combo", "id": "other"}, [0, 1]),
+                ("switch", switch, selected, [1, 0])):
+            with self.subTest(choice=choice, result=result, saved=saved, option=option):
+                with self.assertRaises(RuntimeError):
+                    drill.verify_fighter_choice(choice, original, result, 0, "combo-1", saved, option)
+
+    def test_each_drill_receipts_the_index_in_its_own_row(self):
+        for name in ("recording-other-fighter", "recording-fighter-choices"):
+            ctx = Mock(row_dir=Path("out")/name)
+            with patch.object(drill, "file_bytes", return_value=b"{}"), \
+                    patch.object(drill.batch, "index_receipt") as receipt:
+                drill.record_index_if_present(ctx)
+                receipt.assert_called_once_with(ctx, name)
+
+    def test_checkout_refuses_foreign_pair_without_changing_either_seat(self):
+        for p1, cpu in ((6, 2), (0, 3), (8, 3)):
+            with self.subTest(p1=p1, cpu=cpu), patch.object(drill, "pair", return_value={"positions":{
+                    0: {"kind":p1}, 1: {"kind":cpu}}}), patch.object(drill, "change") as replace:
+                with self.assertRaisesRegex(RuntimeError, "Unexpected fighter pair"):
+                    drill.restore_fighter("ctx", {"kind":8, "name":"Pikachu"}, {"kind":2}, {"kind":0})
+                replace.assert_not_called()
+
+    def test_choice_checkout_requires_an_owned_drill_and_dispatched_switch(self):
+        from record_fighter_choices import checkout_target
+        baseline = {"drill": None, "active": {"cpu": None, "player": None}}
+        first, second = ({"kind":"combo", "id":s} for s in ("one", "two"))
+        actual = dict(baseline, drill=first)
+        self.assertEqual(checkout_target(baseline, actual, [first, second], (8,2), (8,2), None), first)
+        self.assertEqual(checkout_target(baseline, dict(actual, drill=second), [first, second],
+                                         (8,2), (0,2), 0), second)
+        for index, pair, dispatched in ((dict(actual, drill={"kind":"combo","id":"foreign"}), (8,2), None),
+                                        (dict(actual, active={"cpu":"foreign","player":None}), (8,2), None),
+                                        (actual, (0,2), None), (actual, (8,3), 0), (actual, (6,2), 0)):
+            with self.subTest(index=index, pair=pair, dispatched=dispatched), self.assertRaises(RuntimeError):
+                checkout_target(baseline, index, [first, second], (8,2), pair, dispatched)
+
+    def test_choice_checkout_refuses_unrelated_changes_inside_the_index(self):
+        from record_fighter_choices import checkout_target
+        prior = {"active": {"player": None, "cpu": None}, "bound_save": "home"}
+        target = {"kind":"combo", "id":"one"}
+        legitimate = dict(prior, drill=target, last_used={"save":{"home":18},"combo":{"one":19}},
+                          hot={"save":["home"], "combo":["one"]})
+        self.assertEqual(checkout_target(prior, legitimate, [target], (8,2), (8,2), None), target)
+        for unexpected in ({"bound_save":"someone-else"}, {"slots":["other"]},
+                           {"last_used":{"combo":{"foreign":9}}},
+                           {"hot":{"combo":["foreign"]}}):
+            with self.subTest(unexpected=unexpected), self.assertRaises(RuntimeError):
+                checkout_target(prior, dict(legitimate, **unexpected), [target], (8,2), (8,2), None)
+
     def test_foreign_drill_requires_identified_pair_selected_id_and_actual_contact(self):
         start = positions(0)
         hit = copy.deepcopy(start)

@@ -50,6 +50,12 @@ class ComboInputs(unittest.TestCase):
         fixtures.bind(self.run, "offline")
         self.assertEqual(json.loads((self.run / "config.json").read_bytes()), configured)
 
+    def test_only_two_donor_drill_uses_the_same_original_files(self):
+        self.plan["rows"] = [row for row in self.plan["rows"] if row["id"] == "recording-fighter-choices"]
+        self.write()
+        bound = fixtures.bind(self.run, "offline")
+        self.assertEqual([row["sha256"] for row in bound], list(fixtures.ORIGINALS.values()))
+
     def test_wrong_original_or_undeclared_restoration_leaves_all_pins_untouched(self):
         for bad in ("hash", "footprint", "conflict", "alias", "live"):
             with self.subTest(bad=bad):

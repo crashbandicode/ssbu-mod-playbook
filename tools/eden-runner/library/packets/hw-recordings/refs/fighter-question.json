@@ -1,0 +1,52 @@
+{
+  "viewport": [
+    1280,
+    720
+  ],
+  "references": {
+    "keep-label": {
+      "file": "fighter-question-keep-label.png",
+      "sha256": "6f7d4f5ba0e1e208887f996a75f4fc649884de6d580f97a3dee100387091f3d1",
+      "roi": [
+        355,
+        157,
+        559,
+        187
+      ],
+      "original_sha256": "8d7c9efe2ceb655e8c77c2d4a342e33b189857da1bcb0309f70b064d50786689"
+    },
+    "switch-label": {
+      "file": "fighter-question-switch-label.png",
+      "sha256": "4e0bd7c5e9cc5e07c2cf978ea462f92215d7d7300ee8eff5b28afc1a0b3531ac",
+      "roi": [
+        576,
+        157,
+        779,
+        187
+      ],
+      "original_sha256": "e1e939bf24d2fb5c4731f809fb7ec11e07524bea96b774bf3b6dc70ac435013f"
+    },
+    "keep-outline": {
+      "file": "fighter-question-keep-outline.png",
+      "sha256": "83c172ac6914b3029df353c97ba9776fe69f076ce216cca8ef1a3805ebed44be",
+      "roi": [
+        352,
+        142,
+        562,
+        155
+      ],
+      "original_sha256": "8d7c9efe2ceb655e8c77c2d4a342e33b189857da1bcb0309f70b064d50786689"
+    },
+    "switch-outline": {
+      "file": "fighter-question-switch-outline.png",
+      "sha256": "83c172ac6914b3029df353c97ba9776fe69f076ce216cca8ef1a3805ebed44be",
+      "roi": [
+        572,
+        142,
+        782,
+        155
+      ],
+      "original_sha256": "e1e939bf24d2fb5c4731f809fb7ec11e07524bea96b774bf3b6dc70ac435013f"
+    }
+  }
+}
