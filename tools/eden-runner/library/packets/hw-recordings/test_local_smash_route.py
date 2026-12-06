@@ -1,5 +1,7 @@
 """Contradictory native/attended gates for the two ordinary local Smash matches."""
 from pathlib import Path
+import json
+import tempfile
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -76,3 +78,35 @@ class LocalSmashTests(unittest.TestCase):
             wanted = {c.args[0]: c.args[3] for c in challenge.call_args_list}
             self.assertEqual(wanted["restored-three-stock-banner"], {"stocks":3,"clock":"7:00","stage":"Battlefield","form":"normal"})
             self.assertEqual(wanted["restored-persisted-hazards"], {"hazards":"Off"})
+
+    def test_pre_start_observer_gets_rechecked_css_before_plus_and_can_stop_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            ctx = Mock(row_dir=folder)
+            still = folder / "ready.png"
+            still.write_bytes(b"synthetic foreground")
+            ctx.shot.return_value = still
+            ctx.runner.still_records = {str(still): {"status":"fresh"}}
+            route_instance = route.LocalSmashRoute(ctx, Mock())
+            seen = []
+            ctx.press.side_effect = lambda button, ms: seen.append(button)
+            def respond(ctx, name, request):
+                if name.startswith("stock-observation-"):
+                    reply = {k: request[k] for k in ("id","sha256")}
+                    reply.update(witness="ready-local-seats", press="plus", description="P1 and CPU Ready")
+                    (folder / f"stock-response-{request['index']:02d}.json").write_text(json.dumps(reply))
+            def observe(sample):
+                self.assertIs(sample, rechecked)
+                seen.append("sample")
+            first = Mock(values={"screen":"css.smash"}, clock=("0x123", 2, 2))
+            rechecked = Mock(values=first.values, clock=("0x123", 3, 3))
+            with patch.object(route.routes, "BridgePickerIO"), patch.object(route.routes, "_save", side_effect=respond), \
+                    patch.object(route_instance, "_ui", side_effect=[first,rechecked,first,rechecked]), \
+                    patch.object(route_instance, "_tile", return_value={"cpu.token":"placed","local.token":"placed"}):
+                route_instance._begin()
+                args = ("ready-local-seats", ("css.smash",), ("plus",), {})
+                route_instance._challenge(*args, tile_use="css", on_pre_start=observe)
+                self.assertEqual(seen, ["sample","plus"])
+                with self.assertRaisesRegex(RuntimeError, "stop before start"):
+                    route_instance._challenge(*args, tile_use="css", on_pre_start=Mock(side_effect=RuntimeError("stop before start")))
+                self.assertEqual(seen, ["sample","plus"])

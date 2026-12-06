@@ -122,7 +122,7 @@ class LocalSmashRoute:
             raise RuntimeError("Unexpected tile provider")
         return {k: tile.values[k] for k in TILES if tile.values.get(k) not in (None, "", "unknown")}
 
-    def _challenge(self, name, screens, actions, expected, *, navigation=(), tile_use=None):
+    def _challenge(self, name, screens, actions, expected, *, navigation=(), tile_use=None, on_pre_start=None):
         """A reply with no witness permits one listed movement; a witness resolves the checkpoint."""
         io = routes.BridgePickerIO(self.ctx)
         try:
@@ -167,6 +167,11 @@ class LocalSmashRoute:
                     raise RuntimeError("Attended input expired")
                 self.ctx.check_stop()
                 key = answer["press"]
+                if witnessed and name == "ready-local-seats" and on_pre_start is not None:
+                    on_pre_start(recheck)
+                    self.ctx.check_stop()
+                    if time.monotonic() >= until:
+                        raise RuntimeError("Ready confirmation expired during the pre-Start observation")
                 if key in STICKS:
                     x, y, duration = STICKS[key]
                     self.ctx.stick(x, y, ms=duration)
@@ -269,7 +274,7 @@ class LocalSmashRoute:
             self._challenge(phase+"-select-saved-preset", ("rules",), ("a",),
                             {"preset":preset["preset"],"stocks":count,"clock":preset["clock"]}, navigation=("observe",))
 
-    def enter(self, first=True):
+    def enter(self, first=True, *, on_pre_start=None):
         if (first and self.pair is not None) or (not first and self.winners != [1]):
             raise RuntimeError("Expected first entry from Main or second entry after the CPU win")
         self._begin()
@@ -291,7 +296,7 @@ class LocalSmashRoute:
         css = self._challenge("ready-local-seats", ("css.smash",), ("plus",),
                               {"p1":self.original.get("p1"),"cpu":self.original.get("cpu"),
                                "cpu_level":self.original.get("cpu_level")}, navigation=("up","down","left","right","a","b",
-                               "observe",*STICKS.keys()), tile_use="css")
+                               "observe",*STICKS.keys()), tile_use="css", on_pre_start=on_pre_start)
         kinds = tuple(routes.fighter_entry(css[seat])["kind"] for seat in ("p1","cpu"))
         if first:
             self.original.update(css)
