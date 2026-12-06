@@ -144,6 +144,14 @@ class PlacementDrill(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     drill.verify_fighter_choice(choice, original, result, 0, "combo-1", saved, option)
 
+    def test_each_drill_receipts_the_index_in_its_own_row(self):
+        for name in ("recording-other-fighter", "recording-fighter-choices"):
+            ctx = Mock(row_dir=Path("out")/name)
+            with patch.object(drill, "file_bytes", return_value=b"{}"), \
+                    patch.object(drill.batch, "index_receipt") as receipt:
+                drill.record_index_if_present(ctx)
+                receipt.assert_called_once_with(ctx, name)
+
     def test_checkout_repairs_the_observed_pair_after_either_failed_answer(self):
         for p1, cpu in ((0, 2), (6, 3), (8, 3), (8, 2)):
             with self.subTest(p1=p1, cpu=cpu), patch.object(drill, "pair", return_value={"positions":{

@@ -47,7 +47,7 @@ def restore_pair(ctx, original):
 
 def record_index_if_present(ctx):
     if file_bytes(ctx, "recording-index.json", missing=True) is not None:
-        batch.index_receipt(ctx, "recording-other-fighter")
+        batch.index_receipt(ctx, Path(ctx.row_dir).name)
 
 
 def focus_drill_action(ctx, identifier, sha256, combo, selection):
