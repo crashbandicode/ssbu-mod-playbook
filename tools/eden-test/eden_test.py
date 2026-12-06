@@ -222,7 +222,13 @@ def _strict_target(tree, commit):
                     raise ValueError(f'junction in target directory: {directory}')
         if head != commit:
             raise ValueError(f'is at {head}, not {commit}')
-        status = _target_git(tree, 'status', '--porcelain', '--untracked-files=all', '--ignored', timeout=120, env=env)
+        # Git status can omit tracked paths carrying either index flag.
+        entries = _target_git(tree, 'ls-files', '-v', '-z', timeout=120, env=env)
+        if any(entry.startswith('S ') or entry[:1].islower() for entry in entries.split('\0')):
+            raise ValueError('checkout has skip-worktree or assume-unchanged index entries')
+        status = _target_git(tree, '-c', 'core.fsmonitor=false', 'status', '--porcelain',
+                             '--untracked-files=all', '--ignored', '--ignore-submodules=none',
+                             timeout=120, env=env)
         if status:
             raise ValueError(f'changed after staging: {status.splitlines()[0]}')
         _target_git(tree, 'cat-file', '-e', f'{commit}^{{commit}}', timeout=120, env=env)

@@ -514,6 +514,17 @@ class TargetStageTests(unittest.TestCase):
         first = self.runs / '_eden-test' / 'stage' / 'partial-set' / 'targets' / self.commit
         self.assertFalse(first.exists())
 
+    def test_all_requires_a_fully_observable_index(self):
+        cache = self.runs / '_eden-test' / 'target-cache' / self.commit
+        cache.parent.mkdir(parents=True)
+        subprocess.run(['git', 'clone', '-q', '--no-local', str(self.repo), str(cache)], check=True)
+        for flag in ('skip-worktree', 'assume-unchanged'):
+            with self.subTest(flag=flag):
+                update = ['git', '-C', str(cache), 'update-index']
+                subprocess.run([*update, '--' + flag, 'tracked.txt'], check=True)
+                self.assert_all_staging_refused(flag, [self.commit], 'index entries')
+                subprocess.run([*update, '--no-' + flag, 'tracked.txt'], check=True)
+
     def test_all_refuses_tracked_and_ignored_changes_in_a_cache(self):
         cache = self.runs / '_eden-test' / 'target-cache' / self.commit
         cache.parent.mkdir(parents=True)
