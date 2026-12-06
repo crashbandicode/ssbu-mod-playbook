@@ -12,7 +12,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parents[2]), str(HERE.parent / "tr-smoke"), str(HERE.parent / "hw-roster")]
+sys.path[:0] = [str(path) for path in (
+    HERE, HERE.parents[2], HERE.parent / "tr-smoke", HERE.parent / "hw-roster",
+    HERE.parent / "hw-cpu-vis",
+)]
 import console_fixtures as fixtures
 from console_rows import RowChecks, terminal_footprint
 from eden_checkout import EdenRowChecks, ProfileFiles, closed_recording_start
@@ -573,6 +576,34 @@ class RecordingStartup(unittest.TestCase):
         if hasattr(module, "require_roster"):
             stack.enter_context(patch.object(module, "require_roster"))
 
+    def pilot_entry(self, stack, module, p):
+        # Use the real owned-Eden admission and pre-title index custody.
+        profile = p.card.parents[3]
+        seat = {"key": p.ctx.on, "profile": str(profile), "socket": "eden-owned"}
+        p.ctx.instance.update(seat)
+        token = "owned-pilot"
+        write(p.run / "state/instances.json", {p.ctx.on: seat})
+        write(p.run / "state/lifecycle.json", {
+            "phase": "up", "claimed": True, "token": token, "instances": [seat],
+        })
+        write(p.run / "state/fixture-checkout.json", {
+            "session": str(p.root), "instance": p.ctx.on, "token": token,
+        })
+        write(p.data / "eden.json", {"profile": str(profile), "instance": p.ctx.on})
+        p.ctx.runner.session_checks = EdenRowChecks(p.ctx.runner, p.root, p.ctx.on)
+        pins = {}
+        for name in module.PINS:
+            raw = name.encode("ascii")
+            path = profile / "user/sdmc" / module.PLUGINS / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+            pins[name] = sha(raw)
+        stack.enter_context(patch.object(module, "PINS", pins))
+        stack.enter_context(patch.object(module, "_training_boot", return_value=BOOT))
+        stack.enter_context(patch.object(module.film, "fullscreen"))
+        stack.enter_context(patch.object(module.deluxe_picture, "observer",
+                                         return_value=lambda: SimpleNamespace(page=module.HIDDEN)))
+
     def test_published_main_catalog_fresh_rows(self):
         # Empty profile plus real startup witness for each independent row probe.
         # A documented row dependency must refuse here until its actual preceding row ran.
@@ -597,6 +628,9 @@ class RecordingStartup(unittest.TestCase):
             "recording-other-fighter": ("refuses missing pinned Mario Combo", RuntimeError, "lacks its run-owned"),
             "recording-combo-connections": ("refuses missing pinned Kirby Combo", RuntimeError, "lacks its run-owned"),
             "recording-drill-footer": ("refuses missing pinned Kirby Combo", RuntimeError, "lacks its run-owned"),
+            "record-pilot-capture": ("reserves owned Pilot capture outputs", None, "record-pilot-capture"),
+            "record-pilot-play-refusal": ("refuses missing same-boot Pilot capture", FileNotFoundError,
+                                          "record-pilot-capture-dependency[.]json"),
         }
         rows = json.loads((HERE / "rows.json").read_bytes())["rows"]
         catalog = json.loads((HERE / "catalog.json").read_bytes())["procedures"]
@@ -606,12 +640,17 @@ class RecordingStartup(unittest.TestCase):
             name = row["id"]
             status, error, expected = matrix[name]
             with self.subTest(row=name), ExitStack() as stack:
-                p = self.profile()
+                pilot = name in ("record-pilot-capture", "record-pilot-play-refusal")
+                p = self.profile(owned=pilot)
                 self.publish(p)
                 step = row["steps"][0]
                 module_name, action = step["run"].split(":")
                 module = importlib.import_module(module_name.removesuffix(".py"))
                 self.entry_hooks(stack, module, p)
+                if pilot:
+                    self.pilot_entry(stack, module, p)
+                if name == "record-pilot-capture":
+                    stack.enter_context(patch.object(module, "temporary_option", side_effect=BoundaryReached))
                 if name == "recordings-training":
                     stack.enter_context(patch.object(routes, "parity_main", side_effect=BoundaryReached))
                 elif name == "recording-popup-roles":
@@ -646,6 +685,11 @@ class RecordingStartup(unittest.TestCase):
                 if expected and error is None:
                     self.assertEqual({item["row"] for item in actual.values()}, {expected})
                     self.assertEqual(actual[INDEX]["before_sha"], sha(VIRGIN))
+                    if name == "record-pilot-capture":
+                        take_paths = {*TAKE, INDEX}
+                        self.assertEqual(set(actual), take_paths | {
+                            path + suffix for path in take_paths for suffix in (".tmp", ".bak")
+                        })
                 else:
                     self.assertEqual(actual, {})
                 p.ctx.play.assert_not_called()
