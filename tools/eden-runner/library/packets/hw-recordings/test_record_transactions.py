@@ -349,6 +349,60 @@ class RecordingTransactions(unittest.TestCase):
                 self.assertEqual((self.card / INDEX).read_bytes(), foreign)
                 self.assertEqual(fixtures.terminal_collisions(self.boot), {INDEX: [hashlib.sha256(foreign).hexdigest()]})
 
+    def test_different_output_cannot_adopt_an_index_after_an_unissued_reservation(self):
+        from console_session import Console
+
+        rig = self.root / "rig"
+        self.boot = rig / "boot-2"
+        self.boot.mkdir(parents=True)
+        self.ctx.runner.boot_directory = self.boot
+        originals = self.admit()
+        batch.reserve(self.ctx, "first", (TAKE[0],), originals)
+        before = batch.journal(self.ctx).read_bytes()
+        self.put(INDEX, INDEX_BYTES)
+        with self.assertRaisesRegex(RuntimeError, "Recording index"):
+            batch.reserve(self.ctx, "second", ("combos/combo-1.json",), originals)
+        self.assertEqual(batch.journal(self.ctx).read_bytes(), before)
+        session = Mock(out=self.root, baseline=self.data, history=[])
+        session.sd.return_value = nullcontext(self.disk)
+        with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision"):
+            Console.restore(session)
+        self.assertEqual((self.card / INDEX).read_bytes(), INDEX_BYTES)
+        self.assertFalse((self.data / "terminal-removed").exists())
+
+    def test_admission_uses_the_last_native_receipt_even_for_a_different_output(self):
+        self.put(INDEX, b'{"active":{"player":null,"cpu":null}}')
+        originals = self.admit()
+        batch.reserve(self.ctx, "first", (TAKE[0],), originals)
+        self.put(TAKE[0], b"completed native take")
+        self.put(INDEX, INDEX_BYTES)
+        batch.readback(self.ctx, (TAKE[0],))
+        batch.index_receipt(self.ctx, "first")
+        self.put(INDEX, b'{"active":{"player":"other","cpu":null}}')
+        with self.assertRaisesRegex(RuntimeError, "Recording index"):
+            batch.reserve(self.ctx, "second", ("combos/combo-1.json",), originals)
+        self.assertNotIn("combos/combo-1.json", self.files())
+        self.assertEqual(self.files()[INDEX]["preclose_sha"], hashlib.sha256(INDEX_BYTES).hexdigest())
+
+    def test_invalid_index_readback_does_not_advance_custody(self):
+        originals = self.admit()
+        batch.reserve(self.ctx, "first", (TAKE[0],), originals)
+        self.put(INDEX, b"partial native JSON")
+        with self.assertRaises(ValueError):
+            batch.index_receipt(self.ctx, "first")
+        self.assertNotIn("preclose_sha", self.files()[INDEX])
+        with self.assertRaisesRegex(RuntimeError, "Recording index"):
+            batch.reserve(self.ctx, "second", ("combos/combo-1.json",), originals)
+
+    def test_index_receipt_rechecks_the_exact_native_bytes_before_advancing(self):
+        originals = self.admit()
+        batch.reserve(self.ctx, "first", (TAKE[0],), originals)
+        self.put(INDEX, b'{"active":{"player":"foreign","cpu":null}}')
+        with self.assertRaisesRegex(RuntimeError, "changed after the native write witness"):
+            batch.index_receipt(self.ctx, "first", expected=INDEX_BYTES)
+        self.assertNotIn("preclose_sha", self.files()[INDEX])
+        self.assertIn(INDEX, fixtures.terminal_collisions(self.boot))
+
     def test_new_reservation_can_use_the_index_after_a_completed_native_write(self):
         originals = self.admit()
         batch.reserve(self.ctx, "record-player", (TAKE[0],), originals)

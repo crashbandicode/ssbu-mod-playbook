@@ -222,6 +222,8 @@ class PlacementDrill(unittest.TestCase):
             counts = {"player": 2}
             stub("training", return_value=selected)
             stub("index", return_value={"loop": counts})
+            stub("admitted_index", return_value=(None, {"loop": counts}))
+            stub("confirm_index")
             stub("picker_menu", side_effect=lambda *_, **__: Mock(values={
                 **selected, "recording.popup.open": "0"
             }))
@@ -234,7 +236,12 @@ class PlacementDrill(unittest.TestCase):
             stub("stationary", return_value=("mine", "start"))
             stub("owned_bytes", side_effect=[raw, b'macro',changed])
             stub("file_bytes", return_value=changed)
-            loops = stub("loop", side_effect=lambda ctx, role, count: counts.update({role: count}))
+            def change_loop(_ctx, role, count):
+                previous = counts[role]
+                counts[role] = count
+                return previous
+
+            loops = stub("loop", side_effect=change_loop)
             stub("replay", side_effect=[before, before])
             edits = stub("edit", side_effect=[(changed, []), (raw, [])])
             with self.assertRaisesRegex(RuntimeError, "expected x"):

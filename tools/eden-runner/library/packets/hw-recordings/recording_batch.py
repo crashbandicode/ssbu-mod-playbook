@@ -131,23 +131,24 @@ def reserve(ctx, label, paths, originals):
             protect_pre_dispatch(ctx, path, existing)
             refusals.append("Planned output exists before pad action: " + path)
 
-    # New creations and sidecar-only edits can follow a native Record, selection,
-    # Loop or Play. An already reserved, unissued creation still needs the
-    # index bytes observed at its own early reservation.
+    # All writers share one index. An unissued reservation, even for another
+    # output, cannot vouch for a change. Advance only from native readback.
     raw = file_bytes(ctx, INDEX, missing=True)
     digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
     outputs = primary - {INDEX}
-    pending = [files[path] for path in outputs if path in files]
-    legacy_early_sha = prior_index.get("before_sha", prior_index.get("preclose_sha", originals.get(INDEX)))
-    if not prior_index and digest != originals.get(INDEX):
+    expected = prior_index.get("preclose_sha", originals.get(INDEX))
+    if digest != expected:
         protect_pre_dispatch(ctx, INDEX, raw)
-        refusals.append("Recording index differs from the baseline before its first reservation")
-    elif any(item.get("index_before_sha", legacy_early_sha) != digest for item in pending):
-        protect_pre_dispatch(ctx, INDEX, raw)
-        refusals.append("Recording index changed before dispatch")
-    elif INDEX in originals and digest is None:
-        protect_pre_dispatch(ctx, INDEX, raw)
-        refusals.append("The inherited recording index disappeared during the recording session")
+        if not prior_index:
+            refusals.append("Recording index differs from the baseline before its first reservation")
+        elif digest is None and INDEX in originals:
+            refusals.append("The inherited recording index disappeared during the recording session")
+        else:
+            refusals.append("Recording index changed before dispatch")
+    elif any(path in files and files[path].get("index_before_sha", expected) != digest for path in outputs):
+        # A separate confirmed write may have advanced the global receipt while
+        # this specific output still had an earlier unissued reservation.
+        refusals.append("Recording index changed since the output was reserved")
 
     if refusals:
         raise RuntimeError("\n".join(refusals))
@@ -219,8 +220,14 @@ def remember(ctx, role, identifier):
     write(ctx, batch)
 
 
-def index_receipt(ctx, label):
-    raw = file_bytes(ctx, "recording-index.json")
+def index_receipt(ctx, label, *, expected=None):
+    raw = file_bytes(ctx, INDEX)
+    if expected is not None and raw != expected:
+        protect_pre_dispatch(ctx, INDEX, raw)
+        raise RuntimeError("Recording index changed after the native write witness")
+    state = json.loads(raw)
+    if not isinstance(state, dict):
+        raise ValueError("Native recording index readback is not an object")
     if "recording-index.json" in load(ctx)["files"]:
         value = hashlib.sha256(raw).hexdigest()
         data = load(ctx)
@@ -229,7 +236,7 @@ def index_receipt(ctx, label):
     receipt = {"row": label, "path": "recording-index.json", "restore": "baseline",
                "bytes": len(raw), "preclose_sha": hashlib.sha256(raw).hexdigest()}
     (Path(ctx.row_dir) / "recording-index-footprint.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    return json.loads(raw)
+    return state
 
 def originals(ctx):
     session = session_root(ctx.runner) / "parity-session.json"
