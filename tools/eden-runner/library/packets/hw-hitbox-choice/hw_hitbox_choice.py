@@ -181,13 +181,10 @@ def jab(ctx):
     data = {}
     with take(ctx, "jab-record-review-clear", data, cap=390) as cue:
         original(ctx, data)
+        if selected(data["original_course"]):
+            raise RuntimeError("The active draft has inherited selections. Use an empty selection list for the Jab exercise.")
         data["jab_active"] = record(ctx, "attack-jab", cue)
         cue("New native Jab trace on its first active frame")
-        if selected(data["original_course"]):
-            ctx.press("y", 81)
-            time.sleep(.32)
-            ctx.press("y", 81)
-            time.sleep(.32)
         for button in ("a", "down", "a"):
             ctx.press(button, 62)
             time.sleep(.20)

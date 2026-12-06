@@ -22,6 +22,20 @@ def bolt(number, line):
 
 
 class ThunderControls(unittest.TestCase):
+    def test_inherited_draft_selections_refuse_before_record_or_clear(self):
+        from contextlib import nullcontext
+        ctx = Mock()
+        inherited = [bolt(8, choice.EARLY)]
+        def capture(_ctx, data):
+            data["original_course"] = {"layout": {"precision": {"selections": inherited}}}
+        with (patch.object(choice, "take", return_value=nullcontext(Mock())),
+              patch.object(choice, "original", side_effect=capture),
+              patch.object(choice, "record", side_effect=AssertionError("recorded over inherited draft")) as record):
+            with self.assertRaisesRegex(RuntimeError, "inherited"):
+                choice.jab(ctx)
+        record.assert_not_called()
+        ctx.press.assert_not_called()
+
     def test_late_and_early_share_slot_but_have_distinct_lines(self):
         pair = [bolt(8, choice.EARLY), bolt(9, choice.LATE)]
         layout = {"layout": {"precision": {"selections": pair}}}

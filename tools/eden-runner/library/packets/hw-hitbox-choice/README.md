@@ -1,5 +1,7 @@
 # Hitbox choice on Battlefield
 
+Start the Jab exercise with an empty draft selection list. The row reads the list from its saved native draft before recording. If the draft already contains selections, the row stops and preserves them.
+
 Configure your controller, capture source and game files using the [console setup and session command](../../../../../docs/CONSOLE-TESTING.md).
 
 Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. The packet records the observed bindings in `control-mapping.json`.
