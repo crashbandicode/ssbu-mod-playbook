@@ -67,6 +67,28 @@ python3 -I -B tools/eden-test/eden_test.py new --from CONFIG.json --label third 
 python3 -I -B tools/eden-test/eden_test.py check RUN
 ```
 
+## Testing a published plugin in Eden
+
+For a published binary, set `target` in `rows.json` to the release identity and SHA-256 of each plugin file. For example:
+
+```json
+{
+  "target": {
+    "kind": "external-release",
+    "name": "Example Plugin",
+    "version": "v1.0",
+    "source": "https://example.org/releases/v1.0",
+    "files": {
+      "example.nro": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
+  }
+}
+```
+
+Use the release URL as provenance and supply the files through the run's existing plugin lineup. Each Eden instance must stage every listed filename with the declared SHA-256. The gate hashes the actual files before Up. The release needs neither a source checkout nor `stage-target`. Preflight, receipts and the report identify it as **external release, pinned by digest: Example Plugin v1.0**. The existing host, lineup, recording and cleanup requirements still apply.
+
+The Switch backend refuses this target kind. For a project build, omit `kind` or specify `"kind": "build"` and provide the usual source commit and NRO pin. A feature run requires a target.
+
 ## Read the result
 
 ### Preflight messages

@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'eden-test'))
 import packet_gate  # noqa: E402
+import external_target  # noqa: E402
 import eden_test  # noqa: E402
 
 PRACTICE_STATE = r'''
@@ -127,6 +128,117 @@ for side in ["p1", "cpu"] {
 
     def errors(self):
         return packet_gate.check(self.plan, self.base, self.plan)['errors']
+
+    def release_target(self):
+        return {'kind': 'external-release', 'name': 'Example Plugin', 'version': '1.0',
+                'source': 'https://downloads.example.org/releases/1.0',
+                'files': {'example.nro': 'a' * 64, 'companion.nro': 'b' * 64}}
+
+    def test_binary_release_can_be_checked_without_a_source_repository(self):
+        target = self.plan['target'] = self.release_target()
+        self.assertEqual(self.errors(), [])
+        lineup = dict(target['files'], **{'other.nro': 'c' * 64})
+        self.assertEqual(packet_gate.check(self.plan, self.base, self.plan, lineup=lineup)['errors'], [])
+        del lineup['companion.nro']
+        errors = packet_gate.check(self.plan, self.base, self.plan, lineup=lineup)['errors']
+        self.assertTrue(any('companion.nro' in error for error in errors), errors)
+        lineup['companion.nro'] = 'c' * 64
+        errors = packet_gate.check(self.plan, self.base, self.plan, lineup=lineup)['errors']
+        self.assertTrue(any('companion.nro' in error for error in errors), errors)
+
+    def test_binary_release_checks_identity_and_file_schema(self):
+        for key, bad_values in {
+            'name': [None, '  ', 1], 'version': [None, '', 1],
+            'source': [None, 'project/v1', 'file:///tmp/release', 'https://', 'https://bad host/v1'],
+            'files': [None, [], {}, {'../other.nro': 'a' * 64}, {r'C:\data\x.nro': 'a' * 64},
+                      {'C:x.nro': 'a' * 64}, {'plugin.elf': 'a' * 64}, {'x.nro': 'A' * 64},
+                      {'x.nro': '0' * 63}, {'x.nro': 0}],
+        }.items():
+            for value in bad_values:
+                with self.subTest(key=key, value=value):
+                    target = self.plan['target'] = self.release_target()
+                    if value is None:
+                        del target[key]
+                    else:
+                        target[key] = value
+                    errors = self.errors()
+                    self.assertTrue(any(key in error for error in errors), errors)
+
+    def test_target_kind_dispatch_keeps_the_build_identity_gate(self):
+        for kind in ['build', None]:
+            if kind:
+                self.plan['target']['kind'] = kind
+            else:
+                self.plan['target'].pop('kind', None)
+            with self.subTest(kind=kind):
+                self.assertEqual(self.errors(), [])
+                with mock.patch.dict(self.plan['target']['plugin'], commit=''):
+                    self.assertTrue(any('plugin.commit' in error for error in self.errors()))
+        self.plan['target']['kind'] = 'preview'
+        self.assertTrue(any('kind' in error for error in self.errors()))
+
+    def test_external_target_refuses_mixed_build_identity(self):
+        for field, value in [('plugin', self.plan['target']['plugin']), ('commit', 'a' * 40)]:
+            with self.subTest(field=field):
+                self.plan['target'] = {**self.release_target(), field: value}
+                self.assertTrue(any(field in error for error in self.errors()))
+
+    def test_external_target_reserves_its_installed_filename(self):
+        source = Path(self.tmp.name) / 'payload'
+        source.write_bytes(b'release')
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        pin = {'name': 'public.nro', 'path': str(source), 'sha256': digest}
+        target = dict(self.release_target(), files={'public.nro': digest})
+        plugins = 'user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins'
+        for extra in ({'files': [{'to': plugins + '/public.nro'}]},
+                      {'plugins': [pin, dict(pin, name='PUBLIC.nro')]}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'public.nro'):
+                external_target.verify_config(target, {'instances': [{'plugins': [pin], **extra}]})
+
+    def test_binary_release_still_gates_provider_reads_and_effects(self):
+        bridge = self.plan['target']['bridge']
+        self.plan['target'] = self.release_target()
+        row = self.plan['rows'][0]
+        self.plan['target']['providers'] = {'example': {'repo': 'bridge', 'files': ['src/proto2.rs']}}
+        row.update(role='test', reads=['example:screen'])
+        errors = self.errors()
+        self.assertTrue(any('provider example needs target.bridge' in error for error in errors), errors)
+        self.assertTrue(any(error.startswith('G5 row') for error in errors), errors)
+        self.plan['target']['bridge'] = bridge
+        row['steps'][0]['effect'] = True
+        self.assertEqual(self.errors(), [])
+
+    def test_release_config_binds_every_instance_to_declared_and_actual_files(self):
+        target = self.release_target()
+        bundle = Path(self.tmp.name)
+        plugins = []
+        for name in target['files']:
+            path = bundle / ('source.bin' if name == 'example.nro' else name)
+            path.write_bytes(name.encode())
+            digest = target['files'][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            pin = {'path': str(path), 'sha256': digest}
+            if name != path.name:
+                pin['name'] = name
+            plugins.append(pin)
+        unrelated = {'name': 'other.nro', 'path': str(bundle / 'unrelated'), 'sha256': 'b' * 64}
+        first = {'key': 'first', 'plugins': [*plugins, unrelated]}
+        second = {'key': 'second', 'plugins': plugins.copy()}
+        config = {'instances': [first, second]}
+        self.assertIsNone(external_target.verify_config(target, config))
+        self.assertEqual(external_target.label(target), 'external release, pinned by digest: Example Plugin 1.0')
+        for pins in (plugins[:1], [*plugins, plugins[1]], [*plugins[:1], dict(plugins[1], sha256='f' * 64)],
+                     [*plugins[:1], dict(plugins[1], path=str(bundle / 'missing' / 'companion.nro'))]):
+            with self.subTest(pins=pins), mock.patch.dict(second, plugins=pins):
+                with self.assertRaisesRegex(ValueError, 'second.*companion[.]nro'):
+                    external_target.verify_config(target, config)
+        impostor = bundle / 'different.bin'
+        impostor.write_bytes(b'other bytes')
+        second['plugins'][0] = dict(plugins[0], path=str(impostor))
+        with self.assertRaisesRegex(ValueError, 'second.*example[.]nro'):
+            external_target.verify_config(target, config)
+        for empty in ({}, {'instances': []}):
+            with self.assertRaisesRegex(ValueError, 'instance'):
+                external_target.verify_config(target, empty)
 
     def target_run_layout(self):
         runs = Path(self.tmp.name) / 'runs'

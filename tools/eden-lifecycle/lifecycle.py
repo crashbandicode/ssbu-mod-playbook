@@ -137,9 +137,21 @@ def portable_lock_source():
             (Path(__file__).resolve().parents[1] / 'eden-runner' / 'portable_lock.py').read_text(encoding='utf-8'))
 
 
+def external_target_source():
+    return (globals().get('_BUNDLED_EXTERNAL_TARGET') or
+            (Path(__file__).resolve().parents[1] / 'eden-runner' / 'external_target.py').read_text(encoding='utf-8'))
+
+
+def lifecycle_source():
+    source = globals().get('_FORWARDED_SOURCE') or Path(__file__).read_text(encoding='utf-8')
+    if globals().get('_BUNDLED_EXTERNAL_TARGET') or globals().get('_FORWARDED_SOURCE'):
+        return source
+    return '_BUNDLED_EXTERNAL_TARGET = ' + repr(external_target_source()) + '\n' + source
+
+
 def standalone_source():
     """Return lifecycle source that can run from a copied standalone file."""
-    source = globals().get('_FORWARDED_SOURCE') or Path(__file__).read_text(encoding='utf-8')
+    source = lifecycle_source()
     return '_FORWARDED_PORTABLE_LOCK_SOURCE = ' + repr(portable_lock_source()) + '\n' + source
 
 
@@ -2471,6 +2483,28 @@ class Lifecycle:
         require(done.returncode == 0, 'Playbook commit unreadable: ' + (done.stderr or done.stdout)[-300:])
         return done.stdout.strip()
 
+    def external_release_check(self):
+        """Bind an external row target to the actual staged files for every guest."""
+        try:
+            packet = json.loads(Path(self.c['rows']['path']).read_bytes())
+        except (OSError, ValueError) as error:
+            return {'name': 'rows', 'ok': False, 'detail': f'Cannot read row manifest: {error}'}
+        target = packet.get('target') if isinstance(packet, dict) else None
+        if not isinstance(target, dict) or target.get('kind') != 'external-release':
+            return None
+
+        check = {'name': 'external-release', 'ok': False}
+        try:
+            external_target = type(sys)('_lifecycle_external_target')
+            exec(compile(external_target_source(), 'external_target.py', 'exec'), external_target.__dict__)
+            external_target.validate(target)
+            check.update(label=external_target.label(target), source=target['source'], files=target['files'])
+            external_target.verify_config(target, self.c)
+            check['ok'] = True
+        except (OSError, ValueError) as error:
+            check['detail'] = f'External release target: {error}'
+        return check
+
     def static_checks(self):
         """Pins, game base, declared update version, playbook commit and display. No writes."""
         problems, lines, checks = [], [], []
@@ -2501,6 +2535,17 @@ class Lifecycle:
             else:
                 lines.append(f'OK pin: {path}')
                 checks.append({'name': 'pin', 'ok': True, 'path': str(path)})
+        if not self.c.get('lifecycle_only'):
+            packet_paths = {self.c[k]['path'] for k in ('runner', 'rows')}
+            if not any(c['path'] in packet_paths and not c['ok'] for c in checks):
+                target = self.external_release_check()
+                if target:
+                    checks.append(target)
+                    if 'label' in target:
+                        lines.insert(0, target['label'])
+                    if not target['ok']:
+                        problems.append(target['detail'])
+                        lines.append('FAIL ' + target['detail'])
         for item in self.c['instances']:
             game = Path(item['game'])
             if game.is_file():
@@ -2978,6 +3023,10 @@ class Lifecycle:
             # Eden opens SD files read-write. Only plugin NRO inputs are immutable shared content;
             # every pinned SD file, including the complete ultimate/ card lineup, is run-private.
             stage(pin, target, False)
+        for check in self.state.get('preflight', {}).get('checks', []):
+            if check['name'] == 'external-release':
+                for name, expected in check['files'].items():
+                    require(digest(plugins / name) == expected, f'Installed external release differs: {name}')
         private_config(profile)
         item['profile_pin_storage'] = storage
         self.record('prepared', {'key': item['key'], 'snapshot_entries': len(expected), 'persisted_volume': 0,
@@ -4286,7 +4335,7 @@ def forward(host, mode, config, execute, run=subprocess.run, watchdog_rounds=Non
     script = ("& /usr/bin/systemd-run --user --scope -p MemoryMax=256M /usr/bin/timeout 900 "
               "/usr/bin/python3 -I -B -c '" + bootstrap.replace("'", "''") + "'; exit $LASTEXITCODE")
     encoded = base64.b64encode(script.encode('utf-16-le')).decode()
-    source = globals().get('_FORWARDED_SOURCE') or Path(__file__).read_text()
+    source = lifecycle_source()
     packet = {'mode': mode, 'config': config, 'execute': execute, 'source': source,
               'portable_lock_source': portable_lock_source(),
               'watchdog_rounds': watchdog_rounds, 'watchdog_pause': watchdog_pause,
@@ -4323,7 +4372,7 @@ def ledger_forward(host, operation, config, run=subprocess.run):
     script = ("& /usr/bin/systemd-run --user --scope -p MemoryMax=256M /usr/bin/timeout 6 "
               "/usr/bin/python3 -I -B -c '" + bootstrap.replace("'", "''") + "'; exit $LASTEXITCODE")
     encoded = base64.b64encode(script.encode('utf-16-le')).decode()
-    source = globals().get('_FORWARDED_SOURCE') or Path(__file__).read_text()
+    source = lifecycle_source()
     packet = {'mode': 'ledger-' + operation, 'config': config, 'execute': True, 'source': source,
               'portable_lock_source': portable_lock_source()}
     started = time.monotonic()
@@ -4451,7 +4500,7 @@ def _forward_windows_once(host, mode, config, execute, popen=subprocess.Popen, l
     encoded = base64.b64encode(script.encode('utf-16-le')).decode()
     command = ['ssh', '-T', '-x', *mux.rider_args, host,
                '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo -NoProfile -NonInteractive -EncodedCommand ' + encoded]
-    source = globals().get('_FORWARDED_SOURCE') or Path(__file__).read_text()
+    source = lifecycle_source()
     process = popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     text=True, encoding='utf-8')
     messages, errors = queue.Queue(), []
