@@ -2,8 +2,10 @@
 from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
+import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fighter_question
 import routes
 from hw_recordings import pair, save, take, training
