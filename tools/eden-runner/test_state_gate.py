@@ -45,7 +45,8 @@ class BlockTests(unittest.TestCase):
 
     def test_provider_clock_comes_from_the_begin_line(self):
         stamped = block(369, ["cpu.1.ai_thinks=380"], name="tr.practice")
-        self.assertEqual(sg.latest(stamped, "tr.practice")["wall"], 20)
+        self.assertNotIn("wall", sg.latest(stamped, "tr.practice"))
+        self.assertEqual(sg.blocks(stamped, "tr.practice", with_clock=True)[-1]["wall"], 20)
         unstamped = re.sub(r" frame=\d+ wall=\d+", "", stamped)
         self.assertIsNone(sg.latest(unstamped, "tr.practice").get("wall"))
 

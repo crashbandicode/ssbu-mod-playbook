@@ -223,7 +223,7 @@ def speed_sample(ctx, boot):
                 and values.get("game") == "none" and values.get("phase") == "idle"
                 and values.get(counter, "").isdigit()), str(values)
 
-    practice, _ = ctx.runner._state_block(ctx.on, "tr.practice", 4, accept, ask_every=.12)
+    practice, _ = ctx.runner._state_block(ctx.on, "tr.practice", 4, accept, ask_every=.12, with_clock=True)
     require("wall" in practice, "native CPU counter reply has no wall timestamp")
     positions = routes.fenced_positions(ctx)["positions"]
     require(0 in positions and 1 in positions, "speed check requires live P1 and CPU")
