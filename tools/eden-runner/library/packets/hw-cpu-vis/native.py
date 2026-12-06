@@ -440,6 +440,8 @@ def set_number(ctx, page, row, previous, target, labels, numeric_baseline=None):
 
 
 def edit_option(ctx, page, row, kind, previous, target, labels, delay_editor):
+    if labels is None and kind != "direction" and not delay_editor:
+        return routes.tr_set(ctx, page=page, path=[row], kind=kind, value=target)["verified"]
     routes.tr_goto(ctx, page=page, path=[row])
     here = menu(ctx)
     require(here.values.get("row_id") == row, f"wrong menu focus for {row}")

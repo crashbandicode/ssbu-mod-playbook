@@ -739,6 +739,19 @@ class InputDelayTests(unittest.TestCase):
             adjust("input_delay", (0,), "number", native.DISPLAY, ("0", "1", "2"))
         edit.assert_not_called()
 
+    def test_mash_trigger_checklist_uses_only_the_shared_setter_for_navigation(self):
+        import native
+
+        previous, target = [1, 1, 0], [1, 0, 0]
+        with (patch.object(native.routes, "tr_goto") as goto,
+              patch.object(native, "menu") as menu,
+              patch.object(native.routes, "tr_set", return_value={"verified": target}) as setter):
+            result = native.edit_option(None, native.CPU, "mash_triggers", "checklist", previous, target, None, False)
+        self.assertEqual(result, target)
+        setter.assert_called_once_with(None, page=native.CPU, path=["mash_triggers"], kind="checklist", value=target)
+        goto.assert_not_called()
+        menu.assert_not_called()
+
     def test_delay_tick_requires_the_correct_native_list_and_preserves_range_handles(self):
         import native
 
