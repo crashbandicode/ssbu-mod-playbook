@@ -3201,16 +3201,24 @@ def back_to_main(ctx, presses=10, *, solo_room=False):
             return _save(ctx, 'routes-back-to-main', {'looks': looks, **_navigation_receipt(state)})
         if direct_main and _fields_match(state, shell):
             known = tuple(_main_tab(tab) for tab in MAIN_TABS)
+            until = time.monotonic() + 9
+
+            def back_from(before, source):
+                return _watched_native_input(io, before, source, known[0], 'tap-b1', until,
+                                             route='solo room return', scene_change=True, additional_targets=known[1:])
+
             try:
-                _, state = _watched_native_input(io, state, shell, known[0], 'tap-b1', time.monotonic() + 9,
-                                                 route='solo room return', scene_change=True, additional_targets=known[1:])
+                _, state = back_from(state, shell)
             except _SourceChanged as change:
-                if not (_fields_match(change.sample, GAMES_TRAINING) or _main_top(change.sample)):
-                    raise
-                # No B was sent. Dispatch from the qualified settled screen on the next iteration.
                 state = change.sample
+                if _main_top(state):
+                    io.finish()
+                    return _save(ctx, 'routes-back-to-main', {'looks': looks, **_navigation_receipt(state)})
+                if not _fields_match(state, GAMES_TRAINING):
+                    raise
+                # The shell settled before B. Fence the Training submenu within the same move and deadline.
                 io.finish()
-                continue
+                _, state = back_from(state, GAMES_TRAINING)
             io.finish()
             return _save(ctx, 'routes-back-to-main', {'looks': [*looks, 'games_and_more'],
                                                        **_navigation_receipt(state)})
