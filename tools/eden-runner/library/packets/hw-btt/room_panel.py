@@ -46,12 +46,26 @@ def packed_region(plane, region, reference):
     return rows, counts, first_y, end_y, ink
 
 
-def matching_origins(regions, frame_size, reference_box):
+def plate_ink_counts(plane, box, reference_ink):
+    bright = routes._ink(plane.crop(box))
+    if bright is None:
+        return None
+    return len(bright) - sum(bright), sum(not bright[index] for index in reference_ink)
+
+
+def matching_origins(regions, frame_size, reference_box, *, plate=None):
     left, top, right, bottom = reference_box
     ref_width, ref_height = right - left, bottom - top
     width, height = frame_size
     unpack_row = struct.Struct(f"<{width}H").unpack
     ref_ink = sum(len(pixels) for _, _, _, _, pixels in regions)
+    if plate is not None:
+        gray, shape = plate
+        p_left, p_top, p_right, p_bottom = shape["box"]
+        x1, y1, x2, y2 = p_left - left, p_top - top, p_right - left, p_bottom - top
+        mask = [bit for row in glyph_rows(shape) for bit in row]
+        plate_ink = tuple(index for index, bit in enumerate(mask) if bit)
+        ref_ink += len(plate_ink)
     for y in range(height - ref_height + 1):
         actual = sum(sum(counts[y + lo:y + hi]) for _, counts, lo, hi, _ in regions)
         common = sum(sum(rows[y + dy] >> shift for dy, shift in pixels)
@@ -59,6 +73,12 @@ def matching_origins(regions, frame_size, reference_box):
         actual = unpack_row(actual.to_bytes(2 * width, "little"))
         common = unpack_row(common.to_bytes(2 * width, "little"))
         for x, (present, intersection) in enumerate(zip(actual[:width - ref_width + 1], common)):
+            if plate is not None:
+                extra = plate_ink_counts(gray, (x + x1, y + y1, x + x2, y + y2), plate_ink)
+                if extra is None:
+                    continue
+                present += extra[0]
+                intersection += extra[1]
             # This is routes.ink_mismatch: XOR divided by OR, at every origin.
             union = ref_ink + present - intersection
             mismatch = (union - intersection) / union if union else 1.
@@ -92,13 +112,11 @@ def player_arrow_matches(frame):
     red, green, blue = frame.split()
     chroma = ImageChops.darker(ImageChops.subtract(red, green), ImageChops.subtract(red, blue))
     arrow = chroma.point([0, *([1] * 255)])
-    plate = reference["plate"]
-    # Use the same midpoint mask as the fixed captions, registered from the
-    # lower edge of the stock nameplate, below the mutable name.
-    lo, hi = plate["brightness_extrema"]
-    edge = frame.convert("L").point([int(2 * value <= lo + hi) for value in range(256)])
-    regions = (packed_region(arrow, reference["arrow"], reference), packed_region(edge, plate, reference))
-    matches = matching_origins(regions, frame.size, reference["box"])
+    # The lower nameplate edge excludes the name. Qualify each live crop with
+    # the same midpoint and minimum contrast as the fixed captions.
+    region = packed_region(arrow, reference["arrow"], reference)
+    matches = matching_origins((region,), frame.size, reference["box"],
+                               plate=(frame.convert("L"), reference["plate"]))
     return pointer_objects(matches, reference)
 
 

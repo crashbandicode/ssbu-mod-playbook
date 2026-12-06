@@ -42,6 +42,29 @@ class SoloRoomFinal(unittest.TestCase):
         self.assertIn((3, 2, 0.), expected)
         self.assertEqual(observed, expected)
 
+    def test_live_nameplate_counts_use_canonical_crop_midpoint_and_contrast(self):
+        from PIL import Image
+
+        box = (1, 1, 4, 3)
+        reference = (1, 1, 0, 0, 1, 0)
+        reference_ink = tuple(i for i, dark in enumerate(reference) if dark)
+        for lo, hi in ((210, 210), (201, 240), (200, 240), (90, 160), (186, 255)):
+            with self.subTest(lo=lo, hi=hi):
+                frame = Image.new("L", (5, 4), 255)
+                crop = Image.frombytes("L", (3, 2), bytes((
+                    lo, lo, hi, hi, (lo + hi) // 2, hi,
+                )))
+                frame.paste(crop, box[:2])
+                canonical = room_panel.routes._ink(frame.crop(box))
+                actual = room_panel.plate_ink_counts(frame, box, reference_ink)
+                if hi - lo < 40:
+                    self.assertIsNone(canonical)
+                    self.assertIsNone(actual)
+                else:
+                    dark = [not bit for bit in canonical]
+                    self.assertEqual(actual, (sum(dark), sum(a and b for a, b in zip(reference, dark))))
+                    self.assertEqual(actual, (3, 3))
+
     def test_panel_refuses_two_pointer_objects_and_accepts_overlapping_origins_as_one(self):
         from PIL import Image
 
@@ -65,7 +88,7 @@ class SoloRoomFinal(unittest.TestCase):
                 return room_panel.panel_state(Mock(), "panel-test")
 
         self.assertEqual(observe()["visibility"], "unknown")
-        low, _ = reference["plate"]["brightness_extrema"]
+        low = 186
         place(reference["plate"], 2, 4, (low, low, low))
         self.assertEqual(observe()["visibility"], "unknown")
         place(reference["arrow"], 2, 4, (255, 0, 0))
