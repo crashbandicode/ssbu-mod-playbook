@@ -1,5 +1,6 @@
 """Dispatch and file-custody witnesses for the native placement row."""
 from contextlib import ExitStack, nullcontext
+from copy import deepcopy
 import hashlib
 from itertools import count
 import json
@@ -8,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 PACKET = Path(__file__).resolve().parent
 sys.path[:0] = [str(PACKET), str(PACKET.parents[2])]
@@ -231,6 +232,43 @@ class PlacementCustody(unittest.TestCase):
         self.assertNotIn("plus", self.rig.buttons)
         self.assertEqual(self.rig.files[START], ORIGINAL)
 
+    def test_both_sidecars_appearing_at_last_preflight_are_protected_before_plus(self):
+        rig = self.rig
+        paths = (START + ".bak", START + ".tmp")
+        reads = 0
+
+        def appear(name):
+            nonlocal reads
+            if name == paths[0]:
+                reads += 1
+                if reads == 3:
+                    rig.files.update({path: path.encode() for path in paths})
+
+        rig.last_read = appear
+        with (patch.object(placement.batch, "protect_pre_dispatch") as protect,
+              self.assertRaisesRegex(RuntimeError, "existing save transaction file")):
+            self.edit()
+        self.assertEqual(protect.call_args_list, [call(rig.ctx, path, path.encode()) for path in paths])
+        self.assertNotIn("plus", rig.buttons)
+
+    def test_sidecar_appearing_after_plus_remains_an_incomplete_reserved_output(self):
+        rig = self.rig
+        path = START + ".tmp"
+
+        def leave_transaction(button, duration):
+            rig.press(button, duration)
+            if button == "plus":
+                rig.files[path] = b"partial native transaction"
+
+        rig.ctx.press = leave_transaction
+        with (patch.object(placement.batch, "protect_pre_dispatch") as protect,
+              self.assertRaisesRegex(RuntimeError, "existing save transaction file")):
+            self.edit()
+        protect.assert_not_called()
+        self.assertEqual(rig.buttons.count("plus"), 1)
+        self.assertEqual(rig.reservations[path]["state"], "reserved")
+        self.assertEqual(rig.files[path], b"partial native transaction")
+
     def test_lost_plus_ack_claims_proven_write_and_preserves_the_preimage(self):
         self.rig.lost_ack = ("plus", "idle")
         with self.assertRaisesRegex(RuntimeError, "Lost plus acknowledgement"):
@@ -284,6 +322,8 @@ class PlacementSetupCheckout(unittest.TestCase):
                     "stationary": lambda *args: ("take", "start"),
                     "owned_bytes": Mock(return_value=ORIGINAL),
                     "index": lambda _: {"loop": loops},
+                    "admitted_index": lambda _: (
+                        None, placement.index_doc(json.dumps({"loop": loops}).encode())),
                     "loop": set_loop,
                 }.items():
                     stack.enter_context(patch.object(placement, name, value))
@@ -293,6 +333,104 @@ class PlacementSetupCheckout(unittest.TestCase):
                     placement.placement(ctx)
                 self.assertEqual(role["place.role"], "cpu")
                 self.assertEqual(loops, {"player": 2, "cpu": 5})
+
+
+class PlacementIndex(unittest.TestCase):
+    @staticmethod
+    def raw(doc):
+        return json.dumps(doc).encode()
+
+    def test_snapshot_checks_the_actual_baseline_or_last_verified_receipt(self):
+        ctx = Mock()
+        first = self.raw({"active": {"cpu": "held"}})
+        next_bytes = self.raw({"active": {"player": "owned", "cpu": "held"}})
+        for baseline, receipt, selected in (
+                (None, {}, None), (first, {}, first),
+                (first, {"preclose_sha": hashlib.sha256(next_bytes).hexdigest()}, next_bytes)):
+            with self.subTest(baseline=baseline, receipt=receipt):
+                original = {placement.batch.INDEX: hashlib.sha256(baseline).hexdigest()} if baseline is not None else {}
+                foreign = None if selected is not None else b'{"other":true}'
+                with (patch.object(placement.batch, "originals", return_value=original),
+                      patch.object(placement.batch, "load", return_value={"files": {placement.batch.INDEX: receipt}}),
+                      patch.object(placement.batch, "protect_pre_dispatch") as protect,
+                      patch.object(placement, "file_bytes", side_effect=[selected, foreign])):
+                    self.assertEqual(placement.admitted_index(ctx)[0], selected)
+                    protect.assert_not_called()
+                    with self.assertRaisesRegex(RuntimeError, "last verified bytes"):
+                        placement.admitted_index(ctx)
+                    protect.assert_called_once_with(ctx, placement.batch.INDEX, foreign)
+
+    def test_record_receipt_requires_the_exact_native_role_and_two_recency_entries(self):
+        ctx = Mock()
+        for source in (None, {"active": {"cpu": "held"}, "hot": {"combo": ["drill"]}, "bound_save": "old"}):
+            prior = placement.index_doc(self.raw(source) if source is not None else None)
+            written = deepcopy(prior)
+            written["active"]["player"] = "take"
+            written["chord_notice_seen"] = True
+            if source is not None:
+                prior["last_used"]["macro"].update({"a": 104, "same": 102, "two": 50, "three": 40, "z": 20})
+                prior["hot"]["macro"] = ["a", "same", "two", "three", "z"]
+                written["last_used"]["macro"] = dict(prior["last_used"]["macro"])
+                written["hot"]["macro"] = ["a", "same", "take", "two", "three"]
+            else:
+                written["hot"]["macro"] = ["take"]
+            written["last_used"]["macro"]["take"] = 102
+            written["last_used"]["save"]["start"] = 100
+            written["hot"]["save"] = ["start"]
+            for field in (None, "cpu", "recency", "hot", "bound", "unrelated"):
+                with self.subTest(source=source, foreign=field):
+                    observed = deepcopy(written)
+                    if field == "cpu":
+                        observed["active"]["cpu"] = "foreign"
+                    elif field == "recency":
+                        observed["last_used"]["macro"]["take"] = 106
+                    elif field == "hot":
+                        observed["hot"]["macro"].append("foreign")
+                    elif field == "bound":
+                        observed["bound_save"] = "foreign"
+                    elif field == "unrelated":
+                        observed["new"] = True
+                    raw = self.raw(observed)
+                    with (patch.object(placement, "file_bytes", return_value=raw),
+                          patch.object(placement.batch, "index_receipt") as claim):
+                        if field is None:
+                            placement.confirm_index(ctx, prior, recording=("take", "start"))
+                            claim.assert_called_once_with(ctx, placement.ROW, expected=raw)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "index changed|timestamps"):
+                                placement.confirm_index(ctx, prior, recording=("take", "start"))
+                            claim.assert_not_called()
+
+    def test_loop_play_and_cleanup_only_admit_the_native_delta(self):
+        ctx = Mock()
+        prior = placement.index_doc(self.raw({
+            "loop": {"player": 2, "cpu": 5}, "active": {"player": "take", "cpu": "held"},
+            "bound_save": "old", "drill": {"kind": "combo", "id": "foreign-drill"},
+        }))
+        looped = deepcopy(prior)
+        looped["loop"]["player"] = 1
+        played = {**looped, "chord_notice_seen": True}
+        restored = deepcopy(played)
+        restored["loop"]["player"] = 2
+        restored["active"]["player"] = "previous"
+        restored["last_used"].update({"macro": {"previous": 601, "held": 602},
+                                     "save": {"old": 603}, "combo": {"foreign-drill": 604}})
+        restored["hot"].update({"macro": ["held", "previous"], "save": ["old"], "combo": ["foreign-drill"]})
+        for before, after, options in (
+                (prior, looped, {"loop_count": 1}), (looped, played, {"notice": True}),
+                (played, restored, {"loop_count": 2, "restore": restored["active"]})):
+            with (self.subTest(options=options), patch.object(placement, "file_bytes") as read,
+                  patch.object(placement.batch, "index_receipt") as claim):
+                for raw, should_claim in ((self.raw(after), True), (None, False), (b"{}", False)):
+                    read.return_value = raw
+                    claim.reset_mock()
+                    if should_claim:
+                        placement.confirm_index(ctx, before, **options)
+                        claim.assert_called_once_with(ctx, placement.ROW, expected=raw)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "No recording index|index changed|timestamps"):
+                            placement.confirm_index(ctx, before, **options)
+                        claim.assert_not_called()
 
 
 class PlacementClaim(unittest.TestCase):

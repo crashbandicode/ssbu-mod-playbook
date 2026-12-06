@@ -499,8 +499,9 @@ class Console:
                  if re.fullmatch(r"boot-[1-9][0-9]*", path.name) and path.is_dir() and path.resolve() == path]
         declared = console_rows.terminal_footprint(self.baseline, first, *boots)
         claims = console_rows.terminal_file_claims(first, *boots)
+        collisions = fixtures.terminal_collisions(first, *boots)
         with self.sd() as ftp:
-            fixtures.restore(ftp, self.baseline, declared, claimed_files=claims)
+            fixtures.restore(ftp, self.baseline, declared, claimed_files=claims, collisions=collisions)
 
     def recover(self):
         if self.done("released"):

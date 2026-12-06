@@ -1,6 +1,7 @@
 
 """Mario/Ryu live combo, native name entry and physical grading with at most three film cues per claim."""
 from contextlib import contextmanager
+from copy import deepcopy
 import hashlib
 import json
 import sys
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
 import roster
 from hw_recordings import file_bytes, index, menu, pair, save, take, training
-from recording_inputs import (contact_setup, controls, handled, require_roster, restore_on_exit,
+from recording_inputs import (contact_setup, controls, require_roster, restore_on_exit,
                               roster_kinds, temporary_option, training_epoch)
 from recording_library import at, keyboard_cursor, section, type_name
 
@@ -128,6 +129,9 @@ def saved(ctx):
     original_settings = routes._fetch_settings(ctx)
     key = new_name(ctx, "combos", "combo")
     path = f"combos/{key}.json"
+    label = "recording-live-combo"
+    originals = batch.originals(ctx)
+    batch.reserve(ctx, label, (path,), originals)
     attack = controls(ctx)["attack"]
 
     def receipt():
@@ -143,12 +147,14 @@ def saved(ctx):
           temporary_option(ctx, "combo_after", "Keep playing")):
         change(ctx, 0, "Mario", before, observe)
         change(ctx, 1, "Ryu", require_roster(ctx, "Mario", "Link"), observe)
-        batch.reserve(ctx, "recording-live-combo", (path,), batch.originals(ctx))
         with take(ctx, "live-jab-link", 75) as cue:
             contact = positive_contact(ctx, attack, "two-jabs")
             cue("first-link")
             section(ctx, 9, 1)
             at(ctx, "recording/page/9/1", 0)  # + Save last combo is the first action.
+            # The stock keyboard takes over after A. While Training still owns
+            # the bridge, recheck every write path and then the live action.
+            batch.reserve(ctx, label, (path,), originals)
             state = observe()
             if (state["list"], state["list.index"]) != ("recording/page/9/1", "0"):
                 raise RuntimeError("Lost the native Save last combo action before input")
@@ -162,7 +168,7 @@ def saved(ctx):
 
             def validate(payloads):
                 stored = json.loads(payloads[path])
-                state = batch.index_receipt(ctx, "recording-live-combo")
+                state = batch.index_receipt(ctx, label)
                 if stored["name"] != key or stored["recorded_on"] != "Mario" or state["drill"] != drill:
                     raise RuntimeError(f"Saved file and live active drill differ: {stored}, {state['drill']}")
                 links = stored["links"]
@@ -176,6 +182,62 @@ def saved(ctx):
             cue("drill-ready", still=True)
             batch.remember(ctx, "combo", key)
         return save(ctx, "saved-combo", {"id": key, "contact": contact, "drill": drill, "links": stored["links"]})
+
+
+def confirm_grade_selection(ctx, before, observe):
+    raw = file_bytes(ctx, batch.INDEX, missing=True)
+    if raw is None:
+        raise RuntimeError("No recording index after the native Drill selection")
+    current = batch.index_doc(raw)
+    expected = deepcopy(before)
+    # Reselecting the existing Drill republishes the same active roles and binding.
+    batch.apply_index_uses(expected, current, batch.selection_uses(expected, expected["bound_save"]))
+    if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
+        raise RuntimeError("The recording index changed outside the qualified Drill selection")
+    observe()
+    batch.index_receipt(ctx, "recording-combo-grade", expected=raw)
+
+
+def activate_grade_drill(ctx, key, focused, digest, observe):
+    from record_other_fighter import press_once
+    from record_placement import admitted_index
+
+    io = routes.BridgePickerIO(ctx)
+    row = {"open": "1", "page": "recording", "list": "recording/page/9/1", "list.index": "1", "list.count": "3"}
+    action = {"open": "1", "page": "recording", "list": "recording/file", "list.index": "0",
+              "list.value": "This becomes the drill"}
+    path = f"combos/{key}.json"
+    try:
+        observe()
+        origin = routes._tr_current(io, time.monotonic() + 8)
+        if (any(origin.values.get(field) != value for field, value in row.items())
+                or any(origin.values.get(field) != focused.get(field)
+                       for field in ("depth", "recording.page.role", "ack"))):
+            raise RuntimeError("The isolated combo row lost its native focus")
+        opened = press_once(ctx, io, origin)
+        menu(ctx, **action)
+        _, before = admitted_index(ctx)
+        if (before["drill"] != {"kind": "combo", "id": key} or before["hot"]["combo"][:1] != [key]
+                or hashlib.sha256(file_bytes(ctx, path)).hexdigest() != digest):
+            raise RuntimeError("The owned combo or native Drill changed before selection")
+        observe()
+        fresh = routes._tr_current(io, time.monotonic() + 8)
+        routes.native_picker.same_epoch(opened, fresh, in_flight=True)
+        if (fresh.values.get("ack") != opened.values.get("ack")
+                or fresh.values.get("recording.page.role") != origin.values.get("recording.page.role")
+                or any(fresh.values.get(field) != opened.values.get(field) for field in ("depth", "list.count"))
+                or any(fresh.values.get(field) != value for field, value in action.items())):
+            raise RuntimeError("The native Drill action lost its focus")
+        armed = press_once(ctx, io, fresh)
+        observe()
+        routes.tr_close(ctx)
+        closed = routes._tr_current(io, time.monotonic() + 8)
+        routes.native_picker.same_epoch(armed, closed, in_flight=True)
+        if closed.values.get("open") != "0" or hashlib.sha256(file_bytes(ctx, path)).hexdigest() != digest:
+            raise RuntimeError("The owned combo changed during native Drill selection")
+        confirm_grade_selection(ctx, before, observe)
+    finally:
+        io.cursor.close()
 
 
 def grade(ctx):
@@ -217,21 +279,7 @@ def grade_owned(ctx, key, path, attack, observe):
     if not hot or hot[0] != key:
         raise RuntimeError(f"Run-owned combo is not the first hot combo: {hot}")
     at(ctx, "recording/page/9/1", 1)
-    state = observe()
-    if (state["list"], state["list.count"], state["list.index"]) != ("recording/page/9/1", "3", "1"):
-        raise RuntimeError("Lost the sole native combo before opening it")
-    handled(ctx, observe, state, "a", "open owned combo")
-    menu(ctx, **{"list":"recording/file","list.index":"0","list.value":"This becomes the drill"})
-    if index(ctx)["drill"] != {"kind": "combo", "id": key}:
-        raise RuntimeError("The native active drill changed before the file action")
-    state = observe()
-    if (state["list"], state["list.index"], state["list.value"]) != (
-            "recording/file", "0", "This becomes the drill"):
-        raise RuntimeError("Lost the native Drill action before input")
-    handled(ctx, observe, state, "a", "set owned drill")
-    routes.tr_close(ctx)
-    if index(ctx)["drill"] != {"kind":"combo","id":key}:
-        raise RuntimeError("Drill action lost the selected combo")
+    activate_grade_drill(ctx, key, observe(), owners[path], observe)
     with take(ctx, "combo-grade", 80) as cue:
         cue("ready")
         clean = positive_contact(ctx, attack, "two-jabs")

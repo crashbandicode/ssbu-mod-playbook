@@ -14,14 +14,46 @@ python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACK
 
 ## TrainingRooms v0.5.3
 
-The four timing and tether rows below ran on Eden with the v0.5.3 release file (`a0ce2f68`). The grades below belong to those flights. The revised checks await their first live run.
+These rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). Each grade applies to the attempts listed in its row. Rows 58 and 87 last flew at playbook `3d301f39`; rows 7 and 79 last flew at `ae9e785d`. The timing and tether grades describe the recorded flights. Their revised checks await a confirming flight.
 
 | Feature and row | Eden | Switch | Attempt, wall time, captured FPS, encoder drops | Observation |
 | --- | --- | --- | --- | --- |
+| 7 · `frame-advantage-on-shield` | PASS | Not yet run | First 193.49 s, 59.30 FPS. Confirmation 181.93 s, 59.85 FPS. | The first input gave a Jab. The confirming film shows Mario’s forward tilt at −52 on shield (33.856 s), forward smash at −88 (43.400 s), and neutral air at −144 (51.500 s). Both fighters stayed at 0.0%. Native fighter reads identify each move and shield contact. |
+| 58 · `cpu-fixed-seats` | Not repaired after two rounds | Not yet run | First 36.65 s, 54.64 FPS. Second 114.48 s, 32.11 FPS, 0 drops. | The saved cycle named Mario and Donkey Kong. The new seats held Samus and Dark Samus. The row restored the original pair and settings. Its readback did not establish which pair the planner had published before stock Pause. Guest pace fell to 11.98 FPS during recovery. |
+| 79 · `fighters-cycle-warmup` | Not repaired after two rounds | Not yet run | First 228.52 s, 41.01 FPS. Second 252.87 s, 59.97 FPS, 0 drops. | With demand 6 and capacity 7, adding Donkey Kong changed the saved order to Mario, Link, Donkey Kong. The HUD still read Ready 6/6 before Cycle. The full-capacity arm was unflown. The first take shared its host with another guest; the cause of its lower capture rate was not isolated. |
+| 87 · `deluxe-menu-input` | Not repaired after two rounds | not yet run: needs registered console pictures | First 17.46 s, 58.88 FPS. Second 22.26 s, 51.49 FPS, 0 drops. | In the second take, Window Options was still visible at 12.4 s and Recording stayed closed. One further L+R+Down during cleanup closed Window Options. The check needs to identify the hidden state before testing the shortcut. Guest pace at the Performance cue fell to 16.11 FPS. |
 | 93 · `input-delay-frames` | Not repaired after two rounds | Not yet run | First 5.62 s, 56.47 FPS. Repair 43.39 s, 39.00 FPS. Confirmation 47.61 s, 48.75 FPS. Zero encoder drops in all three. | At normal speed the extra delay was between −12 and 36 game frames. The row restored the original setting of 0. Measuring an 18-frame delay at both speeds still needs a game-frame count tied to the input and the action. Capture pace varied and its cause was not isolated. |
 | 94 · `fast-fall-delay-frames` | PASS | Not yet run | First 368.01 s, 51.12 FPS, 12 drops. Confirmation 349.51 s, 52.72 FPS, 0 drops. | Link flashed and dived later after the apex at 10 than at 0. At x1 the apex and flash were 51.59/51.69 s and 108.06/108.29 s. At quarter speed they were 156.24/156.69 s and 200.64–200.67/201.67 s. Guest pace varied from 47.98 to 55.01 FPS at the cues. |
 | 97 · `dodge-staling-reset` | Not repaired after two rounds | Not yet run | First 155.62 s, 50.16 FPS. Repair 147.28 s, 57.83 FPS. Confirmation 150.58 s, 49.98 FPS. Zero encoder drops. | Every Off sample showed Spot Dodge (73 in the repair, 72 in confirmation). No transition was available to time. The On comparison and return to the native reset positions remain unverified. The final Off cue reported 42.98 guest FPS. |
 | 103 · `samus-tether-lifetime` | Not repaired after two rounds | Not yet run | First 195.24 s, 59.45 FPS. Repair 188.55 s, 59.78 FPS. Confirmation 145.66 s, 53.27 FPS. Zero encoder drops. | The earlier film showed the displayed tether disappearing between two captured images. In confirmation the row could not verify the mash trigger setting after closing the menu. It recorded no grab or pull, so removal on the first advanced game pose is unverified. No game-speed cue preceded the setup failure. |
+
+### Displays and Grid CPU on v0.5.3
+
+The XPS ran these seven rows in one Training session on published v0.5.3 with 21 plugins. Four display comparisons were graded from their registered Eden recordings. Air Dodge was graded from the native fighter samples. All seven await a shared Switch run.
+
+| Row | Eden | Wall time | Captured FPS | Encoder drops | Observation |
+| --- | --- | ---: | ---: | ---: | --- |
+| `display-hud` | PASS (graded) | 24.72 s | 59.93 | 0 | The portraits, percentages and pointers are visible at 1.0 s, absent at 7.4 s and back at 13.5 s. The Training panel and top strip stay visible. |
+| `display-reset` | PASS (graded) | 48.68 s | 54.3 | 0 | Link has 1.7% damage beside Pikachu at 22.2 s. At 25.8 s both fighters are back on their platforms at zero damage and both strip lanes are empty. |
+| `display-hit-hurt-grab` | PASS (graded) | 170.01 s | 56.54 | 0 | Grey hurtboxes and a pink-red jab appear at 29.78 s, a violet grab with grey own-body hurtboxes at 33.68 s, and ordinary fighter colours at 48.15 s. The grab whiffs. A successful hold and the exact first and last active frames remain untested. |
+| `display-fireball` | PASS (graded) | 157.43 s | 55.58 | 0 | At 24.05 and 24.15 s a pink disc travels with Mario’s fireball. At 35.11 s the Off trial shows the stock orange projectile. |
+| `display-ganondorf` | Not repaired | 211.31 s | 59.94 | 2 | Both Up Tilts whiffed from the same settled positions. Four sky-blue discs are visible with the display On at 29.95–31.25 s and absent at 49.95 s with it Off. The separate olive area and white direction marker remain unverified. |
+| `cpu-air-dodge` | PASS (machine) | 298.19 s | 59.96 | 0 | The matching Up Smashes raised CPU damage from 40% to 57.64% in both trials. The first sampled Up Air Dodge was 7.79 world units higher than Neutral. The row restored stock damage to zero. |
+| `cpu-di` | Not repaired | 252.10 s | 59.97 | 0 | The first Default and Up launches both took Mario from 80% to 98.64548%. The last sampled damage-flight positions differed by 10.14 horizontal units. The matched-progress check stopped the row before pairs two and three. The blue marker received no grade. |
+
+The reset recording captured 54.30 FPS while both game-speed reads were about 60 FPS. The cause of that capture-rate difference was not isolated.
+
+Packet `c9e98a6` used manifest SHA-256 `b0598b99e4f4b77652b0a0a04a11a71e5ee1647bf334ab8cf2df28f98abbeb0f`. The receipt digests below refer to the final row records.
+
+| Row | Original MP4 SHA-256 | Row receipt SHA-256 |
+| --- | --- | --- |
+| `display-hud` | `0980a54846290a05d99a58747da53384a2e09c51001db262313eee96476d7275` | `b359172bf03bd93982fe4da1221d4d64945724aa0e24c10fb47bbf8d4cb53e45` |
+| `display-reset` | `9475e49a9a9e3dc850fa18bed941865b86a497c275a5ef9e07ff8c854f88d556` | `50af0dd0d2933d7e2d6e7aeb5d50df10e93695625129f258346146f95122d003` |
+| `display-hit-hurt-grab` | `c90a7e2bb07d4057dab229bf9cba9d2bf0b02ffaf740b09a17a7c1e81a9b0a16` | `d6f5d622f58fa2e652f70bcd9bf63b2c24b88c0665288b74def724bc42d83155` |
+| `display-fireball` | `282d89a7b3a6977d864ac67d4982fae319035dba5bde9ca3ee46d5b8f1a750f5` | `a1b9b9f4ce1855f68fb438ab26ac5a3096a549eda6d6d1f761dff0b42d28c940` |
+| `display-ganondorf` | `d73549ec90db1bc93daf70caaf0e325ba7273d3b54ae9f59e43dccf4394b7eb8` | `b1b6c1dd2ea88dde8f2cabb4739f1a681bf06efb766532d77f9d068fcf42372b` |
+| `cpu-air-dodge` | `7a14c7eb021a2dfe5e19b583072fee725512e3b463ad63a13ab833f6812b568e` | `226a1b32df56dd2f3a491ab2dc9c276b71fff8f1f2ec72a87cbfa64b87f99433` |
+| `cpu-di` | `fb9967983c410f68ee07d44333860620b8a6b97bebdf48361564717b5023ea69` | `f3eb40f439dbde7b478266f6bd1d9b89c5018c1012f82a7017c5ac8d00126b4f` |
 
 ### CPU behaviour on v0.5.3
 
@@ -152,6 +184,10 @@ The first follow-up reached top-level Main, Local Wireless and a single-host Wai
 The settled-room follow-up on Yoga used TrainingRooms v0.5.3 and playbook `66dd777a`. Entry and Speed passed from native reads and reviewed pictures. The six Game speed cues in `solo-room-five-game-speeds-1080p-capture.mp4` show x1, 2/3, 1/2, 1/4, 1 Frame and restored x1 in one Waiting room. Practice CPU callbacks were 60.31, 40.67, 30.42, 15.07, 0 and 61.41 per second. Eden reported median game FPS of 59.97 and 59.99 in the two x1 windows. The native MP4 captured at 60.00 FPS with zero drops, and no compiler was observed during the timed speed windows.
 
 `solo-room-items` enabled Lobby Items and confirmed the saved On setting. All 87 native item-manager samples in the 65-second window were empty. The runner restored Off and stopped before the partner panel, the motion and Leave dependency, and the return to Training. The earlier graded motion and Leave result remains in the console row table.
+
+The final solo-room flight used the same v0.5.3 release on Yoga and playbook `1dd33ff9`. Entry passed again. Stock Main had Games & More focused at 07:51:11 UTC, and the registered 07:51:47 UTC picture shows P1 Ready, three Waiting seats and a separate practice fighter. Fresh native reads identify a Waiting host with one member out of eight and no request on that boot.
+
+Panel opened on Automatic and Attack. The row required explicit 1 and Stop, so it reached no partner edit, exchange or Reset. The handback picture still showed the stock panel open. The runner left Input Display on Frame strip and Frame Advantage On, then stopped game input. Down restored the disposable profile. Motion, Leave, Training Return, re-entry and the Items trace did not run. The separate graded Speed flight and earlier 65-second Items observation still apply.
 
 On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
 

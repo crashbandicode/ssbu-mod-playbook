@@ -295,7 +295,7 @@ def ganondorf_wind(ctx):
                     reset(ctx, read)
                     ctx.stick(-1, 0, 300)
                     label = "Windboxes On" if enabled else "Windboxes Off"
-                    proof["samples"][label] = trace = [read()]
+                    proof["samples"][label] = trace = [idle(ctx, read)]
                     mark(label + "; grounded Up Tilt whiff")
                     with aimed(ctx, 0, .5, lease=1350):
                         time.sleep(.7)

@@ -173,8 +173,13 @@ def training_fixture(ctx, stage=None, pair=P1_CPU):
         _, cpu = roles(ctx)
         baseline = settings(ctx)
         player = baseline["player_character"]
-        saved_cpu = routes._roster_value({"menu": baseline}, "cpu_character", cpu["kind"])
-        require(sum(saved_cpu) == 1, "the roster route cannot restore inherited CPU form or weights")
+        admission = (f"cannot restore CPU selector {baseline.get('cpu_character')!r}; "
+                     "expected Link alone at value 1")
+        try:
+            saved_cpu = routes._roster_value({"menu": baseline}, "cpu_character", cpu["kind"])
+        except RuntimeError as error:
+            raise ValueError(f"{admission} ({error})") from error
+        require(sum(saved_cpu) == 1, admission)
         here = training_checkpoint(io, here, admitted=True)
         failure = None
         try:
@@ -551,6 +556,8 @@ def set_number(ctx, page, row, previous, target, labels, numeric_baseline=None):
 
 
 def edit_option(ctx, page, row, kind, previous, target, labels, delay_editor):
+    if labels is None and kind != "direction" and not delay_editor:
+        return routes.tr_set(ctx, page=page, path=[row], kind=kind, value=target)["verified"]
     routes.tr_goto(ctx, page=page, path=[row])
     here = menu(ctx)
     require(here.values.get("row_id") == row, f"wrong menu focus for {row}")

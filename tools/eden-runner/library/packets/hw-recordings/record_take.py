@@ -104,6 +104,7 @@ def record(ctx, role):
     if initial_index is None:
         paths.append("recording-index.json")
     label = f"record-{role}"
+    batch.reserve(ctx, label, paths, originals)
     settings_before = routes._fetch_settings(ctx)
 
     def settings_receipt():
@@ -119,9 +120,9 @@ def record(ctx, role):
         start_pair = contact_setup(ctx, ("Pikachu", "Link"))
         attack = controls(ctx)["attack"] if role == "player" else None
         options.enter_context(temporary_record_role(ctx, role, observe))
-        batch.reserve(ctx, label, paths, originals)
         with take(ctx, label, 65) as cue:
             cue("start-position")
+            batch.reserve(ctx, label, paths, originals)
             with capture_role(ctx, role, observe, among=("record-player", "record-cpu"), cap=2) as capture:
                 if role == "player":
                     ctx.stick(.6, 0, ms=135)

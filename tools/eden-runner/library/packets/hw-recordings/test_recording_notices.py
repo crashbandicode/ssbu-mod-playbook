@@ -59,12 +59,18 @@ class RecordingNotices(unittest.TestCase):
         for bound, backup, error in (("other", None, "intended save"), ("start", b"prior", "backup")):
             with self.subTest(error=error), tempfile.TemporaryDirectory() as root, ExitStack() as mocks:
                 ctx = Mock(row_dir=Path(root))
-                index = {"active": {"player":"take"}, "bound_save":None, "loop":{"player":1}}
+                index = {"active": {"player":"take"}, "bound_save":None, "loop":{"player":1},
+                         "chord_notice_seen": True}
+                initial = json.dumps(index).encode()
+                entries[rows.batch.INDEX] = {"preclose_sha": hashlib.sha256(initial).hexdigest()}
                 ctx.press.side_effect = lambda button, ms: index.update(bound_save=bound) if button == "right" else None
                 for name, result in {"training":None, "index":index, "loop":1, "take":nullcontext(Mock()),
                                      "open_save":{}, "save_names":{"start":"My start", "other":"Private"},
-                                     "menu":{}, "at":{}, "file_bytes":backup, "restore_binding":None}.items():
+                                     "menu":{}, "at":{}, "restore_binding":None,
+                                     "training_epoch":nullcontext(Mock())}.items():
                     mocks.enter_context(patch.object(rows, name, return_value=result))
+                mocks.enter_context(patch.object(rows, "file_bytes", side_effect=lambda _, name, **opts:
+                                               initial if name == rows.batch.INDEX else backup))
                 mocks.enter_context(patch.object(rows.batch, "owned_bytes", side_effect=lambda ctx, path: paths[path]))
                 mocks.enter_context(patch.object(rows.routes, "tr_close"))
                 mocks.enter_context(patch.object(rows.batch, "originals", return_value={}))
@@ -117,12 +123,15 @@ class RecordingNotices(unittest.TestCase):
             return outputs
 
         with ExitStack() as stack:
-            for name, value in {"training": {"recording.popup.role": ""}, "file_bytes": json.dumps(raw).encode(),
+            for name, value in {"training": {"recording.popup.role": ""},
                                 "output_ids": ("owned", "owned-start"), "require_roster": (8, 2), "contact_setup": pos,
                                 "take": nullcontext(Mock()), "pair": pos, "verify_track": None,
-                                "training_epoch": nullcontext(None), "temporary_option": nullcontext(),
+                                "training_epoch": nullcontext(Mock()), "temporary_option": nullcontext(),
                                 "temporary_record_role": nullcontext(original_role), "temporary_loop": nullcontext()}.items():
                 stack.enter_context(patch.object(rows, name, return_value=value))
+            before_bytes, after_bytes = (json.dumps(doc).encode() for doc in (raw, index))
+            stack.enter_context(patch.object(rows, "file_bytes",
+                                             side_effect=[before_bytes, before_bytes] + [after_bytes] * 3))
             stack.enter_context(patch.object(rows, "capture_role", side_effect=capture))
             stack.enter_context(patch.object(rows, "menu", side_effect=reads))
             stack.enter_context(patch.object(rows, "save", side_effect=lambda ctx, name, body: body))
@@ -138,7 +147,8 @@ class RecordingNotices(unittest.TestCase):
 
     def test_unowned_or_unselected_donor_stops_before_delete(self):
         ctx = Mock()
-        with patch.object(rows, "training"), patch.object(rows.batch, "load", return_value={"roles": {"player": "owned"}}), \
+        with patch.object(rows, "training"), patch.object(rows, "training_epoch", return_value=nullcontext(Mock())), \
+                patch.object(rows.batch, "load", return_value={"roles": {"player": "owned"}}), \
                 patch.object(rows, "index", return_value={"active": {"player": "original"}}), self.assertRaisesRegex(RuntimeError, "active"):
             rows.missing_start(ctx)
         ctx.press.assert_not_called()

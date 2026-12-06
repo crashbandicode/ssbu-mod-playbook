@@ -242,7 +242,7 @@ class RecordingRows(unittest.TestCase):
             with self.subTest(unrelated=unrelated), self.assertRaises(ValueError):
                 hw.file_bytes(self.ctx, unrelated, missing=True)
 
-    def test_failed_contact_setup_leaves_no_output_reservation(self):
+    def test_failed_contact_setup_leaves_reserved_paths_and_no_created_outputs(self):
         closed = {"recording.popup.role": "player", "recording.popup.open": "0"}
         with patch.object(record_take, "training", return_value=closed), \
              patch.object(record_take, "require_roster"), \
@@ -251,11 +251,13 @@ class RecordingRows(unittest.TestCase):
              patch.object(record_take, "menu", return_value=closed), \
              patch.object(routes, "_fetch_settings", return_value=b"{}"), \
              patch.object(record_take, "contact_setup", side_effect=RuntimeError("No contact")), \
-             patch.object(batch, "reserve") as reserve:
+             patch.object(batch, "file_bytes", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "No contact"):
                 record_take.record(self.ctx, "player")
-        reserve.assert_not_called()
-        self.assertFalse(batch.journal(self.ctx).exists())
+        files = batch.load(self.ctx)["files"]
+        self.assertIn("macros/macro-1.pos.tmp", files)
+        self.assertIn("recording-index.json.bak", files)
+        self.assertEqual({item["state"] for item in files.values()}, {"reserved"})
 
     def test_recording_toggle_uses_native_library_groups_before_checkbox(self):
         import record_chain

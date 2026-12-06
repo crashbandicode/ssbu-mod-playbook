@@ -30,15 +30,15 @@ def menu(ctx, **fields):
     return state(ctx, "tr.menu", **fields)
 
 
+def root_row(ctx, name):
+    routes.tr_goto(ctx, page="fighters_stages", path=[name])
+    return menu(ctx, open=1, page="fighters_stages", depth=0, row_id=name)
+
+
 def menu_tap(ctx, before, button, **fields):
     ack = int(before["ack"]) + 1
     touch(ctx, button)
     return menu(ctx, **fields, ack=ack, **{"ack.result": "handled"})
-
-
-def root_row(ctx, name):
-    routes.tr_goto(ctx, page="fighters_stages", path=[name])
-    return menu(ctx, open=1, page="fighters_stages", depth=0, row_id=name)
 
 
 def open_grid(ctx, row):

@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "library/packets/hw-cpu-vis"))
+import native
 import rows_display
 
 
@@ -120,19 +121,25 @@ class DisplayRowsTests(unittest.TestCase):
         def observe(_ctx, samples, read, _seconds):
             samples.append(read())
 
-        def speed(_ctx, _direction, _target):
+        def speed(_ctx, direction, target, *, on_observed=None, boot=None):
             self.assertFalse(active)
+            if direction == "left":
+                self.assertEqual(target, .25)
+                on_observed({"boot": "shield-boot"})
+            else:
+                self.assertEqual((direction, target, boot), ("right", 1, "shield-boot"))
             return {}
 
         with (patch.object(rows_display, "taking", return_value=nullcontext((proof, Mock()))),
               patch.object(rows_display, "restoring", return_value=nullcontext(Mock())),
-              patch.object(rows_display, "select_train"), patch.object(rows_display, "reset"),
+              patch.object(rows_display, "training_fixture", return_value=nullcontext()),
+              patch.object(rows_display, "reset"),
               patch.object(rows_display, "roles", return_value=initial),
               patch.object(rows_display, "action_button", return_value="zl"),
               patch.object(rows_display, "held", side_effect=holding),
               patch.object(rows_display, "action_positions", side_effect=position),
               patch.object(rows_display, "observe", side_effect=observe),
-              patch.object(rows_display, "speed", side_effect=speed),
+              patch.object(native, "speed", side_effect=speed),
               patch.object(rows_display, "fighter_action", return_value=123),
               patch.object(rows_display.time, "sleep")):
             rows_display.hit_grab(ctx)

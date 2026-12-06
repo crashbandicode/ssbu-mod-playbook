@@ -1,6 +1,7 @@
 """Exercise file actions against a native list independent of the chooser's projection."""
 from contextlib import ExitStack, nullcontext
 from hashlib import sha256
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -78,6 +79,10 @@ class FileIdentity(TestCase):
     def test_cold_mixed_case_delete_leaves_inherited_file_byte_identical(self):
         self.check_delete(["own", "prior"], binding="prior", should_delete=True)
 
+    def test_grouped_missing_start_advances_the_verified_root_only_after_handback(self):
+        self.check_delete(["own", "prior"], binding=None, should_delete=True)
+        self.check_delete(["own", "prior"], binding="prior", should_delete=True, foreign_index=True)
+
     def test_cold_mixed_case_reordered_native_target_refuses_and_restores_binding(self):
         for binding in (None, "prior"):
             with self.subTest(binding=binding):
@@ -102,7 +107,7 @@ class FileIdentity(TestCase):
         self.check_delete(["own", "prior"], binding=None, should_delete=False, slot="own")
 
     def check_delete(self, ids, binding, should_delete, refocus=False, slot=None, late_backup=False,
-                     late_refocus=False, lost_ack=False):
+                     late_refocus=False, lost_ack=False, foreign_index=False):
         row = record_notices
         inherited = b'{"name":"apple","player":{}}'
         owned = b'{"name":"Zebra","player":{}}'
@@ -114,21 +119,50 @@ class FileIdentity(TestCase):
         original = {f"saves/{key}.json": hashes.pop(f"saves/{key}.json") for key in ids if key != "own"}
         entries = {p: {"row": "first-reminder", "state": "created", "preclose_sha": digest}
                    for p, digest in hashes.items()}
+        index_path = row.batch.INDEX
+        native_index = {
+            "active": {"player": "take", "cpu": None}, "loop": {"player": 1}, "bound_save": binding,
+            "slots": [slot], "chord_notice_seen": True, "hot": {"macro": [], "save": []},
+            "last_used": {"macro": {}, "save": {}},
+        }
+        prior_index = json.dumps(native_index).encode()
+        entries[index_path] = {"restore": "baseline", "preclose_sha": sha256(prior_index).hexdigest()}
         rig = NativeSaves(ids, files, binding)
+        selection_writes = 0
         position = {"positions": {i: {"x": i, "y": 0} for i in range(2)}}
         receipts = {}
         with TemporaryDirectory() as directory, ExitStack() as stack:
             def press(button, ms):
+                nonlocal selection_writes
                 rig.press(button, ms)
+                if button == "right":
+                    selection_writes += 1
+                    at = selection_writes * 100
+                    native_index["last_used"]["macro"]["take"] = at
+                    native_index["last_used"]["save"][rig.binding] = at + 2
+                    for kind, entries_by_kind in native_index["last_used"].items():
+                        native_index["hot"][kind] = sorted(
+                            entries_by_kind, key=lambda item: (-entries_by_kind[item], item))[:5]
+                native_index["bound_save"] = rig.binding
                 if lost_ack and button == "a" and rig.deleted and rig.file is None:
                     raise RuntimeError("Lost Delete acknowledgement")
             ctx = Mock(row_dir=Path(directory), press=press)
+            if foreign_index:
+                ctx.play.side_effect = lambda _: native_index.update(migration={"unexpected": True})
+            sample = row.routes.native_picker.Sample({"boot": "recording-test", "values": {
+                "place.phase": "idle", "recording.popup.open": "0", "recording.capture.role": "",
+                "playback.indicator": "",
+            }}, 0)
+            stack.enter_context(patch.object(row.routes, "BridgePickerIO"))
+            stack.enter_context(patch.object(row.routes, "_tr_current", return_value=sample))
             def cue(label, **kwargs):
                 if refocus and label == "delete-owned-start":
                     rig.file = "prior"
                 if late_backup and label == "delete-owned-start":
                     files["saves/own.json.bak"] = b"retain this backup"
             def read_file(ctx, path, missing=False):
+                if path == index_path:
+                    return json.dumps(native_index).encode()
                 if late_refocus and path == "saves/own.json.bak":
                     rig.file = "prior"
                 return files.get(path) if missing else files[path]
@@ -148,12 +182,22 @@ class FileIdentity(TestCase):
             stack.enter_context(patch.object(row.batch, "shared_owners", return_value=hashes))
             stack.enter_context(patch.object(row.batch, "load", return_value={"roles": {"player": "take"}, "files": entries}))
             stack.enter_context(patch.object(row.batch, "removed"))
+            write = stack.enter_context(patch.object(row.batch, "write"))
             if should_delete:
-                if lost_ack:
-                    with self.assertRaisesRegex(RuntimeError, "Lost Delete acknowledgement"):
+                if lost_ack or foreign_index:
+                    message = "Lost Delete acknowledgement" if lost_ack else "qualified missing-start action"
+                    with self.assertRaisesRegex(RuntimeError, message):
                         row.missing_start(ctx)
+                    write.assert_not_called()
+                    self.assertEqual(entries[index_path]["preclose_sha"], sha256(prior_index).hexdigest())
                 else:
                     row.missing_start(ctx)
+                    write.assert_called_once()
+                    raw = read_file(ctx, index_path)
+                    receipt = json.loads((Path(directory) / "recording-index-footprint.json").read_bytes())
+                    self.assertEqual(receipt["preclose_sha"], sha256(raw).hexdigest())
+                    self.assertEqual(entries[index_path]["preclose_sha"], sha256(raw).hexdigest())
+                    self.assertNotEqual(raw, prior_index)
                 self.assertEqual(rig.deleted, ["own"])
                 self.assertEqual(receipts["delete-target"]["bound_save"], "own")
                 self.assertNotIn("saves/own.json", files)
