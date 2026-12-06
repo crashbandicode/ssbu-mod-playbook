@@ -55,6 +55,20 @@ def terminal_footprint(baseline, *directories):
     return {files.declared_path(name) for name in names}
 
 
+def terminal_save_claims(*directories):
+    """Collect explicit native digests for immutable Saves across the owned boots."""
+    claims = {}
+    for directory in directories:
+        for name, digest in read(Path(directory) / "parity-owned-files.json", {}).items():
+            if not re.fullmatch(r"saves/[^/]+\.json", name):
+                continue
+            if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                    or claims.get(name, digest) != digest):
+                raise RuntimeError("invalid or conflicting claimed Save digest: " + name)
+            claims[files.declared_path(name)] = digest
+    return claims
+
+
 def native_owned(directory):
     ledgers = [read(Path(directory) / name, {}) for name in ("parity-course-cleanup.json", "parity-owned-files.json")]
     if ledgers[0].keys() & ledgers[1].keys():
