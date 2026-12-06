@@ -4,6 +4,14 @@
   ],
   "tr-smoke": [
     "course_io.py",
-    "editor_hooks.py"
+    "editor_hooks.py",
+    "c_predicates.py",
+    "item_ram.py",
+    "menu_steps.py",
+    "smoke_common.py",
+    "smoke_trace.py"
+  ],
+  "hw-saves": [
+    "save_support.py"
   ]
 }

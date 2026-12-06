@@ -343,10 +343,76 @@
       ]
     },
     {
+      "id": "recording-bound-save-update",
+      "on": "offline",
+      "role": "test",
+      "variant_of": "recording-player-replay",
+      "start": "player-replay",
+      "end": "bound-save-witness",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "save_states.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_bound_save.py:run_update",
+          "args": {},
+          "check": true,
+          "effect": true
+        }
+      ]
+    },
+    {
+      "id": "recording-popup-page-save",
+      "on": "offline",
+      "role": "test",
+      "variant_of": "recording-player-replay",
+      "start": "bound-save-witness",
+      "end": "popup-page-witness",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "save_states.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_bound_save.py:bind_and_load",
+          "args": {},
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
       "id": "recording-cpu-take",
       "on": "offline",
       "role": "test",
-      "start": "player-replay",
+      "start": "popup-page-witness",
       "end": "cpu-take",
       "on_failure": "stop",
       "budget_min": 6,
