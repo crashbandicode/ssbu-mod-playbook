@@ -257,7 +257,9 @@ its events log reads `[Bridge] listen failed … call=listen errno=22`. The brid
 - On a claimed Linux instance the reader runs in its own user service through every row of the guest. Both
   transports require the live guest unit and monitor its original process through a pidfd. The capture receipt
   contains the guest and reader unit names and guest process identity. A retry verifies the actual reader command
-  and unit dependencies before reusing it. Down closes the owned reader. A guest exit also ends the reader.
+  and unit dependencies, then checks that this process holds the spool lock. The route checks the active claim,
+  guest leader and profile before toggling the bridge. Down checks the reader's complete command before signalling it.
+  A stale or missing pointer still allows guest teardown. Before pruning, Down waits for the guest's reader to exit.
 - The receipt and `capture.json` name the `transport` (`file` or `socket`); `capture.port` is null for files.
 - Requests reach the bridge through `requests.txt`, one batch at a time, and it polls every 20 ms; lines come back
   through `stream.log`, which Eden flushes when the bridge asks the file's size.

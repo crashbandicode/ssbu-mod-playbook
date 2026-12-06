@@ -2,6 +2,7 @@
 
 import ctypes
 import json
+import sys
 import os
 import re
 import signal
@@ -63,7 +64,7 @@ def tcp_listeners(port, run=subprocess.run):
     return rows
 
 
-def capture_owner(control_log, instance):
+def capture_owner(control_log, instance, *, starting=True):
     """Return the Linux lifecycle's authority for this seat. Standalone instances have no claim."""
     if WINDOWS or not control_log:
         return None
@@ -82,9 +83,14 @@ def capture_owner(control_log, instance):
     if (len(items) != 1 or not items[0]['launch_intent'] or Path(items[0]['run']).resolve() != directory
             or items[0]['unit'] != unit or metadata.get('unit') != unit or metadata.get('token') != token):
         raise RuntimeError('Linux guest journal does not match this capture instance')
+    if starting and (journal.get('claimed') is not True or journal.get('released') is not False
+                     or journal.get('phase') != 'up'):
+        raise RuntimeError('Linux bridge capture requires an active lifecycle claim')
+    if items[0].get('profile') != metadata.get('profile'):
+        raise RuntimeError('Linux bridge profile disagrees with the guest journal')
     owners = [entry for entry in items[0]['owned_pids'] if entry in metadata['owned_pids']]
     return {'guest_unit': unit, 'capture_unit': f'eden-bridge-{token}-{instance}.service',
-            'run_token': token, 'owners': owners}
+            'run_token': token, 'owners': owners, 'profile': metadata.get('profile')}
 
 
 def _capture_systemd(argv):
@@ -131,34 +137,84 @@ def capture_guest_exited(identity):
         os.close(fd)
 
 
-def claimed_reader(owner, argv, directory, locked):
-    """A transient service follows its live guest, even when the row service exits or its receipt write is interrupted."""
-    guest, unit = owner['guest_unit'], owner['capture_unit']
-    current = _capture_unit(guest)
+def live_capture_guest(owner):
+    current = _capture_unit(owner['guest_unit'])
     main = int(current.get('MainPID') or 0)
     birth = _linux_birth(main) if main else None
-    if current.get('ActiveState') != 'active' or birth not in owner['owners'] or not birth:
+    if current.get('ActiveState') != 'active' or not birth or birth['pid'] != main or birth not in owner['owners']:
         raise RuntimeError('Linux capture guest leader does not match the claimed live process')
+    return birth
+
+
+def capture_argv(directory, source):
+    return [sys.executable, *python_flags(), '-I', str(Path(__file__).resolve().with_name('switch_hw.py')),
+            'capture-bridge', str(directory), *source, '--console', str(directory / 'bridge-console.log')]
+
+
+def _reader_has_lock(pid, path):
+    try:
+        lock = path.stat()
+    except FileNotFoundError:
+        return False
+    for line in Path('/proc/locks').read_text().splitlines():
+        fields = line.split()
+        if len(fields) < 6 or fields[1:5] != ['FLOCK', 'ADVISORY', 'WRITE', str(pid)]:
+            continue
+        major, minor, inode = fields[5].split(':')
+        if (os.makedev(int(major, 16), int(minor, 16)), int(inode)) == (lock.st_dev, lock.st_ino):
+            return True
+    return False
+
+
+def claimed_reader(owner, argv, directory, locked):
+    """A transient service follows the same live guest across independent row processes."""
+    guest, unit = owner['guest_unit'], owner['capture_unit']
+    birth = live_capture_guest(owner)
+    main = birth['pid']
     argv = [*argv, '--linux-guest', str(main), birth['start'], birth['boot']]
     state = _capture_unit(unit)
-    if state.get('LoadState') == 'not-found':
+    reused = state.get('LoadState') != 'not-found'
+    if not reused:
         if locked:
             raise RuntimeError('Bridge lock held without its claimed reader service')
-        _capture_systemd(['systemd-run', '--user', '--quiet', '--collect', '--service-type=exec',
-                          '--expand-environment=no', '--unit=' + unit, '--property=Requisite=' + guest,
-                          '--property=After=' + guest, '--property=StandardOutput=null',
-                          '--property=StandardError=append:' + str(directory / 'capture.stderr.log').replace('%', '%%'),
-                          '--', *argv])
+        try:
+            _capture_systemd(['systemd-run', '--user', '--quiet', '--collect', '--service-type=exec',
+                              '--expand-environment=no', '--unit=' + unit, '--property=Requisite=' + guest,
+                              '--property=After=' + guest, '--property=StandardOutput=null',
+                              '--property=StandardError=append:' + str(directory / 'capture.stderr.log').replace('%', '%%'),
+                              '--', *argv])
+        except RuntimeError:
+            # A concurrent call may have acquired the unit name. Accept only its fully verified reader below.
+            if _capture_unit(unit).get('LoadState') == 'not-found':
+                raise
+            reused = True
         state = _capture_unit(unit)
     pid = int(state.get('MainPID') or 0)
     if (state.get('ActiveState') != 'active' or not pid or state.get('Requisite', '').split() != [guest]
             or guest not in state.get('After', '').split() or _linux_argv(pid) != argv):
         raise RuntimeError('Existing Linux bridge reader has a different guest, process or transport')
-    latest = _capture_unit(guest)
-    if latest.get('ActiveState') != 'active' or int(latest.get('MainPID') or 0) != main or _linux_birth(main) != birth:
+    # Type=exec precedes the adapter's flock. A busy spool or stale log alone proves no reader identity.
+    until = time.monotonic() + 5
+    while not _reader_has_lock(pid, directory / 'bridge.lock'):
+        if time.monotonic() >= until or _capture_unit(unit).get('MainPID') != str(pid):
+            raise RuntimeError('Claimed Linux bridge reader did not acquire its spool lock')
+        time.sleep(.05)
+    if live_capture_guest(owner) != birth:
         raise RuntimeError('Linux guest changed while starting its bridge reader')
     return {'pid': pid, 'capture_unit': unit, 'guest_unit': guest, 'run_token': owner['run_token'],
-            'guest_identity': birth}
+            'guest_identity': birth, 'reused': reused}
+
+
+def _receipt_command(owner, receipt, directory):
+    identity = receipt['guest_identity']
+    if receipt.get('transport') == 'file' and owner.get('profile'):
+        source = ['--bridge-files', str(Path(owner['profile']) / 'user/sdmc/ultimate/ssbu-hw-bridge')]
+    elif receipt.get('transport') == 'socket' and any(x['pid'] == receipt.get('owner_pid') for x in owner['owners']):
+        source = ['--bridge-host', '127.0.0.1:' + str(receipt['port']), '--owner-pid', str(receipt['owner_pid']),
+                  '--run-token', owner['run_token']]
+    else:
+        raise RuntimeError('Refusing to stop a reader with unverified transport')
+    return [*capture_argv(directory, source), '--linux-guest', str(identity['pid']), identity['start'], identity['boot']]
 
 
 def stop_claimed_reader(owner, receipt, directory):
@@ -179,13 +235,15 @@ def stop_claimed_reader(owner, receipt, directory):
         argv = _linux_argv(pid)
         if (state.get('Requisite', '').split() != [owner['guest_unit']]
                 or owner['guest_unit'] not in state.get('After', '').split()
-                or ['capture-bridge', str(directory)] not in map(list, zip(argv, argv[1:]))
-                or argv[-4:] != ['--linux-guest', str(receipt['guest_identity']['pid']),
-                                 receipt['guest_identity']['start'], receipt['guest_identity']['boot']]
+                or argv != _receipt_command(owner, receipt, directory)
                 or receipt['guest_identity'] not in owner['owners']
                 or int(_capture_unit(owner['capture_unit']).get('MainPID') or 0) != pid):
             raise RuntimeError('Refusing to stop a different bridge reader')
         signal.pidfd_send_signal(fd, signal.SIGTERM)
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        if not poll.poll(10000):
+            raise RuntimeError('Timed out waiting for the verified bridge reader to exit')
     except (FileNotFoundError, ProcessLookupError):
         return {'pid': pid, 'stopped': False, 'why': 'not running'}
     finally:

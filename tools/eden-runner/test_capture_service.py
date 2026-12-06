@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from unittest.mock import patch
 import host_os
 
 
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux service and pidfd ownership')
 class CaptureServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -36,7 +38,7 @@ class CaptureServiceTests(unittest.TestCase):
     def write_records(self):
         (self.run / 'run.json').write_text(json.dumps(self.record))
         (self.run.parent / 'lifecycle.json').write_text(json.dumps(
-            {'token': self.token, 'instances': [self.item]}))
+            {'claimed': True, 'released': False, 'phase': 'up', 'token': self.token, 'instances': [self.item]}))
 
     def manager(self, argv):
         self.commands.append(argv)
@@ -50,11 +52,24 @@ class CaptureServiceTests(unittest.TestCase):
         return host_os.capture_owner(self.run / 'control.jsonl', self.key)
 
     def exercise(self, locked=False):
-        with patch.object(host_os, '_capture_systemd', side_effect=self.manager), \
+        with patch.object(host_os, '_reader_has_lock', return_value=True), \
+             patch.object(host_os, '_capture_systemd', side_effect=self.manager), \
              patch.object(host_os, '_linux_birth', return_value=self.identity), \
              patch.object(host_os, '_linux_argv', side_effect=lambda pid: self.actual_argv):
             owner = self.capture_owner()
             return host_os.claimed_reader(owner, self.argv, self.capture, locked)
+
+    def test_preclaim_released_and_stopping_guest_cannot_admit_input(self):
+        for claimed, released, phase in [(False, False, 'claim-intent'), (True, True, 'down'),
+                                         (True, False, 'stopping')]:
+            with self.subTest(phase=phase):
+                journal = self.run.parent / 'lifecycle.json'
+                data = json.loads(journal.read_text())
+                data.update(claimed=claimed, released=released, phase=phase)
+                journal.write_text(json.dumps(data))
+                with self.assertRaisesRegex(RuntimeError, 'active lifecycle claim'):
+                    self.exercise()
+                self.assertEqual(self.commands, [])
 
     def test_both_transports_start_separate_service_bound_to_guest(self):
         for source in (['--bridge-files', str(self.root / 'files')],
@@ -72,8 +87,9 @@ class CaptureServiceTests(unittest.TestCase):
 
     def test_recover_matching_service_after_receipt_loss_without_another_spawn(self):
         first = self.exercise()
+        self.assertFalse(first['reused'])
         for locked in (False, True):
-            self.assertEqual(self.exercise(locked), first)
+            self.assertEqual(self.exercise(locked), dict(first, reused=True))
         self.assertEqual(sum(v[0] == 'systemd-run' for v in self.commands), 1)
 
     def test_refuse_foreign_or_missing_reader_even_when_lock_is_held(self):
@@ -106,7 +122,7 @@ class CaptureServiceTests(unittest.TestCase):
                 self.units[self.unit]['MainPID'] = '999'
             return reply
         with patch.object(self, 'manager', side_effect=change_leader):
-            with self.assertRaisesRegex(RuntimeError, 'guest changed'):
+            with self.assertRaisesRegex(RuntimeError, 'guest'):
                 self.exercise()
 
     def test_real_pidfd_detects_exit_and_refuses_different_birth(self):
@@ -138,6 +154,35 @@ class CaptureServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'PID'):
                 host_os.stop_claimed_reader(owner, info, self.capture)
             send.assert_not_called()
+
+    def test_only_the_reader_holding_this_spool_lock_is_ready(self):
+        import fcntl
+        import os
+        path = self.capture / 'bridge.lock'
+        other = self.root / 'other.lock'
+        other.touch()
+        with path.open('a+b') as handle:
+            self.assertFalse(host_os._reader_has_lock(os.getpid(), path))
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.assertTrue(host_os._reader_has_lock(os.getpid(), path))
+            self.assertFalse(host_os._reader_has_lock(os.getppid(), path))
+            self.assertFalse(host_os._reader_has_lock(os.getpid(), other))
+        self.assertFalse(host_os._reader_has_lock(os.getpid(), path))
+
+    def test_stop_compares_the_full_transport_command_before_signalling(self):
+        import os
+        info = dict(self.exercise(), transport='file')
+        owner = dict(self.capture_owner(), profile=str(self.root / 'profile'))
+        expected = host_os._receipt_command(owner, info, self.capture)
+        changed = list(expected)
+        changed[changed.index('--bridge-files') + 1] = str(self.root / 'other-profile')
+        with (patch.object(host_os, '_capture_systemd', side_effect=self.manager),
+              patch.object(host_os, '_linux_argv', return_value=changed),
+              patch.object(host_os.os, 'pidfd_open', return_value=os.open(os.devnull, os.O_RDONLY)),
+              patch.object(host_os.signal, 'pidfd_send_signal') as send):
+            with self.assertRaisesRegex(RuntimeError, 'different bridge reader'):
+                host_os.stop_claimed_reader(owner, info, self.capture)
+        send.assert_not_called()
 
     def test_windows_and_non_lifecycle_instances_use_existing_launcher(self):
         with patch.object(host_os, 'WINDOWS', True):

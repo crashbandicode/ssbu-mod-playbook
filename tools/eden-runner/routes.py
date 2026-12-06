@@ -5184,7 +5184,19 @@ def free_udp_port(first=24872, last=24971):
 
 
 def bridge_on(ctx, port=None, cap=60):
-    """Turn the bridge on at the title screen and start its detached playbook capture."""
+    """Turn the bridge on at the title screen and start its playbook capture."""
+    control_log = ctx.instance.get('control_log') or ctx.instance.get('control')
+    out = Path(ctx.row_dir).parent
+    state_dir = out.parent / 'state'
+    if not host_os.WINDOWS and out.name == 'out' and (state_dir / 'lifecycle.json').is_file():
+        if not control_log or Path(control_log).resolve().parent != (state_dir / ('run-' + ctx.on)).resolve():
+            raise RuntimeError('Bridge control log differs from the claimed instance')
+    owner = host_os.capture_owner(control_log, ctx.on)
+    if owner is not None:
+        profile = ctx.instance.get('profile')
+        if not profile or not owner['profile'] or Path(profile).resolve() != Path(owner['profile']).resolve():
+            raise RuntimeError('Bridge capture profile differs from the claimed guest')
+        guest_identity = host_os.live_capture_guest(owner)
     trace = None
     if ctx.instance.get('trace_jsonl'):
         try:
@@ -5220,6 +5232,16 @@ def bridge_on(ctx, port=None, cap=60):
             port = int(instance_path(ctx, 'sdmc:ultimate/ssbu-hw-bridge/port.txt').read_text().strip())
         except (KeyError, OSError, ValueError):
             raise RuntimeError('bridge_on needs a port argument or an integer in profile port.txt') from None
+    # Keep the single-instance socket path compatible with existing packets.
+    run = Path(ctx.row_dir).parent / ('bridge-run' if files is None and len(ctx.runner.instances) == 1 else
+                                      'bridge-run-' + re.sub(r'[^A-Za-z0-9_.-]', '_', str(ctx.on)))
+    capture_path = run / 'capture.json'
+    if owner is not None and capture_path.is_file():
+        previous = json.loads(capture_path.read_text())
+        expected = {**owner, 'guest_identity': guest_identity, 'instance': ctx.on}
+        if any(key in previous and previous[key] != expected[key]
+               for key in ('capture_unit', 'guest_unit', 'run_token', 'guest_identity', 'instance')):
+            raise RuntimeError('Bridge spool receipt belongs to another lifecycle guest')
     chord = _bridge_on_cold_enable(ctx, trace) if trace is not None else _bridge_on_stub_enable(ctx, port)
     until = time.monotonic() + 5
     listening = last_listen = None
@@ -5252,9 +5274,6 @@ def bridge_on(ctx, port=None, cap=60):
                            'give the run its own free port (port.txt) and boot again. No capture was started.')
     listener_pid = _bridge_on_owned_listener(ctx, port) if files is None else None
     run_token = _bridge_on_run_token(ctx) if files is None else None
-    # Keep the single-instance socket path compatible with existing packets.
-    run = Path(ctx.row_dir).parent / ('bridge-run' if files is None and len(ctx.runner.instances) == 1 else
-                                      'bridge-run-' + re.sub(r'[^A-Za-z0-9_.-]', '_', str(ctx.on)))
     (run / 'bridge' / 'files').mkdir(parents=True, exist_ok=True)
     log = run / 'bridge.log'
     log.touch()
@@ -5265,16 +5284,13 @@ def bridge_on(ctx, port=None, cap=60):
             reused = True
         else:
             reused = False
-    capture_path = run / 'capture.json'
-    control_log = ctx.instance.get('control_log') or ctx.instance.get('control')
-    owner = host_os.capture_owner(control_log, ctx.on)
     source = (['--bridge-host', f'127.0.0.1:{port}', '--owner-pid', str(listener_pid), '--run-token', run_token]
               if files is None else ['--bridge-files', str(files)])
-    argv = [sys.executable, *host_os.python_flags(), '-I', str(HERE / 'switch_hw.py'), 'capture-bridge', str(run),
-            *source, '--console', str(run / 'bridge-console.log')]
+    argv = host_os.capture_argv(run, source)
     if owner is not None:
         capture = host_os.claimed_reader(owner, argv, run, reused)
         pid = capture['pid']
+        reused = capture['reused']
     elif reused:
         capture = json.loads(capture_path.read_text()) if capture_path.is_file() else {}
         if files is None and (capture.get('owner_pid'), capture.get('run_token'), capture.get('port'),
