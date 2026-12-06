@@ -161,3 +161,12 @@ Packet `hw-roster` · 28 rows
 | `cycle-preload-comparison` | not repaired | not yet run | Two repair rounds. After returning to Samus, the final run showed `Loaded 8/9 (1 waiting for memory)`. Neither run reached a fresh, zero-cold `Ready 8/8` before the first timed press. |
 | `original-climbers-visible` | known product defect | not yet run | The red c04 lead and HUD persisted through pair, solo and pair in `original-climbers-1080p-capture.mp4`. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) Schedule: variant, not in the default run. Represented by `original-climbers-owned`. |
 | `original-climbers-owned` | PASS (graded) | not yet run | In the c04 applied, solo and pair captures the red lead and HUD remain, while the second hood disappears and returns. `original-climbers-1080p-capture.mp4` |
+
+## Pilot control in Training
+
+| Feature and row | Eden | Switch |
+| --- | --- | --- |
+| 84 · `record-pilot-capture` | Awaiting flight on a disposable profile. | Needs the operator’s permission to put P1 under CPU control. |
+| 89 · `record-pilot-play-refusal` | Training Play awaits its flight. Quick Reset is not proven. The only known route is an online match, which automated runs never enter. It needs the operator’s hand test or a native operation-CPU witness in a local mode. | Needs the operator’s permission to put P1 under CPU control. |
+
+On Eden, the restore check compares the owned profile’s original and final `ultimate/ssbu-cpu-pilot/config.ini` bytes, or verifies absence at both ends. The film must show the focused P1 setting returning to Player, and fenced fighter reads must show P1 responding to input. The console bridge reads files under `ultimate/TrainingRooms`, so it cannot confirm the Pilot configuration restore.

@@ -238,3 +238,12 @@ Packet `hw-ldn`
 | `ldn-already-joined` Both Ready seats launch a native match, demonstrate each player moving independently, and return Ready to the same room. | needs a person at the fighter select (Join rule) | not yet run | Requires two confirmed members ready in the same room before starting and returning from a match. Grade `owned-guest-native-match and the paired host recording-1080p-capture.mp4`. Check both Ready views, the stock match setup, the guest-only and host-only motion cues and both seats back Ready. If speed or partner options are selected, also compare the stock clock and returned ×1 or the active strip, panel cover and restored strip. |
 | `pretitle` The exclusive prepared guest has the exact full card, saved mute and admitted network interface before game load. | PASS (machine) | not yet run | The muted local-wireless boot passed its pre-title checks. The runner checks this row. |
 | `stock-main` Native Start leaves the title/attract sequence and the verified mounted game reaches stock Main. | PASS (machine) | not yet run | Start reached the native Main menu. The runner checks this row. |
+
+## Pilot control in Training
+
+| Feature and row | Eden | Switch |
+| --- | --- | --- |
+| 84 · `record-pilot-capture` | Awaiting flight on a disposable profile. | Needs the operator’s permission to put P1 under CPU control. |
+| 89 · `record-pilot-play-refusal` | Training Play awaits its flight. Quick Reset is not proven. The only known route is an online match, which automated runs never enter. It needs the operator’s hand test or a native operation-CPU witness in a local mode. | Needs the operator’s permission to put P1 under CPU control. |
+
+On Eden, the restore check compares the owned profile’s original and final `ultimate/ssbu-cpu-pilot/config.ini` bytes, or verifies absence at both ends. The film must show the focused P1 setting returning to Player, and fenced fighter reads must show P1 responding to input. The console bridge reads files under `ultimate/TrainingRooms`, so it cannot confirm the Pilot configuration restore.
