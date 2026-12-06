@@ -250,6 +250,12 @@ Packet `hw-ldn`
 | `pretitle` The exclusive prepared guest has the exact full card, saved mute and admitted network interface before game load. | PASS (machine) | not yet run | The muted local-wireless boot passed its pre-title checks. The runner checks this row. |
 | `stock-main` Native Start leaves the title/attract sequence and the verified mounted game reaches stock Main. | PASS (machine) | not yet run | Start reached the native Main menu. The runner checks this row. |
 
+## Queued character cycle
+
+| Feature and row | Eden | Switch | Observed on v0.5.3 |
+| --- | --- | --- | --- |
+| 78 · `fighters-queued-group-swap` | Not repaired after two rounds | Not yet run | The first attempt stopped at 55.8 s because the game rendered below 1080p. The second added Ice Climbers after Mario, but no fresh Fighters Loading interval was observed, so the row never sent Cycle. It stopped at 102.6 s. The native film captured 59.68 FPS with zero encoder drops. Both attempts restored the original settings bytes and fighter pair. |
+
 ## Pilot control in Training
 
 | Feature and row | Eden | Switch |

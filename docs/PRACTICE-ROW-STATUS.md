@@ -198,6 +198,12 @@ Packet `hw-roster` · 28 rows
 | `original-climbers-visible` | known product defect | not yet run | The red c04 lead and HUD persisted through pair, solo and pair in `original-climbers-1080p-capture.mp4`. Repeated diagnostic writes rotated away the earlier log prefix. [Diagnostic log fix](https://git.syntaxbyexample.com/intpa/TrainingRoomsForUltimate/commit/8023a6f1f58307f1dc595488560a4ba499e93e22) Schedule: variant, not in the default run. Represented by `original-climbers-owned`. |
 | `original-climbers-owned` | PASS (graded) | not yet run | In the c04 applied, solo and pair captures the red lead and HUD remain, while the second hood disappears and returns. `original-climbers-1080p-capture.mp4` |
 
+## Queued character cycle
+
+| Feature and row | Eden | Switch | Observed on v0.5.3 |
+| --- | --- | --- | --- |
+| 78 · `fighters-queued-group-swap` | Not repaired after two rounds | Not yet run | The first attempt stopped at 55.8 s because the game rendered below 1080p. The second added Ice Climbers after Mario, but no fresh Fighters Loading interval was observed, so the row never sent Cycle. It stopped at 102.6 s. The native film captured 59.68 FPS with zero encoder drops. Both attempts restored the original settings bytes and fighter pair. |
+
 ## Pilot control in Training
 
 | Feature and row | Eden | Switch |
