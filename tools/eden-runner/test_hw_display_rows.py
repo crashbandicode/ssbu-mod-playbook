@@ -10,6 +10,40 @@ import rows_display
 
 
 class DisplayRowsTests(unittest.TestCase):
+    def test_bike_stills_bracket_the_grant_and_match_the_expected_notice(self):
+        from types import SimpleNamespace
+        import rows_items_respawn as items
+
+        ctx, proof = Mock(), {}
+        selected, granted = None, None
+        pictures = []
+
+        def tap_menu(_ctx, _here, button):
+            nonlocal selected, granted
+            if button == "tap-a1":
+                if selected is None:
+                    selected = 0
+                else:
+                    granted, selected = selected, None
+            else:
+                selected += {"main-menu-right": 1, "main-menu-down": 5}[button]
+            return SimpleNamespace(values={"editor.sel": str(selected)})
+
+        def read_notice(_ctx, provider, wanted, **kwargs):
+            self.assertEqual(provider, "tr.menu")
+            self.assertEqual(wanted["notice.body"], {7: "Daisy: Bob-omb", 38: "Wario: Bike"}[granted])
+            return wanted
+
+        ctx.shot.side_effect = lambda name: pictures.append((name, selected, granted)) or name
+        with (patch.object(items, "taking", return_value=nullcontext((proof, Mock()))),
+              patch.object(items, "reset"), patch.object(items.routes, "tr_goto"),
+              patch.object(items.routes, "tr_close"), patch.object(items, "menu"),
+              patch.object(items, "tap_menu", side_effect=tap_menu), patch.object(items, "tap"),
+              patch.object(items, "state", side_effect=read_notice), patch.object(items.time, "sleep")):
+            items.give_items(ctx)
+        self.assertEqual(pictures, [("wario-bike-tile", 38, 7), ("wario-bike-notice", None, 38)])
+        self.assertEqual(proof["bike_tile"]["selection"], "38")
+
     def test_strip_chord_isolates_grader_and_restores_original_options(self):
         for original_strip in ([0, 1], [1, 0]):
             with self.subTest(original_strip=original_strip):

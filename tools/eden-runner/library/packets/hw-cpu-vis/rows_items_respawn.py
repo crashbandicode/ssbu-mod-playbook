@@ -21,10 +21,15 @@ def give_items(ctx):
                 for direction in ('down',) * downs + ('right',) * rights:
                     here = tap_menu(ctx, here, 'main-menu-' + direction)
                 require(here.values.get('editor.sel') == str(index), f'Give item did not reach {name} at {index}')
+                if name == 'Wario: Bike':
+                    proof['bike_tile'] = {'selection': here.values['editor.sel'],
+                                          'still': str(ctx.shot('wario-bike-tile'))}
                 tap_menu(ctx, here, 'tap-a1')
                 routes.tr_close(ctx)
                 proof[name] = state(ctx, 'tr.menu', {'open': '0', 'notice.header': 'Character Item',
                                                      'notice.body': name}, cap=14)
+                if name == 'Wario: Bike':
+                    proof['bike_notice_still'] = str(ctx.shot('wario-bike-notice'))
                 mark(name + ' in hand')
                 tap(ctx, 'a', 88)
                 time.sleep(1.4)

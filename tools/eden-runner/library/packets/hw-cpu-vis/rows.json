@@ -1069,7 +1069,10 @@
         "tr.menu:page",
         "tr.menu:row_id",
         "ssbu.ui:screen",
-        "ssbu.ui:pause.open"
+        "ssbu.ui:pause.open",
+        "tr.menu:editor.sel",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body"
       ],
       "steps": [
         {

@@ -107,6 +107,7 @@ def advantage(ctx, variant):
             proof["gate"] = {"before": baseline, "hit": p.contact(trial, 39)}
             proof["notice"] = state(ctx, "tr.menu", {"open": "0", "notice.header": "Frame Advantage",
                                                      "notice.body": "-10"}, cap=2)
+            proof["notice_still"] = str(ctx.shot("frame-advantage-notice"))
             mark("Frame Advantage notice over the dark plate")
         elif variant == "reset":
             baseline = reset(ctx, read)
