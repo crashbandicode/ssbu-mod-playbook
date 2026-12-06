@@ -111,6 +111,12 @@ def frontend(ctx):
     return result
 
 
+def require_new_room(previous, current):
+    if current["boot"] != previous["boot"] or any(
+            current[key] == previous[key] for key in ("ldn.net.key", "ldn.net.session")):
+        raise RuntimeError("Re-entry requires a new native network key and session on the original boot")
+
+
 def enter(ctx, reenter=False):
     data = {}
     previous = None
@@ -150,10 +156,7 @@ def enter(ctx, reenter=False):
         if entered["native"]["fighters"][0]["kind"] != int(data["route"]["tile"]["p1.placed.kind"]):
             raise RuntimeError("Live lobby fighter differs from the native CSS token")
         if previous is not None:
-            new = entered["identity"]
-            if new["boot"] != previous["boot"] or all(
-                    new[key] == previous[key] for key in ("ldn.net.key", "ldn.net.session")):
-                raise RuntimeError("Items requires a newly hosted native room on the original boot")
+            require_new_room(previous, entered["identity"])
             data["previous_room"] = previous
         data["entered"] = entered
         data["settings"] = terrain.witness_settings(ctx, scene="lobby")

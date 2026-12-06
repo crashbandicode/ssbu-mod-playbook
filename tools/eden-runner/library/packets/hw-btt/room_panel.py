@@ -1,6 +1,7 @@
 """Native room stock panel: verify on-screen values before using D-pad."""
 import json
 import math
+import re
 from pathlib import Path
 import sys
 import time
@@ -15,32 +16,58 @@ PARTNER_COUNTS = ("automatic", "one", "two")
 STOCK_FIELDS = ("focus", "count", "behavior")
 
 
-def caption_distances(path, names):
+def glyph_rows(reference):
+    left, _, right, _ = reference["box"]
+    return tuple(bytes(int(bit) for bit in f"{int(row, 16):0{right - left}b}")
+                 for row in reference["rows"])
+
+
+def player_arrow_matches(frame):
+    """Look for the stock red P1 marker; its screen position follows the fighter."""
+    from PIL import ImageChops
+
+    rows = glyph_rows(GLYPHS["player_arrow"])
+    mark = tuple(bit for row in rows for bit in row)
+    anchor = max(range(len(rows)), key=lambda row: rows[row].count(1))
+    offset = rows[anchor].index(1)
+    # The center of the broad top edge remains a red run after pixel rounding.
+    middle = rows[anchor].count(1) // 2
+    runs = re.compile(rb"\x01{%d,}" % middle)
+    red, green, blue = frame.split()
+    chroma = ImageChops.darker(ImageChops.subtract(red, green), ImageChops.subtract(red, blue))
+    pixels = chroma.point([0, *([1] * 255)]).tobytes()
+    width, height = frame.size
+    for top in range(height - len(rows) + 1):
+        start = (top + anchor) * width
+        for run in runs.finditer(pixels[start:start + width]):
+            left = run.start() - offset
+            if not 0 <= left <= width - len(rows[0]):
+                continue
+            actual = [bit for row in range(top, top + len(rows))
+                      for bit in pixels[row * width + left:row * width + left + len(rows[0])]]
+            distance = routes.ink_mismatch(mark, actual)
+            if distance <= LIMIT:
+                return {"box": [left, top, left + len(rows[0]), top + len(rows)], "distance": distance,
+                        "reference": GLYPHS["player_arrow"]["source_sha256"]}
+    return None
+
+
+def picture(path):
     from PIL import Image
 
     with Image.open(path) as source:
         frame = source.convert("RGB").resize((1280, 720), Image.Resampling.BOX)
     distances = {}
-    for name in names:
-        reference = GLYPHS[name]
-        left, _, right, _ = reference["box"]
-        width = right - left
-        pixels = [bit == "1" for row in reference["rows"] for bit in f"{int(row, 16):0{width}b}"]
+    for name, reference in GLYPHS.items():
+        if name == "player_arrow":
+            continue
+        pixels = [bit for row in glyph_rows(reference) for bit in row]
         actual = routes._ink(frame.crop(reference["box"]))
         if reference.get("dark") and actual is not None:
             actual = [not bit for bit in actual]
         distances[name] = routes.ink_mismatch(pixels, actual)
-    return distances
+    return frame, distances
 
-
-def screen(ctx, label, names, *, visible=True):
-    time.sleep(.24)
-    path = str(ctx.shot(label))
-    distances = caption_distances(path, names)
-    if visible != all(value <= LIMIT for value in distances.values()):
-        raise RuntimeError(f"Unqualified stock panel in {label}: {distances}")
-    return {"still": path, "distance": distances, "limit": LIMIT,
-            "references": {name: GLYPHS[name]["source_sha256"] for name in names}}
 
 
 def tap(ctx, button):
@@ -70,26 +97,39 @@ class UnqualifiedStockPicture(RuntimeError):
     """The current picture does not yet show a complete stock panel."""
 
 
-def stock_state(ctx, label):
-    """Identify the stock overlay, its focus and both current values."""
+def panel_state(ctx, label):
+    """Distinguish an open panel, a positively witnessed closed room, and transitions."""
     import smoke_common as common
 
     still = common.still(ctx, label)
-    distances = caption_distances(still, GLYPHS)
+    frame, distances = picture(still)
+    state = {"visibility": "unknown", "still": str(still), "distances": distances, "limit": LIMIT}
+    if distances["leave"] <= LIMIT and distances["move_list"] <= LIMIT:
+        try:
+            state.update(open_values(distances))
+        except UnqualifiedStockPicture:
+            return state
+        state["visibility"] = "open"
+    elif (distances["leave"] > LIMIT and distances["move_list"] > LIMIT
+          and distances["waiting_banner"] <= LIMIT):
+        arrow = player_arrow_matches(frame)
+        if arrow is not None:
+            state.update(visibility="closed", player_arrow=arrow)
+    return state
 
+
+def open_values(distances):
     def one_of(*names):
         matches = [name for name in names if distances[name] <= LIMIT]
         if len(matches) != 1:
-            raise UnqualifiedStockPicture(f"Ambiguous native stock panel {label}: {distances}")
+            raise UnqualifiedStockPicture(f"Ambiguous native stock panel values: {names}")
         return matches[0].split("_")[0]
 
-    one_of("leave")
     focus = one_of("partners_selected", "behavior_selected")
     count = (one_of("automatic_selected", "one_selected", "two_selected")
              if focus == "partners" else one_of("one_dim", "two_dim"))
     behavior = one_of("stop_selected", "attack_selected") if focus == "behavior" else one_of("stop_dim", "attack_dim")
-    return {"focus": focus, "count": count, "behavior": behavior, "still": str(still),
-            "distances": distances, "limit": LIMIT}
+    return {"focus": focus, "count": count, "behavior": behavior}
 
 
 BASELINE = ("partners", "one", "stop")
@@ -99,36 +139,33 @@ def stock_values(state):
     return tuple(state[key] for key in STOCK_FIELDS)
 
 
-def verified_stock(ctx, label, expected=None):
+def verified_panel(ctx, label, *, visibility=None, expected=None):
     """Use the existing closed-loop locate bound for read-only qualification."""
     loop = routes.closed_loop
-    accepted = None
-    last_error = None
+    last = None
 
     def observe():
-        nonlocal accepted, last_error
+        nonlocal last
         ctx.check_stop()
-        try:
-            state = stock_state(ctx, label)
-        except UnqualifiedStockPicture as error:
-            last_error = error
+        last = panel_state(ctx, label)
+        if last["visibility"] == "unknown" or visibility is not None and last["visibility"] != visibility:
             return loop.NO_READ
-        if expected is not None and stock_values(state) != expected:
-            last_error = RuntimeError(f"Unexpected native stock panel {label}: {state}")
+        if expected is not None and stock_values(last) != expected:
             return loop.NO_READ
-        accepted = state
-        return state
+        return last
 
-    # This step can only complete from an observation. It has no source
-    # state for dispatch and leaves the shared locate cap and poll intact.
     step = loop.Step(label, at=lambda _: False, done=bool, macro=None, cap=0, sends=0)
     try:
         loop.run("native partner panel", [step], observe, None, None)
     except loop.RouteStopped as error:
-        if last_error is not None:
-            raise last_error from error
-        raise
-    return accepted
+        wanted = visibility or "open or closed"
+        raise UnqualifiedStockPicture(f"Stock panel not proved {wanted} in {label}: {last}") from error
+    return last
+
+
+def verified_stock(ctx, label, expected=None):
+    return verified_panel(ctx, label, visibility="open", expected=expected)
+
 
 
 def move_stock(ctx, owner, button, label, expected):
@@ -174,15 +211,14 @@ def set_stock(ctx, owner, label, expected, *, current=None):
     return data
 
 
-def restore_stock(ctx, owner, closed, expected):
-    """Reacquire the overlay and current stock values before recovery inputs."""
+def open_stock(ctx, owner, label, expected=None):
     import room_controls as control
 
     control.identity(ctx, owner)
-    if closed:
-        screen(ctx, "native-restore-closed", ("leave",), visible=False)
-        tap(ctx, "plus")
-    return set_stock(ctx, owner, "native-restore-stock", expected)
+    verified_panel(ctx, label + "-before-plus", visibility="closed")
+    control.identity(ctx, owner)
+    tap(ctx, "plus")
+    return verified_stock(ctx, label, expected)
 
 
 def close_stock(ctx, owner, label, button):
@@ -190,10 +226,12 @@ def close_stock(ctx, owner, label, button):
 
     control.identity(ctx, owner)
     verified_stock(ctx, label + "-open")
+    control.identity(ctx, owner)
     tap(ctx, button)
-    closed = screen(ctx, label + "-closed", ("leave",), visible=False)
+    closed = verified_panel(ctx, label + "-closed", visibility="closed")
     control.identity(ctx, owner)
     return closed
+
 
 
 def reset_pair(ctx, owner, baseline):
@@ -219,19 +257,21 @@ def run(ctx, qualified_chain=False, reenter=False):
     initial = routes._current_settings(ctx, 8)["menu"]
     display = {"input_display_strip": [0, 1], "frame_advantage": [1, 0]}
     data["module"] = "Stock one-host Waiting; ssbu.ui does not expose the panel's fields"
-    opened = False
+    panel_attempted = False
+    body_error = None
     stock_changed = False
     moved = False
     display_attempted = []
     try:
         control.identity(ctx, owner)
-        opened = True
+        data["initial_closed"] = verified_panel(ctx, "panel-at-entry", visibility="closed")
+        control.identity(ctx, owner)
+        panel_attempted = True
         tap(ctx, "plus")
         data["original_stock"] = original_stock = verified_stock(ctx, "panel-inherited-values")
         stock_changed = stock_values(original_stock) != BASELINE
         data["stock_fixture"] = set_stock(ctx, owner, "panel-fixture", BASELINE, current=original_stock)
         data["fixture_closed"] = close_stock(ctx, owner, "panel-fixture", "b")
-        opened = False
 
         data["setup"] = {}
         for key, value in display.items():
@@ -241,15 +281,12 @@ def run(ctx, qualified_chain=False, reenter=False):
             data["before_panel"] = control.identity(ctx, owner)
             data["baseline"] = pair(ctx)
             cue("Open native Plus; read Training Partners 1 and Stop from the actual stock panel.")
-            opened = True
-            tap(ctx, "plus")
-            data["stock"] = verified_stock(ctx, "panel-native-one-and-stop", BASELINE)
+            data["stock"] = open_stock(ctx, owner, "panel-native-one-and-stop", BASELINE)
             stock_changed = True
             data["stock_two"] = move_stock(ctx, owner, "right", "panel-two-stop", ("partners", "two", "stop"))
             data["stock_behavior"] = move_stock(ctx, owner, "down", "panel-focus-stop", ("behavior", "two", "stop"))
             data["active_panel"] = move_stock(ctx, owner, "left", "panel-two-and-attack", ("behavior", "two", "attack"))
             data["panel_closed"] = close_stock(ctx, owner, "native-panel", "b")
-            opened = False
             data["after_panel_change"] = control.identity(ctx, owner)
             data["two_cpu_before"] = pair(ctx, (0, 4, 5))
             cue("Close with B and capture four real attacks against the active training partners.")
@@ -276,9 +313,8 @@ def run(ctx, qualified_chain=False, reenter=False):
 
             cue("Restore Training Partners to 1 and behavior to Stop. Try native Reset with the panel open.")
             control.identity(ctx, owner)
-            opened = True
-            tap(ctx, "plus")
-            data["restored_panel"] = restore_stock(ctx, owner, closed=False, expected=BASELINE)
+            live = open_stock(ctx, owner, "panel-before-blocked-reset")
+            data["restored_panel"] = set_stock(ctx, owner, "panel-before-blocked-reset", BASELINE, current=live)
             stock_changed = stock_values(original_stock) != BASELINE
             data["before_blocked_reset"] = pair(ctx)
             control.identity(ctx, owner)
@@ -288,7 +324,6 @@ def run(ctx, qualified_chain=False, reenter=False):
             if unchanged(data["baseline"], data["after_blocked_reset"], .75):
                 raise RuntimeError("Blocked-reset control returned to the original pair with the panel still up")
             data["panel_closed_again"] = close_stock(ctx, owner, "panel-with-plus", "plus")
-            opened = False
             cue("Fresh Reset after Plus closes the panel; require the original stock poses and damage.")
             data["after_fresh_reset"] = reset_pair(ctx, owner, data["baseline"])
             moved = False
@@ -297,48 +332,52 @@ def run(ctx, qualified_chain=False, reenter=False):
                 "TRUE exchange is visibly identified in the active-partner capture.",
                 "Reset leaves the stock panel and displaced fighters intact while open.",
             ]
-    except Exception as error:
+    except BaseException as error:
+        body_error = error
         data["effect_error"] = str(error)
         raise
     finally:
         try:
             restore(ctx, owner, data, initial, display_attempted,
-                    opened=opened, stock_changed=stock_changed, moved=moved)
+                    panel_attempted=panel_attempted, stock_changed=stock_changed, moved=moved)
         except Exception as error:
             data["restoration_error"] = str(error)
             if qualified_chain:
                 ctx.runner.stop_input(ctx.runner.current_row, f"Stock panel restoration unverified: {error}")
-            raise
+            if body_error is None:
+                raise
+            body_error.add_note(f"Stock panel restoration unverified: {error}")
         finally:
             common.save(ctx, "solo-room-panel", data)
     return data
 
 
-def restore(ctx, owner, data, initial, display_attempted, *, opened, stock_changed, moved):
+def restore(ctx, owner, data, initial, display_attempted, *, panel_attempted, stock_changed, moved):
     import room_controls as control
 
     ctx.check_stop()
-    errors = []
-    try:
-        if stock_changed:
-            was_closed = not opened
-            opened = True
-            data["rollback_stock"] = restore_stock(
-                ctx, owner, closed=was_closed, expected=stock_values(data["original_stock"]))
-        if opened:
-            data["rollback_close"] = close_stock(ctx, owner, "native-panel-handback", "b")
-            opened = False
-        control.identity(ctx, owner)
-        if moved:
-            data["rollback_reset"] = reset_pair(ctx, owner, data["baseline"])
-    except RuntimeError as error:
-        errors.append(f"native panel/actors: {error}")
+    control.identity(ctx, owner)
+    overlay = data["rollback_overlay"] = verified_panel(
+        ctx, "native-panel-at-rollback", visibility=None if panel_attempted else "closed")
+    if stock_changed:
+        if overlay["visibility"] == "closed":
+            overlay = open_stock(ctx, owner, "native-panel-restore-reopen")
+        data["rollback_stock"] = set_stock(
+            ctx, owner, "native-restore-stock", stock_values(data["original_stock"]), current=overlay)
+        overlay = data["rollback_stock"]["baseline"]
+    if overlay["visibility"] == "open":
+        data["rollback_close"] = close_stock(ctx, owner, "native-panel-handback", "b")
 
-    # A partial open/close receipt permits no display inputs.
-    if opened:
-        raise RuntimeError(f"Native panel not proved closed: {errors}")
+    errors = []
+    if moved:
+        try:
+            data["rollback_reset"] = reset_pair(ctx, owner, data["baseline"])
+        except RuntimeError as error:
+            errors.append(f"native actors: {error}")
+
     ctx.check_stop()
-    data["handoff_panel_closed"] = screen(ctx, "native-panel-before-display-handback", ("leave",), visible=False)
+    data["handoff_panel_closed"] = verified_panel(
+        ctx, "native-panel-before-display-handback", visibility="closed")
     control.identity(ctx, owner)
     data["restored_display"] = {}
     for key in display_attempted:
