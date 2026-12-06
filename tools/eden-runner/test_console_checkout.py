@@ -171,8 +171,21 @@ class BaselineTests(unittest.TestCase):
             "key":"offline", "profile":str(profile),"snapshot":str(state / "snapshot-offline"),
             "restored":True,"verified":True}]}
         atomic_json(state / "lifecycle.json", journal)
+        name = "saves/save-1.json"
+        (output / "saves").mkdir()
+        (output / name).write_bytes(b"changed on close")
+        atomic_json(run / "parity-file-intents.json", {name: {"row": "load", "was_absent": True}})
+        atomic_json(run / "parity-owned-files.json", {name: sha(b"claimed Save")})
+        with self.assertRaisesRegex(RuntimeError, "claimed Save digest.*saves/save-1.json"):
+            eden_checkout.restore_after_down(run)
+        self.assertEqual((output / "settings.json").read_bytes(), b"edited in game")
+        self.assertEqual((output / name).read_bytes(), b"changed on close")
+        (output / name).write_bytes(b"claimed Save")
+
         eden_checkout.restore_after_down(run)
         self.assertEqual((output / "settings.json").read_bytes(), b"before")
+        self.assertFalse((output / name).exists())
+        self.assertEqual((data / "terminal-removed" / name).read_bytes(), b"claimed Save")
         self.assertEqual((data / "terminal-output/contents/settings.json").read_bytes(), b"edited in game")
         for name in outputs:
             self.assertFalse((output / name).exists())
@@ -348,6 +361,67 @@ class BaselineTests(unittest.TestCase):
         fixtures.restore(self.disk, self.data, {"layouts/a.json", "layouts/b.json"})
         self.assertEqual(fixtures.inventory(self.disk), self.baseline)
         self.assertEqual((self.data / "terminal-removed/layouts/b.json").read_bytes(), b"closed bytes")
+
+    def test_terminal_restore_stops_before_writes_if_an_immutable_save_claim_drifted(self):
+        from contextlib import nullcontext
+
+        name = "saves/save-1.json"
+        (self.sd / "saves").mkdir()
+        (self.sd / name).write_bytes(b"changed at close")
+        (self.sd / "settings.json").write_bytes(b"edited settings")
+        rig = self.root / "rig"
+        rig.mkdir()
+        atomic_json(rig / "parity-file-intents.json", {name: {"row": "save", "was_absent": True}})
+        atomic_json(rig / "parity-owned-files.json", {name: sha(b"accepted Save")})
+        before = fixtures.inventory(self.disk)
+        session = MagicMock()
+        session.baseline, session.out = self.data, self.root
+        session.history = []
+        session.sd.return_value = nullcontext(self.disk)
+
+        with self.assertRaisesRegex(RuntimeError, "claimed Save digest.*saves/save-1.json"):
+            console_session.Console.restore(session)
+        self.assertEqual(fixtures.inventory(self.disk), before)
+        self.assertFalse((self.data / "terminal-removed").exists())
+
+    def test_native_claim_survives_loss_of_boot_ledger(self):
+        name = "saves/save-1.json"
+        (self.sd / "saves").mkdir()
+        (self.sd / name).write_bytes(b"replacement")
+        atomic_json(self.data / "owned.json", {name: {"row": "load", "sha256": sha(b"accepted")}})
+        atomic_json(self.data / "preclose.json", {name: sha(b"accepted")})
+        before = fixtures.inventory(self.disk)
+        with self.assertRaisesRegex(RuntimeError, "claimed Save digest"):
+            fixtures.restore(self.disk, self.data, {name})
+        self.assertEqual(fixtures.inventory(self.disk), before)
+        self.assertFalse((self.data / "terminal-removed").exists())
+
+    def test_terminal_restore_archives_matching_claim_and_receipt_free_intent(self):
+        from contextlib import nullcontext
+
+        claimed = "saves/save-1.json"
+        reserved = "saves/save-2.json"
+        (self.sd / "saves").mkdir()
+        (self.sd / claimed).write_bytes(b"accepted Save")
+        (self.sd / reserved).write_bytes(b"output from an interrupted row")
+        (self.sd / "events.log").write_bytes(b"appended on close")
+        rig = self.root / "rig"
+        boot = rig / "boot-2"
+        boot.mkdir(parents=True)
+        atomic_json(rig / "parity-file-intents.json", {claimed: {"row": "first", "was_absent": True}})
+        atomic_json(boot / "parity-file-intents.json", {reserved: {"row": "second", "was_absent": True}})
+        atomic_json(rig / "parity-owned-files.json", {
+            claimed: sha(b"accepted Save"), "events.log": sha(b"preclose prefix"),
+        })
+        session = MagicMock()
+        session.baseline, session.out = self.data, self.root
+        session.history = []
+        session.sd.return_value = nullcontext(self.disk)
+
+        console_session.Console.restore(session)
+        self.assertEqual(fixtures.inventory(self.disk), self.baseline)
+        self.assertEqual((self.data / "terminal-removed" / claimed).read_bytes(), b"accepted Save")
+        self.assertEqual((self.data / "terminal-removed" / reserved).read_bytes(), b"output from an interrupted row")
 
     def test_run_created_index_and_directory_restored_to_absence(self):
         (self.sd / "macros").mkdir()

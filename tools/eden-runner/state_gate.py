@@ -18,7 +18,7 @@ baseline's with `ack.result` "handled". A bare revision change passes neither.
 import re
 import zlib
 
-SUFFIX = re.compile(r'(?: ev=\d+)? frame=\d+ wall=\d+$')
+SUFFIX = re.compile(r'(?: ev=\d+)? frame=\d+ wall=(?P<wall>\d+)$')
 BEGIN = re.compile(r'\[Bridge\] state begin name=(\S+) schema=(\S+) rev=(\d+) boot=(\S+) lines=(\d+) filtered=([01])')
 LINE = re.compile(r'\[Bridge\] state\.(\d+)(?:\.part=(\d+)/(\d+))? (.*)$')
 END = re.compile(r'\[Bridge\] state end name=(\S+) rev=(\d+) crc=([0-9a-f]{8})')
@@ -41,7 +41,7 @@ def unquote(value):
     return value
 
 
-def blocks(text, provider):
+def blocks(text, provider, *, with_clock=False):
     """Every complete, valid block of `provider` in `text` after its last connection boundary, oldest first: dicts with
     rev, boot, schema and values. A hello or reconnect drops everything before it, complete blocks included, so no
     pre-reconnect result can satisfy a gate (review-bridge-astra 23:32Z)."""
@@ -57,6 +57,8 @@ def blocks(text, provider):
             if m[1] == provider:
                 cur = {'name': m[1], 'schema': m[2], 'rev': int(m[3]), 'boot': m[4], 'count': int(m[5]),
                        'filtered': m[6] == '1', 'lines': {}, 'parts': {}}
+                if with_clock and (stamp := SUFFIX.search(raw)):
+                    cur['wall'] = int(stamp['wall'])
             continue
         if cur is None:
             continue
@@ -88,8 +90,11 @@ def blocks(text, provider):
                 for item in payload:
                     key, _, value = item.partition('=')
                     values[key] = unquote(value)
-                out.append({'name': block['name'], 'schema': block['schema'], 'rev': block['rev'], 'boot': block['boot'],
-                            'filtered': block['filtered'], 'values': values})
+                parsed = {'name': block['name'], 'schema': block['schema'], 'rev': block['rev'], 'boot': block['boot'],
+                          'filtered': block['filtered'], 'values': values}
+                if 'wall' in block:
+                    parsed['wall'] = block['wall']
+                out.append(parsed)
     return out
 
 

@@ -285,6 +285,64 @@ def _pick_span(row, attempt, spans, issues):
     return exact[0] if len(exact) == 1 else None
 
 
+def registered_film_cues(receipt):
+    return [(name, item) for result in receipt.get('results', [])
+            if isinstance(result, dict) and isinstance(result.get('film_cues'), dict)
+            for name, item in result['film_cues'].items() if isinstance(item, dict)]
+
+
+def obs_cue_intervals(receipt, names):
+    """Qualify each OBS cue against its owned row split and the other cues."""
+    cues = registered_film_cues(receipt)
+    marks = receipt.get('rec_ms')
+    base = receipt.get('clip_rec_ms_base')
+    if (not isinstance(marks, list) or len(marks) != 2 or not all(_number(t) for t in marks)
+            or base != marks[0]):
+        raise ValueError('the OBS row has no verified recording bounds')
+    intervals = {}
+    for name in names:
+        matches = [cue for label, cue in cues if label == name]
+        if (len(matches) != 1 or matches[0].get('backend') != 'obs'
+                or matches[0].get('source') != receipt.get('clip_source')):
+            raise ValueError(f'missing this row’s original OBS interval for {name}')
+        cue = matches[0]
+        span, at = cue.get('interval_ms'), cue.get('at_ms')
+        if (not isinstance(span, list) or len(span) != 2 or not all(_number(t) for t in span + [at])
+                or not base <= span[0] < at < span[1] <= marks[1]):
+            raise ValueError(f'invalid OBS interval or loss mark for {name}')
+        intervals[name] = cue
+    spans = sorted(cue['interval_ms'] for cue in intervals.values())
+    if any(before[1] > after[0] for before, after in zip(spans, spans[1:])):
+        raise ValueError('the registered OBS loss intervals must be distinct and non-overlapping')
+    return intervals
+
+
+def _obs_interval_stills(out, receipt, read):
+    names = [name for name, cue in registered_film_cues(receipt) if cue.get('backend') == 'obs']
+    try:
+        intervals = obs_cue_intervals(receipt, names)
+        reads = [item for item in (receipt.get('visual_reads') or []) + [read]
+                 if isinstance(item, dict) and item.get('film_cue')]
+        labels = [item['film_cue'] for item in reads]
+        stills = [item['still_sha256'] for item in reads]
+        if (len(names) < 2 or len(set(labels)) != len(labels)
+                or len(set(stills)) != len(stills)
+                or (read['verdict'] == 'PASS' and set(labels) != set(names))):
+            return False
+        base = receipt['clip_rec_ms_base']
+        for item in reads:
+            cue = intervals[item['film_cue']]
+            path = _local_path(out, item['still'])
+            if (item['film'] != read['film'] or item['film_sha256'] != read['film_sha256']
+                    or item['film_interval_ms'] != cue['interval_ms'] or item['film_mark_ms'] != cue['at_ms']
+                    or item['at_s'] != [(cue['at_ms'] - base) / 1000]
+                    or _sha256(path) != item['still_sha256']):
+                return False
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
+    return True
+
+
 def _visual_grade(out, receipt, sample):
     read = receipt.get('visual_read') or {}
     if not (receipt.get('gates_status') == 'PASS' and read.get('state') == 'read'
@@ -303,6 +361,8 @@ def _visual_grade(out, receipt, sample):
                 and certified['sha256'] == read.get('film_sha256') == receipt.get('clip_sha256')
                 and isinstance(times, list) and 1 <= len(times) <= 3
                 and all(_number(t) and certified['start_s'] <= t < certified['end_s'] for t in times)):
+            if read.get('film_cue') and not _obs_interval_stills(out, receipt, read):
+                return None, 'a registered OBS loss interval or its reviewed still is missing or invalid'
             return grade, read['text']
         return None, 'the reviewed time or film differs from the certified OBS row'
     if not _text(read.get('still')):
@@ -397,6 +457,10 @@ def _write_report(out, report):
         for clause in row['clauses']:
             lines.append('| ' + ' | '.join(_cell(item) for item in (row['id'], clause['id'], clause['grade'],
                                                                   clause['reason'])) + ' |')
+    failures = [row for row in report['rows'] if row.get('error')]
+    if failures:
+        lines.extend(['', '## Row failures', ''])
+        lines.extend(f"- **{row['id']}** {_cell(row['error'])}" for row in failures)
     lines.extend(['', '## Attempts', '', '| Row | Start time | Runner status | Film | OBS output/render skips |',
                   '| --- | ---: | --- | --- | --- |'])
     for row in report['rows']:
@@ -486,7 +550,9 @@ def certify_session(out, *, rows, obs=None, log='recording.jsonl', stats_log=Non
         grade = _row_grade(clauses)
         if grade:
             row_totals[grade] += 1
+        failure = receipt.get('error') if receipt.get('status') == 'FAILED' else None
         found.append({'id': row, 'role': role, 'status': receipt.get('status'), 'grade': grade,
+                      **({'error': failure} if _text(failure) else {}),
                       'attempts': history, 'clauses': clauses,
                       'visual_crops': list(_visual_crops(item, latest['film'] if latest else {}))})
     report = {'schema': 1, 'totals': dict(totals), 'row_totals': dict(row_totals), 'rows': found,

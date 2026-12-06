@@ -76,8 +76,8 @@ class NativeGateTests(unittest.TestCase):
                 "notice.body": f"\ue07b {label} \ue07c" if show else "",
             }}
 
-        def practice(counter, revision, identity=boot):
-            return {"boot": identity, "rev": revision, "filtered": False, "values": {
+        def practice(counter, revision, wall, identity=boot):
+            return {"boot": identity, "rev": revision, "wall": wall, "filtered": False, "values": {
                 "game": "none", "phase": "idle", "cpu.1.ai_thinks": str(counter),
             }}
 
@@ -99,7 +99,7 @@ class NativeGateTests(unittest.TestCase):
                               after_count=last_counter, last_boot=last_boot, cpu=cpu_present):
                 responses = {"tr.menu": iter((opening, menu("2/3", 2), menu("1/2", 3),
                                              dict(selected, rev=4), dict(closing, rev=5))), "tr.practice": iter((
-                    practice(48706, 4), practice(last_counter, 5, last_boot),
+                    practice(48706, 4, 1000), practice(last_counter, 5, 3200, last_boot),
                 ))}
 
                 def request(on, provider, cap, judge, **_):
@@ -114,7 +114,7 @@ class NativeGateTests(unittest.TestCase):
                       patch("native.held", return_value=nullcontext()),
                       patch("native.time.sleep"),
                       patch("native.routes.fenced_positions", side_effect=[
-                          position(1000, 100), position(3200, 232, cpu_present),
+                          position(1167, 100), position(3294, 232, cpu_present),
                       ]),
                       patch("native.routes.native_state", return_value={"speed": {"ratio": 1.1693}}) as h1):
                     if good:
@@ -539,6 +539,33 @@ class NativeGateTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 predicates.wind_whiffs([start, tilt, settle], bad)
 
+
+    def test_followup_restores_partial_speed_selection_only_after_identifying_x1(self):
+        from contextlib import nullcontext
+        import rows_cpu
+
+        start = sample(10)
+        for identified in (False, True):
+            def fail_speed(ctx, direction, expected, *, on_open=None):
+                if identified and on_open:
+                    on_open()
+                raise RuntimeError("speed popup readback lost")
+
+            with (self.subTest(identified=identified),
+                  patch.object(rows_cpu, "taking", return_value=nullcontext(({}, MagicMock()))),
+                  patch.object(rows_cpu, "restoring", return_value=nullcontext(MagicMock())),
+                  patch.object(rows_cpu.routes, "native_state", return_value={"speed": {"ratio": 1}}),
+                  patch.object(rows_cpu, "jab_trial", return_value=[start]),
+                  patch.object(rows_cpu.p, "jab_air_observations", return_value={"jump_frame": None}),
+                  patch.object(rows_cpu, "reset"), patch.object(rows_cpu, "approach", return_value=start),
+                  patch.object(rows_cpu, "speed", side_effect=fail_speed),
+                  patch("native.normal_speed") as restore):
+                with self.assertRaisesRegex(RuntimeError, "speed popup readback lost"):
+                    rows_cpu.followup(None)
+                if identified:
+                    restore.assert_called_once_with(None, restore=True)
+                else:
+                    restore.assert_not_called()
 
     def test_ordinary_followup_record_keeps_the_unobserved_jump_explicit(self):
         parts = [sample(10), sample(21, 39, 71, damage=1.764),
@@ -1071,7 +1098,9 @@ class PhysicalAdapterTests(unittest.TestCase):
         import native
         with TemporaryDirectory() as directory:
             run = Path(directory)
-            ctx = SimpleNamespace(instance={"hardware": True, "socket": "switch://owned", "bridge_log": str(run / "bridge.log")})
+            runner = SimpleNamespace(out=run / "exports" / "out", session_checks=SimpleNamespace(directory=run))
+            ctx = SimpleNamespace(runner=runner, instance={"hardware": True, "socket": "switch://owned",
+                                                           "bridge_log": str(run / "transport" / "bridge.log")})
             (run / "journal.json").write_text(json.dumps({"physical_identity": {"boot": "current"}}))
             path = run / "control-mapping.json"
             receipt = {"boot": "current", "bindings": {"attack": "x"}, "buttons": {"x": {"action": "attack"}}}

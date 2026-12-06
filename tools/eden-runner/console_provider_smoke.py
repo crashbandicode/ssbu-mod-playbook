@@ -99,7 +99,7 @@ def run(rig, manifest, path, sha):
     observer = Observations(rig.run, journal["physical_identity"]["boot"])
     tool = runner.Runner(Path(manifest), json.loads(instances), path.parent / "bridge-smoke-input",
                          15, client_factory=rig.runner_client, on_failure="stop",
-                         instances_sha256=hashlib.sha256(instances).hexdigest())
+                         instances_sha256=hashlib.sha256(instances).hexdigest(), boot_directory=rig.run)
     try:
         return probe(runner.StepContext(tool, "sw"), observer, path, sha)
     finally:
