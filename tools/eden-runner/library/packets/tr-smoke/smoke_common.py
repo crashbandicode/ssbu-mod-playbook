@@ -18,12 +18,12 @@ import item_ram
 
 
 
-def observe(ctx, **expected):
-    return editor.state(ctx, "tr.practice", expected)["values"]
+def observe(ctx, *, fields=(), cap=5, **expected):
+    return editor.state(ctx, "tr.practice", expected, cap=cap, fields=fields)["values"]
 
 
-def menu_state(ctx, **expected):
-    return editor.state(ctx, "tr.menu", expected)["values"]
+def menu_state(ctx, *, fields=(), cap=5, **expected):
+    return editor.state(ctx, "tr.menu", expected, cap=cap, fields=fields)["values"]
 
 
 def still(ctx, label):

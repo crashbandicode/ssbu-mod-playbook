@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import math
 import time
+import harness
 import routes
 from course_io import save_native
 
@@ -12,7 +13,7 @@ STEP_NAMES = {(0,False):"main-menu-left", (0,True):"main-menu-right",
 STEPS = ("main-menu-left","main-menu-right","main-menu-down","main-menu-up")
 
 
-def state(ctx, provider, expected=None, cap=5):
+def state(ctx, provider, expected=None, cap=5, *, fields=()):
     expected = expected or {}
     io = routes.BridgePickerIO(ctx)
     until = time.monotonic()+cap
@@ -29,9 +30,12 @@ def state(ctx, provider, expected=None, cap=5):
         boot[ctx.on] = block["boot"]
         ctx.runner.parity_boots = boot
         last = block["values"]
-        if all(last.get(k) == str(v) for k,v in expected.items()):
+        if all(last.get(k) == str(v) for k,v in expected.items()) and all(k in last for k in fields):
             return block
         time.sleep(.05)
+    missing = [field for field in fields if field not in last]
+    if missing and all(last.get(k) == str(v) for k, v in expected.items()):
+        raise harness.UnconfirmedBridgeState(f"{provider}.{missing[0]}", f"missing {missing} in {last}")
     raise RuntimeError(f"Expected {provider} {expected}, last observation {last}")
 
 
@@ -39,7 +43,7 @@ def placement(ctx, count=None):
     expected = dict(PLACEMENT)
     if count is not None:
         expected["target.count"] = count
-    return state(ctx, "tr.practice", expected)
+    return state(ctx, "tr.practice", expected, fields=("target.count",))
 
 
 def player(ctx):
@@ -51,7 +55,7 @@ def player(ctx):
 
 
 def cursor(ctx):
-    value = placement(ctx)["values"]
+    value = state(ctx, "tr.practice", PLACEMENT, fields=("wizard.x", "wizard.y"))["values"]
     xy = [float(value["wizard.x"]), float(value["wizard.y"])]
     if not all(map(math.isfinite, xy)):
         raise RuntimeError(f"native placement cursor unavailable: {value}")
