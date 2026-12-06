@@ -121,13 +121,33 @@ def grade(ctx):
     helper = option(ctx, "combo_helper", "ON")
     after_attempt = option(ctx, "combo_after", "Keep playing")
     try:
-        section(ctx, 9, 1)
+        page = section(ctx, 9, 1)
+        # The released bridge shows a generic Drill action for every combo.
+        # With other files on this page the open combo cannot be identified.
+        # One eligible combo sits between Save last combo and Drills.
+        path = f"combos/{key}.json"
+        owners = batch.shared_owners(ctx)
+        baseline = batch.originals(ctx)
+        if path in baseline or path not in owners or int(page["list.count"]) != 3:
+            raise RuntimeError("The native drill page does not isolate the run-owned combo")
+        eligible = []
+        for filename, digest in {**baseline, **owners}.items():
+            if filename.startswith("combos/") and filename.endswith(".json"):
+                raw = file_bytes(ctx, filename)
+                if hashlib.sha256(raw).hexdigest() != digest:
+                    raise RuntimeError("Combo changed since admission: " + filename)
+                if json.loads(raw).get("kind") != "input_drill":
+                    eligible.append(filename)
+        if eligible != [path]:
+            raise RuntimeError("The admitted combo files do not identify the open drill")
         hot = index(ctx)["hot"]["combo"]
         if not hot or hot[0] != key:
             raise RuntimeError(f"Run-owned combo is not the first hot combo: {hot}")
         at(ctx, "recording/page/9/1", 1)
         ctx.press("a", 88)
         menu(ctx, **{"list":"recording/file","list.index":"0","list.value":"This becomes the drill"})
+        if index(ctx)["drill"] != {"kind": "combo", "id": key}:
+            raise RuntimeError("The native active drill changed before the file action")
         ctx.press("a", 88)
         routes.tr_close(ctx)
         if index(ctx)["drill"] != {"kind":"combo","id":key}:
