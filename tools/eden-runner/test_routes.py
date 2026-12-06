@@ -4473,6 +4473,43 @@ class TrainingReturnTests(unittest.TestCase):
             self.execute(io)
         self.assertEqual(io.actions, [])
 
+    def test_solo_room_unfocused_return_requires_this_quit_and_a_known_top_after_one_back(self):
+        from unittest.mock import patch
+        import test_native_picker as fixtures
+
+        unknown = {**routes._UNOWNED_FOCUS, "screen": "main_menu", "focus": "main_menu",
+                   "screen.context": "unknown", "screen.tab": "unknown", "screen.layer": "unknown",
+                   "dashboard": "unknown", "input.ready": "unknown"}
+        for quit_first, shell, destination, expected in (
+            (True, unknown, routes._main_tab("games_and_more"), ["leave-css", "tap-b1"]),
+            (True, dict(unknown, dialog="confirmation"), {}, ["leave-css"]),
+            (True, dict(unknown, **{"screen.tab": "online"}), {}, ["leave-css"]),
+            (True, unknown, routes.GAMES_TRAINING, ["leave-css", "tap-b1"]),
+            (False, unknown, {}, ["leave-css"]),
+        ):
+            with self.subTest(quit_first=quit_first, shell=shell, destination=destination):
+                io = self.IO("held")
+                read = io.read
+                def sample(provider, cap):
+                    if provider == routes.native_picker.UI and (io.screen < 0 or io.actions):
+                        io.revision += 1
+                        values = routes.TRAINING_SCREEN if io.screen < 0 else (
+                            shell if len(io.actions) == 1 else destination)
+                        return fixtures.native(io.revision, **values)
+                    return read(provider, cap)
+                io.screen = -1 if quit_first else 0
+                io.read = sample
+                with patch.object(routes, "BridgePickerIO", return_value=io), \
+                     patch.object(routes, "quit_training", side_effect=lambda ctx: setattr(io, "screen", 0)), \
+                     patch.object(routes, "_save", side_effect=lambda ctx, name, data: data):
+                    if quit_first and destination == routes._main_tab("games_and_more"):
+                        result = routes.back_to_main(object(), solo_room=True)
+                        self.assertEqual(result["focus"], "main_menu.top.games_and_more")
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            routes.back_to_main(object(), solo_room=True)
+                self.assertEqual(io.actions, expected)
+
     def test_inactive_tile_can_fence_direct_return_to_games_and_more(self):
         io = self.IO('placed')
         send = io.send

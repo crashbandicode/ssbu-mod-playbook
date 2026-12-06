@@ -98,7 +98,7 @@ def enter(ctx):
         if routes.on_switch(ctx) or ctx.runner.plan.get("native_settings_only"):
             import native_settings
             data["stage_selection"] = native_settings.lobby_battlefield(ctx)
-        data["training_quit"] = routes.back_to_main(ctx)
+        data["training_quit"] = routes.back_to_main(ctx, solo_room=True)
         routes.to_main(ctx)
         data["main"] = common.still(ctx, "stock-main-before-own-room")
         data["frontend"] = frontend(ctx)
