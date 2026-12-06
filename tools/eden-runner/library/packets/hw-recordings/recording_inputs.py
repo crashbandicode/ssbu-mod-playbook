@@ -1,5 +1,6 @@
 
 """Inputs shared by recording and combo-grade procedures; physical donor is v051-record-p1."""
+from contextlib import contextmanager
 import time
 
 import routes
@@ -109,3 +110,48 @@ def option(ctx, action, value, *, state=None):
         state = menu(ctx, open="1", page="recording", row_id=action)
     routes.tr_close(ctx)
     return original
+
+
+@contextmanager
+def temporary_option(ctx, action, value):
+    """Remember the native setting before the first input, including a lost setting ACK."""
+    io = routes.BridgePickerIO(ctx)
+    try:
+        def snapshot():
+            return routes._tr_current(io, time.monotonic() + 8)
+
+        start = snapshot()
+
+        def qualified_focus():
+            current = snapshot()
+            routes.native_picker.same_epoch(start, current, in_flight=True)
+            if (current.values.get("place.phase") != "idle"
+                    or current.values.get("recording.capture.role") != ""
+                    or current.values.get("recording.popup.open") != "0"
+                    or current.values.get("playback.indicator") != ""):
+                raise RuntimeError("Recording controls are busy during setting checkout")
+            focus_option(ctx, action)
+            current = snapshot()
+            routes.native_picker.same_epoch(start, current, in_flight=True)
+            fields = current.values
+            if (fields.get("open"), fields.get("page"), fields.get("row_id")) != ("1", "recording", action):
+                raise RuntimeError(f"Recording option {action} lost focus before input")
+            if not fields.get("list.value", "").strip(" <>[]"):
+                raise RuntimeError(f"Recording option {action} has no observed value")
+            return fields
+
+        state = qualified_focus()
+        original = state["list.value"].strip(" <>[]")
+        try:
+            option(ctx, action, value, state=state)
+            yield original
+        except BaseException as failure:
+            try:
+                option(ctx, action, original, state=qualified_focus())
+            except Exception as cleanup_error:
+                failure.add_note(f"Setting {action} awaits terminal checkout: {cleanup_error}")
+            raise
+        else:
+            option(ctx, action, original, state=qualified_focus())
+    finally:
+        io.cursor.close()

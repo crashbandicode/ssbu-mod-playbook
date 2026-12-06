@@ -9,12 +9,20 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
-from hw_recordings import file_bytes, index, menu, pair, save, take, training
+from hw_recordings import file_bytes, index, menu, pair, save, set_role, take, training
 from record_file import macros, restore_active as restore_roles
 from record_notices import owned_bytes
 from record_playback import loop, same_f32
 from record_take import output_ids, set_popup_role
-from recording_inputs import focus_option, option
+from recording_inputs import focus_option, temporary_option
+
+
+ROW = "recording-edit-placement"
+ROLES = {"p1": "player", "cpu": "cpu"}
+SPOT = {"place.phase": "pages", "place.page": "spot", "place.edit": "p1", "place.recorded": "p1"}
+IDLE = {"place.phase": "idle", "recording.capture.role": "", "playback.indicator": ""}
+CLOSED = {"open": "0", "recording.popup.open": "0"}
+LOOP_TO_ONE = (2, 3, 5, 10, "infinite", 1)
 
 
 def check_step(before, after, dx):
@@ -59,20 +67,37 @@ def interior(saved, initial):
             and player["situation_kind"] == cpu["situation_kind"] == 0)
 
 
-def restore_active(ctx, key, original):
-    current = index(ctx)["active"]
+def restore_active(ctx, key, original, *, io, anchor, start=None):
+    raw = file_bytes(ctx, "recording-index.json", missing=True)
+    current = {"player": None, "cpu": None} if raw is None else json.loads(raw)["active"]
     if current == original:
         return
     if current != {**original, "player": key}:
         raise RuntimeError("The recording roles changed outside the placement fixture")
-    # The focus helper uses the native role and catalog. Only this newly recorded macro may be displaced.
-    owned_bytes(ctx, f"macros/{key}.json")
+    macro_path = f"macros/{key}.json"
+    if start is not None and macro_path not in batch.shared_owners(ctx):
+        # A lost acknowledgement may finish Record before the normal readback.
+        paths = (macro_path, f"macros/{key}.pos", f"saves/{start}.json")
+        journal = batch.load(ctx)["files"]
+        originals = batch.originals(ctx)
+        if any(journal.get(path, {}).get("row") != ROW or path in originals for path in paths):
+            raise RuntimeError("The stranded recording does not match the placement reservation")
+        retained = {path: file_bytes(ctx, path) for path in paths}
+        macro = json.loads(retained[macro_path])
+        if not neutral(macro) or macro.get("start_save") != start or not retained[paths[1]]:
+            raise RuntimeError("The stranded recording does not match the stationary placement fixture")
+        batch.readback(ctx, paths, expected=retained)
+    # Only this reserved, newly recorded macro may be displaced.
+    owned_bytes(ctx, macro_path)
+    if index(ctx)["active"] != current:
+        raise RuntimeError("The recording roles changed before cleanup")
+    picker_menu(io, anchor, **CLOSED, **IDLE)
     restore_roles(ctx, original)
 
 
-def stationary(ctx, cleanup, baseline):
+def stationary(ctx, cleanup, baseline, io, anchor):
     raw = file_bytes(ctx, "recording-index.json", missing=True)
-    previous = json.loads(raw)["active"] if raw else {"player": None, "cpu": None}
+    previous = {"player": None, "cpu": None} if raw is None else json.loads(raw)["active"]
     old = previous.get("player")
     if old and f"macros/{old}.json" in batch.shared_owners(ctx):
         payload = json.loads(owned_bytes(ctx, f"macros/{old}.json"))
@@ -81,19 +106,19 @@ def stationary(ctx, cleanup, baseline):
             if interior(json.loads(owned_bytes(ctx, f"saves/{start}.json")), baseline):
                 return old, start
 
-    original_crop = option(ctx, "recording_crop", "Off")
-    cleanup.callback(option, ctx, "recording_crop", original_crop)
+    cleanup.enter_context(temporary_option(ctx, "recording_crop", "Off"))
     originals = batch.originals(ctx)
     key, start = output_ids(ctx, originals)
     paths = [f"macros/{key}.json", f"macros/{key}.pos", f"saves/{start}.json"]
     if raw is None:
         paths.append("recording-index.json")
-    batch.reserve(ctx, "recording-edit-placement", paths, originals)
+    batch.reserve(ctx, ROW, paths, originals)
+    cleanup.callback(restore_active, ctx, key, previous, io=io, anchor=anchor, start=start)
     # Record on the left platform. The picker will put the disposable baseline seven units left
     # of this stock reset, so even the measured five-unit edit has a distinct playback start.
     baseline = reset(ctx)
-    ctx.play("record-player")
     try:
+        ctx.play("record-player")
         menu(ctx, **{"recording.capture.role": "player"})
         first = pair(ctx)["frame"]
         deadline = time.monotonic() + 12
@@ -104,14 +129,19 @@ def stationary(ctx, cleanup, baseline):
         if menu(ctx)["recording.capture.role"] == "player":
             ctx.play("record-player")
     menu(ctx, **{"recording.capture.role": ""})
-    cleanup.callback(restore_active, ctx, key, previous)
-    files = batch.readback(ctx, paths)
-    macro, saved = (json.loads(files[paths[i]]) for i in (0, 2))
-    reset_start = all(same_f32(saved[role]["x"], baseline["positions"][seat]["x"])
-                      for seat, role in ((0, "player"), (1, "cpu")))
-    if (not neutral(macro) or not files[paths[1]] or macro["start_save"] != start or not reset_start
-            or index(ctx)["active"] != {**previous, "player": key}):
-        raise RuntimeError("Native take did not save an active, stationary macro at the reset")
+
+    def qualify_take(files):
+        macro, saved = (json.loads(files[paths[i]]) for i in (0, 2))
+        reset_start = all(same_f32(saved[role]["x"], baseline["positions"][seat]["x"])
+                          for seat, role in ((0, "player"), (1, "cpu")))
+        if (not neutral(macro) or not files[paths[1]] or macro.get("start_save") != start
+                or not macro.get("start_save_on", True) or not reset_start
+                or index(ctx)["active"] != {**previous, "player": key}):
+            raise RuntimeError("Native take did not save an active, stationary macro at the reset")
+        picker_menu(io, anchor, **CLOSED, **IDLE)
+
+    files = batch.readback(ctx, paths, validate=qualify_take)
+    saved = json.loads(files[paths[2]])
     # The native picker stores the terrain surface; a newly recorded grounded body stores its settled Y.
     # Establish and retain the disposable fixture's canonical surface before the first measured playback.
     canonical, _ = edit(ctx, key, paths[2], -1, steps=7, surface_y=True)
@@ -153,6 +183,14 @@ def replay(ctx, saved, cue, name):
     return {"reset": initial, "play": observed}
 
 
+def check_active_target(ctx, key, linked):
+    active = index(ctx)
+    if active["active"].get("player") != key:
+        raise RuntimeError("The active player recording differs from the placement fixture")
+    if active.get("bound_save") == linked or key in active.get("slots", ()):
+        raise RuntimeError("Placement cannot edit a bound save or a macro in a playback slot")
+
+
 def placement_target(ctx, key, start_path, *, picker=False):
     # The native action opens the popup role's active macro, by ID, even from the full menu.
     state = menu(ctx)
@@ -161,136 +199,278 @@ def placement_target(ctx, key, start_path, *, picker=False):
             raise RuntimeError("The native picker is not editing the P1 spot")
     elif state["recording.popup.role"] != "player":
         raise RuntimeError("The open recording menu does not own the player role")
-    if index(ctx)["active"].get("player") != key:
-        raise RuntimeError("The active player recording differs from the placement fixture")
     macro = json.loads(owned_bytes(ctx, f"macros/{key}.json"))
     linked = macro.get("start_save")
-    if not linked or start_path != f"saves/{linked}.json" or not macro.get("start_save_on", True):
+    if ("recordings" in macro or not linked or start_path != f"saves/{linked}.json"
+            or not macro.get("start_save_on", True)):
         raise RuntimeError("Active recording does not enable the specified run-owned start")
     if any(other != key and item.get("start_save") == linked for other, item in macros(ctx).items()):
         raise RuntimeError("Another recording shares this start save")
-    for suffix in (".bak", ".tmp"):
-        sidecar = start_path + suffix
-        if sidecar in batch.originals(ctx) or file_bytes(ctx, sidecar, missing=True) is not None:
-            raise RuntimeError(f"Placement cannot overwrite the existing save transaction file {sidecar}")
+    check_active_target(ctx, key, linked)
+    absent_transaction_files(ctx, start_path)
     return owned_bytes(ctx, start_path)
 
 
+def absent_transaction_files(ctx, start_path):
+    originals = batch.originals(ctx)
+    for suffix in (".bak", ".tmp"):
+        sidecar = start_path + suffix
+        if sidecar in originals or file_bytes(ctx, sidecar, missing=True) is not None:
+            raise RuntimeError(f"Placement cannot overwrite the existing save transaction file {sidecar}")
+
+
+def reserve_transaction_files(ctx, start_path):
+    files = batch.load(ctx)["files"]
+    paths = (start_path + ".bak", start_path + ".tmp")
+    existing = [name for name in paths if name in files]
+    if not existing:
+        batch.reserve(ctx, ROW, paths, batch.originals(ctx))
+    elif existing != list(paths) or any(files[name] != {"row": ROW, "state": "reserved", "restore": "remove-owned"}
+                                       for name in paths):
+        raise RuntimeError("Placement transaction paths do not belong to this row")
+
+
+def picker_menu(io, anchor=None, **expected):
+    end = time.monotonic() + 8
+    while True:
+        current = routes._tr_current(io, end)
+        if anchor is not None:
+            routes.native_picker.same_epoch(anchor, current, in_flight=True)
+        if all(current.values.get(name) == value for name, value in expected.items()):
+            return current
+        if time.monotonic() >= end:
+            raise RuntimeError(f"Placement expected {expected}, observed {current.values}")
+        io.ctx.check_stop()
+
+
+def ask_target(ctx, io, anchor, start_path, saved):
+    name = saved["name"]
+    hashes = {**batch.originals(ctx), **batch.shared_owners(ctx)}
+    for path, expected in hashes.items():
+        if path != start_path and path.startswith("saves/") and path.endswith(".json"):
+            raw = file_bytes(ctx, path)
+            if hashlib.sha256(raw).hexdigest() != expected:
+                raise RuntimeError(f"Save differs from the admitted inventory: {path}")
+            if json.loads(raw)["name"] == name:
+                raise RuntimeError(f"Placement cannot distinguish the native save title {name!r}")
+    body = (f"{name} · 1 macro starts here\n> Change it for its macro\n"
+            "  Copy it for this macro\n↑ ↓ choose · A next · B cancel")
+    return picker_menu(io, anchor, **{"place.phase": "pages", "place.page": "ask", "place.edit": "p1",
+                                     "place.recorded": "p1", "notice.header": "Change placement",
+                                     "notice.body": body})
+
+
 def edit(ctx, key, start_path, direction, steps=5, *, surface_y=False):
-    focus_option(ctx, "fighter_prompt")
+    io = routes.BridgePickerIO(ctx)
     try:
-        ctx.press("down", 88)
-        menu(ctx, row="Change placement")
-        original = placement_target(ctx, key, start_path)
-    except Exception as error:
+        origin = picker_menu(io, **CLOSED, **IDLE)
         try:
-            routes.tr_close(ctx)
-        except Exception as cleanup_error:
-            error.add_note(f"Closing the recording menu: {cleanup_error}")
-        raise
-    ctx.press("a", 88)
-    menu(ctx, **{"place.page": "ask", "place.edit": "p1"})
-    try:
-        return write_picker(ctx, key, start_path, original, direction, steps, surface_y)
-    except Exception as error:
+            focus_option(ctx, "fighter_prompt")
+            ctx.press("down", 88)
+            picker_menu(io, origin, open="1", page="recording", row="Change placement")
+            original = placement_target(ctx, key, start_path)
+            anchor = picker_menu(io, origin, open="1", page="recording", row="Change placement",
+                                 **{"recording.popup.role": "player", "place.phase": "idle"})
+        except Exception as error:
+            try:
+                state = picker_menu(io, origin, **IDLE).values
+                if state["open"] == "1" and state["page"] == "recording":
+                    routes.tr_close(ctx)
+            except Exception as cleanup_error:
+                error.add_note(f"Closing the recording menu: {cleanup_error}")
+            raise
+        opened = False
         try:
-            cancel_picker(ctx)
-        except Exception as cleanup_error:
-            error.add_note(f"Native picker cancellation: {cleanup_error}")
-        raise
+            ctx.press("a", 88)
+            opened = True
+            return write_picker(ctx, io, anchor, key, start_path, original, direction, steps, surface_y)
+        except Exception as error:
+            try:
+                cancel_picker(ctx, io, anchor, opening=not opened)
+            except Exception as cleanup_error:
+                error.add_note(f"Native picker cancellation: {cleanup_error}")
+            raise
+    finally:
+        io.cursor.close()
 
 
-def cancel_picker(ctx):
-    state = menu(ctx)
+def cancel_picker(ctx, io, anchor, *, opening=False):
+    state = picker_menu(io, anchor).values
+    if opening:
+        # A missing pad ACK can precede the work queue's first visible picker page.
+        until = time.monotonic() + 2
+        while state["place.phase"] == "idle" and time.monotonic() < until:
+            time.sleep(.05)
+            state = picker_menu(io, anchor).values
+        if state["place.phase"] == "idle":
+            raise RuntimeError("Opening input did not leave a verified picker to cancel")
     if state["place.phase"] == "idle":
         return
-    if state["place.phase"] != "pages" or state["place.edit"] != "p1":
+    if state["place.phase"] != "pages" or state["place.edit"] != "p1" or state["place.recorded"] != "p1":
         raise RuntimeError("The owned P1 placement picker is no longer active")
     if state["place.page"] == "spot":
         ctx.press("b", 88)
-        state = menu(ctx, **{"place.page":"where", "place.edit":"p1"})
+        state = picker_menu(io, anchor, **{"place.page": "where", "place.edit": "p1",
+                                          "place.recorded": "p1"}).values
     if state["place.page"] not in ("ask", "where"):
         raise RuntimeError("Unexpected page during placement cancellation")
     ctx.press("b", 88)
-    menu(ctx, **{"place.phase":"idle"})
+    picker_menu(io, anchor, **{"place.phase": "idle"})
 
 
-def write_picker(ctx, key, start_path, original, direction, steps, surface_y):
+def write_picker(ctx, io, anchor, key, start_path, original, direction, steps, surface_y):
+    saved = json.loads(original)
+    question = ask_target(ctx, io, anchor, start_path, saved)
     ctx.press("a", 88)
-    menu(ctx, **{"place.page": "where", "place.edit": "p1"})
+    picker_menu(io, question, **{"place.page": "where", "place.edit": "p1", "place.recorded": "p1"})
     ctx.press("a", 88)
-    snap = menu(ctx, **{"place.page": "spot", "place.edit": "p1"})
+    snap = picker_menu(io, question, **SPOT).values
+    for seat, role in (("p1", "player"), ("cpu", "cpu")):
+        if not same_f32(snap[f"place.{seat}"].split()[1], saved[role]["x"]):
+            raise RuntimeError(f"Native picker {seat} started at a different save position")
     points = [snap["place.p1"]]
     for _ in range(steps):
         # The qualified segment held each direction for two 60 Hz polls.
         ctx.press("right" if direction == 1 else "left", 33)
         time.sleep(.15)
-        after = menu(ctx, **{"place.page": "spot", "place.edit": "p1"})
+        after = picker_menu(io, question, **SPOT).values
         check_step(snap, after, direction)
         snap = after
         points.append(snap["place.p1"])
     if placement_target(ctx, key, start_path, picker=True) != original:
         raise RuntimeError("Linked Save changed while the picker was open")
+    macro_path, track_path = f"macros/{key}.json", f"macros/{key}.pos"
+    macro, track = (owned_bytes(ctx, path) for path in (macro_path, track_path))
+    if not track or json.loads(macro).get("start_save") != Path(start_path).stem:
+        raise RuntimeError("Placement lost the verified macro link or position track")
+    reserve_transaction_files(ctx, start_path)
     # Retain exact pre-write bytes separately from the game profile and terminal ownership journal.
     archive = Path(ctx.row_dir) / ("placement-before-" + hashlib.sha256(original).hexdigest() + ".json")
     archive.write_bytes(original)
     if archive.read_bytes() != original:
         raise RuntimeError("Placement archive differs from the original Save")
-    saved = json.loads(original)
-    ctx.press("plus", 88)
-    menu(ctx, **{"place.phase": "idle", "notice.header": "Change placement",
-                 "notice.body": f"Saved · {saved['name']} · 1 macro starts here"})
+    save(ctx, "placement-input-" + hashlib.sha256(original).hexdigest(), {
+        "macro": key, "start": start_path, "macro_sha": hashlib.sha256(macro).hexdigest(),
+        "track_sha": hashlib.sha256(track).hexdigest(), "ask": question.block,
+        "spot": {field: snap[field] for field in ("place.p1", "place.cpu")},
+    })
+    absent_transaction_files(ctx, start_path)
+    check_active_target(ctx, key, Path(start_path).stem)
+    picker_menu(io, question, **SPOT, **{field: snap[field] for field in ("place.p1", "place.cpu")})
+
+    try:
+        ctx.press("plus", 88)
+    except Exception as error:
+        # An acknowledged native completion and matching bytes can settle a lost pad ACK.
+        try:
+            confirm_write(ctx, io, question, key, start_path, saved, direction * steps, surface_y, points[-1], macro, track)
+        except Exception as recovery:
+            error.add_note(f"Placement write could not be reconciled: {recovery}")
+        raise
+    raw = confirm_write(ctx, io, question, key, start_path, saved, direction * steps, surface_y, points[-1], macro, track)
+    return raw, points
+
+
+def confirm_write(ctx, io, question, key, start_path, saved, dx, surface_y, point, macro, track):
+    picker_menu(io, question, **{"place.phase": "idle", "notice.header": "Change placement",
+                                "notice.body": f"Saved · {saved['name']} · 1 macro starts here"})
     raw = file_bytes(ctx, start_path)
-    player = json.loads(raw)["player"]
-    check_saved_move(saved, json.loads(raw), direction * steps, surface_y=surface_y)
-    _, px, py, *_ = points[-1].split()
+    written = json.loads(raw)
+    player = written["player"]
+    check_saved_move(saved, written, dx, surface_y=surface_y)
+    _, px, py, *_ = point.split()
     if not same_f32(player["x"], px) or not same_f32(player["y"], py):
         raise RuntimeError("The native save differs from the last P1 picker coordinates")
-    if batch.readback(ctx, [start_path])[start_path] != raw:
-        raise RuntimeError("The qualified Save changed during the custody readback")
-    return raw, points
+    check_active_target(ctx, key, Path(start_path).stem)
+    if owned_bytes(ctx, f"macros/{key}.json") != macro or owned_bytes(ctx, f"macros/{key}.pos") != track:
+        raise RuntimeError("The active macro or position track changed during placement")
+    absent_transaction_files(ctx, start_path)
+    batch.readback(ctx, [start_path], expected={start_path: raw})
+    return raw
+
+
+def restore_popup_role(ctx, role, io, anchor):
+    state = picker_menu(io, anchor, **IDLE).values
+    if state["recording.popup.open"] == "1":
+        set_role(ctx, role)
+        ctx.press("b", 100)
+        picker_menu(io, anchor, **CLOSED, **IDLE, **{"place.role": {"player": "p1", "cpu": "cpu"}[role]})
+    elif ROLES[state["place.role"]] != role:
+        training(ctx)
+        picker_menu(io, anchor, **CLOSED, **IDLE)
+        set_popup_role(ctx, role)
+
+
+def restore_loop(ctx, prior, io, anchor):
+    current = index(ctx)["loop"]["player"]
+    if current == prior:
+        return
+    # v0.5.3 cycles these native marks with X. A lost ACK can strand an intermediate mark.
+    if prior not in LOOP_TO_ONE or current not in LOOP_TO_ONE[LOOP_TO_ONE.index(prior) + 1:]:
+        raise RuntimeError("The player loop changed outside the placement row")
+    state = picker_menu(io, anchor, **IDLE).values
+    if state["recording.popup.open"] == "1":
+        if state["recording.popup.role"] != "player":
+            raise RuntimeError("The player loop popup changed role during the placement row")
+        ctx.press("b", 88)
+    training(ctx)
+    picker_menu(io, anchor, **CLOSED, **IDLE)
+    loop(ctx, "player", prior)
 
 
 def placement(ctx):
     training(ctx)
     settings = json.loads(routes._fetch_settings(ctx))["menu"]
     with ExitStack() as cleanup, take(ctx, "recorded-start-placement", 240) as cue:
+        io = routes.BridgePickerIO(ctx)
+        cleanup.callback(io.cursor.close)
+        anchor = picker_menu(io, **CLOSED, **IDLE)
+        previous = ROLES[anchor.values["place.role"]]
         initial = reset(ctx)
-        previous = set_popup_role(ctx, "player")
-        cleanup.callback(set_popup_role, ctx, previous)
+        cleanup.callback(restore_popup_role, ctx, previous, io, anchor)
+        set_popup_role(ctx, "player")
         if settings.get("shared_start_save", [1])[0] != 1:
-            old = option(ctx, "shared_start_save", "Prompt")
-            cleanup.callback(option, ctx, "shared_start_save", old)
-        key, start = stationary(ctx, cleanup, initial)
+            cleanup.enter_context(temporary_option(ctx, "shared_start_save", "Prompt"))
+        key, start = stationary(ctx, cleanup, initial, io, anchor)
         path = f"saves/{start}.json"
         original = owned_bytes(ctx, path)
         macro = owned_bytes(ctx, f"macros/{key}.json")
-        loops = loop(ctx, "player", 1)
-        cleanup.callback(loop, ctx, "player", loops)
+        cleanup.callback(restore_loop, ctx, index(ctx)["loop"]["player"], io, anchor)
+        picker_menu(io, anchor, **CLOSED, **IDLE)
+        loop(ctx, "player", 1)
         before = replay(ctx, json.loads(original), cue, "original-play")
+        failure = None
         try:
             changed, moved = edit(ctx, key, path, 1)
             altered = json.loads(changed)
             check_saved_move(json.loads(original), altered, 5)
             after = replay(ctx, altered, cue, "edited-play")
             check_replay(before, after, 5)
+        except Exception as error:
+            failure = error
+            raise
         finally:
-            current = file_bytes(ctx, path)
-            if current == original:
-                restored, undone = original, []
-            else:
-                # Undo only a Write positively witnessed and claimed for this Save. Preserve an
-                # interrupted/unrecognised write and its archived preimage for terminal checkout.
-                if owned_bytes(ctx, path) != current:
-                    raise RuntimeError("Edited Save changed before undo")
-                check_saved_move(json.loads(original), json.loads(current), 5)
-                restored, undone = edit(ctx, key, path, -1)
+            try:
+                current = file_bytes(ctx, path)
+                if current == original:
+                    restored, undone = original, []
+                else:
+                    # Undo only a write positively witnessed and claimed for this Save.
+                    if owned_bytes(ctx, path) != current:
+                        raise RuntimeError("Edited Save changed before undo")
+                    check_saved_move(json.loads(original), json.loads(current), 5)
+                    training(ctx)
+                    picker_menu(io, anchor, **CLOSED, **IDLE)
+                    restored, undone = edit(ctx, key, path, -1)
+            except Exception as error:
+                if failure is None:
+                    raise
+                failure.add_note(f"Placement undo handed back for terminal checkout: {error}")
         if restored != original or owned_bytes(ctx, f"macros/{key}.json") != macro:
             raise RuntimeError("Undo did not restore the complete original start save and keep its macro")
         final = replay(ctx, json.loads(restored), cue, "restored-play")
         check_replay(before, final, 0)
-    batch.index_receipt(ctx, "recording-edit-placement")
+    batch.index_receipt(ctx, ROW)
     return save(ctx, "placement-proof", {"macro": key, "start": start, "before": before, "after": after,
                 "restored": final, "right": moved, "left": undone, "original_sha": hashlib.sha256(original).hexdigest(),
                 "edited_sha": hashlib.sha256(changed).hexdigest(), "restored_sha": hashlib.sha256(restored).hexdigest()})
-

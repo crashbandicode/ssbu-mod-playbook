@@ -5,8 +5,11 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tr-smoke"), str(HERE.parents[2])]
@@ -36,24 +39,26 @@ class Connections(unittest.TestCase):
         records = {"aa": {"name":"Z"}, "bb":{"name":"A"}, "drill":{"name":"First","kind":"input_drill"}}
         files = {f"combos/{name}.json":json.dumps(value).encode() for name,value in records.items()}
         SHAs = {p:hashlib.sha256(data).hexdigest() for p,data in files.items()}
+        page = {"list":subject.PAGE, "list.count":"4", "recording.page.role":"player"}
         with (patch.object(subject.batch, "shared_owners", return_value=SHAs),
               patch.object(subject.batch, "originals", return_value={}),
               patch.object(subject,"file_bytes",side_effect=lambda _,p,**kw:
                            b'{"hot":{"combo":["deleted","drill","aa"]}}' if kw.get("missing") else files[p]),
-              patch.object(subject,"section",return_value={"list.count":"4"}),
-              patch.object(subject,"at",return_value={"list.index":"2"}) as focus):
+              patch.object(subject,"section",return_value=page),
+              patch.object(subject,"at",return_value={**page, "list.index":"2"}) as focus):
             self.assertEqual(subject.combo_fixture(ctx,"bb"), records["bb"])
             self.assertEqual(subject.focus_combo(ctx,"bb")["list.index"],"2")
             focus.assert_called_once_with(ctx, "recording/page/9/1", 2)
 
     def test_fresh_native_list_has_no_hot_files_until_the_index_exists(self):
         digest = "a"*64
+        page = {"list":subject.PAGE, "list.count":"3", "recording.page.role":"player"}
         with (patch.object(subject.batch, "shared_owners", return_value={}),
               patch.object(subject.batch, "originals", return_value={"combos/one.json":digest}),
               patch.object(subject, "combo_fixture", return_value={"name":"One"}),
               patch.object(subject, "file_bytes", return_value=None) as read,
-              patch.object(subject, "section", return_value={"list.count":"3"}),
-              patch.object(subject, "at") as focus):
+              patch.object(subject, "section", return_value=page),
+              patch.object(subject, "at", return_value={**page, "list.index":"1"}) as focus):
             ctx = Mock()
             subject.focus_combo(ctx, "one")
             read.assert_called_once_with(ctx, "recording-index.json", missing=True)
@@ -61,6 +66,52 @@ class Connections(unittest.TestCase):
             read.return_value = b"{}"
             with self.assertRaises(KeyError):
                 subject.focus_combo(ctx, "one")
+
+    def test_independent_label_tracks_the_outline_and_rejects_another_combo(self):
+        refs = HERE / "refs"
+        with tempfile.TemporaryDirectory() as tmp:
+            candidate = Path(tmp) / "frame.png"
+            frame = Image.new("RGB", (1280, 720), "#0d0d0d")
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle((347, 460, 1226, 494), outline="white")
+            draw.rectangle((347, 460, 350, 494), fill="white")
+            with Image.open(refs / "combo-1-page.png") as label:
+                frame.paste(label, (357, 462))
+            frame.save(candidate)
+            receipt = Mock(side_effect=lambda path: {"status":"fresh", "boot":"same", "frame":108,
+                                                      "sha256":hashlib.sha256(path.read_bytes()).hexdigest()})
+            ctx = Mock(runner=SimpleNamespace(base=HERE, _still_record=receipt))
+            ctx.shot.return_value = candidate
+            before = SimpleNamespace(block={"boot":"same","frame":108}, connection=0, values={"ack":"12"})
+            with (patch.object(subject, "save"),
+                  patch.object(subject.routes, "_tr_current", return_value=before) as current):
+                self.assertIs(subject.verify_combo_label(ctx, Mock(), before, "combo-1", "page"), before)
+                with self.assertRaisesRegex(RuntimeError, "did not identify"):
+                    subject.verify_combo_label(ctx, Mock(), before, subject.KIRBY_ID, "page")
+                for variant in ("missing digit", "different digit", "appended dot"):
+                    edited = frame.copy()
+                    if variant == "appended dot":
+                        ImageDraw.Draw(edited).point((429, 475), fill="white")
+                    else:
+                        ImageDraw.Draw(edited).rectangle((417, 463, 426, 478), fill="#0d0d0d")
+                        if variant == "different digit":
+                            with Image.open(refs / "kirby-tilt-up-2-page.png") as other:
+                                edited.paste(other.crop((91, 0, 104, 18)), (417, 462))
+                    edited.save(candidate)
+                    with self.subTest(variant=variant), self.assertRaisesRegex(RuntimeError, "did not identify"):
+                        subject.verify_combo_label(ctx, Mock(), before, "combo-1", "page")
+                frame.save(candidate)
+                current.return_value = SimpleNamespace(block={"boot":"same","frame":108}, connection=0, values={"ack":"13"})
+                with self.assertRaisesRegex(RuntimeError, "focus changed"):
+                    subject.verify_combo_label(ctx, Mock(), before, "combo-1", "page")
+                receipt.side_effect = None
+                receipt.return_value = {"status":"fresh", "boot":"same", "frame":107,
+                                        "sha256":hashlib.sha256(candidate.read_bytes()).hexdigest()}
+                with self.assertRaisesRegex(RuntimeError, "fresh same-boot"):
+                    subject.verify_combo_label(ctx, Mock(), before, "combo-1", "page")
+                receipt.return_value = {"status":"unverified", "boot":"same"}
+                with self.assertRaisesRegex(RuntimeError, "fresh same-boot"):
+                    subject.verify_combo_label(ctx, Mock(), before, "combo-1", "page")
 
     def test_link_title_arrow_and_neutral_release_are_insufficient(self):
         def combo(events):
@@ -96,8 +147,9 @@ class Connections(unittest.TestCase):
             ctx = Mock(row_dir=directory)
             name = "combo-connections" if fn == subject.connections else "combo-drill-footer"
             original = json.loads((HERE / "fixtures/combos/kirby-tilt-up-2.json").read_bytes())
+            mario = json.loads((HERE / "fixtures/combos/combo-1.json").read_bytes())
             def record(_, key, digest):
-                return original if key == subject.KIRBY_ID else {"name":"combo-1", "recorded_on":"Mario"}
+                return original if key == subject.KIRBY_ID else mario
             def focused(_, key):
                 return {"list":subject.PAGE, "list.index":"1" if key == "combo-1" else "2",
                         "recording.page.role":"player" if flipped_role else "cpu"}
@@ -122,6 +174,8 @@ class Connections(unittest.TestCase):
         footer, cues = self.perform(subject.drill_footer)
         self.assertEqual(cues, ["save-last-action", "comparison-footer", "focused-combo"])
         self.assertEqual((footer["comparison"]["fighter"], footer["expected"]["fighter"]), ("Mario", "Kirby"))
+        self.assertEqual(footer["comparison"]["links"], [{"link":1, "from":"jab", "to":"jab", "verdict":"TRUE",
+                                                         "events":["release", "A", "release"], "drift":""}])
         for result in links, footer:
             self.assertEqual(result["capture"]["source"], "original.mp4")
             self.assertNotIn("verdict", result)

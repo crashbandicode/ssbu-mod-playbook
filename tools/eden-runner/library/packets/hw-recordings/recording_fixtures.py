@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -59,7 +60,9 @@ def bind(run, instance):
         combo = json.loads(raw)
         destination = "user/sdmc/ultimate/TrainingRooms/" + relative
         pin = {"to":destination, "path":str(source), "sha256":digest}
-        existing = [x for x in files if x["to"].replace(chr(92), "/") == destination]
+        existing = [x for x in files
+                    if os.path.normcase(os.path.normpath(x["to"].replace(chr(92), "/")))
+                    == os.path.normcase(os.path.normpath(destination))]
         if existing and existing != [pin]:
             raise ValueError(f"Run already supplies a different pin for {destination}")
         if not existing:

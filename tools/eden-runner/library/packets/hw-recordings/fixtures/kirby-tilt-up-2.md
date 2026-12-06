@@ -1,6 +1,6 @@
 # Kirby tilt up 2
 
-TrainingRooms saved [this combo](combos/kirby-tilt-up-2.json) during the November 24, 2026 Training run `mod-inputs-yoga-01`, row `KC-3`. The run used TrainingRooms install 3 (`e7667f26` / `eff66d92`), Eden `e8dcc673` and runner `5b1c12ce`.
+TrainingRooms saved [this combo](combos/kirby-tilt-up-2.json) during a Training session on November 24, 2026. The run used TrainingRooms install 3 (`e7667f26` / `eff66d92`), Eden `e8dcc673` and runner `5b1c12ce`.
 
 Kirby approached the CPU from the left. The pad pressed neutral A at frame 1 and released at 3, then pressed A with the left stick at (0.54, 0.42) at frame 28 and released at 32. Both strikes connected. On the Recording page, the pad activated **+ Save last combo…**. The name **Kirby tilt up 2** was entered through Eden’s keyboard applet, using its native set and confirm controls. The runner copied the resulting game-created file.
 
