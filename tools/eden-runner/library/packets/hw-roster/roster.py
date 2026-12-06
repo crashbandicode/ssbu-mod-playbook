@@ -119,6 +119,8 @@ def evidence_start(ctx):
     menu(ctx, open=0)
     practice = state(ctx, "tr.practice", phase="idle")
     baseline = settings(ctx)
+    ctx.roster_entry = baseline
+    ctx.roster_edits = {}
     return baseline, {"ui": ui, "practice": practice, "entry": settled(ctx, [8, 2]),
                       "settings_before_sha256": digest(baseline)}
 
@@ -376,31 +378,58 @@ def modify_list(ctx, seat, operations):
     close_grid(ctx)
 
 
+def begin_list_edit(ctx, seat, current):
+    key = ROLE_ROSTERS[seat]
+    edits = vars(ctx).get("roster_edits")
+    baseline = vars(ctx).get("roster_entry")
+    if not isinstance(edits, dict) or not isinstance(baseline, bytes):
+        raise RuntimeError("Roster edit lacks the row's admitted entry settings")
+    expected = edits.get(key, json.loads(baseline)["menu"][key])
+    if current[key] != expected:
+        raise RuntimeError(f"{key} changed outside the row before its next edit")
+    # Until the actual native result is verified, only stopped checkout can
+    # recover a partially completed membership change.
+    edits[key] = None
+    return edits
+
+
 def set_list(ctx, seat, choices):
     key, other = ROLE_ROSTERS[seat], ROLE_ROSTERS[1 - seat]
     before = json.loads(settings(ctx))["menu"]
     if names(before[key]) == choices:
         return
     sequence = ["All"] if choices == ["All"] else ["All", *choices]
+    owned = begin_list_edit(ctx, seat, before)
     modify_list(ctx, seat, [("a", name) for name in sequence])
     after = json.loads(settings(ctx))["menu"]
     if names(after[key]) != choices or before[other] != after[other]:
         raise RuntimeError(f"Cycle membership did not match the requested role and order: {choices}")
+    owned[key] = list(after[key])
 
 
 def restore_lists(ctx, baseline):
     original = json.loads(baseline)["menu"]
     saved = json.loads(settings(ctx))
     current = saved["menu"]
-    changed = [seat for seat, key in enumerate(ROLE_ROSTERS) if current[key] != original[key]]
+    edits = vars(ctx).get("roster_edits", {}) if vars(ctx).get("roster_entry") == baseline else {}
+    changed = [seat for seat, key in enumerate(ROLE_ROSTERS)
+               if current[key] != original[key] and current[key] == edits.get(key)]
+    unexplained = [key for seat, key in enumerate(ROLE_ROSTERS)
+                   if current[key] != original[key] and seat not in changed]
     if not changed:
+        if unexplained:
+            raise RuntimeError("Unowned roster change requires stopped checkout: " + ", ".join(unexplained))
         return
     catalog = routes.tables()["roster_catalog"]
     rank_end = 1 + len(catalog)
     factory = [1] + [0] * (2 * len(catalog))
     defaults = saved.get("defaults_menu", {})
-    if all(defaults.get(key, factory) == original[key] for key in ROLE_ROSTERS):
+    if not unexplained and all(defaults.get(key, factory) == original[key] for key in ROLE_ROSTERS):
         before = root_row(ctx, "player_roster")
+        fresh = json.loads(settings(ctx))
+        if any(fresh["menu"][key] != current[key] or fresh.get("defaults_menu", {}).get(key, factory) != original[key]
+               for key in ROLE_ROSTERS):
+            raise RuntimeError("Roster membership or saved defaults changed before the shared reset")
         # The native Y action resets both packed rosters. Only use it when both targets are the entry bytes.
         menu_tap(ctx, before, "y", open=1, page="fighters_stages", depth=0, row_id="player_roster")
         routes.tr_close(ctx)
@@ -437,11 +466,16 @@ def restore_lists(ctx, baseline):
             if not safe:
                 raise RuntimeError(f"Cannot restore exact {key} through this grid without resetting the other role")
             plans.append((seat, [*edits, *(("a", name) for name in additions)]))
-        for seat, edits in plans:
-            modify_list(ctx, seat, edits)
+        for seat, operations in plans:
+            key = ROLE_ROSTERS[seat]
+            if json.loads(settings(ctx))["menu"][key] != current[key]:
+                raise RuntimeError(f"{key} changed before role-specific restoration")
+            modify_list(ctx, seat, operations)
     after = json.loads(settings(ctx))["menu"]
-    if any(after[key] != original[key] for key in ROLE_ROSTERS):
-        raise RuntimeError("The two ranked cycle lists and stored forms did not return to baseline")
+    if any(after[key] != (current[key] if key in unexplained else original[key]) for key in ROLE_ROSTERS):
+        raise RuntimeError("Roster handback did not preserve the two expected packed role vectors")
+    if unexplained:
+        raise RuntimeError("Unowned roster change requires stopped checkout: " + ", ".join(unexplained))
 
 
 def swapping(ctx, enabled):

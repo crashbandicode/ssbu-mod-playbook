@@ -95,7 +95,7 @@ class RosterEvidence(unittest.TestCase):
             return json.dumps({"menu": live, "defaults_menu": defaults}).encode()
 
         baseline = json.dumps({"menu": wanted, "defaults_menu": defaults}).encode()
-        ctx = Mock()
+        ctx = Mock(roster_entry=baseline, roster_edits={"cpu_roster": live["cpu_roster"].copy()})
         with (patch.object(roster, "settings", side_effect=settings),
               patch.object(roster, "root_row", return_value={"ack": "100"}),
               patch.object(roster, "menu_tap", side_effect=lambda *_a, **_kw: live.update(defaults)) as reset,
@@ -107,6 +107,51 @@ class RosterEvidence(unittest.TestCase):
         reset.assert_not_called()
         edit.assert_called_once_with(ctx, 1, [("a", "All"), ("a", "Mario"), ("a", "Link")])
         self.assertEqual(live, wanted)
+
+    def test_numbered_player_failure_preserves_another_roster_selection(self):
+        catalog = roster.routes.tables()["roster_catalog"]
+        factory = [1] + [0] * (2 * len(catalog))
+
+        def packed(names):
+            if names == ["All"]:
+                return factory.copy()
+            ranks = {name: i for i, name in enumerate(names, 1)}
+            return [0, *(ranks.get(f["name"], 0) for f in catalog), *([0] * len(catalog))]
+
+        for foreign_seat in (0, 1):
+            with self.subTest(foreign_seat=foreign_seat), ExitStack() as stack:
+                ctx = Mock()
+                live = {key: factory.copy() for key in roster.ROLE_ROSTERS}
+                live["trio_practice"] = [0, 1]
+                affected = roster.ROLE_ROSTERS[foreign_seat]
+                foreign = packed(["Yoshi"])
+                writes = []
+
+                def select(_ctx, seat, operations):
+                    writes.append((seat, operations))
+                    choices = [name for button, name in operations if button == "a" and name != "All"]
+                    live[roster.ROLE_ROSTERS[seat]] = packed(choices or ["All"])
+
+                def interrupt(*_):
+                    live[affected] = foreign.copy()
+                    raise RuntimeError("lost cycle reply after another selection")
+
+                stack.enter_context(patch.object(roster, "settings", side_effect=lambda _: json.dumps({"menu": live}).encode()))
+                stack.enter_context(patch.object(roster, "modify_list", side_effect=select))
+                stack.enter_context(patch.object(roster, "cycle", side_effect=interrupt))
+                for name in ("state", "menu", "settled", "pick", "swapping"):
+                    stack.enter_context(patch.object(roster, name))
+                stack.enter_context(patch.object(roster.film, "take", return_value=nullcontext(Mock())))
+                stack.enter_context(patch.object(roster.routes, "tr_close"))
+                reset = stack.enter_context(patch.object(roster, "menu_tap"))
+                with self.assertRaisesRegex(RuntimeError, "lost cycle reply") as error:
+                    roster.player_switch(ctx, numbered=True)
+                reset.assert_not_called()
+                self.assertEqual(live[affected], foreign)
+                self.assertTrue(any("stopped checkout" in note for note in error.exception.__notes__))
+                self.assertEqual([seat for seat, _ in writes], [0] if foreign_seat == 0 else [0, 0])
+                if foreign_seat == 1:
+                    self.assertEqual(live["player_roster"], factory)
 
     def test_form_rows_restore_after_a_lost_ack_post_selection(self):
         for row in ("palette", "members"):
