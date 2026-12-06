@@ -2,13 +2,24 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 DIRECTORY = Path(__file__).resolve().parent / "fixtures/hot-five"
-PINS = json.loads((DIRECTORY / "originals.json").read_bytes())
+MANIFEST_SHA = "11b05776a5f65401d2c86f7cc54c98ef3c4b82cd99a7da137953d134af0ee795"
 LENGTHS = (41, 44, 42, 44, 47, 43)
 IDS = tuple(f"macro-{n}" for n in range(1, 7))
+
+
+def original_pins(directory):
+    raw = (directory / "originals.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != MANIFEST_SHA:
+        raise ValueError("The original six-recording manifest differs from its reviewed digest")
+    return json.loads(raw)
+
+
+PINS = original_pins(DIRECTORY)
 
 
 def verify_inventory(inventory):
@@ -62,12 +73,15 @@ def bind(run, instance):
             f["path"] for f in row["footprint"] if f.get("restore") == "baseline"}:
         raise ValueError("Expected the hot-five row and all thirteen baseline paths")
     source_dir = run / "rows/fixtures/hot-five"
+    original_pins(source_dir)
     read_originals(lambda rel: (source_dir / rel).read_bytes())
     files = seats[0].setdefault("files", [])
     for relative, pin in PINS.items():
         destination = "user/sdmc/ultimate/TrainingRooms/" + relative
         entry = {"to": destination, "path": str(source_dir / relative), "sha256": pin["sha256"]}
-        existing = [f for f in files if f["to"].replace(chr(92), "/") == destination]
+        existing = [f for f in files
+                    if os.path.normcase(os.path.normpath(f["to"].replace(chr(92), "/")))
+                    == os.path.normcase(os.path.normpath(destination))]
         if existing and existing != [entry]:
             raise ValueError(f"Conflicting private session file pin at {destination}")
         if not existing:

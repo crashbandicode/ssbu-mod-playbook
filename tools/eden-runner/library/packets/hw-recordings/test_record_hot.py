@@ -77,7 +77,21 @@ class HotRecording(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Conflicting"):
                 fixture.bind(run, "offline")
             self.assertEqual(bound, json.loads(config_path.read_bytes()))
+            alias = json.loads(json.dumps(config))
+            alias["instances"][0]["files"] = [{"to":"user/sdmc/ultimate/TrainingRooms/./macros/macro-1.json",
+                                                "path":"different", "sha256":"0"*64}]
+            config_path.write_text(json.dumps(alias))
+            with self.assertRaisesRegex(ValueError, "Conflicting"):
+                fixture.bind(run, "offline")
+            self.assertEqual(alias, json.loads(config_path.read_bytes()))
             config_path.write_text(json.dumps(config))
+            manifest = rows / "fixtures/hot-five/originals.json"
+            pins = manifest.read_bytes()
+            manifest.write_bytes(pins + b" ")
+            with self.assertRaisesRegex(ValueError, "manifest differs"):
+                fixture.bind(run, "offline")
+            self.assertEqual(config, json.loads(config_path.read_bytes()))
+            manifest.write_bytes(pins)
             (rows / "fixtures/hot-five/macros/macro-6.json").write_bytes(b"other")
             with self.assertRaisesRegex(ValueError, "macro-6"):
                 fixture.bind(run, "offline")
