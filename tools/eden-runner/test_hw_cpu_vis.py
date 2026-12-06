@@ -570,7 +570,9 @@ class NativeGateTests(unittest.TestCase):
 
         cases = [rows_display.hit_grab, rows_display.fireball, rows_display.ganondorf_wind,
                  lambda ctx: rows_grid.grid_cpu(ctx, "air-dodge"),
-                 lambda ctx: rows_grid.grid_cpu(ctx, "di")]
+                 lambda ctx: rows_grid.grid_cpu(ctx, "di"),
+                 lambda ctx: rows_grid.grid_cpu(ctx, "getup"),
+                 lambda ctx: rows_grid.grid_cpu(ctx, "hide")]
         for entry in cases:
             with self.subTest(row=entry), ExitStack() as stack:
                 ctx = object()
@@ -634,6 +636,25 @@ class NativeGateTests(unittest.TestCase):
                 with native.training_fixture(ctx, "Training", ("Mario", "Mario")):
                     pass
             set_cpu.assert_not_called()
+
+    def test_getup_and_hide_refuse_inherited_cpu_selector_before_input(self):
+        import native
+        import rows_grid
+
+        for action in ("getup", "hide"):
+            for actual in ([0, 2], [1, 1]):
+                with (self.subTest(action=action, actual=actual),
+                      patch.object(native, "roles", return_value=[{"kind": 8}, {"kind": 2}]),
+                      patch.object(native, "settings", return_value={"player_character": [0, 2],
+                                                                    "cpu_character": actual}),
+                      patch.object(native.routes, "tables", return_value={"roster_catalog": [
+                          {"kind": 8}, {"kind": 2}]}),
+                      patch.object(native, "select_train") as enter,
+                      patch.object(native.routes, "reach_training") as leave):
+                    with self.assertRaisesRegex(ValueError, "CPU selector .*expected Link alone at value 1"):
+                        rows_grid.grid_cpu(object(), action)
+                    enter.assert_not_called()
+                    leave.assert_not_called()
 
     def test_followup_restores_partial_speed_selection_only_after_identifying_x1(self):
         from contextlib import nullcontext

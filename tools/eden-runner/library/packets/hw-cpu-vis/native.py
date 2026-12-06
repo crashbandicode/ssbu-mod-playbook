@@ -150,8 +150,13 @@ def training_fixture(ctx, stage, pair):
     _, cpu = roles(ctx)
     baseline = settings(ctx)
     player = baseline["player_character"]
-    saved_cpu = routes._roster_value({"menu": baseline}, "cpu_character", cpu["kind"])
-    require(sum(saved_cpu) == 1, "the roster route cannot restore inherited CPU form or weights")
+    admission = (f"cannot restore CPU selector {baseline.get('cpu_character')!r}; "
+                 "expected Link alone at value 1")
+    try:
+        saved_cpu = routes._roster_value({"menu": baseline}, "cpu_character", cpu["kind"])
+    except RuntimeError as exc:
+        raise ValueError(f"{admission} ({exc})") from exc
+    require(sum(saved_cpu) == 1, admission)
     try:
         select_train(ctx, stage, pair)
         yield
