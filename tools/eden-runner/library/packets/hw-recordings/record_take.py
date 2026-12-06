@@ -70,6 +70,7 @@ def record(ctx, role):
     if initial_index is None:
         paths.append("recording-index.json")
     label = f"record-{role}"
+    batch.reserve(ctx, label, paths, originals)
     settings_before = routes._fetch_settings(ctx)
     original_trim = None
     try:
