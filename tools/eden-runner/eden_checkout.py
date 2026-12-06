@@ -111,10 +111,111 @@ def closed_profile(instances_path, instance):
         "instances_sha256": hashlib.sha256(instances_path.read_bytes()).hexdigest()}
 
 
+def title_requests(raw):
+    if raw and not raw.endswith(b"\n"):
+        raise ValueError("incomplete Eden control journal")
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        if entry.get("event") == "request" and entry.get("method") in ("game.load", "game.stop", "game.close"):
+            yield entry["method"], entry.get("time")
+
+
+def closed_recording_start(instances_path, instance, identity):
+    """Anchor the exclusive pre-load interval to the owned frontend and its control log."""
+    from console_rows import read
+    entry = read(instances_path, {}).get(instance, {})
+    if not entry.get("control_log"):
+        return None
+    control = Path(entry["control_log"])
+    journal = read(control.parent / "run.json", {})
+    if (not journal.get("token") or journal.get("profile") != identity["profile"]
+            or journal.get("owned_pids") != identity["owned_pids"]):
+        return None
+    raw = control.read_bytes()
+    if any(title_requests(raw)):
+        return None
+    return {"owner_sha256": hashlib.sha256(journal["token"].encode()).hexdigest(),
+            "log": str(control.resolve()), "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest()}
+
+
 class EdenRowChecks:
     """The boot and bridge spool become available after the packet's native launch row."""
     def __init__(self, tool, session, instance):
         self.tool, self.session, self.instance = tool, session, instance
+
+    def admit_recording_startup(self, ctx, receipt):
+        """Observe immediately after this owned title's first bridge activation."""
+        from console_observe import Observations
+        from console_rows import read
+        import routes
+        if ctx.on != self.instance or receipt["reused"] or receipt["chord"].get("chord") == "already on":
+            return
+        data = self.session / "data"
+        if (data / fixtures.RECORDING_STARTUP).exists() or not fixtures.recording_baseline_absent(data):
+            return
+        identity = read(data / "eden.json", {})
+        launch = identity.get("recording_start")
+        if not launch or not ctx.instance.get("control_log"):
+            return
+        run = fixtures.session_root(self.tool)
+        marker = read(run / "state/fixture-checkout.json", {})
+        journal = read(run / "state/lifecycle.json", {})
+        control = Path(ctx.instance["control_log"])
+        log = routes.instance_path(ctx, "bridge_log")
+        capture = read(log.parent / "capture.json", {})
+        token = journal.get("token")
+        seats = [seat for seat in journal.get("instances", ()) if seat.get("key") == self.instance]
+        if (self.tool is not ctx.runner or marker.get("session") != str(self.session)
+                or marker.get("instance") != self.instance
+                or journal.get("phase") != "up" or journal.get("claimed") is not True
+                or journal.get("released") or journal.get("release_pending")
+                or not token or marker.get("token") != token
+                or launch["owner_sha256"] != hashlib.sha256(token.encode()).hexdigest()
+                or len(seats) != 1 or seats[0].get("profile") != identity.get("profile")
+                or not Path(identity["profile"]).resolve().is_relative_to(run.resolve() / "work")
+                or identity.get("instance") != self.instance or identity.get("profile") != ctx.instance.get("profile")
+                or identity.get("instances_path") != str(run / "state/instances.json")
+                or not control.resolve().is_relative_to(run.resolve() / "state")
+                or launch["log"] != str(control.resolve())
+                or not log.resolve().is_relative_to(Path(self.tool.out).resolve())
+                or capture.get("instance") != self.instance
+                or capture.get("bridge_log") != str(log) or receipt["capture"]["bridge_log"] != str(log)
+                or type(capture.get("pid")) is not int or capture["pid"] <= 0
+                or capture["pid"] != receipt["capture"]["pid"]
+                or capture.get("port") != receipt["capture"]["port"]):
+            return
+        control_run = read(control.parent / "run.json", {})
+        if (control_run.get("token") != token or control_run.get("profile") != identity["profile"]
+                or control_run.get("owned_pids") != identity["owned_pids"]):
+            return
+        raw = control.read_bytes()
+        if hashlib.sha256(raw[:launch["bytes"]]).hexdigest() != launch["sha256"]:
+            return
+        methods = list(title_requests(raw[launch["bytes"]:]))
+        if len(methods) != 1 or methods[0][0] != "game.load" or not methods[0][1]:
+            return
+        event = receipt["chord"].get("event") or ""
+        if "phase=on gen=1 " not in event or "source=pad_chord" not in event:
+            return
+        boot = routes._bridge_on_receipt_qualifies(receipt, event, receipt["capture"]["port"])
+        if not boot:
+            return
+        if receipt["witness"] == "stub-on" and (
+                receipt["chord"]["pre_chord"]["journal"]["game_load_time"] != methods[0][1]):
+            return
+        io = routes.BridgePickerIO(ctx)
+        def native():
+            return io.read("ssbu.ui", 6)
+
+        first = native()
+        if first.block["boot"] != boot:
+            return
+        observer = Observations(log.parent, boot)
+        observer.log = log
+        fixtures.observe_recording_startup(data, run, log, first, observer.file_digest, native)
 
     def checks(self):
         import console_rows
@@ -220,9 +321,10 @@ def restore_private(run, session, instance, *, stopped):
             snapshot = Path(temp) / "terminal"
             fixtures.checkout(disk, snapshot)
             snapshot.rename(preserved)
-    from console_rows import terminal_footprint, terminal_save_claims
-    fixtures.restore(disk, data, terminal_footprint(data, run), claimed_saves=terminal_save_claims(run),
-                     collisions=fixtures.terminal_collisions(run))
+    from console_rows import terminal_footprint, terminal_file_claims, terminal_layout_loads
+    fixtures.restore(disk, data, terminal_footprint(data, run), claimed_files=terminal_file_claims(run),
+                     pending_loads=terminal_layout_loads(run), collisions=fixtures.terminal_collisions(run),
+                     recording_index_boots=(run,))
     if old.get("root_absent") and disk.root.exists():
         disk.root.rmdir()  # Only an empty directory can return to its original absence.
     atomic_json(data / "restored-profile.json", {"profile": str(profile), "instance": instance,
@@ -283,9 +385,11 @@ def main(argv=None):
     if not args.instances or not args.instance:
         parser.error("baseline requires --instances and --instance")
     disk, identity = closed_profile(args.instances, args.instance)
-    manifest = fixtures.checkout(disk, data)
+    manifest = fixtures.checkout(disk, data, before_launch=True)
+    startup = closed_recording_start(args.instances, args.instance, identity)
     atomic_json(data / "eden.json", {**identity, "root_absent": disk.missing,
-                                   "instances_path": str(args.instances.resolve())})
+                                   "instances_path": str(args.instances.resolve()),
+                                   **({"recording_start": startup} if startup else {})})
     inventory = {path: info["sha256"] for path, info in manifest["files"].items()}
     spec = args.session / "parity-session.json"
     previous = json.loads(spec.read_bytes()) if spec.exists() else {}

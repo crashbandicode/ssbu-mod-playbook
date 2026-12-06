@@ -53,7 +53,12 @@ class MachineVerdicts(unittest.TestCase):
                 stack.enter_context(patch.object(eggs, "options", return_value={"selections": ["Jolt"]}))
                 stack.enter_context(patch.object(eggs, "terminal", side_effect=[a, off, again]))
                 stack.enter_context(patch.object(eggs.common, "save", side_effect=lambda ctx, key, data: data))
-                return eggs.timed(Mock())
+                owned = stack.enter_context(patch.object(eggs, "require_owned_selections"))
+                ctx = Mock()
+                try:
+                    return eggs.timed(ctx)
+                finally:
+                    owned.assert_called_once_with(ctx, ["Jolt"])
         self.exercise("hw-eggs", "eggs-timed", rounds, "Three timed filter groups differ")
 
     def test_cold_focus_wraps_to_record(self):

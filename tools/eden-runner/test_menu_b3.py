@@ -11,7 +11,7 @@ for name in ("tr-smoke", "hw-cpu-vis"):
     sys.path.insert(0, str(PACKETS / name))
 
 import rows_menu_b3 as rows
-import rows_timing
+import native
 
 
 class ShieldReadoutTests(unittest.TestCase):
@@ -116,9 +116,8 @@ class ShieldReadoutTests(unittest.TestCase):
         baseline = [1, 0]
         events = []
 
-        def partial_speed(_ctx, _direction, _expect, on_open=None):
-            if on_open:
-                on_open()
+        def partial_speed(_ctx, _direction, _expect, *, on_observed):
+            on_observed({"boot": "first-boot"})
             raise RuntimeError("lost speed witness")
 
         with (patch.object(rows, "roles", return_value=[{}, {"kind": 6}]),
@@ -127,14 +126,13 @@ class ShieldReadoutTests(unittest.TestCase):
               patch.object(rows, "select_train"),
               patch.object(rows, "taking", return_value=nullcontext(({"samples": {}}, Mock()))),
               patch.object(rows, "restoring", return_value=nullcontext(Mock())),
-              patch.object(rows_timing, "speed", side_effect=partial_speed),
-              patch.object(rows, "speed", side_effect=partial_speed, create=True),
-              patch.object(rows_timing, "normal_speed", side_effect=lambda *_a, **_kw: events.append("x1")) as normal,
+              patch.object(native, "speed", side_effect=partial_speed),
+              patch.object(native, "normal_speed", side_effect=lambda *_a, **_kw: events.append("x1")) as normal,
               patch.object(rows.routes, "reach_training", side_effect=lambda *_a, **_kw: events.append("roster")),
               patch.object(rows, "reset") as start_move,
               self.assertRaisesRegex(RuntimeError, "lost speed witness")):
             rows.on_shield_timing(ctx)
-        normal.assert_called_once_with(ctx, restore=True)
+        normal.assert_called_once_with(ctx, restore=True, boot="first-boot")
         self.assertEqual(events, ["x1", "roster"])
         start_move.assert_not_called()
 

@@ -67,19 +67,19 @@ def prepared(ctx):
 def setup(ctx):
     d = {}
     prior = common.read_prior(ctx, "choice-jab", "jab-record-review-clear-witness")
+    retained = prior["retained"]
+    if choice.selected(retained) != [JAB] or choice.selected(prior["cleared"]):
+        raise RuntimeError("The preceding trace must supply its native retained Jab and cleared course")
     with choice.take(ctx, "moving-course", d, cap=275) as cue:
         d["cpu_baseline"] = json.loads(routes._fetch_settings(ctx))["menu"]["practice_cpu"]
         d["cpu_show"] = native_settings.apply(ctx, {"practice_cpu": [0, 1]})
-        retained = prior["retained"]
-        if choice.selected(retained) != [JAB] or choice.selected(prior["cleared"]):
-            raise RuntimeError("The preceding trace must supply its native retained Jab and cleared course")
         terrain.load_saved_course(ctx, retained, d, cue)
-        choice.clear_course(ctx, retained["layout"]["targets"])
+        choice.clear_course(ctx, retained["layout"])
         common.stop(ctx)
-        d["original_options"] = {
-            key:choice.option(ctx, key, value) for key,value in (
-                ("btt_start_save", "Off"), ("btt_projectiles", "On"), ("btt_requirement", "Any selected"),
-                ("btt_wrong_flash", "On"), ("btt_accuracy", "On"))}
+        originals = d["original_options"] = {}
+        for key, value in (("btt_start_save", "Off"), ("btt_projectiles", "On"),
+                           ("btt_requirement", "Any selected"), ("btt_wrong_flash", "On"), ("btt_accuracy", "On")):
+            choice.option(ctx, key, value, originals=originals)
         d["floor_arrival"] = terrain.ensure_floor(ctx)
         d["origin"] = pose(ctx)
         body = first_player(d["origin"])
@@ -91,7 +91,7 @@ def setup(ctx):
         with editor.hold_r(ctx):
             ctx.stick(.35, 0, 34)
         d["t2"] = editor.place(ctx, (x + 36, y + 18), 2)
-        d["saved"] = editor.save_native(ctx, "moving-selected")
+        d["saved"] = choice.save_placement(ctx, "moving-selected")
         verify_course(d["saved"]["layout"], any_hit=False, feedback=True)
         common.stop(ctx)
     return d
@@ -107,7 +107,7 @@ def arm(ctx, d, any_hit, feedback):
     d["arrival"] = terrain.ensure_floor(ctx)
     common.place_editor(ctx)
     editor.placement(ctx, 2)
-    d["saved"] = editor.save_native(ctx, "active-" + ("any" if any_hit else "selected") +
+    d["saved"] = choice.save_placement(ctx, "active-" + ("any" if any_hit else "selected") +
                                      ("-on" if feedback else "-off"))
     verify_course(d["saved"]["layout"], any_hit=any_hit, feedback=feedback, original=base["saved"]["layout"])
     ctx.press("plus", 88)

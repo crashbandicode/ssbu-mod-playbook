@@ -322,7 +322,8 @@ class PlacementSetupCheckout(unittest.TestCase):
                     "stationary": lambda *args: ("take", "start"),
                     "owned_bytes": Mock(return_value=ORIGINAL),
                     "index": lambda _: {"loop": loops},
-                    "admitted_index": lambda _: (None, {"loop": loops}),
+                    "admitted_index": lambda _: (
+                        None, placement.index_doc(json.dumps({"loop": loops}).encode())),
                     "loop": set_loop,
                 }.items():
                     stack.enter_context(patch.object(placement, name, value))
@@ -341,6 +342,7 @@ class PlacementIndex(unittest.TestCase):
 
     def test_snapshot_checks_the_actual_baseline_or_last_verified_receipt(self):
         ctx = Mock()
+        directory = Path(self.enterContext(TemporaryDirectory()))
         first = self.raw({"active": {"cpu": "held"}})
         next_bytes = self.raw({"active": {"player": "owned", "cpu": "held"}})
         for baseline, receipt, selected in (
@@ -351,6 +353,7 @@ class PlacementIndex(unittest.TestCase):
                 foreign = None if selected is not None else b'{"other":true}'
                 with (patch.object(placement.batch, "originals", return_value=original),
                       patch.object(placement.batch, "load", return_value={"files": {placement.batch.INDEX: receipt}}),
+                      patch.object(placement.batch.routes, "fixture_directory", return_value=directory),
                       patch.object(placement.batch, "protect_pre_dispatch") as protect,
                       patch.object(placement, "file_bytes", side_effect=[selected, foreign])):
                     self.assertEqual(placement.admitted_index(ctx)[0], selected)
@@ -361,6 +364,7 @@ class PlacementIndex(unittest.TestCase):
 
     def test_record_receipt_requires_the_exact_native_role_and_two_recency_entries(self):
         ctx = Mock()
+        ctx.runner.session_checks.directory = Path(self.enterContext(TemporaryDirectory()))
         for source in (None, {"active": {"cpu": "held"}, "hot": {"combo": ["drill"]}, "bound_save": "old"}):
             prior = placement.index_doc(self.raw(source) if source is not None else None)
             written = deepcopy(prior)
@@ -402,6 +406,7 @@ class PlacementIndex(unittest.TestCase):
 
     def test_loop_play_and_cleanup_only_admit_the_native_delta(self):
         ctx = Mock()
+        ctx.runner.session_checks.directory = Path(self.enterContext(TemporaryDirectory()))
         prior = placement.index_doc(self.raw({
             "loop": {"player": 2, "cpu": 5}, "active": {"player": "take", "cpu": "held"},
             "bound_save": "old", "drill": {"kind": "combo", "id": "foreign-drill"},

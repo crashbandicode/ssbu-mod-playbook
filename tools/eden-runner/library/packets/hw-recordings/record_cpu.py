@@ -1,5 +1,6 @@
 
 """CPU playback, one simultaneous native report, and the Hitstun → Jump interruption."""
+from contextlib import contextmanager
 import hashlib
 import json
 import sys
@@ -10,32 +11,56 @@ from pathlib import Path
 import routes
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
-from hw_recordings import file_bytes, index, menu, pair, save, take, training
-from recording_inputs import controls, option
-from record_playback import displaced, loop, same_f32
+from hw_recordings import index, menu, pair, save, take, training
+from recording_inputs import controls, handled, require_roster, restore_on_exit, settings_edit, temporary_option, training_epoch
+from record_playback import displaced, load_owned_macro, same_f32, temporary_loop
+from recording_library import at
 
 
 def flags(ctx, key):
     return json.loads(routes._fetch_settings(ctx))["menu"][key]
 
 
-def checkboxes(ctx, label, key, wanted):
+def checkboxes(ctx, label, key, wanted, *, observe):
+    observe()
     current = flags(ctx, key)
     if current == wanted:
         return
-    routes.tr_goto(ctx, page="cpu", path=[{"row":label}])
-    ctx.press("a", 88)
     list_id = "popup/" + key
-    from recording_library import at
-    for i, (old, new) in enumerate(zip(current, wanted, strict=True)):
-        if old != new:
-            at(ctx, list_id, i)
-            ctx.press("a", 88)
-            menu(ctx, **{"list":list_id, "list.index":str(i)})
-    ctx.press("b", 88)
-    routes.tr_close(ctx)
+    with settings_edit(ctx, observe, label) as arm_writer:
+        routes.tr_goto(ctx, page="cpu", path=[{"row": label}])
+        state = observe()
+        if (state.get("open"), state.get("page"), state.get("row_id")) != ("1", "cpu", key):
+            raise RuntimeError(f"Lost {label} focus before opening checkboxes")
+        if handled(ctx, observe, state, "a", label).get("list") != list_id:
+            raise RuntimeError(f"Native menu did not open {label} checkboxes")
+        for i, (old, new) in enumerate(zip(current, wanted, strict=True)):
+            if old != new:
+                at(ctx, list_id, i)
+                state = observe()
+                if (state.get("list"), state.get("list.index"), state.get("list.count")) != (
+                        list_id, str(i), str(len(wanted))):
+                    raise RuntimeError(f"Lost {label} checkbox identity before input")
+                arm_writer()
+                after = handled(ctx, observe, state, "a", label)
+                if (after.get("list"), after.get("list.index")) != (list_id, str(i)):
+                    raise RuntimeError(f"Native menu left {label} checkbox {i}")
     if flags(ctx, key) != wanted:
         raise RuntimeError(f"Physical {label} checkboxes did not produce requested bits")
+
+
+@contextmanager
+def temporary_checkboxes(ctx, label, key, wanted):
+    with training_epoch(ctx) as observe:
+        observe()
+        original = flags(ctx, key)
+
+        def apply(bits):
+            checkboxes(ctx, label, key, bits, observe=observe)
+
+        with restore_on_exit(lambda: apply(original), label):
+            apply(wanted)
+            yield
 
 
 def role_ids(ctx):
@@ -89,19 +114,19 @@ def observe_both(ctx, cue):
 
 def joint(ctx):
     training(ctx)
+    require_roster(ctx, "Pikachu", "Link")
     selected = role_ids(ctx)
-    from record_chain import active, toggle
-    from record_file import restore_active
+    from record_chain import temporary_active, temporary_toggle
     p1 = selected["player"]
-    macro = json.loads(file_bytes(ctx, f"macros/{p1}.json"))
-    start = json.loads(file_bytes(ctx, "saves/" + macro["start_save"] + ".json"))
-    pc, cc = loop(ctx, "player", 1), loop(ctx, "cpu", 1)
-    prompt = toggle(ctx,"recording","Ask before switching fighter","fighter_prompt",False)
-    old_interrupt = option(ctx, "playback_mash", "OFF")
+    macro, start = load_owned_macro(ctx, p1)
+    load_owned_macro(ctx, selected["cpu"])
     old_mash = flags(ctx, "mash_state")
-    try:
-        checkboxes(ctx, "Mash", "mash_state", [0]*len(old_mash))
-        active(ctx, p1, "cpu")
+    with (restore_on_exit(lambda: batch.index_receipt(ctx, "recording-joint"), "Index receipt"),
+          temporary_loop(ctx, "player", 1), temporary_loop(ctx, "cpu", 1),
+          temporary_toggle(ctx, "recording", "Ask before switching fighter", "fighter_prompt", False),
+          temporary_option(ctx, "playback_mash", "OFF"),
+          temporary_checkboxes(ctx, "Mash", "mash_state", [0] * len(old_mash)),
+          temporary_active(ctx, p1, "cpu")):
         with take(ctx, "cpu-only-native-play", 50) as cue:
             cpu_before = displaced(ctx,start)
             ctx.play("play-cpu")
@@ -144,27 +169,31 @@ def joint(ctx):
         return save(ctx, "both-role-effects", {"macro":p1,"cpu_before":cpu_before,"cpu_indicator":cpu_indicator,
                     "cpu_samples":cpu_samples,"both_before":before,"both":both,"both_samples":samples,
                     "simultaneous_native_jab_frames":same_frame})
-    finally:
-        restore_active(ctx, selected)
-        checkboxes(ctx, "Mash", "mash_state", old_mash)
-        option(ctx, "playback_mash", old_interrupt)
-        toggle(ctx,"recording","Ask before switching fighter","fighter_prompt",prompt)
-        loop(ctx, "cpu", cc)
-        loop(ctx, "player", pc)
-        batch.index_receipt(ctx, "recording-joint")
 
 
 def interruption(ctx):
     training(ctx)
+    require_roster(ctx, "Pikachu", "Link")
     selected = role_ids(ctx)
+    load_owned_macro(ctx, selected["cpu"])
+    attack = controls(ctx)["attack"]
     earlier = routes._fetch_settings(ctx)
     menu_before = json.loads(earlier)["menu"]
-    old_interrupt = option(ctx, "playback_mash", "ON")
-    try:
-        checkboxes(ctx, "Mash", "mash_state", [int(i == 1) for i in range(len(menu_before["mash_state"]))])
-        checkboxes(ctx, "Mash Triggers", "mash_triggers", [int(i == 0) for i in range(len(menu_before["mash_triggers"]))])
-        attack = controls(ctx)["attack"]
+
+    def receipts():
+        after = routes._fetch_settings(ctx)
+        save(ctx, "mash-settings-footprint", {"file":"settings.json","restore":"baseline",
+            "before_sha":hashlib.sha256(earlier).hexdigest(),"preclose_sha":hashlib.sha256(after).hexdigest()})
+        batch.index_receipt(ctx, "recording-mash-interrupt")
+
+    with (restore_on_exit(receipts, "Mash receipts"),
+          temporary_option(ctx, "playback_mash", "ON"),
+          temporary_checkboxes(ctx, "Mash", "mash_state",
+                               [int(i == 1) for i in range(len(menu_before["mash_state"]))]),
+          temporary_checkboxes(ctx, "Mash Triggers", "mash_triggers",
+                               [int(i == 0) for i in range(len(menu_before["mash_triggers"]))])):
         with take(ctx, "cpu-mash-interrupt", 60) as cue:
+            require_roster(ctx, "Pikachu", "Link")
             ctx.play("quick-reset")
             ctx.play("play-cpu")
             indicator = menu(ctx, **{"playback.indicator":"cpu"})
@@ -190,11 +219,3 @@ def interruption(ctx):
             ended = menu(ctx, **{"playback.indicator":""})
             cue("landed-and-stopped", still=True)
         return save(ctx, "mash-sequence", {"selected":selected,"playing":indicator,"samples":samples,"ended":ended})
-    finally:
-        checkboxes(ctx, "Mash Triggers", "mash_triggers", menu_before["mash_triggers"])
-        checkboxes(ctx, "Mash", "mash_state", menu_before["mash_state"])
-        option(ctx, "playback_mash", old_interrupt)
-        after = routes._fetch_settings(ctx)
-        save(ctx, "mash-settings-footprint", {"file":"settings.json","restore":"baseline",
-            "before_sha":hashlib.sha256(earlier).hexdigest(),"preclose_sha":hashlib.sha256(after).hexdigest()})
-        batch.index_receipt(ctx, "recording-mash-interrupt")

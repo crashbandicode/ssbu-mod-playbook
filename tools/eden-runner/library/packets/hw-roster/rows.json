@@ -78,6 +78,10 @@
       "on_failure": "stop",
       "budget_min": 15,
       "reads": [],
+      "footprint": [
+        {"path": "settings.json", "restore": "baseline"},
+        {"path": "events.log", "restore": "baseline"}
+      ],
       "steps": [
         {
           "run": "routes:parity_training",
