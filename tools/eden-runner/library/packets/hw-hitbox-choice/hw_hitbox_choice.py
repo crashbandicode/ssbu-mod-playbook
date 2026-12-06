@@ -56,23 +56,27 @@ def player(ctx, *, floor=False):
     raise RuntimeError(f"Expected grounded Pikachu, floor={floor}: {pose}")
 
 
-def focused(ctx, key):
+def focused(ctx, key, *, fields=()):
     group = "btt_run_settings" if key == "btt_start_save" else GROUP
     menu_steps.action(ctx, group, key)
-    return common.menu_state(ctx, open=1, row_id=key)
+    return common.menu_state(ctx, open=1, row_id=key, fields=fields)
 
 
 def option(ctx, key, wanted):
     names = OPTIONS[key]
-    now = focused(ctx, key)["list.value"].strip("<> ")
+    fields = ("list.value",)
+    now = focused(ctx, key, fields=fields)["list.value"].strip("<> ")
+    if now not in names:
+        raise RuntimeError(f"Unknown native value for {key}: {now!r}")
     original = now
     while now != wanted:
         step = 1 if names.index(wanted) > names.index(now) else -1
         ctx.press("right" if step > 0 else "left", 65)
         expected = names[names.index(now) + step]
         until = time.monotonic() + 5
-        while time.monotonic() < until:
-            now = common.menu_state(ctx, open=1, row_id=key)["list.value"].strip("<> ")
+        while (remaining := until - time.monotonic()) > 0:
+            menu = common.menu_state(ctx, open=1, row_id=key, fields=fields, cap=remaining)
+            now = menu["list.value"].strip("<> ")
             if now == expected:
                 break
         else:
@@ -261,6 +265,19 @@ def clear_course(ctx, targets):
         editor.placement(ctx, index)
 
 
+def observe_wrong_cast(ctx):
+    expected = {"game": "btt", "phase": "live", "score": 0, "target.count": 1}
+    fields = ("attempt.frames",)
+    result = common.observe(ctx, fields=fields, **expected)
+    until = time.monotonic() + 8
+    while int(result["attempt.frames"]) < 66:
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("Wrong-hit read did not cover the complete cast")
+        result = common.observe(ctx, fields=fields, cap=min(5, remaining), **expected)
+    return result
+
+
 def cast(ctx, mode):
     any_hit = mode == "any"
     wrong = mode == "wrong"
@@ -304,12 +321,7 @@ def cast(ctx, mode):
         cue("Cast full down + B")
         ctx.play("attack-thunder")
         if wrong:
-            data["result"] = common.observe(ctx,game="btt",phase="live",score=0,**{"target.count":1})
-            limit = time.monotonic()+8
-            while int(data["result"]["attempt.frames"]) < 66 and time.monotonic()<limit:
-                data["result"] = common.observe(ctx,game="btt",phase="live",score=0,**{"target.count":1})
-            if int(data["result"]["attempt.frames"]) < 66:
-                raise RuntimeError("Wrong-hit read did not cover the complete cast")
+            data["result"] = observe_wrong_cast(ctx)
             cue("Intact target and positive Wrong counter, grade from original film")
         else:
             data["result"] = common.observe(ctx,game="btt",phase="done",score=1,**{"target.count":1})

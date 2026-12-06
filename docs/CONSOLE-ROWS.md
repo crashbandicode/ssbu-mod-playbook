@@ -22,14 +22,23 @@ The counts include setup. All 165 Switch entries await their first shared-runner
 
 ## Run a shared family
 
-From the playbook root on the machine with Eden and the game files, use the family’s materialized packet directory and durable, pinned config. If `staged_targets` is nonempty, [stage each required commit for the same label before running `all`](../tools/eden-test/README.md#one-command-per-batch). File-effect rows also take the applicable fixture session directory via `--fixture-session`. The corresponding Switch rig configuration names the same packet. Use a fresh label for each run.
+Run from the playbook root on the machine with Eden and the game files. Set
+`EDEN-CONFIG.json` to the family's pinned Eden configuration and `PACKET` to the
+materialized packet directory containing `rows.json`. The host's
+`_eden-test/base.json` serves the `go` batch workflow. `all` stages the clean
+cached commits listed in `staged_targets` for the new label. On Eden, a declared file footprint starts a private checkout automatically.
+Pass `--fixture-session` only to use a separately prepared checkout.
+The corresponding Switch rig configuration names the same packet. [Eden setup and target staging](../tools/eden-test/README.md#run-a-shared-family-on-eden)
 
 ```text
 python3 -I -B tools/eden-test/eden_test.py all --from EDEN-CONFIG.json --label shared-family --owner "OpenCode local/hitbox" --rows PACKET
 python3 -I -B tools/eden-test/eden_test.py --backend switch all --from SWITCH-SESSION.json --label shared-family
 ```
 
-Both commands run the setup, rows and teardown. For Eden, exit 3 means a row or tool failed and 4 means a verdict needs review. A tool failure can leave later rows unrun. Read the [exit codes and receipts](../tools/eden-test/README.md#read-the-result) before assigning a gameplay verdict.
+Both commands run the setup, rows and teardown. For Eden, keep a failed dry
+run's directory and log, then use a fresh label after correcting the reported
+input. Exit 3 means a row or tool failed and 4 means a verdict needs review.
+A tool failure can leave later rows unrun. [Exit codes and receipts](../tools/eden-test/README.md#read-the-result)
 
 ## Optional rows
 
