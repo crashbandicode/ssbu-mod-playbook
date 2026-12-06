@@ -530,13 +530,17 @@ class StockSaves(unittest.TestCase):
             if failure != "notice-failed":
                 publish("foreign" if failure == "foreign" else scratch)
 
+        delayed_published = False
+
         def read_index(_, *, expected_boot=None, until=None):
+            nonlocal delayed_published
             if until is not None:
                 self.assertEqual((expected_boot, until), ("boot-1", 8.))
                 wait_reads.append(clock[0])
-            if (failure in ("delayed", "notice-failed") and clock[0] >= .16
+            if (not delayed_published and failure in ("delayed", "notice-failed") and clock[0] >= .16
                     and actions[-1] == ("save", scratch)):
                 publish(scratch)
+                delayed_published = True
             return copy.deepcopy(live)
 
         ctx.call.side_effect = modifier
