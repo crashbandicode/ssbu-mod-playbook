@@ -8,6 +8,12 @@ import routes
 from hw_recordings import menu, save
 
 
+def require_unique_name(library, identifier):
+    name = library[identifier]["name"]
+    if sum(file["name"] == name for file in library.values()) != 1:
+        raise RuntimeError(f"Ambiguous recording name {name!r} for {identifier}")
+
+
 def page_order(names, hot, chains=()):
     """v0.5.2 builds a catalog in rr_runtime, then recording_menu::ordered sorts its cold tail."""
     catalog = sorted(names, key=lambda key: (key in chains, names[key].lower(), key))

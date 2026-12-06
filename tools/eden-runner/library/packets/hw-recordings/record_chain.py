@@ -9,20 +9,27 @@ import routes
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
 from hw_recordings import file_bytes, index, menu, pair, save, take, training
-from record_file import active_row, focus_macro, macros, open_active_control
+from record_file import active_row, focus_macro, macros, open_active_control, restore_active, wait_active
 from record_drills import new_name
 from record_playback import displaced, loop, same_f32
-from recording_library import at, keyboard_cursor, section, type_name
+from recording_library import at, keyboard_cursor, require_unique_name, section, type_name
 
 
 def active(ctx, identifier, target_role="player"):
     lib = macros(ctx)
+    before = index(ctx)["active"].copy()
+    previous = before[target_role]
+    if previous is not None and previous != identifier:
+        # The old target must remain identifiable after Set active moves its role away.
+        with focus_macro(ctx, previous, target_role, lib):
+            open_active_control(ctx, previous, target_role, lib, must_reopen=True)
     with focus_macro(ctx, identifier, target_role, lib):
         open_active_control(ctx, identifier, target_role, lib)
-        if index(ctx)["active"][target_role] != identifier:
+        if index(ctx)["active"] != before:
+            raise RuntimeError("Active roles changed before Set active")
+        if previous != identifier:
             ctx.press("right", 88)
-        if index(ctx)["active"][target_role] != identifier:
-            raise RuntimeError(f"Native file action did not select {identifier}")
+            wait_active(ctx, {**before, target_role: identifier})
 
 
 def toggle(ctx, page, label, key, enabled):
@@ -54,9 +61,11 @@ def make(ctx):
     roles = batch.load(ctx)["roles"]
     expected = [roles["player"], roles["cpu"]]
     lib = macros(ctx)
-    eligible = sorted((k for k,v in lib.items() if v.get("kind") != "chain"),
-                      key=lambda k:(lib[k]["name"].lower(), k))
-    name = new_name(ctx, "macros", "chain")
+    recordings = {key: file for key, file in lib.items() if file.get("kind") != "chain"}
+    for key in expected:
+        require_unique_name(recordings, key)
+    eligible = sorted(recordings, key=lambda key: (recordings[key]["name"].lower(), key))
+    name = new_name(ctx, "macros", "chain", library=lib)
     path = "macros/" + name + ".json"
     batch.reserve(ctx, "recording-chain", (path,), batch.originals(ctx))
     with take(ctx, "chain-picker", 80) as cue:
@@ -73,11 +82,11 @@ def make(ctx):
     with take(ctx, "chain-name", 70) as cue:
         type_name(ctx, cursor, name)
         stored = json.loads(batch.readback(ctx, (path,))[path])
-        if stored.get("kind") != "chain" or stored["recordings"] != expected:
+        if stored.get("name") != name or stored.get("kind") != "chain" or stored["recordings"] != expected:
             raise RuntimeError(f"Native chain file does not preserve the requested order: {stored}")
         batch.remember(ctx, "chain", name)
         cue("chain-saved")
-    previous = index(ctx)["active"]["player"]
+    previous = index(ctx)["active"]
     routes.tr_close(ctx)
     prior_loop = loop(ctx, "player", 1)
     prior_taunts = toggle(ctx,"display_controls","Taunts","taunts",True)
@@ -119,7 +128,7 @@ def make(ctx):
     finally:
         if menu(ctx)["open"] == "1":
             routes.tr_close(ctx)
-        active(ctx, previous)
+        restore_active(ctx, previous)
         loop(ctx, "player", prior_loop)
         toggle(ctx,"display_controls","Taunts","taunts",prior_taunts)
         batch.index_receipt(ctx,"recording-chain")
