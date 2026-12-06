@@ -99,14 +99,18 @@ def apply_index_uses(expected, actual, updates):
 
 def recorded_index(ctx, before, raw, role, key, start):
     """Require the native Record transition, including the other role and all untouched fields."""
-    current = index_doc(raw)
-    expected = deepcopy(before)
-    expected["chord_notice_seen"] = True
-    expected["active"][role] = key
-    apply_index_uses(expected, current, {("save", start): 0, ("macro", key): 2})
-    if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
-        protect_collision(journal(ctx).parent, INDEX, hashlib.sha256(raw).hexdigest())
-        raise RuntimeError("Recording index changed outside the qualified native Record action")
+    try:
+        current = index_doc(raw)
+        expected = deepcopy(before)
+        expected["chord_notice_seen"] = True
+        expected["active"][role] = key
+        apply_index_uses(expected, current, {("save", start): 0, ("macro", key): 2})
+        if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise RuntimeError("Recording index changed outside the qualified native Record action")
+    except Exception:
+        # A rejected native read must survive stopped checkout, including malformed payloads.
+        protect_pre_dispatch(ctx, INDEX, raw)
+        raise
     return current
 
 

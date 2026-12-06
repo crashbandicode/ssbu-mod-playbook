@@ -103,7 +103,10 @@ class RecordingNotices(unittest.TestCase):
     def test_first_reminder_preserves_foreign_cpu_loop_and_publishes_no_receipt(self):
         self.check_first_record("player", foreign_loop=True)
 
-    def check_first_record(self, original_role, *, foreign_loop=False):
+    def test_first_reminder_protects_the_rejected_index_when_the_macro_clock_is_early(self):
+        self.check_first_record("player", macro_stamp=101)
+
+    def check_first_record(self, original_role, *, foreign_loop=False, macro_stamp=102):
         from tempfile import TemporaryDirectory
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -113,7 +116,7 @@ class RecordingNotices(unittest.TestCase):
         index = {"active": {"player": "owned", "cpu": None}, "chord_notice_seen": True,
                  "loop": {"player": 1, "cpu": 3 if foreign_loop else 1},
                  "hot": {"save": ["owned-start"], "macro": ["owned"]},
-                 "last_used": {"save": {"owned-start": 100}, "macro": {"owned": 102}}}
+                 "last_used": {"save": {"owned-start": 100}, "macro": {"owned": macro_stamp}}}
         pos = {"positions": {0: {"kind": 8, "x": 4, "y": 0}, 1: {"kind": 2, "x": 40, "y": 0}}}
         frame = dict(buttons=0, lstick_x=0, lstick_y=0, rstick_x=0, rstick_y=0)
         recording = {"start_save": "owned-start", "start": {"fighter_kind": 8}, "frames": [frame]}
@@ -150,8 +153,9 @@ class RecordingNotices(unittest.TestCase):
                 stack.enter_context(patch.object(rows.batch, name, return_value=value))
             stack.enter_context(patch.object(rows.batch, "readback", side_effect=readback))
             remember = stack.enter_context(patch.object(rows.batch, "remember"))
-            if foreign_loop:
-                with self.assertRaisesRegex(RuntimeError, "outside the qualified native Record"):
+            if foreign_loop or macro_stamp != 102:
+                reason = "outside the qualified native Record" if foreign_loop else "native use timestamps"
+                with self.assertRaisesRegex(RuntimeError, reason):
                     rows.first_reminder(ctx)
                 rows.batch.index_receipt.assert_not_called()
                 remember.assert_not_called()

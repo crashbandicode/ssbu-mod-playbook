@@ -82,6 +82,35 @@ class RecordingTransactions(unittest.TestCase):
     def files(self):
         return batch.load(self.ctx)["files"]
 
+    def test_rejected_record_index_blocks_stopped_checkout_before_payload_removal(self):
+        from console_session import Console
+
+        self.put(INDEX, INDEX_BYTES)
+        originals = self.admit()
+        batch.reserve(self.ctx, "first-reminder", TAKE, originals)
+        before = batch.index_doc(INDEX_BYTES)
+        for path in TAKE:
+            self.put(path, b"unclaimed native output")
+        rejected = json.dumps({"active": {"player": "macro-1"}, "chord_notice_seen": True,
+                               "hot": {"save": ["macro-1-start"], "macro": ["macro-1"]},
+                               "last_used": {"save": {"macro-1-start": 100}, "macro": {"macro-1": 101}}}).encode()
+        for raw, error in ((rejected, "native use timestamps"), (b"not JSON", "Expecting value"),
+                           (b'{"last_used":[]}', "Invalid recording index last_used")):
+            with self.subTest(error=error):
+                self.put(INDEX, raw)
+                with self.assertRaisesRegex((RuntimeError, ValueError), error):
+                    batch.recorded_index(self.ctx, before, raw, "player", "macro-1", "macro-1-start")
+                self.assertIn(hashlib.sha256(raw).hexdigest(), fixtures.terminal_collisions(self.boot)[INDEX])
+                state = fixtures.inventory(self.disk)
+                session = Mock(out=self.root, baseline=self.data, history=[])
+                session.sd.return_value = nullcontext(self.disk)
+                with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision"):
+                    Console.restore(session)
+                self.assertEqual(fixtures.inventory(self.disk), state)
+                self.assertFalse((self.data / "terminal-removed").exists())
+                self.assertEqual({entry["state"] for entry in self.files().values()}, {"reserved"})
+                self.assertEqual(batch.shared_owners(self.ctx), {})
+
     def test_reserve_all_named_outputs_and_companions(self):
         paths = (*TAKE, "combos/combo-1.json", "sequences/sequence-1.json", INDEX)
         batch.reserve(self.ctx, "first", paths[:-1], self.admit())
