@@ -11,6 +11,7 @@ import routes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import roster
+import roster_custody
 
 
 ROW = "fighters-queued-group-swap"
@@ -148,6 +149,8 @@ def queued_swap(ctx):
     baseline, proof = roster.evidence_start(ctx)
     boot = proof["ui"]["boot"]
     original = json.loads(baseline)["menu"]
+    proof["player_selector_before"] = roster_custody.require_ordinary_pikachu(original)
+    proof["roster_custody"] = roster_custody.admit(ctx, baseline, boot)
     primary = [routes.fighter_entry(name)["kind"] for name in (P1, CPU)]
     leading = [routes.fighter_entry(LEAD)["kind"], primary[1]]
     intended = [routes.fighter_entry(TARGET)["kind"], primary[1]]
