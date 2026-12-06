@@ -71,7 +71,7 @@ The #74 result comes from the confirming flight of the revised procedure. Two ea
 | Ledger feature | Family and row | Eden | Switch | Wall time | What to check |
 | --- | --- | --- | --- | ---: | --- |
 | 44 | hw-recordings · `recording-combo-connections` | Visual PASS | Not yet run | 16.83 s | The Kirby link showed release, ↑→ A and release. Its ↑→ drift appeared separately. |
-| 46 | hw-recordings · `recording-other-fighter` | Not repaired after two rounds | Not yet run | 76.63 s / 98.54 s | The second run measured Luigi hitting Link at 9.867194 units. The last film frame still showed Drill. The row stopped before Keep or the graded two-jab attempt. |
+| 46 | hw-recordings · `recording-other-fighter` | Not repaired after two rounds | Not yet run | 76.63 s / 98.54 s | Luigi hit Link at 9.867194 units. Drill selected the Mario combo with Ask On. With no intervening input, the file page was still open 872 frames later and B returned to the list. The expected Keep/Switch question and the two-jab grade were unproven. |
 | 49 | hw-recordings · `recording-drill-footer` | Visual PASS | Not yet run | 15.56 s | The footer changed from the Mario jab link to “Recorded on Kirby” and the complete Kirby jab-to-side-tilt link. |
 | 70 | hw-recordings · `recording-edit-placement` | Not repaired after two rounds | Not yet run | 43.07 s / 55.18 s | The first run stopped on a closed-menu role read. On the repaired row, one left step moved P1 from (−40, 24.129) to (−41, 24.119). The grounded Y change stopped the row before writing the Save. |
 
