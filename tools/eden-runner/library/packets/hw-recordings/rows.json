@@ -666,6 +666,122 @@
         }
       ],
       "outcome": "visual"
+    },
+    {
+      "id": "recording-rename",
+      "on": "offline",
+      "role": "test",
+      "start": "combo-footer-closed",
+      "end": "renamed-player-take",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_edits.py:rename",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-make-combo",
+      "on": "offline",
+      "role": "test",
+      "start": "renamed-player-take",
+      "end": "saved-made-combo",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_edits.py:make_combo",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-crop-copy",
+      "on": "offline",
+      "role": "test",
+      "start": "saved-made-combo",
+      "end": "played-crop-copy",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_edits.py:crop",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "recording-drill-order",
+      "on": "offline",
+      "role": "test",
+      "start": "played-crop-copy",
+      "end": "sequence-order-edited",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/combo-1.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/kirby-tilt-up-2.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_edits.py:sequence",
+          "check": true
+        }
+      ],
+      "outcome": "visual"
     }
   ],
   "setup": [

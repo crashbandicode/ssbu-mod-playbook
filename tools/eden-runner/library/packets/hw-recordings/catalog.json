@@ -144,6 +144,30 @@
       "row": "recording-drill-footer",
       "coverage": "The drill footer identifies the recorded fighter and shows the entire focused link.",
       "review": "Compare both focused files and read the complete events and drift for the Kirby link."
+    },
+    {
+      "procedure": "TR-32",
+      "row": "recording-rename",
+      "coverage": "Rename the active pad-authored Player macro while preserving its ID, recorded input, track and start.",
+      "review": "At rename-action, renamed-breadcrumb and renamed-list compare the file action, changed file header and the new name in the list."
+    },
+    {
+      "procedure": "TR-34",
+      "row": "recording-make-combo",
+      "coverage": "Make combo plays this Player recording once and saves a new numbered combo linked to its source.",
+      "review": "Read Make combo at make-combo-action, verify one Player playback in the film through player-pass, then the new numbered combo and its source at made-from-recording."
+    },
+    {
+      "procedure": "TR-33",
+      "row": "recording-crop-copy",
+      "coverage": "Crop changes In, creates an independently playable copy and leaves the source file and its position track unchanged.",
+      "review": "At shorter-window, original-and-copy and copy-playing read the reduced window, separate recording entries and playback of the new active Player copy."
+    },
+    {
+      "procedure": "TR-38",
+      "row": "recording-drill-order",
+      "coverage": "Create a two-combo sequence, reopen it, and edit the order of the two members.",
+      "review": "At two-ranked-combos, saved-sequence-order and reversed-sequence-order read both named members and their order before and after editing."
     }
   ]
 }

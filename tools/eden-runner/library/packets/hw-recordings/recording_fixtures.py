@@ -16,6 +16,7 @@ ROW_INPUTS = {
     "recording-other-fighter": (MARIO,),
     "recording-combo-connections": (KIRBY,),
     "recording-drill-footer": (MARIO, KIRBY),
+    "recording-drill-order": (MARIO, KIRBY),
 }
 
 
@@ -41,7 +42,11 @@ def bind(run, instance):
             hashlib.sha256(plan_bytes).hexdigest() != config["rows"]["sha256"]):
         raise ValueError("The prepared run has a different row plan")
     rows = {row["id"]: row for row in json.loads(plan_bytes)["rows"]}
-    for row_id, paths in ROW_INPUTS.items():
+    applicable = rows.keys() & ROW_INPUTS.keys()
+    if not applicable:
+        raise ValueError("The prepared plan has no recording rows that use the bundled combos")
+    for row_id in sorted(applicable):
+        paths = ROW_INPUTS[row_id]
         row = rows.get(row_id)
         if not row or row["on"] != instance:
             raise ValueError(f"Expected {row_id} on {instance}")

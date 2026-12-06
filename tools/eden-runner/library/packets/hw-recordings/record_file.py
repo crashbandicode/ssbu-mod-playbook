@@ -31,23 +31,27 @@ def active_row(count, is_chain):
     return count - (5 if is_chain else 7)
 
 
+def point_macro(ctx, identifier, role, library, state):
+    original_role = state["recording.page.role"]
+    if original_role != role:
+        ctx.press("zr", 100)
+        state = menu(ctx, **{"recording.page.role": role, "list": "recording/page/8/1"})
+    order = page_order({key: doc["name"] for key, doc in library.items()}, index(ctx)["hot"]["macro"],
+                       {key for key, doc in library.items() if doc.get("kind") == "chain"})
+    if int(state["list.count"]) != len(order) + 2:
+        raise RuntimeError("Native macro count differs from the verified file inventory")
+    return at(ctx, "recording/page/8/1", 1 + order.index(identifier))
+
+
 @contextmanager
 def focus_macro(ctx, identifier, role="player", library=None):
     if library is None:
         library = macros(ctx)
     state = section(ctx, 8, 1)
-    original_role = state["recording.page.role"]
     try:
-        if original_role != role:
-            ctx.press("zr", 100)
-            state = menu(ctx, **{"recording.page.role": role, "list": "recording/page/8/1"})
-        order = page_order({key: doc["name"] for key, doc in library.items()}, index(ctx)["hot"]["macro"],
-                           {key for key, doc in library.items() if doc.get("kind") == "chain"})
-        if int(state["list.count"]) != len(order) + 2:
-            raise RuntimeError("Native macro count differs from the verified file inventory")
-        yield at(ctx, "recording/page/8/1", 1 + order.index(identifier))
+        yield point_macro(ctx, identifier, role, library, state)
     finally:
-        close_file(ctx, original_role)
+        close_file(ctx, state["recording.page.role"])
 
 
 def enter_macro(ctx):

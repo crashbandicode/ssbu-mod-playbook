@@ -97,3 +97,18 @@ python3 tools/eden-runner/runner.py record-read <rows.json> --out <out> --rows <
 ```
 
 To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)
+
+### Editing recordings and drill sequences
+
+Use the two bundled combos and the same closed-title checkout described above. Enter Battlefield Training as Pikachu and Link. Run `recording-player-take` so the native pad authors a Player take with a walk, four jabs, a position track and its own linked start. Keep that take active. The edit rows run in the order below. The sequence only needs the two native combo fixtures and does not depend on a recording name.
+
+| Ledger | Row and native movie stem | What to read at the three cues |
+| --- | --- | --- |
+| 32 | `recording-rename` | At `rename-action`, read the file's Rename control. At `renamed-breadcrumb` and `renamed-list`, read the new name on the same file and in the list. The hook checks that only the name changed and the Player ID and position track survived. |
+| 34 | `recording-make-combo` | Read Make combo at `make-combo-action`, watch for one Player playback through `player-pass`, then read the new numbered combo and its source at `made-from-recording`. The file must identify Pikachu, the source macro and its jab link. |
+| 33 | `recording-crop-copy` | Read the shortened In/Out window at `shorter-window`. At `original-and-copy`, find both names. At `copy-playing`, verify Player playback. The output inputs must equal the precise selected slice. The original macro and its track must retain their hashes. |
+| 38 | `recording-drill-order` | At `two-ranked-combos` and `saved-sequence-order`, read Mario's combo first and Kirby's second. At `reversed-sequence-order`, read Kirby first and Mario second. The sequence file must keep its ID and all fields other than its ordered members. |
+
+Use the completed take named for each row and its three cue times with `record-read --film … --at …`. The naming controls use the pad on both backends. The submitted name must appear in the game-written file. A closed keyboard with an unchanged file is a failed gate. Check each row’s own receipt for the IDs, names and digests to compare with its picture.
+
+The rename and sequence edit apply only to this session’s files. Make combo precedes Crop because saving a crop of the active Player take selects the copy. The four edit rows reserve at most four new recording-data paths in addition to the source fixture: the combo, the cropped macro and its track, and the sequence. Terminal checkout restores the original index, any prior settings and the two inherited combos, and archives and removes the session’s files. Use the same checkout after an interrupted naming dialog or write.

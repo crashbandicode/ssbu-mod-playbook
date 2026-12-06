@@ -111,7 +111,7 @@ def keyboard_cursor(ctx):
     return row, col
 
 
-def type_name(ctx, start, name):
+def type_name(ctx, start, name, *, before_submit=None):
     row, col = start
     eden = not routes.on_switch(ctx)
     layout = EDEN_KEYS if eden else KEYS
@@ -135,6 +135,8 @@ def type_name(ctx, start, name):
         for _ in range(min(left, right)):
             ctx.press("left" if left <= right else "right", 90)
             time.sleep(.07)
+        if before_submit:
+            before_submit()
         ctx.press("a", 100)
         end = time.monotonic() + 3
         while time.monotonic() < end:
@@ -149,4 +151,6 @@ def type_name(ctx, start, name):
             save(ctx, "native-name-submit", {"typed":name, "submit":"pad A on OK", "closed":False, "observed":text})
             raise RuntimeError(f"Native OK did not close the naming dialog; printed {text!r}")
     else:
+        if before_submit:
+            before_submit()
         ctx.press("plus", 100)
