@@ -100,6 +100,8 @@ Packet `hw-recordings` · 11 rows
 
 ## Solo room admission and return
 
+The `solo-room-entry` route stopped twice on v0.5.3. The first boot timed out before title. The second reached Training, then stopped on the Training tile in Games & More while the route expected stage select. Waiting was never established. The four dependent rows (`solo-room-speed`, `solo-room-items`, `solo-room-panel` and `solo-room-return`) received no gameplay verdict.
+
 On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
 
 Seven later rows require that selection: `solo-first-hitboxes`, `solo-combo-rename`, `solo-first-leave`, `solo-big-entry`, `solo-room-eggs`, `solo-big-course` and `solo-big-leave`. All eight Eden rows are blocked on the bridge. Their Switch verdicts are unchanged.
