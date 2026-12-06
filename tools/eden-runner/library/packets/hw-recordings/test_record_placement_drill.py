@@ -127,6 +127,32 @@ class PlacementDrill(unittest.TestCase):
             combos.focus_combo(ctx,"b")
             focus.assert_called_once_with(ctx,combos.PAGE,1)
 
+    def test_mismatch_choice_requires_new_native_fighter_frames_same_cpu_and_unchanged_swap_option(self):
+        def sample(frame, player, cpu=2):
+            return {"positions": {seat: {"frame": frame, "kind": kind}
+                                  for seat, kind in enumerate((player, cpu))}}
+        selected = {"kind": "combo", "id": "combo-1"}
+        original, keep, switch = sample(10, 8), sample(11, 8), sample(20, 0)
+        drill.verify_fighter_choice("keep", original, keep, 0, "combo-1", selected, [0, 1])
+        drill.verify_fighter_choice("switch", original, switch, 0, "combo-1", selected, [0, 1])
+        for choice, result, saved, option in (
+                ("keep", switch, selected, [0, 1]), ("switch", keep, selected, [0, 1]),
+                ("switch", sample(10, 0), selected, [0, 1]), ("switch", sample(20, 0, 3), selected, [0, 1]),
+                ("switch", switch, {"kind": "combo", "id": "other"}, [0, 1]),
+                ("switch", switch, selected, [1, 0])):
+            with self.subTest(choice=choice, result=result, saved=saved, option=option):
+                with self.assertRaises(RuntimeError):
+                    drill.verify_fighter_choice(choice, original, result, 0, "combo-1", saved, option)
+
+    def test_checkout_repairs_the_observed_pair_after_either_failed_answer(self):
+        for p1, cpu in ((0, 2), (6, 3), (8, 3), (8, 2)):
+            with self.subTest(p1=p1, cpu=cpu), patch.object(drill, "pair", return_value={"positions":{
+                    0: {"kind":p1}, 1: {"kind":cpu}}}), patch.object(drill, "change") as replace:
+                drill.restore_pair("ctx", ({"kind":8, "name":"Pikachu"}, {"kind":2, "name":"Link"}))
+                expected = ([("ctx", 0, "Pikachu", cpu)] if p1 != 8 else []) + (
+                    [("ctx", 1, "Link", 8)] if cpu != 2 else [])
+                self.assertEqual([c.args for c in replace.call_args_list], expected)
+
     def test_foreign_drill_requires_identified_pair_selected_id_and_actual_contact(self):
         start = positions(0)
         hit = copy.deepcopy(start)

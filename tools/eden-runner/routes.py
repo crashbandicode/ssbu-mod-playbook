@@ -2879,12 +2879,12 @@ def read_state(ctx, cap=6.0):
 
 
 
-def enter_training(ctx, cap=90, *, stage_ids=None, fighters=None):
+def enter_training(ctx, cap=90, *, stage_ids=None, fighters=None, observe_entry=None):
     """Activate a placed local fighter and confirm native Training loaded."""
-    return _with_setup_metrics(ctx, lambda metrics: _enter_training(ctx, cap, stage_ids, fighters, metrics))
+    return _with_setup_metrics(ctx, lambda metrics: _enter_training(ctx, cap, stage_ids, fighters, metrics, observe_entry))
 
 
-def _enter_training(ctx, cap, stage_ids, fighters, metrics):
+def _enter_training(ctx, cap, stage_ids, fighters, metrics, observe_entry=None):
     wanted = expected(ctx)
     kinds = {seat: wanted.get(f'{seat}_kind') for seat in ('p1', 'cpu')}
     for seat, name in (fighters or {}).items():
@@ -2892,7 +2892,7 @@ def _enter_training(ctx, cap, stage_ids, fighters, metrics):
             raise ValueError(f'unknown fighter seat {seat!r}')
         kinds[seat] = fighter_entry(name)['kind'] if name is not None else None
     started = time.monotonic()
-    result = _native_enter_training(ctx, cap, stage_ids)
+    result = _native_enter_training(ctx, cap, stage_ids, observe_entry)
     entry_ms = round((time.monotonic() - started) * 1000)
     remaining = cap - (time.monotonic() - started)
     if remaining <= 0:
@@ -3454,7 +3454,7 @@ def _fields_match(state, criteria):
     return all(state.values.get(key) == value for key, value in criteria.items())
 
 
-def _native_enter_training(ctx, cap, stage_ids):
+def _native_enter_training(ctx, cap, stage_ids, observe_entry=None):
     io = BridgePickerIO(ctx)
     until = time.monotonic() + 5
     ui = native_picker.wait_sample(io, native_picker.UI, until)
@@ -3475,7 +3475,10 @@ def _native_enter_training(ctx, cap, stage_ids):
     live = {**owner, 'screen': 'training'}
     io.mark_training_stage(ui, 5)
     io.send('enter-training', until=until)
-    after = native_picker.wait_scene_transition(io, ui, time.monotonic() + cap, source, live, label='native')
+    deadline = time.monotonic() + cap
+    if observe_entry is not None:
+        observe_entry(io, ui.block['boot'], deadline)
+    after = native_picker.wait_scene_transition(io, ui, deadline, source, live, label='native')
     stage_id = expected(ctx).get('stage_id')
     if stage_ids is None and stage_id is not None:
         stage_ids = {stage_id}

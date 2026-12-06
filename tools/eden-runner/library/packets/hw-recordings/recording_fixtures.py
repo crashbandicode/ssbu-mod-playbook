@@ -13,6 +13,7 @@ ORIGINALS = {
     KIRBY: "e01404ee61bdb215e82bc5d823168622d0bf3c9b152d604e7086095fac032a39",
 }
 ROW_INPUTS = {
+    "recording-fighter-choices": (MARIO, KIRBY),
     "recording-other-fighter": (MARIO,),
     "recording-combo-connections": (KIRBY,),
     "recording-drill-footer": (MARIO, KIRBY),
@@ -41,9 +42,13 @@ def bind(run, instance):
             hashlib.sha256(plan_bytes).hexdigest() != config["rows"]["sha256"]):
         raise ValueError("The prepared run has a different row plan")
     rows = {row["id"]: row for row in json.loads(plan_bytes)["rows"]}
-    for row_id, paths in ROW_INPUTS.items():
-        row = rows.get(row_id)
-        if not row or row["on"] != instance:
+    fixture_rows = rows.keys() & ROW_INPUTS.keys()
+    if not fixture_rows:
+        raise ValueError("The prepared plan contains no recording example row")
+    for row_id in sorted(fixture_rows):
+        paths = ROW_INPUTS[row_id]
+        row = rows[row_id]
+        if row["on"] != instance:
             raise ValueError(f"Expected {row_id} on {instance}")
         footprint = {item["path"]: item.get("restore") for item in row["footprint"]}
         if any(footprint.get(path) != "baseline" for path in paths):

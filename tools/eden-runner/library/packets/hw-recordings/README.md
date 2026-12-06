@@ -97,3 +97,12 @@ python3 tools/eden-runner/runner.py record-read <rows.json> --out <out> --rows <
 ```
 
 To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)
+
+
+### Fighter Mismatch and the first Training visit
+
+For ledger #47, run `recordings-training,recording-fighter-choices` with both bundled native combos. Pikachu must differ from both recorded fighters. The row reads Player Swapping Off before activating each distinct drill, checks the recorded fighter and both file hashes, then answers Keep and Switch. Read `drill-fighter-choices` at `keep-answer`, `switch-answer` and `switch-native-pair`. Compare these moments with the fenced native kinds in `drill-fighter-choice-proof.json`. The row restores both fighters and the two options. Run the standard closed-title checkout to restore the original recording index.
+
+Ledger #65 is opt-in. Materialize with `--variant first-training-welcome` on a genuinely fresh profile. Take the standard closed-title baseline before loading the game. A present settings file or its recovery image consumes the fixture. The row loads the admitted title once, records stock Main, and observes the first CSS Start and Training on the same boot. For a combined take select `first-training-welcome,recordings-training,recording-fighter-choices` in that order. The middle row checks the first-visit receipt against the live boot, selects the usual Pikachu/Link fixture and measures the active tag. Ordinary materialization retains the usual Training admission.
+
+In the original `first-training-welcome` film at `notice-1` through `notice-6`, read Welcome, Open Menu, Save State, Load State, Input Record and Input Playback, including the displayed controller chords. Read the full return entry from `return-css-start` through `return-complete` for recurrence. The hook preserves the sampled headers/bodies, bridge frames, timestamps, sample gaps and two authenticated settings reads with `intro_seen=true`. Enter the original film basename, cue time and observation using `record-read --film … --at …`. This procedure measures same-boot CSS re-entry. An independent cold result needs a subsequent separately admitted boot with the first visit’s saved settings, its own native entry film and a fresh marker read. Retain the session settings baseline for terminal checkout on success or failure.
