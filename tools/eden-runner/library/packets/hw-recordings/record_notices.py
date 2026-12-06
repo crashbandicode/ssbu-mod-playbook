@@ -283,8 +283,14 @@ def missing_start_in_epoch(ctx, observe):
             cue("delete-owned-start")
             if batch.owned_bytes(ctx, start_path) != original:
                 raise RuntimeError("Owned start changed after archival")
-            # Store::delete also removes this sidecar. It must be absent before Delete.
-            if start_path + ".bak" in batch.originals(ctx) or file_bytes(ctx, start_path + ".bak", missing=True) is not None:
+            # Store::delete also removes the backup. A reservation made when
+            # the take was recorded does not own a backup that arrives at Delete.
+            backup_path = start_path + ".bak"
+            if backup_path in batch.originals(ctx):
+                raise RuntimeError("Start save has a backup outside the planned deletion")
+            backup = file_bytes(ctx, backup_path, missing=True)
+            if backup is not None:
+                batch.protect_pre_dispatch(ctx, backup_path, backup)
                 raise RuntimeError("Start save has a backup outside the planned deletion")
             if index(ctx).get("bound_save") != start:
                 raise RuntimeError("The witnessed binding changed before Delete")

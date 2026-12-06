@@ -59,6 +59,7 @@ class RecordingNotices(unittest.TestCase):
         for bound, backup, error in (("other", None, "intended save"), ("start", b"prior", "backup")):
             with self.subTest(error=error), tempfile.TemporaryDirectory() as root, ExitStack() as mocks:
                 ctx = Mock(row_dir=Path(root))
+                ctx.runner.session_checks.directory = Path(root)
                 index = {"active": {"player":"take"}, "bound_save":None, "loop":{"player":1},
                          "chord_notice_seen": True}
                 initial = json.dumps(index).encode()

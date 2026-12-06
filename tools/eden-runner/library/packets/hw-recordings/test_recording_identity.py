@@ -147,6 +147,7 @@ class FileIdentity(TestCase):
                 if lost_ack and button == "a" and rig.deleted and rig.file is None:
                     raise RuntimeError("Lost Delete acknowledgement")
             ctx = Mock(row_dir=Path(directory), press=press)
+            ctx.runner.session_checks.directory = Path(directory)
             if foreign_index:
                 ctx.play.side_effect = lambda _: native_index.update(migration={"unexpected": True})
             sample = row.routes.native_picker.Sample({"boot": "recording-test", "values": {
@@ -214,6 +215,9 @@ class FileIdentity(TestCase):
                 self.assertEqual(rig.deleted, [])
                 self.assertNotIn("delete-target", receipts)
                 self.assertEqual(files["saves/own.json"], owned)
+            if late_backup:
+                witness = json.loads((Path(directory) / "pre-dispatch-collisions.json").read_bytes())
+                self.assertEqual(witness, {"saves/own.json.bak": [sha256(b"retain this backup").hexdigest()]})
             self.assertEqual((Path(directory) / "deleted-start-save.json").read_bytes(), owned)
         if late_backup:
             self.assertEqual(files["saves/own.json.bak"], b"retain this backup")
