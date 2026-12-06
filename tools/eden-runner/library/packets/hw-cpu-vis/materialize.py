@@ -10,6 +10,8 @@ TRAINING = "53e4e4746a234ba6407a8feb523229eb0581b6757ce042375b6d9bfdea4d6ba9"
 SOURCE = "a0ce2f68b8650428d9dc1a85772720808716477a"
 BRIDGE_SOURCE = "45d142daaabc51596fdac8402fca1baed774867b"
 BRIDGE = "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b"
+TILE_COMMIT = "fdea33844c83c55aec6ac2f63494257eb1df5db8"
+TILE_SHA256 = "20b78d524aaca3d66ecf8411271dec6a911fa68e9dc86ad803f07e8cff11677d"
 
 
 def smash_segments(source, out, plan):
@@ -31,7 +33,45 @@ def smash_segments(source, out, plan):
             plan["segments"][name] = {"file": path, "sha256": sha256(data).hexdigest(), "cap": base["cap"]}
 
 
-def materialize(out, instance, tree, bridge_tree, pins, hardware=False, *, commit=SOURCE, nro_sha256=TRAINING):
+def stock_partial_trial(out, plan):
+    # Published 0.5.3 serialized catalogs: All + ranks + forms for hats,
+    # All + ranks for Lobby Stages. Falco index 20, Battlefield 1, Big Battlefield 3.
+    hats = [0] * 179
+    hats[21] = 1
+    stages = [0] * 118
+    stages[4], stages[2] = 1, 2
+    plan["stock_partials"] = {
+        "player_kirby_hats": hats,
+        "lobby_stages": stages,
+        "training_stage_rotation": [0, 1],
+    }
+    hat = "stock-kirby-falco-hat"
+    path = f"segments/{hat}.edenmacro.json"
+    plan["segments"] = {hat: {"file": path, "sha256": sha256((out / path).read_bytes()).hexdigest(), "cap": 12}}
+    plan["rows"] = plan["rows"][:2]
+    boot = plan["rows"][0]
+    boot["steps"][0]["run"] = "stock_partials.py:prepare_and_boot"
+    boot["footprint"] = [{"path": "settings.json", "restore": "baseline"}]
+    plan["setup"][0]["ref"] = boot["steps"][0]["run"]
+    reads = ["ssbu.ui:screen", "ssbu.ui:input.owner", "ssbu.ui:screen.gen", "ssbu.ui:screen.gap",
+             "tr.menu:open", "tr.menu:row_id",
+             "tr.menu:list.value", "tr.menu:editor.sel"]
+    for name, hook, budget in (("display-taunts-kirby-copy", "kirby_copy", 10),
+                               ("stock-training-stage-rotation", "stage_rotation", 15)):
+        plan["rows"].append({
+            "id": name, "on": boot["on"], "role": "test",
+            "start": "battlefield-training", "end": "battlefield-training",
+            "on_failure": "stop", "budget_min": budget, "reads": reads,
+            "steps": [{"run": f"stock_partials.py:{hook}", "check": True, "effect": True}],
+            "footprint": [{"path": "settings.json", "restore": "baseline"}],
+            "outcome": "visual",
+        })
+
+
+def materialize(out, instance, tree, bridge_tree, pins, hardware=False, *,
+                commit=SOURCE, nro_sha256=TRAINING, stock_partials=False, tile_tree=None):
+    if stock_partials and (hardware or commit != SOURCE or nro_sha256 != TRAINING):
+        raise ValueError("Stock partials require the published v0.5.3 Eden fixture")
     if not re.fullmatch("[a-zA-Z0-9_-]+", instance) or (instance == "sw") != hardware:
         raise ValueError("Hardware materialization requires instance sw and --hardware")
     if not tree.is_dir() or not bridge_tree.is_dir():
@@ -46,6 +86,12 @@ def materialize(out, instance, tree, bridge_tree, pins, hardware=False, *, commi
             or plugins.get("libssbu_hw_bridge.nro") != BRIDGE
             or not all(re.fullmatch("[0-9a-f]{64}", sha) for sha in plugins.values())):
         raise ValueError("Card pin must contain the exact 21-plugin lineup and current bridge")
+    if stock_partials:
+        if (tile_tree is None or not tile_tree.is_dir()
+                or plugins.get("libssbu_tile_cursor.nro") != TILE_SHA256):
+            raise ValueError("Stock partials require the pinned Tile Cursor v0.2.2 source and release")
+        plan["target"]["repos"] = {"tile": {"tree": str(tile_tree.resolve()), "commit": TILE_COMMIT}}
+        plan["target"]["providers"] = {"tile.cursor": {"repo": "tile", "files": ["src/provider.rs"]}}
     plan["target"]["plugin"] = {"tree": str(tree.resolve()), "commit": commit, "nro_sha256": nro_sha256}
     plan["target"]["bridge"] = {"tree": str(bridge_tree.resolve()), "commit": BRIDGE_SOURCE}
     plan["target"]["bridge_sha256"] = BRIDGE
@@ -54,7 +100,10 @@ def materialize(out, instance, tree, bridge_tree, pins, hardware=False, *, commi
     if hardware:
         plan["session_recording"] = {"on": instance, "marks": ["row-start", "row-end"], "per_row_files": True}
     shutil.copytree(src, out, ignore=shutil.ignore_patterns("__pycache__", "materialize.py", "rows.json"))
-    smash_segments(src, out, plan)
+    if stock_partials:
+        stock_partial_trial(out, plan)
+    else:
+        smash_segments(src, out, plan)
     for name in ("cloud.py", "save_support.py"):
         shutil.copyfile(src.with_name("hw-saves") / name, out / name)
     shutil.copyfile(src.with_name("tr-smoke") / "c_predicates.py", out / "c_predicates.py")
@@ -72,5 +121,7 @@ if __name__ == "__main__":
     cli.add_argument("--commit", default=SOURCE)
     cli.add_argument("--nro-sha256", default=TRAINING)
     cli.add_argument("--hardware", action="store_true")
+    cli.add_argument("--stock-partials", action="store_true")
+    cli.add_argument("--tile-tree", type=Path)
     cli.add_argument("--pins", required=True, type=Path)
     materialize(**vars(cli.parse_args()))
