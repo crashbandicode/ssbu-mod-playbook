@@ -112,8 +112,43 @@ class NumberedSaveTransactions(unittest.TestCase):
             with cloud.numbered_save(self.ctx, {}, None, prepare=lambda: late.write_bytes(b"foreign")):
                 self.fail("Unexpected Save")
         chord.assert_not_called()
-        self.assertFalse(self.intents.exists())
+        self.assertEqual(json.loads(self.intents.read_bytes()), {
+            name: {"boot": "first-boot", "row": "first", "was_absent": True}
+            for name in save_support.NUMBERED_COMPANIONS
+        })
         self.assertEqual(late.read_bytes(), b"foreign")
+
+    def test_cloud_refuses_an_inherited_companion_before_unbind_or_preparation(self):
+        companion = self.live / "save_states.json.bak"
+        companion.write_bytes(b"inherited")
+        self.checkout()
+        records = {"original": {"name": "Original"}}
+        prepare = Mock()
+        with (patch.object(cloud, "reserve"), patch.object(cloud, "index", return_value={"bound_save": "original"}),
+              patch.object(cloud, "numbered_target", return_value=("first-boot", 0, None)),
+              patch.object(save_support, "observed_file") as read,
+              patch.object(cloud, "binding") as bind, patch.object(cloud, "chord") as chord,
+              self.assertRaisesRegex(RuntimeError, r"inherited: save_states\.json\.bak")):
+            with cloud.numbered_save(self.ctx, records, "original", prepare=prepare):
+                self.fail("Unexpected Save")
+        read.assert_not_called()
+        bind.assert_not_called()
+        prepare.assert_not_called()
+        chord.assert_not_called()
+        self.assertFalse(self.intents.exists())
+
+    def test_numbered_save_rows_refuse_before_changing_their_settings_or_fighter(self):
+        for run in (cloud.run, controls.mirroring, controls.damage, controls.auto_load):
+            with (self.subTest(run=run.__name__), patch.object(cloud.native, "roles"),
+                  patch.object(cloud, "reserve_numbered", side_effect=RuntimeError("inherited temporary")),
+                  patch.object(controls, "reserve_numbered", side_effect=RuntimeError("inherited temporary")),
+                  patch.object(cloud.native, "taking") as take, patch.object(cloud.native, "restoring") as settings,
+                  patch.object(cloud.routes, "reach_training") as selection,
+                  self.assertRaisesRegex(RuntimeError, "inherited temporary")):
+                run(self.ctx)
+            take.assert_not_called()
+            settings.assert_not_called()
+            selection.assert_not_called()
 
     def test_aborted_numbered_save_archives_final_companions_and_restores_primary(self):
         original = self.checkout()
@@ -395,7 +430,8 @@ class StockSaves(unittest.TestCase):
             new_tmp, new_bak = b"new foreign temporary", b"new foreign backup"
 
             def prepare():
-                self.assertEqual(set(save_support.ledger(ctx, "parity-file-intents.json")), set(expected))
+                self.assertEqual(set(save_support.ledger(ctx, "parity-file-intents.json")),
+                                 set(expected + save_support.NUMBERED_COMPANIONS))
                 live.update({tmp: new_tmp, bak: new_bak})
 
             def read(_, path, **kw):
@@ -412,7 +448,8 @@ class StockSaves(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"already occupied: .*\.tmp, .*\.bak"):
                     with cloud.numbered_save(ctx, {}, None, prepare=prepare):
                         self.fail("Newly occupied Save transaction paths reached dispatch")
-            self.assertEqual([call.args[1] for call in observed.call_args_list], list(expected) * 2)
+            self.assertEqual([call.args[1] for call in observed.call_args_list],
+                             list(expected + save_support.NUMBERED_COMPANIONS + expected))
             self.assertEqual([call.args for call in protect.call_args_list], [
                 (root, tmp, hashlib.sha256(new_tmp).hexdigest()),
                 (root, bak, hashlib.sha256(new_bak).hexdigest()),

@@ -36,6 +36,7 @@ def create_numbered(ctx, old):
     target = numbered_target(ctx, chords=True)
     boot = target[0]
     if old:
+        reserve_numbered(ctx, boot=boot)
         set_binding(ctx, records, old, False)
     if index_state(ctx).get("bound_save"):
         raise RuntimeError("A Save is still bound; the Save chord would overwrite it")
@@ -87,6 +88,7 @@ def prepare(ctx):
     # After creating the bound scratch Save, all original Saves will show Bind Off.
     if old and set(saves(ctx)) != {old}:
         raise RuntimeError("Cannot identify the original Save for later rebinding")
+    reserve_numbered(ctx, boot=numbered_target(ctx, chords=True)[0])
     originals = {"options":{k:settings[k] for k in SAVE_OPTIONS}, "bound_save":old,
                  "settings_before_sha256":hashlib.sha256(raw).hexdigest()}
     # Persist original values before the first setting change. Terminal checkout retains the byte-exact originals.

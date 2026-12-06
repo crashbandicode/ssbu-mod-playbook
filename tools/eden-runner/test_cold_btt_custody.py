@@ -47,6 +47,24 @@ class ColdBttCustody(unittest.TestCase):
             switch.assert_not_called()
             self.flow.io.reserve.assert_not_called()
 
+    def test_setter_refuses_a_numbered_companion_before_placement_choice_and_unbind(self):
+        self.flow.cloud.numbered_target.return_value = ("current", 2, None)
+        self.flow.io.reserve_numbered.side_effect = RuntimeError("inherited: save_states.json.tmp")
+        menu = {cold_btt.KEY: [1, 0], "save_state_enable": [1, 0], "save_state_mirroring": [1, 0, 0],
+                "save_state_save": [int(i in (6, 9)) for i in range(16)]}
+        with (patch.object(cold_btt, "idle_training"), patch.object(cold_btt, "boot", return_value="current"),
+              patch.object(cold_btt, "ColdSaves", return_value=self.flow),
+              patch.object(cold_btt.routes, "_current_settings", return_value={"menu": menu}),
+              patch.object(cold_btt.common, "place_editor") as place,
+              patch.object(cold_btt, "first_choice") as choice, patch.object(self.flow, "switch") as switch,
+              self.assertRaisesRegex(RuntimeError, r"inherited: save_states\.json\.tmp")):
+            cold_btt.set_course(self.ctx, "layouts/layout-1-battlefield.json", "save-1", "save-2")
+        self.flow.io.reserve_numbered.assert_called_once_with(self.ctx, boot="current")
+        self.flow.io.reserve.assert_not_called()
+        place.assert_not_called()
+        choice.assert_not_called()
+        switch.assert_not_called()
+
     def test_native_save_allocator_matches_native_names_and_backup_id_collisions(self):
         docs = {"custom": {"name": "Save 1"}, "lower": {"name": "save 2"}}
         occupied = {"saves/save-2.json", "saves/save-2-2.json.bak"}

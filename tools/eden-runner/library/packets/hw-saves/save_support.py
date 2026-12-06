@@ -17,6 +17,14 @@ NUMBERED_PATH = "save_states.json"
 NUMBERED_COMPANIONS = (NUMBERED_PATH + ".tmp", NUMBERED_PATH + ".bak")
 
 
+def native_boot(ctx, cap=6):
+    io = routes.BridgePickerIO(ctx)
+    try:
+        return io.read("ssbu.ui", cap).block["boot"]
+    finally:
+        io.cursor.close()
+
+
 def observed_file(ctx, name, allow_absent=False, *, expected_boot=None, until=None):
     def cap():
         remaining = 6 if until is None else until - time.monotonic()
@@ -25,11 +33,7 @@ def observed_file(ctx, name, allow_absent=False, *, expected_boot=None, until=No
         return min(6, remaining)
 
     log = routes.instance_path(ctx, "bridge_log")
-    io = routes.BridgePickerIO(ctx)
-    try:
-        boot = io.read("ssbu.ui", cap()).block["boot"]
-    finally:
-        io.cursor.close()
+    boot = native_boot(ctx, cap())
     if expected_boot is not None and boot != expected_boot:
         raise RuntimeError(f"Training boot changed before reading {name}")
     obs = Observations(log.parent, boot, cap=cap())
@@ -98,11 +102,13 @@ def reserve(ctx, name, *, transaction_files=False):
         atomic_json(session_path(ctx, "parity-file-intents.json"), reserved)
 
 
-def reserve_numbered(ctx, *, boot):
+def reserve_numbered(ctx, *, boot=None):
     """Prove both root transaction paths empty before each numbered Save write."""
     original, directories = admitted_paths(ctx)
     occupied = {path.casefold() for path in original | directories}
     reserved = ledger(ctx, "parity-file-intents.json")
+    if boot is None:
+        boot = native_boot(ctx)
     for path in NUMBERED_COMPANIONS:
         if path in occupied:
             raise RuntimeError("Numbered Save transaction path is inherited: " + path)

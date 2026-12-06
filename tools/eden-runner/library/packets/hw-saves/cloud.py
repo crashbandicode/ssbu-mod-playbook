@@ -257,6 +257,16 @@ def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, a
     require(index(ctx).get("bound_save") == original, "a numbered Save is still bound or the original binding changed")
     target = numbered_target(ctx, chords=True)
     boot = target[0]
+    if original is not None:
+        require(original in records, "original binding is not in the admitted Save catalog")
+        names = [" ".join(doc["name"].casefold().split()) for doc in records.values()]
+        names.append("save " + scratch.split("-")[1])
+        original_label = " ".join(records[original]["name"].casefold().split())
+        require(original_label and names.count(original_label) == 1,
+                "Cannot identify the original Save for later rebinding")
+    needs_preparation = original is not None or prepare is not None
+    if needs_preparation:
+        reserve_numbered(ctx, boot=boot)
     unbind_attempted = save_attempted = binding_wait_started = binding_observed = False
     crumb = None
 
@@ -270,19 +280,13 @@ def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, a
 
     try:
         if original is not None:
-            require(original in records, "original binding is not in the admitted Save catalog")
-            names = [" ".join(doc["name"].casefold().split()) for doc in records.values()]
-            names.append("save " + scratch.split("-")[1])
-            original_label = " ".join(records[original]["name"].casefold().split())
-            require(original_label and names.count(original_label) == 1,
-                    "Cannot identify the original Save for later rebinding")
             unbind_attempted = True
             binding(ctx, records, original, False, boot=boot, remember=remember)
         if prepare is not None:
             prepare()
-        if original is not None or prepare is not None:
+        if needs_preparation:
             reserve(ctx, path, transaction_files=True)
-        require(numbered_target(ctx, chords=True) == target, "Numbered Save target changed before dispatch")
+            require(numbered_target(ctx, chords=True) == target, "Numbered Save target changed before dispatch")
         reserve_numbered(ctx, boot=boot)
         require(index(ctx, expected_boot=boot).get("bound_save") is None, "a numbered Save is still bound")
         ctx.check_stop()
@@ -390,6 +394,7 @@ def chord(ctx, direction, *, before_direction=None):
 def run(ctx):
     pair = native.P1_CPU
     native.roles(ctx,pair=pair)
+    reserve_numbered(ctx)
     docs = saves(ctx)
     original_binding = index(ctx).get("bound_save")
     with native.taking(ctx,"cloud-limit-on-load",420) as (proof,cue):

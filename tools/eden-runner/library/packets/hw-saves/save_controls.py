@@ -11,7 +11,7 @@ import cloud
 import native
 import routes
 from predicates import require
-from save_support import near_pose
+from save_support import near_pose, reserve_numbered
 
 MIRROR = ("None", "Alternate", "Random")
 DAMAGE = ("Default", "Save State", "Random Value")
@@ -66,6 +66,7 @@ def load_pair(ctx, expected):
 
 
 def mirroring(ctx):
+    reserve_numbered(ctx)
     with native.taking(ctx, "numbered-save-mirror", 240) as (proof, cue), native.restoring(ctx, proof) as set_value:
         set_value("save_state_enable", (0,), "toggle", "saves")
         set_value("save_state_mirroring", (0,), "list", "saves", MIRROR)
@@ -132,6 +133,7 @@ def jab(ctx):
 
 
 def damage(ctx):
+    reserve_numbered(ctx)
     with native.taking(ctx, "numbered-save-cpu-damage", 420) as (proof, cue), native.restoring(ctx, proof) as set_value:
         set_value("save_state_enable", (0,), "toggle", "saves")
         set_value("save_state_mirroring", (0,), "list", "saves", MIRROR)
@@ -260,6 +262,7 @@ def walk_off(ctx):
 
 
 def auto_load(ctx):
+    reserve_numbered(ctx)
     with native.taking(ctx,"ko-with-and-without-bound-save",240) as (proof,cue), native.restoring(ctx,proof) as set_value:
         set_value("save_state_enable",(0,),"toggle","saves")
         set_value("save_state_autoload",(0,),"toggle","saves")

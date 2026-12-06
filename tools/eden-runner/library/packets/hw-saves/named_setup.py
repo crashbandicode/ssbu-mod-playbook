@@ -296,8 +296,8 @@ def run(ctx):
             "named Setup requires idle stock spawn with both fighters at zero damage")
     inventory = setup_files(ctx)
     old_binding = binding(ctx)
+    reserve_numbered(ctx, boot=numbered_target(ctx)[0])
     if old_binding is not None:
-        numbered_target(ctx)
         bound_file = f"saves/{old_binding}.json"
         admitted = ledger(ctx, "parity-session.json")["file_inventory"]
         owned = ledger(ctx, "parity-owned-files.json")

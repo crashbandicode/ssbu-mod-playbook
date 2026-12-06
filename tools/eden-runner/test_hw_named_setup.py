@@ -191,6 +191,25 @@ class NamedSetupTests(unittest.TestCase):
         self.assertEqual([call.args[-1] for call in pad.call_args_list], ["a", "a"])
         close.assert_not_called()
 
+    def test_setup_run_refuses_companions_before_settings_or_binding_for_both_paths(self):
+        ctx = Mock()
+        for old in (None, "save-1"):
+            with (self.subTest(bound=old), patch.object(subject, "idle"),
+                  patch.object(subject.native, "roles", return_value=[{"status": 0, "situation": 0, "dmg": 0}]),
+                  patch.object(subject, "setup_files", return_value={}),
+                  patch.object(subject, "binding", return_value=old),
+                  patch.object(subject, "numbered_target", return_value=("boot", 0, None)),
+                  patch.object(subject, "reserve_numbered", side_effect=RuntimeError("inherited backup")) as reserve,
+                  patch.object(subject.native, "restoring") as settings,
+                  patch.object(subject, "binding_control") as binding,
+                  patch.object(subject, "pad") as pad,
+                  self.assertRaisesRegex(RuntimeError, "inherited backup")):
+                subject.run(ctx)
+            reserve.assert_called_once_with(ctx, boot="boot")
+            settings.assert_not_called()
+            binding.assert_not_called()
+            pad.assert_not_called()
+
     def test_bound_save_is_used_without_creating_or_changing_any_binding(self):
         ctx, set_value = Mock(), Mock()
         with (patch.object(subject, "saves") as read, patch.object(subject, "numbered_save") as allocate):

@@ -54,6 +54,7 @@ class SessionGatePacketTests(unittest.TestCase):
                 patch.object(fixture, "observed_file", return_value=None), \
                 patch.object(fixture, "saves", return_value=records), patch.object(fixture, "reserve") as reserve, \
                 patch.object(fixture, "numbered_target", return_value=("boot", 0, None)), \
+                patch.object(fixture, "reserve_numbered"), \
                 patch.object(fixture, "set_binding") as change, patch.object(fixture, "index_state",
                     return_value={"bound_save":"save-1"}), patch.object(fixture.routes, "play") as chord:
             with self.assertRaisesRegex(RuntimeError, "still bound"):
@@ -72,6 +73,21 @@ class SessionGatePacketTests(unittest.TestCase):
                     fixture.create_numbered(Mock(), None)
                 reserve.assert_not_called()
                 pad.assert_not_called()
+
+    def test_direct_session_save_refuses_an_inherited_companion_before_unbinding(self):
+        ctx = Mock()
+        records = {"save-1": {"name": "Save 1"}}
+        with (patch.object(fixture, "ledger", return_value={"file_inventory": {}}),
+              patch.object(fixture, "observed_file", return_value=None),
+              patch.object(fixture, "saves", return_value=records), patch.object(fixture, "reserve"),
+              patch.object(fixture, "numbered_target", return_value=("boot", 0, None)),
+              patch.object(fixture, "reserve_numbered", side_effect=RuntimeError("inherited backup")) as reserve,
+              patch.object(fixture, "set_binding") as bind, patch.object(fixture.routes, "play") as chord,
+              self.assertRaisesRegex(RuntimeError, "inherited backup")):
+            fixture.create_numbered(ctx, "save-1")
+        reserve.assert_called_once_with(ctx, boot="boot")
+        bind.assert_not_called()
+        chord.assert_not_called()
 
     def test_late_root_sidecar_blocks_the_direct_session_save_writer(self):
         ctx = Mock()
@@ -129,11 +145,14 @@ class SessionGatePacketTests(unittest.TestCase):
             with patch.object(fixture, "prepare_before_save", side_effect=lambda _: steps.append("notice")), patch.object(fixture, "training"), patch.object(fixture, "saves", return_value={"save-1": {}}), patch.object(fixture, "options"), \
                     patch.object(fixture.routes, "_fetch_settings", return_value=json.dumps({"menu": fixture.SAVE_OPTIONS}).encode()), \
                     patch.object(fixture, "index_state", return_value={"bound_save":"save-1"}), \
+                    patch.object(fixture, "numbered_target", return_value=("boot-1", 0, None)), \
+                    patch.object(fixture, "reserve_numbered", side_effect=lambda *a, **kw: steps.append("companions")) as reserve, \
                     patch.object(fixture, "create_numbered", side_effect=lambda *_: steps.append("save") or created) as create, \
                     patch.object(fixture, "observe", return_value=Mock(clock=("boot-1",1,2))):
                 self.assertEqual(fixture.prepare(ctx), expected)
             create.assert_called_once_with(ctx, "save-1")
-            self.assertEqual(steps, ["notice", "save"])
+            reserve.assert_called_once_with(ctx, boot="boot-1")
+            self.assertEqual(steps, ["companions", "notice", "save"])
             self.assertEqual(json.loads((Path(directory)/"ko-native-save.json").read_bytes()), expected)
             self.assertEqual(json.loads((Path(directory)/"prepared-save.json").read_bytes())["bound_save"], "save-1")
 
@@ -187,6 +206,24 @@ class SessionGatePacketTests(unittest.TestCase):
                 fixture.prepare(Mock())
             options.assert_not_called()
             create.assert_not_called()
+
+    def test_prepare_refuses_companions_before_notice_and_settings(self):
+        ctx = Mock()
+        with (patch.object(fixture, "training"),
+              patch.object(fixture.routes, "_fetch_settings",
+                           return_value=json.dumps({"menu": fixture.SAVE_OPTIONS}).encode()),
+              patch.object(fixture, "index_state", return_value={}),
+              patch.object(fixture, "numbered_target", return_value=("boot", 0, None)),
+              patch.object(fixture, "reserve_numbered", side_effect=RuntimeError("inherited backup")) as reserve,
+              patch.object(fixture, "prepare_before_save") as notice, patch.object(fixture, "options") as options,
+              patch.object(fixture, "create_numbered") as create, patch.object(fixture, "save") as journal,
+              self.assertRaisesRegex(RuntimeError, "inherited backup")):
+            fixture.prepare(ctx)
+        reserve.assert_called_once_with(ctx, boot="boot")
+        notice.assert_not_called()
+        options.assert_not_called()
+        create.assert_not_called()
+        journal.assert_not_called()
 
     def test_restore_refuses_foreign_binding_before_any_pad(self):
         ctx = Mock()

@@ -336,6 +336,15 @@ def take(ctx, name, data, *, cap=180, sample_game=False):
 def start(ctx, resume=False, fixture_save=True):
     """Use admitted physical Title/Main or an owned muted Eden frontend."""
     pins = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
+
+    def reserve_fixture_save(ctx):
+        from save_support import reserve_numbered
+        reserve_numbered(ctx)
+
+    def preflight_main(ctx):
+        reserve_fixture_save(ctx)
+        routes.record_parity_main(ctx)
+
     if resume:
         if routes.on_switch(ctx) or not ctx.runner.plan.get("native_settings_only"):
             raise RuntimeError("Only the owned, already-admitted Eden packet can resume Training")
@@ -355,12 +364,15 @@ def start(ctx, resume=False, fixture_save=True):
             raise RuntimeError(f"Unexpected native Training stage or fighters: {native}")
         entry = {"bridge":ready,"main":main,"route":{"same_boot_training_recovery":True},
                  "fighters":fighters,"stage":native["stage"]}
+        if fixture_save:
+            reserve_fixture_save(ctx)
     else:
         room_setup = None
         if any(row["id"] == "solo-room-motion" for row in ctx.runner.plan.get("rows", [])):
             from smoke_room import boot_network
             room_setup = boot_network
-        entry = routes.parity_training(ctx, room_setup=room_setup, packet_dir=Path(__file__).parent)
+        entry = routes.parity_training(ctx, room_setup=room_setup, packet_dir=Path(__file__).parent,
+                                       after_main=preflight_main if fixture_save else None)
     opts = {**editor.QUIET, "practice_cpu":[1,0], "btt_start_save":[1,0],
             "input_record":[int(i in (7,9)) for i in range(16)],
             "recording_popup":[int(i in (7,11)) for i in range(16)]}

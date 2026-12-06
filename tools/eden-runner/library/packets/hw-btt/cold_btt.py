@@ -436,6 +436,7 @@ def set_course(ctx, layout_path, save_id, control_id):
     target_a = numbered_target(ctx, flow.cloud)
     if target_a[0] != flow.boot:
         raise RuntimeError("Cold BTT numbered admission is from another boot")
+    flow.io.reserve_numbered(ctx, boot=flow.boot)
     occupied = flow.present | flow.catalog.keys()
     first, first_label = next_save(flow.records, occupied)
     second, second_label = next_save(flow.records | {first: {"name": first_label}}, occupied | {save_path(first)})

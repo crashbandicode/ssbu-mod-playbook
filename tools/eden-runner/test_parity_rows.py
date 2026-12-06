@@ -115,6 +115,26 @@ class ParityRows(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'admission'):
                 smoke_common.start(self.ctx)
 
+    def test_warp_companion_preflight_on_main_precedes_fighter_selection_and_settings(self):
+        self.ctx.runner.plan = {}
+        reserve = Mock(side_effect=RuntimeError("occupied: save_states.json.bak"))
+        picked = Mock()
+
+        def train(ctx, *, after_main, **kwargs):
+            after_main(ctx)
+            picked()
+
+        with (patch.dict(sys.modules, {"save_support": SimpleNamespace(reserve_numbered=reserve)}),
+              patch.object(smoke_common.routes, "parity_training", side_effect=train),
+              patch.object(smoke_common, "configure_settings") as settings,
+              patch.object(smoke_common, "fixture_warp") as warp,
+              self.assertRaisesRegex(RuntimeError, r"occupied: save_states\.json\.bak")):
+            smoke_common.start(self.ctx)
+        reserve.assert_called_once_with(self.ctx)
+        picked.assert_not_called()
+        settings.assert_not_called()
+        warp.assert_not_called()
+
     def test_failed_media_refuses_gameplay_pass(self):
         @contextmanager
         def take(ctx,name,**kwargs):
