@@ -180,5 +180,8 @@ def cycle_warmup(ctx):
         for key in ("cycle_preload_ready_fighters", "cycle_preload_sources", "cycle_preload_slots"):
             preload.loading_choice(ctx, key, initial[key].index(1))
         roster.swapping(ctx, initial["trio_practice"][0] == 1)
-        roster.evidence_end(ctx, baseline, result)
-    return routes._save(ctx, _NAME, result)
+        try:
+            roster.evidence_end(ctx, baseline, result)
+        finally:
+            routes._save(ctx, _NAME, result)
+    return result
