@@ -394,8 +394,58 @@ def start(ctx, resume=False, fixture_save=True):
     return save(ctx,"parity-training",{**entry,"settings":opts,"warp":warp,"placement_settings":labelled,"warm":warm})
 
 
+def empty_numbered_slot(settings, original):
+    bits = settings.get("save_state_slot")
+    if (not isinstance(bits, list) or len(bits) != 5
+            or any(type(bit) is not int or bit not in (0, 1) for bit in bits) or sum(bits) != 1):
+        raise RuntimeError("The native numbered Save slot is not identified")
+    for key, buttons in (("save_state_save", {6, 9}), ("save_state_load", {6, 8})):
+        if settings.get(key) != [int(i in buttons) for i in range(16)]:
+            raise RuntimeError(f"Unexpected native chord binding for {key}")
+    slot = bits.index(1)
+    if original is not None:
+        document = json.loads(original)
+        for role in ("player", "cpu"):
+            slots = document.get(role)
+            if (not isinstance(slots, list) or len(slots) != 5
+                    or not isinstance(slots[slot], dict) or slots[slot].get("fighter_kind") != -1):
+                raise RuntimeError(f"Numbered Save slot {slot + 1} is occupied or unconfirmed for {role}")
+    return slot
+
+
+def named_fixture_save(ctx, observed_file, ledger):
+    session = course_io.session(ctx)
+    original = session["save_inventory"]
+    if any(path.startswith("saves/") and path.endswith(".json.bak") and path[:-4] not in original
+           for path in session["file_inventory"]):
+        raise RuntimeError("An inherited named Save has an unresolved backup")
+    retained = {path: digest for path, digest in ledger(ctx, "parity-owned-files.json").items()
+                if path.startswith("saves/")}
+    if not isinstance(original, dict) or original.keys() & retained.keys():
+        raise RuntimeError("The original and owned named Save inventories overlap")
+    paths = original | retained
+    names = set()
+    for path, expected in paths.items():
+        raw = observed_file(ctx, path)
+        if course_io.digest(raw) != expected:
+            raise RuntimeError(f"Named Save differs from its inventory: {path}")
+        names.add(json.loads(raw)["name"])
+    number = 1
+    while f"Save {number}" in names:
+        number += 1
+    stem = f"saves/save-{number}"
+    target = stem + ".json"
+    suffix = 2
+    while target in paths:
+        target = f"{stem}-{suffix}.json"
+        suffix += 1
+    return target
+
+
 def fixture_warp(ctx):
     """Save both observed bodies with the bound TR chord, move P1 and load that slot."""
+    from save_support import claim, ledger, observed_file, reserve
+
     def bodies():
         state = routes.native_state(ctx, fresh=("scene",), cap=6)
         if state.get("stage") != 0 or state.get("scene", {}).get("class") != "training":
@@ -403,7 +453,23 @@ def fixture_warp(ctx):
         pair = routes._switch_hw().fighters_now(routes.instance_path(ctx, "bridge_log").parent)
         return [pair[i] for i in (0, 1)]
 
+    def bound_save():
+        index = observed_file(ctx, "recording-index.json", allow_absent=True)
+        return json.loads(index).get("bound_save") if index is not None else None
+
     before = bodies()
+    original = observed_file(ctx, "save_states.json", allow_absent=True)
+    settings = routes._current_settings(ctx, 8)["menu"]
+    slot = empty_numbered_slot(settings, original)
+    if bound_save() is not None:
+        raise RuntimeError("The native Save chord would overwrite an existing named binding")
+    target = named_fixture_save(ctx, observed_file, ledger)
+    reserve(ctx, target, transaction_files=True)
+    native_owner(ctx, "native")
+    if (bound_save() is not None
+            or observed_file(ctx, "save_states.json", allow_absent=True) != original
+            or empty_numbered_slot(routes._current_settings(ctx, 8)["menu"], original) != slot):
+        raise RuntimeError("The verified Save targets changed before dispatch")
     log = routes.instance_path(ctx,"bridge_log")
     cursor = routes.LogCursor(log,hold=False)
     try:
@@ -411,15 +477,26 @@ def fixture_warp(ctx):
         saved = routes._wait_bridge_lines(ctx,cursor,time.monotonic()+8,
             lambda line: re.search(r"\[TrainingRooms\] state saved slot=([1-5]) entry=[01] \(file queued\)", line),
             "TR Save completion")
-        slot = int(saved[1])-1
+        if int(saved[1]) != slot + 1:
+            raise RuntimeError("Save acknowledgement named a different numbered slot")
         until = time.monotonic()+8
+        target_id = Path(target).stem
         while time.monotonic() < until:
-            raw = course_io.file_bytes(ctx,"save_states.json",missing_ok=True)
-            if raw is not None:
+            ctx.check_stop()
+            raw = observed_file(ctx, "save_states.json", allow_absent=True)
+            binding = bound_save()
+            if binding not in (None, target_id):
+                raise RuntimeError("Save bound an unexpected named file")
+            if raw is not None and binding == target_id:
                 slots = json.loads(raw)
                 pair = [slots[role][slot] for role in ("player","cpu")]
                 if all(record["fighter_kind"] == body["kind"]
                        and same_pose(record,body) for record,body in zip(pair,before,strict=True)):
+                    named = observed_file(ctx, target)
+                    named_pair = [json.loads(named)[role] for role in ("player", "cpu")]
+                    if named_pair != pair:
+                        raise RuntimeError("Named and numbered Save payloads disagree")
+                    named_sha = claim(ctx, target, named)
                     break
             time.sleep(.1)
         else:
@@ -428,6 +505,10 @@ def fixture_warp(ctx):
         moved = bodies()
         if same_pose(moved[0],before[0]):
             raise RuntimeError("P1 stayed at the pre-load position")
+        native_owner(ctx, "native")
+        if (observed_file(ctx, "save_states.json") != raw or observed_file(ctx, target) != named
+                or bound_save() != target_id):
+            raise RuntimeError("The scratch Save binding or its paired file bytes changed before Load")
         cursor.mark()
         routes.play(ctx,"tr-load")
         placed = {}
@@ -445,6 +526,7 @@ def fixture_warp(ctx):
             if all(a["kind"] == b["kind"] and same_pose(a,b)
                    for a,b in zip(actual,before,strict=True)):
                 return {"saved":before,"slot":slot+1,"file_sha256":course_io.digest(raw),
+                        "named_save":{"id":target_id,"path":target,"sha256":named_sha},
                         "slot_pose":pair,"moved":moved,"placed":placed,"loaded":actual}
             time.sleep(.1)
         raise RuntimeError(f"TR Load did not restore the observed body positions: {before}, {actual}")
