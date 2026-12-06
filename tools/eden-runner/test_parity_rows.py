@@ -31,7 +31,7 @@ class ParityRows(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
         self.ctx = SimpleNamespace(on="sw",row_dir=root,
-            runner=SimpleNamespace(out=root/"out",instances={"sw":{"hardware":True,"socket":"usb:///dev/test-pad"}}),
+            runner=SimpleNamespace(out=root/"out", session_checks=SimpleNamespace(directory=root), instances={"sw":{"hardware":True,"socket":"usb:///dev/test-pad"}}),
             check_stop=lambda:None)
         self.ctx.instance = self.ctx.runner.instances["sw"]
 
@@ -230,7 +230,17 @@ class ParityRows(unittest.TestCase):
     def test_native_warp_matches_saved_slot_and_both_fighter_receipts(self):
         bodies = [{"kind":8,"x":-40.0,"y":0.0103,"lr":1},{"kind":2,"x":40.0,"y":0.0103,"lr":-1}]
         moved = [{**bodies[0],"x":-37.5},bodies[1]]
-        raw = json.dumps({role:[{**b,"fighter_kind":b["kind"]}] for role,b in zip(("player","cpu"),bodies)}).encode()
+        roles = {role: {**b, "fighter_kind": b["kind"]} for role, b in zip(("player", "cpu"), bodies)}
+        raw = json.dumps({role: [state] for role, state in roles.items()}).encode()
+        named = json.dumps({"name": "Save 1", **roles}).encode()
+        target = "saves/save-1.json"
+        binding = b'{"bound_save":"save-1"}'
+        replies = {"save_states.json": iter((None, None, raw, raw)),
+                   "recording-index.json": iter((None, None, binding, binding)),
+                   target: iter((named, named))}
+        save_support = SimpleNamespace(observed_file=lambda ctx, name, **kw: next(replies[name]),
+                                       reserve=Mock(), claim=Mock(return_value=course_io.digest(named)),
+                                       ledger=Mock(return_value={}))
         def wait(ctx,cursor,until,read,label):
             if label=="TR Save completion":
                 return read("[TrainingRooms] state saved slot=1 entry=1 (file queued)")
@@ -239,16 +249,91 @@ class ParityRows(unittest.TestCase):
             self.assertEqual(len(result),2)
             return result
         self.ctx.stick=Mock()
-        with patch.object(smoke_common.routes,"native_state",return_value={"stage":0,"scene":{"class":"training"}}), \
+        with patch.dict(sys.modules, {"save_support": save_support}), \
+             patch.object(smoke_common.course_io, "session", return_value={"save_inventory": {}, "file_inventory": {}}), \
+             patch.object(smoke_common.routes, "_current_settings", return_value={"menu": self.fixture_chords()}), \
+             patch.object(smoke_common, "native_owner"), \
+             patch.object(smoke_common.routes,"native_state",return_value={"stage":0,"scene":{"class":"training"}}), \
              patch.object(smoke_common.routes,"_switch_hw",return_value=Mock(fighters_now=Mock(side_effect=[dict(enumerate(pair)) for pair in (bodies,moved,bodies)]))), \
              patch.object(smoke_common.routes,"instance_path",return_value=self.ctx.row_dir/"bridge.log"), \
              patch.object(smoke_common.routes,"_wait_bridge_lines",wait), \
-             patch.object(smoke_common.course_io,"file_bytes",return_value=raw), \
              patch.object(smoke_common.routes,"play") as play:
+            play.side_effect = lambda ctx, macro: save_support.reserve.assert_called_once_with(ctx, target, transaction_files=True)
             receipt = smoke_common.fixture_warp(self.ctx)
         self.assertEqual([c.args[1] for c in play.call_args_list],["tr-save","tr-load"])
         self.assertEqual(receipt["loaded"],bodies)
         self.assertEqual(receipt["file_sha256"],course_io.digest(raw))
+        self.assertEqual(receipt["named_save"], {"id":"save-1", "path": target, "sha256": course_io.digest(named)})
+        save_support.claim.assert_called_once_with(self.ctx, target, named)
+
+    @staticmethod
+    def fixture_chords():
+        return {"save_state_slot": [1, 0, 0, 0, 0],
+                "save_state_save": [int(i in (6, 9)) for i in range(16)],
+                "save_state_load": [int(i in (6, 8)) for i in range(16)]}
+
+    def test_native_warp_refuses_inherited_numbered_or_named_save_before_any_chord(self):
+        occupied = json.dumps({role: [{"fighter_kind": 8}] + [{"fighter_kind": -1}] * 4
+                               for role in ("player", "cpu")}).encode()
+        for data, explanation in (({"save_states.json": occupied}, "slot 1 is occupied"),
+                                  ({"recording-index.json": b'{"bound_save":"inherited"}'}, "existing named binding")):
+            with self.subTest(explanation=explanation):
+                support = SimpleNamespace(observed_file=lambda ctx, name, **kw: data.get(name),
+                                          reserve=Mock(), claim=Mock(), ledger=Mock())
+                with patch.dict(sys.modules, {"save_support": support}), \
+                     patch.object(smoke_common.routes, "_current_settings", return_value={"menu": self.fixture_chords()}), \
+                     patch.object(smoke_common.routes, "native_state", return_value={"stage": 0, "scene": {"class": "training"}}), \
+                     patch.object(smoke_common.routes, "_switch_hw", return_value=Mock(fighters_now=Mock(return_value={0: {}, 1: {}}))), \
+                     patch.object(smoke_common.routes, "instance_path", return_value=self.ctx.row_dir / "bridge.log"), \
+                     patch.object(smoke_common.routes, "play") as play:
+                    with self.assertRaisesRegex(RuntimeError, explanation):
+                        smoke_common.fixture_warp(self.ctx)
+                play.assert_not_called()
+                support.reserve.assert_not_called()
+
+    def test_numbered_save_refuses_a_new_binding_after_reservation(self):
+        bindings = iter((None, b'{"bound_save":"foreign"}'))
+        support = SimpleNamespace(
+            observed_file=lambda _, path, **kw: next(bindings) if path == "recording-index.json" else None,
+            reserve=Mock(), claim=Mock(), ledger=Mock(return_value={}))
+        with patch.dict(sys.modules, {"save_support": support}), \
+                patch.object(course_io, "session", return_value={"file_inventory": {}, "save_inventory": {}}), \
+                patch.object(smoke_common.routes, "_current_settings", return_value={"menu":self.fixture_chords()}), \
+                patch.object(smoke_common.routes, "native_state", return_value={"stage":0, "scene":{"class":"training"}}), \
+                patch.object(smoke_common.routes, "instance_path", return_value=self.ctx.row_dir/"bridge.log"), \
+                patch.object(smoke_common.routes, "_switch_hw", return_value=Mock(fighters_now=Mock(return_value={0:{},1:{}}))), \
+                patch.object(smoke_common, "native_owner"), patch.object(smoke_common.routes, "play") as play:
+            with self.assertRaisesRegex(RuntimeError, "changed before dispatch"):
+                smoke_common.fixture_warp(self.ctx)
+        support.reserve.assert_called_once_with(self.ctx, "saves/save-1.json", transaction_files=True)
+        play.assert_not_called()
+        support.claim.assert_not_called()
+
+    def test_named_fixture_reserves_in_the_admitted_checkout_and_preserves_foreign_sidecars(self):
+        import importlib.util
+        source = Path(smoke_common.__file__).resolve().parent.parent / "hw-saves" / "save_support.py"
+        spec = importlib.util.spec_from_file_location("fixture_save_support", source)
+        support = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(support)
+        admitted = self.ctx.runner.session_checks.directory / "first-boot"
+        admitted.mkdir()
+        self.ctx.runner.session_checks.directory = admitted
+        original = {"save_inventory": {}, "file_inventory": {}}
+        (admitted / "parity-session.json").write_text(json.dumps(original))
+        target = "saves/save-1.json"
+        self.assertEqual(course_io.session(self.ctx), original)
+        intent = admitted / "parity-file-intents.json"
+        with patch.object(support, "observed_file", side_effect=lambda _, path, **kw:
+                          b"foreign" if path == target + ".tmp" else None):
+            with self.assertRaisesRegex(RuntimeError, "occupied"):
+                support.reserve(self.ctx, target, transaction_files=True)
+        self.assertFalse(intent.exists())
+        with patch.object(support, "observed_file", return_value=None):
+            support.reserve(self.ctx, target, transaction_files=True)
+        entries = json.loads(intent.read_bytes())
+        self.assertEqual(set(entries), {target, target + ".tmp", target + ".bak"})
+        self.assertTrue(all(item == {"was_absent": True, "row": self.ctx.row_dir.name} for item in entries.values()))
+        self.assertFalse((admitted.parent / intent.name).exists())
 
     def test_layout_menu_orders_hot_five_then_remaining_names(self):
         docs={str(i):{"name":str(i),"used":10-i,"stage":0} for i in range(7)}

@@ -3282,7 +3282,7 @@ class Runner:
             raise RuntimeError(f'state: instance {on} has no bridge_log (bring it up with the bridge)')
         return Path(blog)
 
-    def _state_block(self, on, provider, cap, accept, ask_every=1.0):
+    def _state_block(self, on, provider, cap, accept, ask_every=1.0, *, with_clock=False):
         """Ask for fresh `state <provider>` blocks (the switch_hw spool, as for v2 reads) until one read after the
         request satisfies `accept(block)` -> (ok, why); returns (block, why) or raises with the last reason."""
         import state_gate
@@ -3299,7 +3299,7 @@ class Runner:
             with log.open('rb') as f:
                 f.seek(start)
                 text = f.read().decode(errors='replace')
-            for block in reversed(state_gate.blocks(text, provider)):
+            for block in reversed(state_gate.blocks(text, provider, with_clock=with_clock)):
                 ok, why = accept(block)
                 if ok:
                     return block, why
