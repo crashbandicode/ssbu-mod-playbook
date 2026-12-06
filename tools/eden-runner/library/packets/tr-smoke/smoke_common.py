@@ -184,10 +184,13 @@ def hold_stick(ctx, side, value, lease=9000):
 
 def native_owner(ctx, expected):
     io = routes.BridgePickerIO(ctx)
-    deadline = time.monotonic() + 8
-    view = routes._tr_current(io, deadline)
-    ui = routes._wait_training_owner(io, view, deadline, expected)
-    return {"menu": view.values, "ui": ui.values}
+    try:
+        deadline = time.monotonic() + 8
+        view = routes._tr_current(io, deadline)
+        ui = routes._wait_training_owner(io, view, deadline, expected)
+        return {"menu": view.values, "ui": ui.values, "boot": ui.block["boot"]}
+    finally:
+        io.cursor.close()
 
 
 def stick_across_menu(ctx, side, count):
@@ -334,6 +337,15 @@ def take(ctx, name, data, *, cap=180, sample_game=False, end_at_cap=False):
 def start(ctx, resume=False, fixture_save=True):
     """Use admitted physical Title/Main or an owned muted Eden frontend."""
     pins = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
+
+    def reserve_fixture_save(ctx):
+        from save_support import reserve_numbered
+        reserve_numbered(ctx)
+
+    def preflight_main(ctx):
+        reserve_fixture_save(ctx)
+        routes.record_parity_main(ctx)
+
     if resume:
         if routes.on_switch(ctx) or not ctx.runner.plan.get("native_settings_only"):
             raise RuntimeError("Only the owned, already-admitted Eden packet can resume Training")
@@ -353,12 +365,15 @@ def start(ctx, resume=False, fixture_save=True):
             raise RuntimeError(f"Unexpected native Training stage or fighters: {native}")
         entry = {"bridge":ready,"main":main,"route":{"same_boot_training_recovery":True},
                  "fighters":fighters,"stage":native["stage"]}
+        if fixture_save:
+            reserve_fixture_save(ctx)
     else:
         room_setup = None
         if any(row["id"] == "solo-room-motion" for row in ctx.runner.plan.get("rows", [])):
             from smoke_room import boot_network
             room_setup = boot_network
-        entry = routes.parity_training(ctx, room_setup=room_setup, packet_dir=Path(__file__).parent)
+        entry = routes.parity_training(ctx, room_setup=room_setup, packet_dir=Path(__file__).parent,
+                                       after_main=preflight_main if fixture_save else None)
     opts = {**editor.QUIET, "practice_cpu":[1,0], "btt_start_save":[1,0],
             "input_record":[int(i in (7,9)) for i in range(16)],
             "recording_popup":[int(i in (7,11)) for i in range(16)]}
@@ -446,7 +461,7 @@ def named_fixture_save(ctx, observed_file, ledger):
 
 def fixture_warp(ctx):
     """Save both observed bodies with the bound TR chord, move P1 and load that slot."""
-    from save_support import claim, ledger, observed_file, reserve
+    from save_support import claim, ledger, observed_file, reserve, reserve_numbered
 
     def bodies():
         state = routes.native_state(ctx, fresh=("scene",), cap=6)
@@ -456,25 +471,28 @@ def fixture_warp(ctx):
         return [pair[i] for i in (0, 1)]
 
     def bound_save():
-        index = observed_file(ctx, "recording-index.json", allow_absent=True)
+        index = observed_file(ctx, "recording-index.json", allow_absent=True, expected_boot=boot)
         return json.loads(index).get("bound_save") if index is not None else None
 
+    boot = native_owner(ctx, "native")["boot"]
     before = bodies()
-    original = observed_file(ctx, "save_states.json", allow_absent=True)
+    original = observed_file(ctx, "save_states.json", allow_absent=True, expected_boot=boot)
     settings = routes._current_settings(ctx, 8)["menu"]
     slot = empty_numbered_slot(settings, original)
     if bound_save() is not None:
         raise RuntimeError("The native Save chord would overwrite an existing named binding")
     target = named_fixture_save(ctx, observed_file, ledger)
     reserve(ctx, target, transaction_files=True)
-    native_owner(ctx, "native")
-    if (bound_save() is not None
-            or observed_file(ctx, "save_states.json", allow_absent=True) != original
+    if (observed_file(ctx, "save_states.json", allow_absent=True, expected_boot=boot) != original
             or empty_numbered_slot(routes._current_settings(ctx, 8)["menu"], original) != slot):
+        raise RuntimeError("The verified Save targets changed before dispatch")
+    reserve_numbered(ctx, boot=boot)
+    if native_owner(ctx, "native")["boot"] != boot or bound_save() is not None:
         raise RuntimeError("The verified Save targets changed before dispatch")
     log = routes.instance_path(ctx,"bridge_log")
     cursor = routes.LogCursor(log,hold=False)
     try:
+        ctx.check_stop()
         routes.play(ctx,"tr-save")
         saved = routes._wait_bridge_lines(ctx,cursor,time.monotonic()+8,
             lambda line: re.search(r"\[TrainingRooms\] state saved slot=([1-5]) entry=[01] \(file queued\)", line),
@@ -485,7 +503,7 @@ def fixture_warp(ctx):
         target_id = Path(target).stem
         while time.monotonic() < until:
             ctx.check_stop()
-            raw = observed_file(ctx, "save_states.json", allow_absent=True)
+            raw = observed_file(ctx, "save_states.json", allow_absent=True, expected_boot=boot)
             binding = bound_save()
             if binding not in (None, target_id):
                 raise RuntimeError("Save bound an unexpected named file")
@@ -494,7 +512,7 @@ def fixture_warp(ctx):
                 pair = [slots[role][slot] for role in ("player","cpu")]
                 if all(record["fighter_kind"] == body["kind"]
                        and same_pose(record,body) for record,body in zip(pair,before,strict=True)):
-                    named = observed_file(ctx, target)
+                    named = observed_file(ctx, target, expected_boot=boot)
                     named_pair = [json.loads(named)[role] for role in ("player", "cpu")]
                     if named_pair != pair:
                         raise RuntimeError("Named and numbered Save payloads disagree")
@@ -507,8 +525,9 @@ def fixture_warp(ctx):
         moved = bodies()
         if same_pose(moved[0],before[0]):
             raise RuntimeError("P1 stayed at the pre-load position")
-        native_owner(ctx, "native")
-        if (observed_file(ctx, "save_states.json") != raw or observed_file(ctx, target) != named
+        if (native_owner(ctx, "native")["boot"] != boot
+                or observed_file(ctx, "save_states.json", expected_boot=boot) != raw
+                or observed_file(ctx, target, expected_boot=boot) != named
                 or bound_save() != target_id):
             raise RuntimeError("The scratch Save binding or its paired file bytes changed before Load")
         cursor.mark()

@@ -167,9 +167,10 @@ def record_preferences(ctx, want_first, want_role):
 def record_close(ctx):
     for _ in range(5):
         seen = common.menu_state(ctx)
-        if seen["place.phase"] == "idle" and seen["place.popup"] == "0":
+        phase, popup = seen["place.phase"], seen["place.popup"]
+        if phase == "idle" and popup == "0":
             return seen
-        if seen["place.phase"] != "pages":
+        if phase != "pages" and (phase, popup) != ("idle", "1"):
             raise RuntimeError(f"Refuse to advance a Recording session: {seen}")
         routes.play(ctx, "tap-b1")
     return common.menu_state(ctx, open=0, **{"place.phase": "idle", "place.popup": 0})

@@ -16,6 +16,8 @@ For the cold course check, generate separate `--cold set` and `--cold read` mani
 
 For the physical session use `measure_after: [training]` in the console packet specification. Native gameplay Jab and Thunder require that boot’s observed Attack and Special bindings. Editor inputs use physical button labels. The placement setup adds no fighter save state. The settings-changing rows declare baseline restoration. New course files are checked against the preflight inventory and entered in the native course custody ledger before the console coordinator accepts the row.
 
+Qualify the native Layouts title and focused Load help using the [shared smoke procedure](../tr-smoke/README.md#qualify-the-native-layouts-load-focus). Use a `training` reference for the Battlefield and cold-reader rows, and a `lobby` reference for the solo Big Battlefield course. Cold handoff retains the verified primary digest. Both boots precheck the layout's temporary and backup paths and keep their reservations for terminal recovery if either write is interrupted.
+
 The open-side resting bound and the two one-way platform tips use the same observation rule. If the normal-axis/face checks pass, a harmless open-side or tangent residual within five binary32 steps or 0.00001 world units is kept with actual and expected values, signed difference, and step count. The 0.001 unit inward limit, exact contact plane, and anchor identity checks still apply directly.
 
 D03 pins a five-frame Plus+A macro. It records the raw simultaneous P1 word and later neutral; five or six observed guest frames qualify the held overlap, and one-frame Plus, B and A controls still require exactly one.

@@ -1,5 +1,6 @@
 
 """P1 warp, repeat and explicit stop use the same short, pad-authored take."""
+from contextlib import contextmanager
 import json
 import struct
 import threading
@@ -10,7 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import recording_batch as batch
-from hw_recordings import file_bytes, index, menu, pair, save, set_role, take, training
+from hw_recordings import index, menu, pair, recording_popup, save, set_role, take, training
+from recording_inputs import require_roster, restore_on_exit, training_epoch
 
 
 def same_f32(left, right):
@@ -21,19 +23,20 @@ def loop(ctx, role, count):
     previous = index(ctx)["loop"][role]
     if previous == count:
         return previous
-    ctx.play("record-popup")
-    initial_role = menu(ctx, **{"recording.popup.open": "1"})["recording.popup.role"]
-    try:
+    with training_epoch(ctx) as observe, recording_popup(ctx, observe):
         popup = set_role(ctx, role)
         if popup["list"].startswith("recording/popup/9/"):
             ctx.press("r", 88)
             popup = menu(ctx, **{"recording.popup.open":"1"})
         if popup["list"] == "recording/popup/8/0":
             ctx.press("right", 88)
-        menu(ctx, **{"recording.popup.open": "1", "list": "recording/popup/8/1"})
         visited = set()
         current = previous
         while current != count:
+            state = observe(popup=True)
+            if (state.get("recording.popup.open"), state.get("recording.popup.role"), state.get("list")) != (
+                    "1", role, "recording/popup/8/1"):
+                raise RuntimeError("Lost Recording Macros popup or target role before setting Loop")
             if current in visited:
                 raise RuntimeError(f"Loop did not reach {count} from {previous}")
             visited.add(current)
@@ -44,14 +47,28 @@ def loop(ctx, role, count):
                 current = index(ctx)["loop"][role]
                 if current == old and time.monotonic() >= end:
                     raise RuntimeError(f"{role} loop stayed at {current} after X")
-    finally:
-        set_role(ctx, initial_role)
-        ctx.press("b", 88)
-        menu(ctx, **{"recording.popup.open": "0"})
     return previous
 
 
+@contextmanager
+def temporary_loop(ctx, role, count):
+    with training_epoch(ctx) as observe:
+        observe()
+        original = index(ctx)["loop"][role]
+
+        def restore():
+            observe()
+            actual = index(ctx)["loop"][role]
+            if actual != original:
+                loop(ctx, role, original)
+
+        with restore_on_exit(restore, f"{role} Loop"):
+            loop(ctx, role, count)
+            yield
+
+
 def displaced(ctx, start):
+    require_roster(ctx, "Pikachu", "Link")
     ctx.play("quick-reset")
     end = time.monotonic() + 6
     while time.monotonic() < end:
@@ -109,15 +126,21 @@ def sample_play(ctx, start, cue, stop_at_move=False):
     return {"displaced": before, "samples": samples, "pressed_stop": stop_at_move}
 
 
+def load_owned_macro(ctx, identifier):
+    macro = json.loads(batch.owned_bytes(ctx, f"macros/{identifier}.json"))
+    start = json.loads(batch.owned_bytes(ctx, f"saves/{macro['start_save']}.json"))
+    return macro, start
+
+
 def replay(ctx):
     training(ctx)
     key = batch.load(ctx)["roles"]["player"]
-    if index(ctx)["active"]["player"] != key:
+    state = index(ctx)
+    if state["active"]["player"] != key:
         raise RuntimeError(f"Owned player fixture {key} is no longer selected")
-    recording = json.loads(file_bytes(ctx, f"macros/{key}.json"))
-    start = json.loads(file_bytes(ctx, "saves/" + recording["start_save"] + ".json"))
-    prior = loop(ctx, "player", 1)
-    try:
+    _, start = load_owned_macro(ctx, key)
+    require_roster(ctx, "Pikachu", "Link")
+    with restore_on_exit(lambda: batch.index_receipt(ctx, "recording-player-replay"), "Index receipt"), temporary_loop(ctx, "player", 1):
         with take(ctx, "player-replay", 85) as cue:
             once = sample_play(ctx, start, cue)
             cue("one-pass-complete", still=True)
@@ -142,6 +165,3 @@ def replay(ctx):
                 raise RuntimeError(f"No retained first-pass damage followed by a second hit: {damage}")
             cue("second-pass-complete")
         return save(ctx, "two-pass-samples", {"id": key, "first_pass_damage": single, "twice": twice})
-    finally:
-        loop(ctx, "player", prior)
-        batch.index_receipt(ctx, "recording-player-replay")

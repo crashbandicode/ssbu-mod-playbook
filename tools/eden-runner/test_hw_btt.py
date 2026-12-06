@@ -1,5 +1,6 @@
 """Fast checks for BTT packet ownership, exact anchors and pad-only settings."""
 from contextlib import nullcontext
+from copy import deepcopy
 import importlib.util
 import hashlib
 import json
@@ -442,24 +443,108 @@ class BttPacket(unittest.TestCase):
         self.assertIn("btt_effects.py:private_inventory",
                       [step["run"] for step in cold["rows"][-2]["steps"]])
 
-    def test_cold_check_rejects_different_start_binding_and_course_options(self):
+    @staticmethod
+    def cold_layout_fixture():
         path = "layouts/layout-1-battlefield.json"
+        red, purple = [-32.0, 32.01026], [-31.7, 52.01026]
+        red_tip, purple_tip = [-.25, red[1]], [2.25, purple[1]]
+        geometry = {"boot": "warm", "anchors": [red, purple], "strokes": [
+            {"start": red, "held": red_tip, "released": red_tip},
+            {"start": purple, "held": purple_tip, "released": purple_tip},
+        ]}
         saved = {"path": path, "layout": {"schema_version": 4, "stage": 0, "name": "Layout 1 · Battlefield",
-                 "targets": [[0, 3], [8, 3]], "purple": [1], "start_save": "save-1",
-                 "precision": {"selections": [{"key": {"kind": 8, "motion": 41277334910,
-                     "slot": 0, "ordinal": 1}}]}, "paths": [
-                     {"slot": 0, "via": [[1, 4]], "speed": 512, "back_and_forth": True},
-                     {"slot": 1, "via": [[9, 4]], "speed": 2048, "back_and_forth": False}]}}
-        cold_btt.check_layout(saved, path, "save-1")
+                 "targets": [red.copy(), purple.copy()], "purple": [1], "start_save": "save-1",
+                 "precision": {"selections": [{"number": 0, "key": {"kind": 8, "motion": 41277334910,
+                     "slot": 0, "part": 0, "line": 262685448891185, "ordinal": 1}}]}, "paths": [
+                     {"slot": 0, "via": [[-3, 320]], "speed": 512, "back_and_forth": True},
+                     {"slot": 1, "via": [[23, 520]], "speed": 2048, "back_and_forth": False}]}}
+        return path, saved, geometry
+
+    def test_cold_set_checks_exact_anchors_strokes_target_options_and_attack_key(self):
+        path, saved, geometry = self.cold_layout_fixture()
+        cold_btt.check_layout(saved, path, "save-1", geometry)
         with self.assertRaisesRegex(RuntimeError, "fixture"):
-            cold_btt.check_layout(saved, path, "save-2")
-        saved["layout"]["name"] = "Layout 2 · Battlefield"
-        with self.assertRaisesRegex(RuntimeError, "fixture"):
-            cold_btt.check_layout(saved, path, "save-1")
-        saved["layout"]["name"] = "Layout 1 · Battlefield"
-        saved["layout"]["paths"][1]["back_and_forth"] = True
-        with self.assertRaisesRegex(RuntimeError, "distinct"):
-            cold_btt.check_layout(saved, path, "save-1")
+            cold_btt.check_layout(saved, path, "save-2", geometry)
+        for change, error in (
+            (lambda d: d.update(name="Layout 2 · Battlefield"), "fixture"),
+            (lambda d: d.update(purple=[0]), "fixture"),
+            (lambda d: d["targets"][0].__setitem__(1, 30), "red and purple anchors"),
+            (lambda d: d["targets"][1].__setitem__(0, -30), "red and purple anchors"),
+            (lambda d: d["paths"][0]["via"].insert(0, [-5, 321]), "native-quantized strokes"),
+            (lambda d: d["paths"][1]["via"][0].__setitem__(0, 22), "native-quantized strokes"),
+            (lambda d: d["paths"][1].update(back_and_forth=True), "target options"),
+            (lambda d: d["precision"]["selections"][0]["key"].update(part=1), "Jab ATTACK key"),
+            (lambda d: d["precision"]["selections"][0]["key"].update(line=262685448891184), "Jab ATTACK key"),
+        ):
+            different = deepcopy(saved)
+            change(different["layout"])
+            with self.subTest(error=error, layout=different["layout"]), self.assertRaisesRegex(RuntimeError, error):
+                cold_btt.check_layout(different, path, "save-1", geometry)
+
+    def test_cold_set_witnesses_the_bounded_stroke_before_and_after_release(self):
+        path, saved, geometry = self.cold_layout_fixture()
+        red = geometry["strokes"][0]
+        anchor = cold_btt.one.represented_anchors([red["start"]])[0]
+        ctx = Mock()
+        transitions = []
+
+        def point(_ctx, reds, *, fields):
+            self.assertEqual(reds, 1)
+            self.assertEqual(fields, ("wizard.x", "wizard.y"))
+            name = ("start", "held", "released")[len(transitions)]
+            transitions.append(name)
+            return {"boot": "warm", "values": dict(zip(fields, map(str, red[name])))}
+
+        with (patch.object(cold_btt.editor, "steer") as move,
+              patch.object(cold_btt.editor, "hold_r", return_value=nullcontext()),
+              patch.object(cold_btt.editor, "placement", side_effect=point)):
+            stroke = cold_btt.draw_right(ctx, anchor, "warm")
+        move.assert_called_once_with(ctx, anchor)
+        ctx.stick.assert_called_once_with(1, 0, 270)
+        self.assertEqual(transitions, ["start", "held", "released"])
+        geometry["strokes"][0] = stroke
+        cold_btt.check_layout(saved, path, "save-1", geometry)
+        stroke["released"] = [1, 32]
+        with self.assertRaisesRegex(RuntimeError, "settled horizontal forward stroke"):
+            cold_btt.check_layout(saved, path, "save-1", geometry)
+
+    def test_cold_read_binds_actual_bytes_to_the_qualified_setter(self):
+        path, saved, geometry = self.cold_layout_fixture()
+        numbered = b"same numbered file"
+        digests = {"save-1": "a" * 64, "save-2": "b" * 64}
+        ctx = object()
+        for mode in ("qualified", "unqualified-geometry", "substituted-setter-document", "legacy"):
+            with self.subTest(mode=mode), TemporaryDirectory() as temporary:
+                flow = Mock(boot="cold", original=None, checkout=Path(temporary))
+                flow.io.observed_file.return_value = numbered
+                flow.bound.return_value = "save-2"
+                owned = deepcopy(saved)
+                if mode == "unqualified-geometry":
+                    owned["layout"]["paths"][1]["via"].insert(0, [0, 530])
+                layout_bytes = json.dumps(owned["layout"]).encode()
+                owned["sha256"] = course_io.digest(layout_bytes)
+                if mode == "substituted-setter-document":
+                    owned["layout"]["targets"][1][1] = 53
+                setter = {"boot": "warm", "binding_before": None, "binding_before_close": "save-2",
+                          "save_digests": digests, "owned_layout": owned,
+                          "save_b": {"numbered": {"boot": "warm", "sha256": course_io.digest(numbered)}}}
+                if mode != "legacy":
+                    setter["authored_geometry"] = geometry
+                history = {path: owned["sha256"], "save_states.json": course_io.digest(numbered),
+                           **{cold_btt.save_path(name): digest for name, digest in digests.items()}}
+                (flow.checkout / "row-hashes.json").write_text(json.dumps(
+                    {"cold-btt-set": {name: {"boot": "warm", "preclose_sha": digest}
+                                     for name, digest in history.items()}}))
+                with (patch.object(course_io, "ledger", return_value={path: owned["sha256"]}),
+                      patch.object(course_io, "file_bytes", return_value=layout_bytes),
+                      patch.object(cold_btt, "checked_saves", return_value={}) as saves):
+                    if mode == "qualified":
+                        self.assertEqual(cold_btt.admit_cold_pair(ctx, flow, setter, path, "save-1", "save-2"),
+                                         ({}, numbered))
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "native-quantized strokes|content receipt|qualified geometry"):
+                            cold_btt.admit_cold_pair(ctx, flow, setter, path, "save-1", "save-2")
+                        saves.assert_not_called()
 
     def test_cold_start_off_compares_both_canonical_native_positions(self):
         before = {0: {"x": "-40.0", "y": "24.119"}, 1: {"x": "40.0", "y": "24.119"}}
@@ -785,24 +870,30 @@ class BttPacket(unittest.TestCase):
             (advanced | {"targets": [[-80., -16.98]]}, True, False),
             (original | {"used": 17}, True, False),
         ):
-            with self.subTest(current=current, good_hash=good_hash), patch.object(
-                    course_io, "file_bytes", return_value=(raw := json.dumps(current).encode())), patch.object(
+            raw = json.dumps(current).encode()
+            with self.subTest(current=current, good_hash=good_hash), TemporaryDirectory() as directory, patch.object(
+                    course_io, "file_bytes", side_effect=lambda ctx, name, **kwargs: raw if name == path else None), patch.object(
                     course_io, "ledger", return_value={path: course_io.digest(raw) if good_hash else "unknown"}), patch.object(
-                    course_io, "inventory", return_value={path: current}), patch.object(
+                    course_io, "inventory", return_value={path: current}), patch.object(course_io, "prepare_load") as prepare, patch.object(
                     course_io, "accept_used", return_value=current | {"used": current["used"] + 1}) as accept, patch.object(
                     smoke_terrain.common, "choose") as choose, patch.object(
-                    smoke_terrain.common, "menu_state", return_value={}), patch.object(
+                    smoke_terrain.editor, "state", return_value={"boot": "test", "frame": 5,
+                                                                "values": {"ack": "9", "editor": "Layouts"}}), patch(
+                    "layout_load.layout_load_witness", return_value={"boot": "test", "frame": 5}), patch.object(
                     smoke_terrain.common, "still"), patch.object(smoke_terrain.routes, "play"), patch.object(
                     smoke_terrain.routes, "tr_close"):
                 ctx = Mock()
+                ctx.runner.session_checks.directory = Path(directory)
                 data = {}
                 if allowed:
                     smoke_terrain.load_saved_course(ctx, saved, data, Mock())
+                    prepare.assert_called_once_with(ctx, path)
                     accept.assert_called_once_with(ctx, path, current)
                     self.assertEqual(data["course_before_load"]["layout"], current)
                 else:
                     with self.assertRaisesRegex(RuntimeError, "checksum|recency"):
                         smoke_terrain.load_saved_course(ctx, saved, data, Mock())
+                    prepare.assert_not_called()
                     choose.assert_not_called()
                     accept.assert_not_called()
 

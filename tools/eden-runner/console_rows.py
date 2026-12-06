@@ -55,18 +55,43 @@ def terminal_footprint(baseline, *directories):
     return {files.declared_path(name) for name in names}
 
 
-def terminal_save_claims(*directories):
-    """Collect explicit native digests for immutable Saves across the owned boots."""
+def terminal_file_claims(*directories):
+    """Collect completed native file digests across the owned boots."""
     claims = {}
+
+    def collect(name, digest, kind):
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or claims.get(name, digest) != digest):
+            raise RuntimeError(f"invalid or conflicting claimed {kind} digest: {name}")
+        claims[files.declared_path(name)] = digest
+
     for directory in directories:
-        for name, digest in read(Path(directory) / "parity-owned-files.json", {}).items():
-            if not re.fullmatch(r"saves/[^/]+\.json", name):
+        directory = Path(directory)
+        for name, digest in read(directory / "parity-owned-files.json", {}).items():
+            if kind := files.terminal_claim_kind(name):
+                collect(name, digest, kind)
+        for name, digest in read(directory / "parity-course-cleanup.json", {}).items():
+            if digest == "pending-native-save":
                 continue
-            if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
-                    or claims.get(name, digest) != digest):
-                raise RuntimeError("invalid or conflicting claimed Save digest: " + name)
+            if files.terminal_claim_kind(name) != "Layout" or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise RuntimeError("invalid claimed Layout digest: " + name)
+            # Each verified cold boot inherits the last course receipt and can legitimately advance it.
             claims[files.declared_path(name)] = digest
+        batch = read(directory / "recording-footprint.json", {}).get("files", {})
+        for name, entry in batch.items():
+            # A Save can be rewritten or deleted. Retain its latest parity receipt.
+            # A reserved recording may have been created before native readback.
+            if (files.terminal_claim_kind(name) == "recording"
+                    and entry.get("state") == "created" and entry.get("restore") == "remove-owned"):
+                collect(name, entry.get("preclose_sha"), "recording")
     return claims
+
+
+def terminal_layout_loads(*directories):
+    loads = {}
+    for directory in directories:
+        loads.update(read(Path(directory) / "pending-layout-loads.json", {}))
+    return loads
 
 
 def native_owned(directory):
@@ -78,12 +103,23 @@ def native_owned(directory):
 
 def reconcile_file_intents(baseline, directory, observer):
     """Recover a game-created output after input dispatch lost its final row receipt."""
-    for name, intent in read(Path(directory) / "parity-file-intents.json", {}).items():
+    intents = read(Path(directory) / "parity-file-intents.json", {})
+    if not intents:
+        return
+    manifest = read(Path(baseline) / "baseline.json")
+    original = manifest["files"]
+    occupied = {path.casefold() for path in (*original, *manifest["directories"])}
+    for name, intent in intents.items():
         if intent.get("was_absent") is not True or not intent.get("row"):
             raise RuntimeError("incomplete file intent: " + name)
+        if name in files.ROOT_TRANSACTIONS:
+            if name in occupied or intent.get("boot") != observer.boot:
+                raise RuntimeError("unqualified root transaction intent: " + name)
+            # Final transaction bytes are archived from the stopped checkout.
+            continue
         parts = files.components(name)
         if (len(parts) != 2 or parts[0] not in files.OWNED_DIRS or
-                name in read(Path(baseline) / "baseline.json")["files"]):
+                name in original):
             raise RuntimeError("file intent does not name a disposable output: " + name)
         digest = observer.file_digest(name, allow_absent=True)
         if digest is None:

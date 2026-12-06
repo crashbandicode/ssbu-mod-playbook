@@ -153,6 +153,7 @@
     },
     {
       "id": "c1-solid",
+      "footprint": [{"path": "settings.json", "restore": "baseline"}],
       "on": "offline",
       "role": "test",
       "start": "battlefield-training",
@@ -257,6 +258,7 @@
     },
     {
       "id": "c3-edges",
+      "footprint": [{"path": "settings.json", "restore": "baseline"}],
       "on": "offline",
       "role": "test",
       "start": "platform-cases-proved",
@@ -275,6 +277,7 @@
     },
     {
       "id": "c-one-frame-snap",
+      "footprint": [{"path": "settings.json", "restore": "baseline"}],
       "on": "offline",
       "role": "test",
       "start": "border-edges-proved",
@@ -383,6 +386,7 @@
     },
     {
       "id": "e1-requirements",
+      "footprint": [{"path": "settings.json", "restore": "baseline"}],
       "on": "offline",
       "role": "test",
       "start": "preview-markers-recorded",
@@ -437,6 +441,7 @@
     },
     {
       "id": "f-one-frame-save",
+      "footprint": [{"path": "settings.json", "restore": "baseline"}],
       "on": "offline",
       "role": "test",
       "start": "full-speed-smoke-complete",
@@ -455,6 +460,7 @@
     },
     {
       "id": "shared-arrows",
+      "footprint": [{"path": "settings.json", "restore": "baseline"}],
       "on": "offline",
       "role": "test",
       "start": "native-smoke-complete",
@@ -472,6 +478,7 @@
     },
     {
       "id": "solo-room-motion",
+      "footprint": [{"path": "settings.json", "restore": "baseline"}],
       "on": "offline",
       "role": "test",
       "start": "shared-arrow-stills",

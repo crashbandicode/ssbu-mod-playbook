@@ -9,6 +9,14 @@ import state_gate
 import switch_hw
 
 
+class FileEvidenceConflict(RuntimeError):
+    """A positive native file digest disagreed with the transfer mirror."""
+
+    def __init__(self, name, native_sha256):
+        super().__init__("mirrored file changed: " + name)
+        self.native_sha256 = native_sha256
+
+
 class Observations:
     def __init__(self, run, boot, cap=6):
         self.run = Path(run)
@@ -114,11 +122,19 @@ class Observations:
                 return None
             if fields.get("result") != "ok" or fields.get("mirrored") != "true":
                 raise RuntimeError("file was not mirrored: " + relative)
+            native_sha = fields.get("sha256", "")
+            size = fields.get("bytes", "")
+            if not re.fullmatch(r"[0-9a-f]{64}", native_sha) or not re.fullmatch(r"[0-9]+", size):
+                raise RuntimeError("invalid native file receipt: " + relative)
             mirror = self.run / "bridge" / "files" / relative
-            with mirror.open("rb") as contents:
-                digest = hashlib.file_digest(contents, "sha256").hexdigest()
-            if mirror.stat().st_size != int(fields["bytes"]) or digest != fields["sha256"]:
-                raise RuntimeError("mirrored file changed: " + relative)
+            try:
+                with mirror.open("rb") as contents:
+                    digest = hashlib.file_digest(contents, "sha256").hexdigest()
+                local_size = mirror.stat().st_size
+            except OSError as error:
+                raise FileEvidenceConflict(relative, native_sha) from error
+            if local_size != int(size) or digest != native_sha:
+                raise FileEvidenceConflict(relative, native_sha)
             return digest
 
         observed = self.request("file " + relative, read)
