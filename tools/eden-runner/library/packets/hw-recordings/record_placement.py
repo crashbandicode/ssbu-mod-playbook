@@ -10,6 +10,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
+from recording_batch import apply_index_uses, index_doc, selection_uses
 from hw_recordings import file_bytes, index, menu, pair, save, set_role, take, training
 from record_file import macros, restore_active as restore_roles
 from record_notices import owned_bytes
@@ -68,31 +69,6 @@ def interior(saved, initial):
             and player["situation_kind"] == cpu["situation_kind"] == 0)
 
 
-def index_doc(raw):
-    """Apply the pinned native index's defaults before comparing a transition."""
-    def unique(items):
-        doc = dict(items)
-        if len(doc) != len(items):
-            raise RuntimeError("Recording index contains duplicate fields")
-        return doc
-
-    doc = json.loads(raw, object_pairs_hook=unique) if raw is not None else {}
-    if not isinstance(doc, dict) or type(doc.get("schema_version", 1)) is not int or doc.get("schema_version", 1) != 1:
-        raise RuntimeError("Placement requires a native recording index")
-    kinds = ("macro", "save", "sequence", "combo")
-    normalized = {
-        "schema_version": 1, "migrated": False, "bound_save": None, "drill": None, "migration": None,
-        "chord_notice_seen": False, "slots": [None] * 5, **doc,
-    }
-    for field, defaults in (
-            ("active", {"player": None, "cpu": None}), ("loop", {"player": 1, "cpu": 1}),
-            ("hot", {kind: [] for kind in kinds}), ("last_used", {kind: {} for kind in kinds})):
-        if not isinstance(doc.get(field, {}), dict):
-            raise RuntimeError(f"Invalid recording index {field}")
-        normalized[field] = {**defaults, **doc.get(field, {})}
-    return normalized
-
-
 def admitted_index(ctx):
     raw = file_bytes(ctx, batch.INDEX, missing=True)
     current = hashlib.sha256(raw).hexdigest() if raw is not None else None
@@ -102,21 +78,6 @@ def admitted_index(ctx):
         batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
         raise RuntimeError("Placement index differs from its last verified bytes")
     return raw, index_doc(raw)
-
-
-def apply_index_uses(expected, actual, updates):
-    """Verify the exact native uses and the resulting hot lists on one clock."""
-    stamp = None
-    for (kind, identifier), offset in updates.items():
-        observed = actual["last_used"].get(kind, {}).get(identifier)
-        if (type(observed) is not int or not offset <= observed < 2**64
-                or (stamp is not None and observed != min(stamp + offset, 2**64 - 1))):
-            raise RuntimeError("Placement index has unexpected native use timestamps")
-        stamp = observed - offset if stamp is None else stamp
-        expected["last_used"][kind][identifier] = observed
-    for kind in {kind for kind, _ in updates}:
-        uses = expected["last_used"][kind]
-        expected["hot"][kind] = sorted(uses, key=lambda item: (-uses[item], item))[:5]
 
 
 def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False, restore=None):
@@ -136,13 +97,7 @@ def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False,
         expected["loop"]["player"] = loop_count
     if restore is not None and restore != expected["active"]:
         expected["active"] = restore
-        drill = expected["drill"]
-        # Set active republishes the already verified bindings with one timestamp.
-        selection = (("macro", restore["player"], 0), ("macro", restore["cpu"], 1),
-                     ("save", expected["bound_save"], 2))
-        updates = {(kind, identifier): offset for kind, identifier, offset in selection if identifier is not None}
-        if drill is not None:
-            updates[drill["kind"], drill["id"]] = 3
+        updates = selection_uses(expected, expected["bound_save"])
     apply_index_uses(expected, current, updates)
     if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise RuntimeError("Recording index changed outside the qualified placement action")

@@ -57,6 +57,56 @@ def removed(ctx, row, path, digest):
 INDEX = "recording-index.json"
 
 
+def index_doc(raw):
+    """Apply the pinned native index's defaults before comparing a transition."""
+    def unique(items):
+        doc = dict(items)
+        if len(doc) != len(items):
+            raise RuntimeError("Recording index contains duplicate fields")
+        return doc
+
+    doc = json.loads(raw, object_pairs_hook=unique) if raw is not None else {}
+    if not isinstance(doc, dict) or type(doc.get("schema_version", 1)) is not int or doc.get("schema_version", 1) != 1:
+        raise RuntimeError("Expected a native recording index")
+    kinds = ("macro", "save", "sequence", "combo")
+    normalized = {
+        "schema_version": 1, "migrated": False, "bound_save": None, "drill": None, "migration": None,
+        "chord_notice_seen": False, "slots": [None] * 5, **doc,
+    }
+    for field, defaults in (
+            ("active", {"player": None, "cpu": None}), ("loop", {"player": 1, "cpu": 1}),
+            ("hot", {kind: [] for kind in kinds}), ("last_used", {kind: {} for kind in kinds})):
+        if not isinstance(doc.get(field, {}), dict):
+            raise RuntimeError(f"Invalid recording index {field}")
+        normalized[field] = {**defaults, **doc.get(field, {})}
+    return normalized
+
+
+def apply_index_uses(expected, actual, updates):
+    """Verify the exact native uses and the resulting hot lists on one clock."""
+    stamp = None
+    for (kind, identifier), offset in updates.items():
+        observed = actual["last_used"].get(kind, {}).get(identifier)
+        if (type(observed) is not int or not offset <= observed < 2**64
+                or (stamp is not None and observed != min(stamp + offset, 2**64 - 1))):
+            raise RuntimeError("Recording index has unexpected native use timestamps")
+        stamp = observed - offset if stamp is None else stamp
+        expected["last_used"][kind][identifier] = observed
+    for kind in {kind for kind, _ in updates}:
+        uses = expected["last_used"][kind]
+        expected["hot"][kind] = sorted(uses, key=lambda item: (-uses[item], item))[:5]
+
+
+def selection_uses(state, bound_save):
+    """One native selection publication touches every selected ID on one clock."""
+    active, drill = state["active"], state["drill"]
+    selection = (("macro", active["player"], 0), ("macro", active["cpu"], 1), ("save", bound_save, 2))
+    updates = {(kind, identifier): offset for kind, identifier, offset in selection if identifier is not None}
+    if drill is not None:
+        updates[drill["kind"], drill["id"]] = 3
+    return updates
+
+
 def recording_content(path):
     return path.startswith(("macros/", "combos/", "sequences/")) and path.endswith((".json", ".pos"))
 
@@ -75,7 +125,7 @@ def protect_pre_dispatch(ctx, path, raw):
     protect_collision(journal(ctx).parent, path, digest)
 
 
-def reserve(ctx, label, paths, originals):
+def reserve(ctx, label, paths, originals, *, confirm_owner=None):
     """Check each native write target before recording any part of its terminal footprint."""
     paths = tuple(paths)
     if not paths or len(paths) != len(set(paths)):
@@ -119,21 +169,27 @@ def reserve(ctx, label, paths, originals):
     if prior_index and prior_index.get("restore") != "baseline":
         raise RuntimeError("Recording index has a conflicting custody receipt")
 
+    def observed(path):
+        raw = file_bytes(ctx, path, missing=True)
+        if confirm_owner is not None:
+            confirm_owner()
+        return raw
+
     refusals = []
     for parent in sorted(updates):
-        existing = file_bytes(ctx, parent, missing=True)
+        existing = observed(parent)
         if existing is None or hashlib.sha256(existing).hexdigest() != owners[parent]:
             protect_pre_dispatch(ctx, parent, existing)
             refusals.append("The run-owned recording changed before transaction reservation: " + parent)
     for path in sorted(footprint - {INDEX}):
-        existing = file_bytes(ctx, path, missing=True)
+        existing = observed(path)
         if existing is not None:
             protect_pre_dispatch(ctx, path, existing)
             refusals.append("Planned output exists before pad action: " + path)
 
     # All writers share one index. An unissued reservation, even for another
     # output, cannot vouch for a change. Advance only from native readback.
-    raw = file_bytes(ctx, INDEX, missing=True)
+    raw = observed(INDEX)
     digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
     outputs = primary - {INDEX}
     expected = prior_index.get("preclose_sha", originals.get(INDEX))
@@ -220,8 +276,10 @@ def remember(ctx, role, identifier):
     write(ctx, batch)
 
 
-def index_receipt(ctx, label, *, expected=None):
+def index_receipt(ctx, label, *, expected=None, confirm_owner=None):
     raw = file_bytes(ctx, INDEX)
+    if confirm_owner is not None:
+        confirm_owner()
     if expected is not None and raw != expected:
         protect_pre_dispatch(ctx, INDEX, raw)
         raise RuntimeError("Recording index changed after the native write witness")

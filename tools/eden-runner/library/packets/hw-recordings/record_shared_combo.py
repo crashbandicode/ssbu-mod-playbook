@@ -14,7 +14,7 @@ from record_drills import change, new_name
 from record_other_fighter import open_qualified_drill, press_once, read_selection, snapshot
 from recording_fixtures import KIRBY
 from recording_inputs import contact_setup, controls, focus_option, temporary_option
-from recording_library import at, keyboard_cursor, section, type_name
+from recording_library import at, keyboard_cursor, observe_name, section, type_name
 
 
 ROW = "recording-shared-combo"
@@ -64,21 +64,149 @@ def restore_roster(ctx, original, attempted_pairs):
         raise RuntimeError("Training did not restore the original fighter pair")
 
 
-def submit_and_read(ctx, name, donor, current_fighter, prior):
+def reserve_write(ctx, row, paths, inventory, selection, *, same_boot):
+    batch.reserve(ctx, row, paths, inventory, confirm_owner=same_boot)
+    raw = file_bytes(ctx, batch.INDEX, missing=True)
+    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    same_boot()
+    recorded = batch.load(ctx)["files"][batch.INDEX]
+    if digest != recorded["before_sha"] or batch.index_doc(raw) != batch.index_doc(json.dumps(selection)):
+        batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
+        raise RuntimeError("Recording index changed while qualifying the pending action")
+
+
+def name_session(io, anchor, until):
+    # A native applet may own the pad, so this read cannot require a closed keyboard.
+    state = io.read("tr.menu", max(0, until - time.monotonic()))
+    routes.native_picker.same_epoch(anchor, state, in_flight=True)
+    if (state.block["schema"] != "tr.menu/1" or state.block["filtered"]
+            or state.block["rev"] <= 0 or state.values.get("scene") != "training"):
+        raise RuntimeError("The native Save confirmation lost its original Training session")
+    return state
+
+
+def reserve_name_submission(ctx, io, anchor, name, inventory, selection):
+    def same_boot():
+        return name_session(io, anchor, time.monotonic() + 8)
+
+    reserve_write(ctx, NAME_ROW, (f"combos/{name}.json",), inventory, selection, same_boot=same_boot)
+    if routes.on_switch(ctx):
+        keyboard_cursor(ctx)
+    else:
+        observe_name(ctx, name)
+    same_boot()
+
+
+def submitted_name_session(ctx, io, anchor):
+    until = time.monotonic() + 8
+    while time.monotonic() < until:
+        state = name_session(io, anchor, until)
+        if state.values.get("keyboard") == "0":
+            return state
+        ctx.check_stop()
+    raise RuntimeError("The native naming applet did not return to the original Training session")
+
+
+def drill_transition(ctx, before, name, *, new_file, same_boot):
+    original = batch.load(ctx)["files"][batch.INDEX]["before_sha"]
+    until = time.monotonic() + 8
+    while True:
+        raw = file_bytes(ctx, batch.INDEX, missing=True)
+        same_boot()
+        if raw is not None and hashlib.sha256(raw).hexdigest() != original:
+            break
+        if time.monotonic() >= until:
+            raise RuntimeError("Native Drill or Save index publication was not observed")
+        ctx.check_stop()
+    expected = batch.index_doc(json.dumps(before))
+    expected["drill"] = {"kind":"combo", "id":name}
+    # Save last combo touches only its newly created file. Drill republishes the full selection.
+    uses = {("combo", name):0} if new_file else batch.selection_uses(expected, expected["bound_save"])
     try:
-        type_name(ctx, keyboard_cursor(ctx), name)
-    except Exception as error:
-        save(ctx, "shared-combo-name", {"requested":name, "status":"unconfirmed", "reason":str(error)})
+        actual = batch.index_doc(raw)
+        if actual["drill"] != expected["drill"]:
+            raise RuntimeError(f"Native selection returned a different drill: {actual['drill']}")
+        batch.apply_index_uses(expected, actual, uses)
+        if json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise RuntimeError("Recording index changed outside the qualified drill transition")
+    except (KeyError, TypeError, ValueError, RuntimeError):
+        batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
         raise
-    selection = read_selection(ctx)
-    actual = selection.get("drill")
-    if actual != {"kind":"combo", "id":name}:
-        raise RuntimeError(f"Native naming returned a different drill than the reserved destination: {actual}")
-    path = f"combos/{actual['id']}.json"
-    def validate(created):
-        verify_created(name, json.loads(created[path]), donor, current_fighter, prior, read_selection(ctx))
-    raw = batch.readback(ctx, (path,), validate=validate)[path]
-    return {"id":actual["id"], "sha256":hashlib.sha256(raw).hexdigest(), "file":json.loads(raw)}
+    return raw
+
+
+def activate_shared_drill(ctx, io, anchor, focused, previous, inventory):
+    def same_boot():
+        return snapshot(io, anchor)
+
+    reserve_write(ctx, ROW, (batch.INDEX,), inventory, previous, same_boot=same_boot)
+    check_focus(focused, snapshot(io, focused))
+
+    def reconcile():
+        raw = drill_transition(ctx, previous, KIRBY_ID, new_file=False, same_boot=same_boot)
+        return batch.index_receipt(ctx, ROW, expected=raw, confirm_owner=same_boot)
+
+    try:
+        press_once(ctx, io, focused)
+        routes._close_menu(io, time.monotonic() + 20, after=anchor)
+    except Exception as error:
+        try:
+            reconcile()
+        except Exception as recovery:
+            error.add_note(f"Drill index handoff unconfirmed: {recovery}")
+        raise
+    return reconcile()
+
+
+def submit_and_read(ctx, name, donor, current_fighter, prior, *, before_submit, same_boot):
+    path = f"combos/{name}.json"
+    dispatched = False
+
+    def authorize():
+        nonlocal dispatched
+        before_submit()
+        dispatched = True
+
+    def reconcile():
+        same_boot()
+        try:
+            native_index = drill_transition(ctx, prior, name, new_file=True, same_boot=same_boot)
+            selected = json.loads(native_index)
+
+            def validate(created):
+                if file_bytes(ctx, batch.INDEX) != native_index:
+                    raise RuntimeError("Native selection changed during combo file readback")
+                verify_created(name, json.loads(created[path]), donor, current_fighter, prior, selected)
+                same_boot()
+
+            raw = batch.readback(ctx, (path,), validate=validate)[path]
+        except Exception as failure:
+            try:
+                same_boot()
+                unclaimed = file_bytes(ctx, path, missing=True)
+                same_boot()
+                if unclaimed is not None and path not in batch.shared_owners(ctx):
+                    batch.protect_pre_dispatch(ctx, path, unclaimed)
+            except Exception as cleanup_error:
+                failure.add_note(f"Could not qualify the unclaimed file in the original session: {cleanup_error}")
+            raise
+        batch.index_receipt(ctx, NAME_ROW, expected=native_index, confirm_owner=same_boot)
+        return {"id":name, "sha256":hashlib.sha256(raw).hexdigest(), "file":json.loads(raw)}
+
+    try:
+        type_name(ctx, keyboard_cursor(ctx), name, before_submit=authorize)
+    except Exception as error:
+        reason = {"requested":name, "status":"unconfirmed", "reason":str(error)}
+        if dispatched:
+            try:
+                reason.update(status="reconciled after lost receipt", file=reconcile())
+            except Exception as recovery:
+                error.add_note(f"Save ownership unconfirmed: {recovery}")
+        save(ctx, "shared-combo-name", reason)
+        raise
+    if not dispatched:
+        raise RuntimeError("No authorized native name submission")
+    return reconcile()
 
 
 def setup_contact(ctx, original, attempted_pairs):
@@ -118,17 +246,10 @@ def default_drill(ctx, io, anchor, original, previous, donor, inventory, attempt
     save(ctx, "fresh-combo-helper", {"baseline_settings":"absent", "native_option":default})
     routes.tr_close(ctx)
     ready, mario, ryu = setup_contact(ctx, original, attempted_pairs)
-    target = {"kind":"combo", "id":KIRBY_ID}
     with temporary_option(ctx, "fighter_prompt", "OFF"):
         focused = open_qualified_drill(ctx, io, anchor, KIRBY_ID, previous)
         cue("listed-kirby-drill")
-        check_focus(focused, snapshot(io, focused))
-        press_once(ctx, io, focused)
-        routes._close_menu(io, time.monotonic() + 20, after=anchor)
-        selected = read_selection(ctx)
-        if selected.get("drill") != target or selected["active"] != previous["active"]:
-            raise RuntimeError("Recording did not activate the selected Kirby combo")
-        batch.index_receipt(ctx, ROW)
+        selected = activate_shared_drill(ctx, io, anchor, focused, previous, inventory)
     hit = play_jabs(ctx, selected, ready, mario, ryu, cue)
     time.sleep(.65)  # Established Recording grade cue after contact.
     if read_selection(ctx) != selected or calibrated_combo(ctx, KIRBY_ID, KIRBY_SHA) != donor:
@@ -156,10 +277,9 @@ def named_combo(ctx, io, anchor, original, selected, donor, inventory, attempted
                                       "source_grade":str(sibling / "shared-combo-proof.json")})
     name = new_name(ctx, "combos", "combo")
     path = f"combos/{name}.json"
-    for sidecar in (path + ".bak", path + ".tmp"):
-        if sidecar in inventory or file_bytes(ctx, sidecar, missing=True) is not None:
-            raise RuntimeError("The proposed new combo already has a transaction file: " + sidecar)
-    batch.reserve(ctx, NAME_ROW, (path,), inventory)
+    def reserve_name():
+        reserve_write(ctx, NAME_ROW, (path,), inventory, selected, same_boot=lambda: snapshot(io, anchor))
+    reserve_name()
     section(ctx, 9, 1)
     focused = at(ctx, PAGE, 0)
     if (focused.get("recording.page.role") != "player" or read_selection(ctx) != selected
@@ -169,9 +289,12 @@ def named_combo(ctx, io, anchor, original, selected, donor, inventory, attempted
     if (checked.values["list"], checked.values["list.index"], checked.values["ack"]) != (
             PAGE, "0", focused["ack"]):
         raise RuntimeError("The Save last combo action changed before activation")
+    reserve_name()
+    check_focus(checked, snapshot(io, checked))
     ctx.press("a", 88)
-    fresh = submit_and_read(ctx, name, donor, routes.fighter_entry(mario)["name"], selected)
-    batch.index_receipt(ctx, NAME_ROW)
+    fresh = submit_and_read(ctx, name, donor, routes.fighter_entry(mario)["name"], selected,
+                            before_submit=lambda: reserve_name_submission(ctx, io, checked, name, inventory, selected),
+                            same_boot=lambda: submitted_name_session(ctx, io, anchor))
     fresh["native_focus"] = focus_combo(ctx, fresh["id"])
     cue("named-current-player-combo", still=True)
     save(ctx, "shared-combo-name", fresh)

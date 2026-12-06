@@ -115,6 +115,10 @@ Use `recording_fixtures.py RUN --instance offline` on the prepared private Eden 
 
 Each take starts on Battlefield with Pikachu and Link. The row uses the native fighter grid for Mario and Ryu and restores Pikachu and Link while the same Training owner is verifiable. Each take starts its own physical jab exchange so a fighter change cannot carry an old exchange into the new file. The first take temporarily disables the fighter question; the helper setting is never changed. Both rows declare baseline restoration for settings, the recording index and the inherited file. The first leaves the shared drill selected for the second; there is no native Clear Drill for an originally empty selection. The second reserves a new combo path before naming and claims its bytes only after proving the name, fighter, link and selected ID. On failure preserve the native evidence. If the naming applet stays open or the actor pair becomes foreign, the runner records the pending checkout. Close the owned title, restore the checked-out baseline and remove only a verified new file through the shared ownership journal.
 
+Before the first Drill input, the row reserves the recording index and both transaction filenames against the closed-title inventory. An index present at admission needs its original digest. An index that appeared without a verified writer after an absent baseline stops the row before Drill. The row verifies the selected Kirby drill and the native selection timestamps in the full index before handing the exact bytes to the naming row.
+
+The naming row checks the destination, its transaction files and the recording index when it opens Save last combo and again before confirming the name. If confirmation was dispatched and its reply was lost, the row keeps that failure and reads back the new native drill ID and Mario combo. Only matching bytes receive an ownership receipt for checkout. The physical confirmation is issued once.
+
 
 ### Six-recording hot list (ledger #30)
 
