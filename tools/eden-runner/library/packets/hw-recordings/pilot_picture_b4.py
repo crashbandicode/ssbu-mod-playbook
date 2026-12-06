@@ -5,7 +5,6 @@ from pathlib import Path
 
 from PIL import Image
 
-import routes
 from hw_recordings import save
 
 
@@ -40,7 +39,7 @@ def identify(frame, refs):
     return best, scores, anchors
 
 
-def require_page(ctx, state):
+def require_page(ctx, state, view):
     if state not in REFERENCES:
         raise ValueError(state)
     refs = {}
@@ -51,21 +50,12 @@ def require_page(ctx, state):
             raise RuntimeError("CPU Pilot page reference changed: " + name)
         with Image.open(BytesIO(data)) as source:
             refs[name] = source.convert("L")
-    io = routes.BridgePickerIO(ctx)
-    try:
-        before = io.read("ssbu.ui", 8)
-    finally:
-        io.cursor.close()
-    if before.values.get("screen") != "training":
-        raise RuntimeError("Focused CPU Pilot proof requires Training")
-    still = ctx.shot("focused-pilot-" + state.lower())
+    if view.page != "cpu-pilot":
+        raise RuntimeError(f"Expected the native CPU Pilot page, observed {view.page}")
+    still, receipt = view.shot, view.still
     data = Path(still).read_bytes()
-    receipt = ctx.runner._still_record(still)
-    if (not receipt or receipt.get("status") not in ("fresh", "same")
-            or receipt.get("boot") != before.block["boot"]
-            or type(receipt.get("frame")) is not int or receipt["frame"] < before.block["frame"]
-            or receipt.get("sha256") != hashlib.sha256(data).hexdigest()):
-        raise RuntimeError("Missing fresh CPU Pilot still receipt")
+    if receipt.get("sha256") != hashlib.sha256(data).hexdigest():
+        raise RuntimeError("The owned CPU Pilot still changed after observation")
     with Image.open(BytesIO(data)) as image:
         identity, scores, anchors = identify(image, refs)
     save(ctx, "focused-pilot-" + state.lower(), {"still": str(still), "observed": identity,

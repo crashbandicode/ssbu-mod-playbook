@@ -5,5 +5,17 @@
   "tr-smoke": [
     "course_io.py",
     "editor_hooks.py"
+  ],
+  "hw-cpu-vis": [
+    "deluxe_picture.py",
+    "refs/deluxe-b3-eden-hidden.png",
+    "refs/deluxe-b3-eden-hidden-yoga.png",
+    "refs/deluxe-b3-eden-settings-you-stealth.png",
+    "refs/deluxe-b3-eden-settings-you-streamer.png",
+    "refs/deluxe-b3-eden-plugins.png",
+    "refs/deluxe-b3-eden-stages-counterpick.png",
+    "refs/deluxe-b3-eden-cpu-pilot.png",
+    "refs/deluxe-b3-eden-performance.png",
+    "refs/deluxe-b3-eden-window-options.png"
   ]
 }

@@ -12,6 +12,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from console_fixtures import declared_path
+import deluxe_picture
 import physical_bridge
 import pilot_picture_b4
 import routes
@@ -30,16 +31,15 @@ QUICK_RESET = ("Not proven: the known route uses Online Quickplay Waiting practi
 PILOT_INI = "ultimate/ssbu-cpu-pilot/config.ini"
 RECORDING_ROOT = "ultimate/TrainingRooms"
 RECORDING_INDEX = "recording-index.json"
-DELUXE_EVENTS = "ultimate/ssbu_online_deluxe_rewrite/events.log"
 PLUGINS = "atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
 PINS = {
     "libssbu_cpu_pilot.nro": "abd305e61d54179f030ec8813bcb95295e7c18a1c4beb79962a4bee4e12085c0",
     "libssbu_online_deluxe_rewrite.nro": "39dc8b8c6934231b06a1e05716584571e74a5a332b3c289afb7028ec3bd3b1f5",
 }
-VIEW_EVENT = re.compile(rb"^\d+ \d+ 98 0x([0-9a-f]+) 0x([0-9a-f]+)\s*$", re.M)
 INPUT_AXES = ("lstick_x", "lstick_y", "rstick_x", "rstick_y")
 PAGE_LIMIT = 16
-PILOT_PAGE = 5
+HIDDEN = "hidden"
+PILOT_PAGE = "cpu-pilot"
 
 
 def _owned_profile(ctx):
@@ -121,47 +121,25 @@ def _restore_bytes(path, before):
     return _bytes_receipt(after)
 
 
-def _view_events(path, offset=0):
-    with path.open("rb") as source:
-        if source.seek(0, 2) < offset:
-            raise RuntimeError("Deluxe events were truncated during the page chord")
-        source.seek(offset)
-        data = source.read()
-    for match in VIEW_EVENT.finditer(data):
-        buttons, value = (int(x, 16) for x in match.groups())
-        if value >> 56 & 1 and buttons & 0x80C0 == 0x80C0:
-            yield value & 255, value >> 8 & 255
-
-
-def _current_view(path):
-    # Code 98 is the observed page-cycle edge. The release starts with its window hidden.
-    events = list(_view_events(path))
-    return events[-1][1] if events else 0
-
-
-def _step_page(ctx, events, previous):
-    offset = events.stat().st_size
-    ctx.play("pilot-page-step")
-    deadline = time.monotonic() + 7
-    while time.monotonic() < deadline:
-        ctx.check_stop()
-        edges = list(_view_events(events, offset))
-        if edges:
-            if len(edges) != 1 or edges[0][0] != previous or edges[0][1] == previous:
-                raise RuntimeError(f"Ambiguous native Deluxe page transition: {edges}")
-            return edges[0][1]
-        time.sleep(.1)
-    raise RuntimeError("No fresh native Deluxe page transition")
-
-
-def _navigate(ctx, events, target):
-    view = _current_view(events)
+def _navigate(ctx, observe, target, *, restoring=False):
+    view = observe()
     visited = set()
-    while view != target:
-        if view in visited or len(visited) >= PAGE_LIMIT:
-            raise RuntimeError(f"Deluxe navigation never reached the qualified view {target}: {visited}")
-        visited.add(view)
-        view = _step_page(ctx, events, view)
+    while view.page != target:
+        if view.page in visited or len(visited) >= PAGE_LIMIT:
+            raise RuntimeError(f"Deluxe navigation never reached {target}: {sorted(visited)}")
+        visited.add(view.page)
+        try:
+            ctx.play("pilot-page-step")
+        except Exception:
+            # A lost acknowledgement can follow accepted input. Wait before
+            # any cleanup observes the page. Never guess or repeat a step.
+            time.sleep(.45)
+            if not restoring:
+                raise
+        next_view = observe()
+        if next_view.page == view.page:
+            raise RuntimeError(f"No fresh native Deluxe page transition from {view.page}")
+        view = next_view
     return view
 
 
@@ -211,10 +189,8 @@ def _fighter_pose(body):
 @contextmanager
 def _pilot_control(ctx, cue, profile, token, label, boot):
     config = _sd_file(profile, PILOT_INI)
-    events = _sd_file(profile, DELUXE_EVENTS)
-    if not events.is_file():
-        raise RuntimeError("Deluxe release view log is absent")
-    if _current_view(events) != 0:
+    observe = deluxe_picture.observer(ctx, boot)
+    if observe().page != HIDDEN:
         raise RuntimeError("Deluxe window must start hidden")
     before = _regular_bytes(config)
     receipt = {"path": PILOT_INI, "original": _bytes_receipt(before), "boot": boot,
@@ -224,15 +200,15 @@ def _pilot_control(ctx, cue, profile, token, label, boot):
         _closed_play(ctx)
         receipt["before"] = pair(ctx)
         navigation = True
-        _navigate(ctx, events, PILOT_PAGE)
-        pilot_picture_b4.require_page(ctx, "Player")
+        _navigate(ctx, observe, PILOT_PAGE)
         cue("focused P1 Player before takeover", still=True)
+        pilot_picture_b4.require_page(ctx, "Player", observe())
         mutation = True
         ctx.play("record-popup")
         receipt["armed_setting"] = _await_p1(ctx, config, "cpu")
-        pilot_picture_b4.require_page(ctx, "CPU")
+        pilot_picture_b4.require_page(ctx, "CPU", observe())
         cue("focused P1 CPU", still=True)
-        _navigate(ctx, events, 0)
+        _navigate(ctx, observe, HIDDEN)
         _closed_play(ctx)
         first = pair(ctx)
         time.sleep(1)
@@ -249,16 +225,14 @@ def _pilot_control(ctx, cue, profile, token, label, boot):
             try:
                 if (_owned_profile(ctx) != (profile, token) or _training_boot(ctx) != boot):
                     raise RuntimeError("Lost original Eden guest before Pilot handback")
-                now = _navigate(ctx, events, PILOT_PAGE)
-                if now != PILOT_PAGE:
-                    raise RuntimeError("CPU Pilot page unavailable for handback")
+                view = _navigate(ctx, observe, PILOT_PAGE, restoring=True)
                 if _persisted_p1(_regular_bytes(config)) == "cpu":
-                    pilot_picture_b4.require_page(ctx, "CPU")
+                    pilot_picture_b4.require_page(ctx, "CPU", view)
                     ctx.play("play-player")
                     receipt["disarmed_setting"] = _await_p1(ctx, config, "player")
-                pilot_picture_b4.require_page(ctx, "Player")
+                pilot_picture_b4.require_page(ctx, "Player", observe())
                 cue("focused P1 returned to Player", still=True)
-                _navigate(ctx, events, 0)
+                _navigate(ctx, observe, HIDDEN, restoring=True)
                 _closed_play(ctx)
                 menu(ctx, **{"recording.capture.role": "", "recording.indicator": ""})
                 back = pair(ctx)
@@ -277,7 +251,7 @@ def _pilot_control(ctx, cue, profile, token, label, boot):
             try:
                 if (_owned_profile(ctx) != (profile, token) or _training_boot(ctx) != boot):
                     raise RuntimeError("Lost original Eden guest while closing Deluxe")
-                _navigate(ctx, events, 0)
+                _navigate(ctx, observe, HIDDEN, restoring=True)
                 _closed_play(ctx)
             except Exception as error:
                 errors.append(f"Deluxe closure failed before mutation: {error}")
@@ -302,7 +276,10 @@ def _admit(ctx):
         if raw is None or _digest(raw) != want:
             raise RuntimeError(f"Wrong released lineup for CPU Pilot: {name}")
     training(ctx)
-    return profile, token, _training_boot(ctx)
+    boot = _training_boot(ctx)
+    if deluxe_picture.observer(ctx, boot)().page != HIDDEN:
+        raise RuntimeError("Deluxe window must start hidden")
+    return profile, token, boot
 
 
 def _mapped_activity(frames, chord_frames):

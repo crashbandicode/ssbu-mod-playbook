@@ -137,17 +137,30 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
     dependencies = {}
     if dependencies_path.is_file():
         for donor, paths in json.loads(dependencies_path.read_bytes()).items():
-            if not isinstance(paths, list) or donor not in ("tr-smoke", "hw-roster"):
+            if not isinstance(paths, list) or donor not in ("tr-smoke", "hw-roster", "hw-cpu-vis"):
                 raise ValueError("Unknown shared packet dependency")
             library = Path(__file__).resolve().parent.parent / donor
             for rel in paths:
                 name = Path(rel)
                 source = (library / name).resolve()
+                picture = name.suffix == ".png" and len(name.parts) == 2 and name.parts[0] == "refs"
                 if (not source.is_relative_to(library) or name.is_absolute() or ".." in name.parts
-                        or not source.is_file() or source.suffix not in {".py", ".json"}
+                        or not source.is_file() or (source.suffix not in {".py", ".json"} and not picture)
                         or rel in {"rows.json", "materialize.py", "card-pins.json", "dependencies.json"}
                         or (src / name).exists() or name in dependencies):
                     raise ValueError(f"Invalid or shadowed shared packet dependency: {rel}")
+                if picture:
+                    source_gates = json.loads((library / "rows.json").read_bytes()).get("gates", {})
+                    matching = [(key, gate) for key, gate in source_gates.items()
+                                if gate["kind"] == "image" and gate["reference"] == rel]
+                    gates = plan.setdefault("gates", {})
+                    if len(matching) != 1 or matching[0][0] in gates:
+                        raise ValueError(f"Missing or shadowed shared picture gate: {rel}")
+                    gate_name, gate = matching[0]
+                    if (gate.get("acquire") or gate.get("recover")
+                            or hashlib.sha256(source.read_bytes()).hexdigest() != gate.get("sha256")):
+                        raise ValueError(f"Unapproved shared picture reference: {rel}")
+                    gates[gate_name] = gate
                 dependencies[name] = source
     shutil.copytree(src,out,ignore=shutil.ignore_patterns("__pycache__","materialize.py","rows.json"))
     for name, source in dependencies.items():

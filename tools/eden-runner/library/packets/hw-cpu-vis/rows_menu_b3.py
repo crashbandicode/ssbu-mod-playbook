@@ -11,7 +11,7 @@ from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, 
                     state, taking, tap_action)
 import predicates as p
 import routes
-from runner import digest, reference_approved
+import deluxe_picture
 from rows_cpu import quiet_options
 from rows_display import INPUT_DISPLAY, aimed
 from rows_grid import SMASH_SEGMENTS, smash_segment
@@ -152,57 +152,12 @@ def deluxe_closed(ctx):
 
 
 # These are reference identities, not the number or order of pad inputs.
-DELUXE_VIEWS = {"hidden", "settings-you-stealth", "settings-you-streamer", "plugins",
-                "stages-counterpick", "cpu-pilot", "performance", "window-options"}
-
-
 def _deluxe_observer(ctx):
-    backend = "switch" if routes.on_switch(ctx) else "eden"
-    prefix = f"deluxe-b3-{backend}-"
-    tool = ctx.runner
-    views = {name.removeprefix(prefix): gate for name, gate in tool.plan["gates"].items()
-             if name.startswith(prefix)}
-    if not DELUXE_VIEWS <= views.keys() or any(
-        gate.get("kind") != "image" or gate.get("recover") or gate.get("acquire")
-        or "tolerance" not in gate or not reference_approved(tool.base, gate)
-        for gate in views.values()
-    ):
-        raise RuntimeError(f"{backend} #87 requires approved Deluxe picture references for the complete native profile")
-
-    boot = None
+    observe = deluxe_picture.observer(ctx)
 
     def read():
-        io = routes.BridgePickerIO(ctx)
-        try:
-            native = io.read("ssbu.ui", 6)
-        finally:
-            io.cursor.close()
-        nonlocal boot
-        if boot is None:
-            boot = native.block["boot"]
-        p.require(native.block["boot"] == boot and all(native.values.get(k) == v for k, v in TRAINING.items()),
-                  "Deluxe observation lost the owned Training boot")
-        shot = ctx.shot("deluxe-native-view")
-        still = tool._still_record(shot)
-        p.require(still and still.get("status") in ("fresh", "same")
-                  and still.get("boot") == boot and still.get("on") == ctx.on
-                  and type(still.get("frame")) is int and still["frame"] >= native.block["frame"]
-                  and still.get("sha256") == digest(shot),
-                  "Deluxe observation has no fresh owned native picture")
-        matches = set()
-        for label, gate in views.items():
-            p.require(reference_approved(tool.base, gate), "Approved Deluxe picture reference changed")
-            delta, _detail = tool.compare_region(shot, Path(tool.base) / gate["reference"], gate["roi"],
-                                                 gate.get("reference_is_roi"), tool.image_scale(gate),
-                                                 gate.get("frame"), gate["tolerance"])
-            if delta <= gate["tolerance"]:
-                # Separate Battlefield sky references may identify the same Hidden state.
-                matches.add("hidden" if label.startswith("hidden-") else label)
-        p.require(len(matches) == 1, f"Native Deluxe view or focus is ambiguous: {sorted(matches)}")
-        label = next(iter(matches))
-        if label.startswith("settings-you-"):
-            return "settings", label.removeprefix("settings-you-")
-        return label, None
+        view = observe()
+        return view.page, view.focus
 
     return read
 

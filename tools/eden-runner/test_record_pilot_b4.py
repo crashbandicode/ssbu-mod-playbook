@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "library/packets/hw-cpu-vis"))
 sys.path.insert(0, str(HERE / "library/packets/hw-recordings"))
 sys.path.insert(0, str(HERE))
 
@@ -224,10 +225,7 @@ class PilotCustodyTests(TestCase):
         self.profile = Path(temp.name).resolve() / "profile"
         self.sd = self.profile / "user/sdmc"
         self.ini = self.sd / rows.PILOT_INI
-        self.events = self.sd / rows.DELUXE_EVENTS
-        for f in (self.ini, self.events):
-            f.parent.mkdir(parents=True)
-        self.events.write_bytes(b"initial release events")
+        self.ini.parent.mkdir(parents=True)
         self.initial = b"# original comment\r\np1 = player\r\nlevel=3\r\n"
         self.ini.write_bytes(self.initial)
 
@@ -254,7 +252,7 @@ class PilotCustodyTests(TestCase):
             choice = {"record-popup": b"cpu", "play-player": b"player"}[name]
             self.ini.write_bytes(b"p1=" + choice + b"\nlevel=3\n")
 
-        def page(ctx, state):
+        def page(ctx, state, view):
             nonlocal cpu_page_reads
             events.append(state)
             if state == "CPU":
@@ -268,7 +266,9 @@ class PilotCustodyTests(TestCase):
         positions = [pair(10, -5), pair(20, -4), pair(30, -3), pair(40, -2), pair(50, -1)]
         with patch.object(rows, "_owned_profile", return_value=(self.profile, "own")), \
                 patch.object(rows, "_training_boot", return_value="same-boot"), \
-                patch.object(rows, "_navigate", side_effect=lambda ctx, log, target: target), \
+                patch.object(rows.deluxe_picture, "observer",
+                             return_value=lambda: SimpleNamespace(page=rows.HIDDEN)), \
+                patch.object(rows, "_navigate", side_effect=lambda ctx, read, target, **kw: target), \
                 patch.object(rows, "_closed_play"), patch.object(rows, "menu"), \
                 patch.object(rows, "pair", side_effect=positions), patch.object(rows.time, "sleep"), \
                 patch.object(rows.pilot_picture_b4, "require_page", side_effect=page), \
@@ -319,6 +319,69 @@ class PilotCustodyTests(TestCase):
         _, _, receipt, _ = self.exercise()
         self.assertFalse(self.ini.exists())
         self.assertEqual(receipt["restored"], {"present": False, "bytes": 0, "sha256": None})
+
+
+class PilotDeluxeNavigationTests(TestCase):
+    @staticmethod
+    def views(*pages):
+        return MagicMock(side_effect=[SimpleNamespace(page=page) for page in pages])
+
+    def test_stage_counterpick_and_cpu_pilot_are_distinct_native_steps(self):
+        ctx = MagicMock()
+        observe = self.views("hidden", "settings", "plugins", "stages-counterpick", "cpu-pilot")
+        self.assertEqual(rows._navigate(ctx, observe, rows.PILOT_PAGE).page, "cpu-pilot")
+        self.assertEqual([call.args for call in ctx.play.call_args_list], [("pilot-page-step",)] * 4)
+
+    def test_restore_uses_positive_observation_after_lost_ack(self):
+        ctx = MagicMock()
+        ctx.play.side_effect = [OSError("lost page acknowledgement"), None, None]
+        observe = self.views("cpu-pilot", "performance", "window-options", "hidden")
+        with patch.object(rows.time, "sleep"):
+            self.assertEqual(rows._navigate(ctx, observe, rows.HIDDEN, restoring=True).page, "hidden")
+        self.assertEqual(ctx.play.call_count, 3)
+
+    def test_restore_never_repeats_an_unobserved_step(self):
+        ctx = MagicMock()
+        ctx.play.side_effect = OSError("lost page acknowledgement")
+        observe = self.views("stages-counterpick", "stages-counterpick")
+        with patch.object(rows.time, "sleep"), self.assertRaisesRegex(RuntimeError, "No fresh"):
+            rows._navigate(ctx, observe, rows.HIDDEN, restoring=True)
+        self.assertEqual(ctx.play.call_count, 1)
+
+    def test_shared_observer_refuses_wrong_boot_seat_stale_and_ambiguous_pictures(self):
+        picture = rows.deluxe_picture
+        tool = SimpleNamespace(
+            plan=json.loads((Path(picture.__file__).parent / "rows.json").read_bytes()),
+            base=Path(picture.__file__).parent,
+            image_scale=MagicMock(return_value=False),
+            compare_region=MagicMock(side_effect=lambda shot, ref, *_:
+                (0 if ref.stem.endswith("stages-counterpick") else 60, {})),
+        )
+        ctx = SimpleNamespace(on="offline", instance={"socket": "eden"}, runner=tool)
+        screenshot = tool.base / "refs/deluxe-b3-eden-stages-counterpick.png"
+        ctx.shot = MagicMock(return_value=screenshot)
+        match = {"boot": "own", "on": "offline", "frame": 14, "status": "fresh",
+                 "sha256": picture.digest(screenshot)}
+        tool._still_record = MagicMock(return_value=match)
+        native = SimpleNamespace(values=picture.TRAINING, block={"boot": "own", "frame": 14})
+        read = picture.observer(ctx, "own")
+        with patch.object(picture.routes, "BridgePickerIO") as bridge:
+            bridge.return_value.read.return_value = native
+            self.assertEqual(read().page, "stages-counterpick")
+            native.block["boot"] = "foreign"
+            with self.assertRaisesRegex(RuntimeError, "owned Training boot"):
+                read()
+            native.block["boot"] = "own"
+            for key, value in (("on", "other"), ("boot", "foreign"), ("frame", 13), ("sha256", "other")):
+                with self.subTest(key=key):
+                    tool._still_record.return_value = {**match, key: value}
+                    with self.assertRaisesRegex(RuntimeError, "fresh owned native picture"):
+                        read()
+            tool._still_record.return_value = match
+            tool.compare_region.side_effect = lambda shot, ref, *_: (
+                0 if ref.stem.endswith(("cpu-pilot", "stages-counterpick")) else 60, {})
+            with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+                read()
 
 
 class PilotPageReferences(TestCase):
