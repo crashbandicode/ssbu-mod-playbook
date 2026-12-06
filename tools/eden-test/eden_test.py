@@ -201,16 +201,34 @@ def _target_git(tree, *args, timeout=600, env=None):
     return result.stdout.strip()
 
 
+def _directory_link(path):
+    return path.is_symlink() or getattr(path, 'is_junction', lambda: False)()
+
+
 def _strict_target(tree, commit):
     tree = Path(tree)
     try:
-        if tree.is_symlink() or not tree.is_dir() or not (tree / '.git').is_dir() or (tree / '.git').is_symlink():
+        if _directory_link(tree) or not tree.is_dir() or not (tree / '.git').is_dir() or _directory_link(tree / '.git'):
             raise ValueError('not a checkout directory')
         env = _target_build_environment()
-        head = _target_git(tree, 'rev-parse', 'HEAD', timeout=120, env=env)
+        checkout, common, head = _target_git(
+            tree, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', 'HEAD',
+            timeout=120, env=env).splitlines()
+        if not tree.samefile(checkout) or not (tree / '.git').samefile(common):
+            raise ValueError('not a self-contained checkout directory')
+        if host_os.WINDOWS and hasattr(Path, 'is_junction'):
+            for directory, names, _ in os.walk(tree, followlinks=False):
+                if any(Path(directory, name).is_junction() for name in names):
+                    raise ValueError(f'junction in target directory: {directory}')
         if head != commit:
             raise ValueError(f'is at {head}, not {commit}')
-        status = _target_git(tree, 'status', '--porcelain', '--untracked-files=all', '--ignored', timeout=120, env=env)
+        # Git status can omit tracked paths carrying either index flag.
+        entries = _target_git(tree, 'ls-files', '-v', '-z', timeout=120, env=env)
+        if any(entry.startswith('S ') or entry[:1].islower() for entry in entries.split('\0')):
+            raise ValueError('checkout has skip-worktree or assume-unchanged index entries')
+        status = _target_git(tree, '-c', 'core.fsmonitor=false', 'status', '--porcelain',
+                             '--untracked-files=all', '--ignored', '--ignore-submodules=none',
+                             timeout=120, env=env)
         if status:
             raise ValueError(f'changed after staging: {status.splitlines()[0]}')
         _target_git(tree, 'cat-file', '-e', f'{commit}^{{commit}}', timeout=120, env=env)
@@ -267,8 +285,9 @@ def _owned_target_directory(runs, parts, create=False):
         path.mkdir(parents=True, exist_ok=True)
     for part in parts:
         path = path / part
-        if path.is_symlink():
-            raise ValueError(f'symlink in target directory: {path}')
+        if _directory_link(path):
+            kind = 'symlink' if path.is_symlink() else 'junction'
+            raise ValueError(f'{kind} in target directory: {path}')
         if create:
             path.mkdir(exist_ok=True)
         elif not path.exists():
@@ -342,7 +361,7 @@ def probe_target(commit, runs=RUNS):
         return False
 
 
-def stage_target(commit, label, pack=None, runs=RUNS):
+def stage_target(commit, label, pack=None, runs=RUNS, *, cache_only=False, created_stages=None):
     _target_commit(commit)
     _target_label(label)
     runs = Path(runs)
@@ -361,10 +380,14 @@ def stage_target(commit, label, pack=None, runs=RUNS):
     if cache.exists() or cache.is_symlink():
         try:
             _strict_target(cache, commit)
-        except ValueError:
+        except ValueError as error:
+            if cache_only:
+                raise ValueError(f'cached tree {cache} {error}') from error
             suffix = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + f'-{time.time_ns()}'
             cache.rename(cache_parent / f'.rejected-{commit}-{suffix}')
     if not cache.exists():
+        if cache_only:
+            raise ValueError(f'cached tree {cache} is missing')
         if pack is None:
             raise ValueError(f'no valid cache or pack for target {commit}')
         temporary = cache_parent / f'.tmp-{commit}-{os.getpid()}'
@@ -395,6 +418,8 @@ def stage_target(commit, label, pack=None, runs=RUNS):
             _readonly_target(temporary)
             _strict_target(temporary, commit)
             temporary.rename(staged)
+            if created_stages is not None:
+                created_stages.append(staged)
         finally:
             if temporary.exists():
                 _remove_target_tree(temporary)
@@ -427,6 +452,16 @@ def _read_eden_base(path):
 
 def cmd_new(args):
     previous = _read_eden_base(Path(args.from_config))
+    if args.mode == 'all':
+        if _directory_link(RUNS):
+            raise SystemExit(f'linked run root: {RUNS}')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.label):
+            raise SystemExit('invalid target stage label')
+    if args.mode == 'all' and previous.get('staged_targets'):
+        try:
+            _target_label(args.label)
+        except ValueError as error:
+            raise SystemExit(f'target staging failed: {error}') from error
     run = RUNS / args.label
     if run.exists():
         raise SystemExit(f'{run} exists; pick a new label')
@@ -457,7 +492,33 @@ def cmd_new(args):
             actual = sha256(pin['path'])
             if actual != pin['sha256']:
                 raise SystemExit(f'pin changed: {pin["path"]} is {actual[:12]}…, config says {pin["sha256"][:12]}…')
-    return _finish_new(run, config, Path(args.rows))
+    if args.mode == 'all':
+        try:
+            run.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            raise SystemExit(f'{run} exists; pick a new label') from None
+    _finish_new(run, config, Path(args.rows))
+    if args.mode == 'all':
+        _stage_all_targets(run, config.get('staged_targets', []))
+    return run
+
+
+def _stage_all_targets(run, commits):
+    created = []
+    try:
+        if not isinstance(commits, list):
+            raise ValueError('staged_targets must be a list of target commits')
+        for commit in commits:
+            _target_commit(commit)
+        for commit in dict.fromkeys(commits):
+            stage_target(commit, run.name, runs=run.parent, cache_only=True, created_stages=created)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        message = f'target staging failed: {error}'
+        log = run / 'dry-run.log'
+        log.write_text(message + '\n', encoding='utf-8')
+        for staged in reversed(created):
+            _remove_target_tree(staged)
+        raise SystemExit(f'{message}; see {log}') from error
 
 
 def _finish_new(run, config, rows_src, *, block_https=False, local_wireless_host=None):

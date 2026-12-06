@@ -27,7 +27,19 @@ Use at most three time-selected crops per row for claims carried only by the pic
 
 For a fullscreen Eden run on a dedicated display, set the documented instance option `screenshot_target` to `screen`. On the verified private 1920×1080 XWayland display, a GRenderWindow screenshot still showed an earlier paused trace after the player had returned to Training. The screen target reflected the native recorder. The original Eden MP4 and its actual source resolution are recorded for every row.
 
-Materialize this family with tr-smoke/materialize.py --packet <this directory>, the release source, commit, full card pins and the exact NRO digest. Use the canonical runner dry-run, run, and record-read commands. The prerequisites and run-owned checkout inventory follow the tr-smoke session documentation. The standalone fixture tests run with python3 -I -B test_hitbox_choice.py.
+To prepare an Eden packet from this checkout, run this from the playbook root.
+Use a **new** output directory, the source tree and full commit for your release,
+its NRO SHA-256, and the matching 21-plugin card pins. `CARD-PINS.json` is
+the packet author's lineup file. Check that its `plugins` object maps each NRO filename
+to the SHA-256 in the prepared Eden configuration. Use the instance key from that
+configuration in place of `offline` if it differs.
+
+```text
+python3 -I -B tools/eden-runner/library/packets/tr-smoke/materialize.py PACKET --packet tools/eden-runner/library/packets/hw-hitbox-choice --instance offline --tree RELEASE-SOURCE --commit FULL-COMMIT --nro-sha256 NRO-SHA256 --pins CARD-PINS.json
+```
+
+Pass that output directory as `--rows PACKET` to the [shared family command](../../../../eden-test/README.md#run-a-shared-family-on-eden).
+The standalone fixture tests run with `python3 -I -B test_hitbox_choice.py` from this directory.
 
 
 ## File custody
