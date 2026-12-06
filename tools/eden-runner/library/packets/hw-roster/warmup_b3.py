@@ -150,10 +150,29 @@ def _arm(ctx, cue, arm):
     time.sleep(.7)
 
 
+def _restore(ctx, baseline, initial, result):
+    routes.tr_close(ctx)
+    preload.slots(ctx, 0)
+    roster.pick(ctx, 0, "Pikachu")
+    roster.restore_lists(ctx, baseline)
+    for key in (_READY_FIGHTERS, "cycle_preload_sources", "cycle_preload_slots"):
+        preload.loading_choice(ctx, key, initial[key].index(1))
+    roster.swapping(ctx, initial["trio_practice"][0] == 1)
+    roster.evidence_end(ctx, baseline, result)
+
+
 def cycle_warmup(ctx):
     baseline, result = roster.evidence_start(ctx)
     initial = json.loads(baseline)["menu"]
+    # A live Pikachu alone does not establish the persisted picker choice.
+    catalog = routes.tables()["roster_catalog"]
+    pikachu = routes.fighter_entry("Pikachu")["kind"]
+    expected = [int(fighter["kind"] == pikachu) for fighter in catalog]
+    if expected.count(1) != 1 or initial.get("player_character") != expected:
+        raise RuntimeError("Cycle warm-up needs the saved ordinary Pikachu selector for exact rollback")
+    result["player_selector_before"] = initial["player_character"]
     result["arms"] = []
+    original_error = None
     try:
         preload.slots(ctx, 0)
         roster.set_list(ctx, 0, _START)
@@ -170,18 +189,23 @@ def cycle_warmup(ctx):
             full = {"fighter": _COLD_FIGHTER, "full": True}
             result["arms"].append(full)
             _arm(ctx, cue, full)
+    except BaseException as error:
+        original_error = error
+        raise
     finally:
-        # Keep observations even when a pre-press notice or a later cleanup gate fails.
-        routes._save(ctx, _NAME, result)
-        routes.tr_close(ctx)
-        preload.slots(ctx, 0)
-        roster.pick(ctx, 0, "Pikachu")
-        roster.restore_lists(ctx, baseline)
-        for key in ("cycle_preload_ready_fighters", "cycle_preload_sources", "cycle_preload_slots"):
-            preload.loading_choice(ctx, key, initial[key].index(1))
-        roster.swapping(ctx, initial["trio_practice"][0] == 1)
         try:
-            roster.evidence_end(ctx, baseline, result)
+            _restore(ctx, baseline, initial, result)
+        except BaseException as error:
+            result["restore_failure"] = repr(error)
+            if original_error is None:
+                original_error = error
+                raise
+            original_error.add_note(f"Cycle warm-up checkout also failed: {error!r}")
         finally:
-            routes._save(ctx, _NAME, result)
+            try:
+                routes._save(ctx, _NAME, result)
+            except BaseException as error:
+                if original_error is None:
+                    raise
+                original_error.add_note(f"Cycle warm-up receipt write also failed: {error!r}")
     return result
