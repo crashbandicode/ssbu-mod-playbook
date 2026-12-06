@@ -1,4 +1,5 @@
 """Behavioral gates for the shared CPU and visualization rows."""
+from contextlib import contextmanager
 import importlib.util
 import json
 from pathlib import Path
@@ -36,6 +37,86 @@ def smash(recovery, start=50, move=53, fighter=0, after_damage=67.64):
             sample(133, cpu=79, y=9, airborne=True, damage=after_damage, fighter=fighter),
             *[sample(frame, cpu=status, x=x, y=y, airborne=air,
                      damage=after_damage, fighter=fighter) for frame, status, x, y, air in recovery]]
+
+
+class TauntControls:
+    """Fake the pad and writer with separate staged and persisted native values."""
+
+    def __init__(self, before, *, lost=False, change_epoch=None):
+        self.visible = self.persisted = before
+        self.boot, self.connection = "one", "open"
+        self.open = self.focused = self.dirty = False
+        self.ack = 1
+        self.lost, self.change_epoch = lost, change_epoch
+        self.sends, self.writes = [], []
+        self.io = MagicMock(ctx=None)
+        self.io.send.side_effect = self.send
+        self.io.read.side_effect = lambda provider, cap: self.current()
+
+    def current(self, *_):
+        return SimpleNamespace(connection=self.connection,
+                               block={"name": "tr.menu", "schema": "tr.menu/1", "rev": self.ack,
+                                      "boot": self.boot, "filtered": False},
+                               values={"scene": "training", "keyboard": "0", "open": str(int(self.open)),
+                                       "page": "display_controls", "ack": str(self.ack), "ack.result": "handled",
+                                       "row_id": "taunts" if self.focused else "",
+                                       "list.value": "[ON]" if self.visible == [1, 0] else "[OFF]"})
+
+    def settings(self, _ctx, **_):
+        return {"taunts": self.persisted[:]}
+
+    def open_menu(self, io, until, page, *, after):
+        import routes
+        routes.native_picker.same_epoch(after, self.current(), in_flight=True)
+        self.open = True
+        return self.current(), []
+
+    def navigate(self, io, opened, page, path, until):
+        self.focused = True
+        return self.current()
+
+    def close_menu(self, io, until, *, after):
+        import routes
+        routes.native_picker.same_epoch(after, self.current(), in_flight=True)
+        self.open = self.focused = False
+        if self.dirty:
+            self.persisted = self.visible[:]
+            self.writes.append(self.persisted)
+            self.dirty = False
+        return self.current(), []
+
+    def send(self, macro, *, until):
+        assert self.open and self.focused
+        self.sends.append((macro, self.visible[:], self.persisted[:]))
+        self.visible = self.visible[::-1]
+        self.dirty = True
+        self.ack += 1
+        if self.lost and len(self.sends) == 1:
+            if self.change_epoch == "boot":
+                self.boot = "two"
+            if self.change_epoch == "connection":
+                self.connection = "changed"
+            raise RuntimeError("lost ACK")
+
+    def writer(self, *_args, **_kw):
+        return SimpleNamespace(previous_writes=len(self.writes), close=MagicMock())
+
+    def wait_writer(self, ctx, cursor, until):
+        assert len(self.writes) == cursor.previous_writes + 1
+
+    @contextmanager
+    def boundary(self, routes):
+        import native
+        with (patch.object(routes, "BridgePickerIO", return_value=self.io),
+              patch.object(routes, "_tr_current", side_effect=self.current),
+              patch.object(routes, "_open_menu", side_effect=self.open_menu),
+              patch.object(routes, "_navigate_menu", side_effect=self.navigate),
+              patch.object(routes, "_close_menu", side_effect=self.close_menu),
+              patch.object(routes, "LogCursor", side_effect=self.writer),
+              patch.object(routes, "instance_path"),
+              patch.object(routes, "_wait_writer", side_effect=self.wait_writer),
+              patch.object(native, "settings", side_effect=self.settings)):
+            yield
 
 
 class NativeGateTests(unittest.TestCase):
@@ -95,21 +176,32 @@ class NativeGateTests(unittest.TestCase):
     def test_taunts_lost_press_restores_from_live_value_while_disk_still_has_baseline(self):
         from contextlib import nullcontext
         import rows_display as row
-        def focused(value):
-            return SimpleNamespace(values={"row_id": "taunts", "list.value": value},
-                                   block={"boot": "one"}, connection="open")
-        on, off = focused("[ON]"), focused("[OFF]")
-        with (patch.object(row, "taking", return_value=nullcontext(({}, lambda _: None))),
-              patch.object(row, "settings", return_value={"taunts": [1, 0]}),
-              patch.object(row.routes, "tr_goto"), patch.object(row.routes, "tr_close"),
-              patch.object(row, "menu", side_effect=[on, off]),
-              patch.object(row, "tap_menu", side_effect=[RuntimeError("lost ACK"), on]) as press,
-              patch.object(row, "await_setting", return_value=[1, 0]) as stored):
-            with self.assertRaisesRegex(RuntimeError, "lost ACK"):
-                row.taunts(None)
-        self.assertEqual([call.args[-1] for call in press.call_args_list],
-                         ["main-menu-left", "main-menu-right"])
-        stored.assert_called_once_with(None, "taunts", [1, 0])
+        on, off = [1, 0], [0, 1]
+        for before, other in ((on, off), (off, on)):
+            for change_epoch in (None, "boot", "connection"):
+                with self.subTest(before=before, change_epoch=change_epoch):
+                    fixture = TauntControls(before, lost=True, change_epoch=change_epoch)
+                    proof = {}
+                    with (fixture.boundary(row.routes),
+                          patch.object(row, "taking", return_value=nullcontext((proof, lambda _: None))),
+                          patch.object(row, "settings", side_effect=fixture.settings)):
+                        with self.assertRaisesRegex(RuntimeError, "^lost ACK$") as error:
+                            row.taunts(MagicMock())
+                    first = ("main-menu-left", before, before)
+                    if change_epoch:
+                        self.assertIn(f"bridge {change_epoch} changed", error.exception.__notes__[0])
+                        self.assertEqual(fixture.sends, [first])
+                        self.assertEqual(fixture.writes, [])
+                        self.assertNotIn("restore", proof)
+                        self.assertEqual(fixture.visible, other)
+                    else:
+                        self.assertEqual(fixture.sends, [first, ("main-menu-right", other, before)])
+                        self.assertEqual(fixture.writes, [before])
+                        self.assertEqual(proof["restore"], before)
+                        self.assertEqual(fixture.visible, before)
+                        self.assertFalse(fixture.open)
+                    self.assertEqual(fixture.persisted, before)
+                    fixture.io.cursor.close.assert_called_once()
 
     def test_strip_chord_failure_restores_live_option_before_disk_catches_up(self):
         from contextlib import nullcontext
@@ -1336,53 +1428,64 @@ class PhysicalAdapterTests(unittest.TestCase):
                 manifest = packet / "rows.json"
                 row = next(row for row in plan["rows"] if row["id"] == "display-taunts")
                 step = row["steps"][0]
-                for observed in (0, 471):
-                    with self.subTest(instance=instance, up_taunt=observed):
-                        # Use the real materialized hook and Runner failure receipt; substitute only external IO.
+                cases = (([0, 1], None), ([1, 0], None), ([1, 0], "first"), ([0, 1], "last"))
+                for index, (before, failure) in enumerate(cases):
+                    with self.subTest(instance=instance, before=before, failure=failure):
+                        # Drive the materialized hook and receipt with separate staged and stored values.
                         hook = runner.load_step(packet, step["run"])
-                        frames = [sample(i + 1, observed if i == 7 else 0) for i in range(8)]
-                        on = SimpleNamespace(values={"row_id": "taunts", "list.value": "[ON]"})
-                        off = SimpleNamespace(values={"row_id": "taunts", "list.value": "[OFF]"})
-                        out = root / f"{instance}-{observed}"
+                        proof = {}
+                        fixture = TauntControls(before)
+                        statuses = [0, int(failure == "first") * 471, 0, 0, 0, 0, 0,
+                                    0 if failure == "last" else 471]
+                        frames = [sample(i + 1, status) for i, status in enumerate(statuses)]
+                        out = root / f"{instance}-taunts-{index}"
                         engine = runner.Runner(manifest, {instance: {"socket": "fake"}}, out, 15,
                                                client_factory=lambda _: MagicMock())
-                        ctx_press = MagicMock()
-                        with (patch("runner.load_step", return_value=hook),
-                              patch.object(runner.StepContext, "press", ctx_press),
+                        presses = []
+
+                        def press(ctx, button, hold):
+                            wanted = [0, 1] if len(presses) < 3 else [1, 0]
+                            self.assertFalse(fixture.open)
+                            self.assertEqual(fixture.visible, wanted)
+                            self.assertEqual(fixture.persisted, wanted)
+                            presses.append((button, hold))
+
+                        with (fixture.boundary(hook.__globals__["routes"]),
+                              patch("runner.load_step", return_value=hook),
+                              patch.object(runner.StepContext, "press", press),
                               patch.dict(hook.__globals__, {
-                                  "taking": MagicMock(return_value=nullcontext(({}, MagicMock()))),
-                                  "settings": MagicMock(return_value={"taunts": [1, 0]}),
-                                  "menu": MagicMock(side_effect=[on, off]),
-                                  "tap_menu": MagicMock(side_effect=[off, on]),
-                                  "await_setting": lambda _, _key, value: value,
-                                  "set_option": MagicMock(),
+                                  "taking": MagicMock(return_value=nullcontext((proof, MagicMock()))),
+                                  "settings": fixture.settings,
                                   "roles": MagicMock(return_value=frames[0]),
                                   "action_positions": MagicMock(side_effect=frames),
                               }),
-                              patch.object(hook.__globals__["routes"], "tr_goto"),
-                              patch.object(hook.__globals__["routes"], "tr_close"),
                               patch.object(engine, "session_start"),
                               patch.object(engine, "session_mark"),
                               patch.object(engine, "session_stop"),
                               patch.object(engine, "collect_failure_evidence", return_value=[]),
                               patch.object(engine, "stop_input")):
-                            if observed == 471:
+                            if failure is None:
                                 engine.run(only={"display-taunts"})
                             else:
                                 with self.assertRaisesRegex(ValueError, "Taunt or idle control"):
                                     engine.run(only={"display-taunts"})
                         receipt = json.loads((out / "display-taunts.json").read_bytes())
-                        if observed == 471:
+                        if failure is None:
                             self.assertEqual(receipt["status"], "PASS")
                             self.assertEqual(receipt["effects_passed"], ["run:rows_display.py:taunts"])
                             self.assertEqual(receipt["blockers"], [])
+                            self.assertGreater(proof["on-up"]["after"][0]["frame"], proof["on-up"]["before"][0]["frame"])
                         else:
                             self.assertEqual(receipt["status"], "FAILED")
                             self.assertIn("Taunt or idle control", receipt["error"])
                             self.assertFalse(receipt.get("effects_passed"))
                         self.assertNotIn("visual_read", receipt)
-                        self.assertEqual([call.args for call in ctx_press.call_args_list],
+                        self.assertEqual(presses, [("up", 80)] if failure == "first" else
                                          [(key, 80) for key in ("up", "left", "down", "up")])
+                        self.assertEqual(proof["restore"], before)
+                        self.assertEqual(fixture.persisted, before)
+                        self.assertEqual(fixture.visible, before)
+                        self.assertFalse(fixture.open)
 
 
     def test_respawn_checks_both_native_revivals_and_rejects_missing_off_ko(self):
@@ -1453,20 +1556,22 @@ class PhysicalAdapterTests(unittest.TestCase):
 
     def test_taunts_require_fresh_idle_controls_and_an_actual_up_taunt(self):
         import rows_display
-        for positive in (0, 471):
-            inputs = MagicMock()
-            samples = [sample(i + 1, positive if i == 7 else 0) for i in range(8)]
-            with (patch.object(rows_display, "roles", return_value=samples[0]),
-                  patch.object(rows_display, "action_positions", side_effect=samples),
-                  patch.object(rows_display, "set_option"),
-                  patch.object(rows_display.routes, "tr_close")):
-                if positive == 0:
-                    with self.assertRaisesRegex(ValueError, "Taunt or idle"):
-                        rows_display.gameplay_taunts(inputs, {}, MagicMock())
-                else:
-                    rows_display.gameplay_taunts(inputs, {}, MagicMock())
-            self.assertEqual([call.args for call in inputs.press.call_args_list],
-                             [(key, 80) for key in ("up", "left", "down", "up")])
+        for status, frame, valid in ((0, 8, False), (471, 7, False), (471, 8, True)):
+            with self.subTest(status=status, frame=frame):
+                inputs = MagicMock()
+                select_taunts, confirm_closed = MagicMock(), MagicMock()
+                samples = [sample(i + 1) for i in range(7)] + [sample(frame, status)]
+                with (patch.object(rows_display, "roles", return_value=samples[0]),
+                      patch.object(rows_display, "action_positions", side_effect=samples)):
+                    if valid:
+                        rows_display.gameplay_taunts(inputs, {}, MagicMock(), select_taunts, confirm_closed)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Taunt or idle"):
+                            rows_display.gameplay_taunts(inputs, {}, MagicMock(), select_taunts, confirm_closed)
+                self.assertEqual([call.args for call in inputs.press.call_args_list],
+                                 [(key, 80) for key in ("up", "left", "down", "up")])
+                self.assertEqual([call.args[0] for call in select_taunts.call_args_list], [[0, 1], [1, 0]])
+                self.assertEqual(confirm_closed.call_count, 4)
 
     def test_card_virtual_jump_uses_the_r_binding(self):
         import native

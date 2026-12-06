@@ -306,17 +306,17 @@ def ganondorf_wind(ctx):
     return proof
 
 
-def gameplay_taunts(ctx, proof, mark):
+def gameplay_taunts(ctx, proof, mark, select_taunts, confirm_closed):
     reference = roles(ctx)
     for label, bits, buttons, status in (("off", [0, 1], ("up", "left", "down"), 0),
                                           ("on", [1, 0], ("up",), 471)):
-        set_option(ctx, DISPLAY, "taunts", "toggle", bits)
-        routes.tr_close(ctx)
+        select_taunts(bits)
         for button in buttons:
             before = action_positions(ctx, reference)
             p.require(before[0]["status"] == 0 and before[0]["situation"] == 0,
                       "Taunt input needs an idle grounded fighter")
             mark(f"Taunts {label}, D-pad {button}")
+            confirm_closed()
             ctx.press(button, 80)
             after = action_positions(ctx, reference)
             p.require(after[0]["frame"] > before[0]["frame"] and after[0]["status"] == status
@@ -326,46 +326,102 @@ def gameplay_taunts(ctx, proof, mark):
 
 def taunt_value(here):
     values = here.values
-    p.require(values.get("row_id") == "taunts" and values.get("list.value") in ("[ON]", "[OFF]"),
+    p.require(values.get("open") == "1" and values.get("page") == DISPLAY
+              and values.get("row_id") == "taunts" and values.get("list.value") in ("[ON]", "[OFF]"),
               "native Taunts focus or toggle value missing")
     return [1, 0] if values["list.value"] == "[ON]" else [0, 1]
 
 
+def press_taunts(io, before, direction, wanted):
+    ack = routes.native_picker.number(before, "ack")
+    until = time.monotonic() + 6
+
+    def applied(after):
+        current = routes.native_picker.number(after, "ack")
+        if current == ack:
+            return False
+        p.require(current == ack + 1 and after.values.get("ack.result") == "handled"
+                  and taunt_value(after) == wanted, "Taunts did not publish one handled change to the intended value")
+        return True
+
+    # A delayed reply must never replay a binary toggle.
+    io.send(f"main-menu-{direction}", until=until)
+    after = routes._wait_tr_condition(io, before, until, applied, "Taunts toggle")
+    io.finish()
+    return after
+
+
 def taunts(ctx, gameplay=False):
     with taking(ctx, "display-taunts", 70) as (proof, mark):
-        before = settings(ctx)["taunts"]
-        p.require(before in ([1, 0], [0, 1]), "Taunts did not start at a native toggle value")
-        pending = None
-        try:
-            for label, button, wanted in (("Left changes Taunts", "left", before[::-1]),
-                                          ("Right restores Taunts", "right", before)):
-                routes.tr_goto(ctx, page=DISPLAY, path=["taunts"])
-                here = menu(ctx)
-                p.require(taunt_value(here) == wanted[::-1], "live Taunts value differs from expected start")
-                mark(here.values["list.value"] + "; " + label)
-                pending = here
-                here = tap_menu(ctx, here, f"main-menu-{button}")
-                p.require(taunt_value(here) == wanted, "direction did not change the focused Taunts value")
-                mark(label + "; " + here.values["list.value"])
-                routes.tr_close(ctx)
-                proof[label] = await_setting(ctx, "taunts", wanted)
-            pending = None
-            if gameplay:
-                gameplay_taunts(ctx, proof, mark)
-        finally:
-            if pending is not None:
-                # The press may have landed while both its ACK and the disk update are outstanding.
+        io = routes.BridgePickerIO(ctx)
+        armed = False
+        failure = None
+
+        def confirm_closed():
+            here = strip_menu(io, anchor, time.monotonic() + 6)
+            p.require(here.values["open"] == "0", "Taunts gameplay requires the closed menu")
+
+        def select_taunts(wanted, *, expected=None, direction="right", label=None):
+            nonlocal armed
+            until = time.monotonic() + 25
+            opened, _ = routes._open_menu(io, until, DISPLAY, after=anchor)
+            focused = routes._navigate_menu(io, opened, DISPLAY, routes._tr_path(["taunts"]), until)
+            initial = taunt_value(focused)
+            expected_ack = routes.native_picker.number(focused, "ack")
+            if label is not None:
+                mark(focused.values["list.value"] + "; " + label)
+            here = strip_menu(io, focused, until)
+            live = taunt_value(here)
+            p.require(routes.native_picker.number(here, "ack") == expected_ack and live == initial,
+                      "Taunts focus changed before input dispatch")
+            if expected is not None:
+                p.require(live == expected, "live Taunts value differs from expected start")
+            if live != wanted:
+                armed = True
+                here = press_taunts(io, here, direction, wanted)
+                if label is not None:
+                    mark(label + "; " + here.values["list.value"])
+                writer = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
                 try:
-                    routes.tr_goto(ctx, page=DISPLAY, path=["taunts"])
-                    live = menu(ctx)
-                    routes.native_picker.same_epoch(pending, live, in_flight=True)
-                    if taunt_value(live) != before:
-                        live = tap_menu(ctx, live, "main-menu-right")
-                        p.require(taunt_value(live) == before, "Taunts restoration did not land")
+                    routes._close_menu(io, time.monotonic() + 20, after=anchor)
+                    routes._wait_writer(ctx, writer, time.monotonic() + 8)
                 finally:
-                    routes.tr_close(ctx)
-                proof["restore"] = await_setting(ctx, "taunts", before)
+                    writer.close()
+            else:
+                routes._close_menu(io, time.monotonic() + 20, after=anchor)
+            result = await_setting(ctx, "taunts", wanted)
+            confirm_closed()
+            return result
+
+        try:
+            anchor = routes._tr_current(io, time.monotonic() + 6)
+            before = settings(ctx)["taunts"]
+            p.require(before in ([1, 0], [0, 1]), "Taunts did not start at a native toggle value")
+            confirm_closed()
+            for label, direction, wanted in (("Left changes Taunts", "left", before[::-1]),
+                                              ("Right restores Taunts", "right", before)):
+                proof[label] = select_taunts(wanted, expected=wanted[::-1], direction=direction, label=label)
+            if gameplay:
+                gameplay_taunts(ctx, proof, mark, select_taunts, confirm_closed)
+        except Exception as error:
+            failure = error
+            raise
+        finally:
+            try:
+                if armed:
+                    # Resolve a possible lost reply against the original epoch and the visible value,
+                    # including an uncommitted menu value that differs from the settings file.
+                    strip_menu(io, anchor, time.monotonic() + 6)
+                    io.finish()
+                    proof["restore"] = select_taunts(before)
+            except Exception as cleanup:
+                if failure is None:
+                    raise
+                failure.add_note(f"Taunts restoration unconfirmed: {cleanup}")
+            finally:
+                io.cursor.close()
     return proof
+
 
 def scrollback(ctx):
     read = partial(roles, ctx)
