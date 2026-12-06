@@ -97,7 +97,8 @@ class NativeGateTests(unittest.TestCase):
         ):
             with self.subTest(opening=opening["values"]["notice.body"], selected=selected["values"]["notice.body"],
                               after_count=last_counter, last_boot=last_boot, cpu=cpu_present):
-                responses = {"tr.menu": iter((opening, selected, closing)), "tr.practice": iter((
+                responses = {"tr.menu": iter((opening, menu("2/3", 2), menu("1/2", 3),
+                                             dict(selected, rev=4), dict(closing, rev=5))), "tr.practice": iter((
                     practice(48706, 4), practice(last_counter, 5, last_boot),
                 ))}
 
@@ -803,7 +804,9 @@ class InputDelayTests(unittest.TestCase):
         for start, label in enumerate(native.SPEED_LABELS):
             def plate(value):
                 return {"values": {"notice.body": value}}
-            remaining = native.SPEED_LABELS[start + 1:]
+            normal = native.SPEED_LABELS.index("x1")
+            step = 1 if start < normal else -1
+            remaining = [native.SPEED_LABELS[i] for i in range(start + step, normal + step, step)]
             replies = [plate(label), *(plate(value) for value in remaining), plate("")]
             ctx = MagicMock()
             with (patch.object(native, "speed_chord", return_value=nullcontext()),
@@ -811,7 +814,7 @@ class InputDelayTests(unittest.TestCase):
                   patch.object(native, "speed_popup", side_effect=replies) as popup):
                 native.normal_speed(ctx, restore=True)
             self.assertEqual([call.args[1] for call in popup.call_args_list], [native.SPEED_LABELS, *remaining, None])
-            self.assertEqual([call.args for call in ctx.press.call_args_list], [("right", 108)] * len(remaining))
+            self.assertEqual([call.args for call in ctx.press.call_args_list], [("right" if step == 1 else "left", 108)] * len(remaining))
 
     def test_switch_settings_use_a_fresh_bridge_file(self):
         import native

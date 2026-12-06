@@ -223,7 +223,7 @@ def speed_sample(ctx, boot):
     }
 
 
-SPEED_LABELS = ("1/4", "1/2", "2/3", "x1")
+SPEED_LABELS = ("1 Frame", "1/4", "1/2", "2/3", "x1", "x1.5")
 
 
 def speed_chord(ctx):
@@ -232,28 +232,29 @@ def speed_chord(ctx):
     return held(ctx, "r", "up", until=9000)
 
 
-def normal_speed(ctx, *, restore=False):
+def select_speed(ctx, initial, target, on_open=None):
     with speed_chord(ctx):
         time.sleep(.24)
-        current = speed_popup(ctx, SPEED_LABELS if restore else "x1")
-        label = current["values"]["notice.body"].strip("\ue07b\ue07c \t")
-        for wanted in SPEED_LABELS[SPEED_LABELS.index(label) + 1:]:
-            ctx.press("right", 108)
-            current = speed_popup(ctx, wanted, current)
-    return speed_popup(ctx, None, current)
+        opened = current = speed_popup(ctx, initial)
+        start = SPEED_LABELS.index(current["values"]["notice.body"].strip("\ue07b\ue07c \t"))
+        end = SPEED_LABELS.index(target)
+        if on_open:
+            on_open()
+        step = 1 if end > start else -1
+        for index in range(start + step, end + step, step):
+            ctx.press("right" if step == 1 else "left", 108)
+            current = speed_popup(ctx, SPEED_LABELS[index], current)
+    return opened, current, speed_popup(ctx, None, current)
+
+
+def normal_speed(ctx, *, restore=False):
+    _, _, closed = select_speed(ctx, SPEED_LABELS if restore else "x1", "x1")
+    return closed
 
 
 def speed(ctx, direction, expected, *, on_open=None):
-    opening_label, target_label = {("left", .25): ("x1", "1/4"), ("right", 1): ("1/4", "x1")}[direction, expected]
-    with speed_chord(ctx):
-        time.sleep(.24)
-        opened = speed_popup(ctx, opening_label)
-        if on_open:
-            on_open()
-        for _ in range(3):
-            ctx.press(direction, 108)
-        selected = speed_popup(ctx, target_label, opened)
-    closed = speed_popup(ctx, None, selected)
+    initial, target = {("left", .25): ("x1", "1/4"), ("right", 1): ("1/4", "x1")}[direction, expected]
+    opened, selected, closed = select_speed(ctx, initial, target, on_open)
     # The bridge update ring ticks at engine rate, including updates in a slow game frame.
     # The CPU callback counter reflects the gameplay cadence once the popup has closed.
     before = speed_sample(ctx, closed["boot"])
