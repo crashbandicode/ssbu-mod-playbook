@@ -1,0 +1,327 @@
+"""Prove what happens to a physically recorded take at a practice boundary."""
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import routes
+import recording_batch as batch
+from hw_recordings import file_bytes, pair, save, take
+from record_playback import same_f32
+from record_take import output_ids, set_popup_role
+from recording_library import section
+
+IDLE = {"recording.capture.role": "", "playback.indicator": ""}
+
+
+@dataclass
+class MenuSample:
+    values: dict
+    clock: tuple
+
+
+def observe(ctx, provider, expected, previous=None, cap=8, *, io=None):
+    owned = io is None
+    if owned:
+        io = routes.BridgePickerIO(ctx)
+    deadline = time.monotonic() + cap
+    state = None
+    try:
+        while time.monotonic() < deadline:
+            ctx.check_stop()
+            reply = io.read(provider, deadline - time.monotonic())
+            state = MenuSample(reply.values, (reply.block["boot"], reply.connection, reply.block["rev"]))
+            if previous:
+                if previous.clock[:2] != state.clock[:2] or state.clock[2] < previous.clock[2]:
+                    raise RuntimeError(f"{provider} boot, connection or revision discontinuity")
+                if previous.clock == state.clock and previous.values != state.values:
+                    raise RuntimeError(f"{provider} contents changed without a revision")
+            if all(state.values.get(key) == value for key, value in expected.items()):
+                return state
+            previous = state
+        raise RuntimeError(f"{provider} did not reach {expected}; last read {state}")
+    finally:
+        if owned:
+            io.cursor.close()
+
+
+def index_state(ctx):
+    raw = file_bytes(ctx, "recording-index.json", missing=True)
+    return json.loads(raw) if raw is not None else {}
+
+
+def snapshot_inventory(ctx, inventory):
+    if callable(inventory):
+        return dict(inventory(ctx))
+    return batch.originals(ctx) if inventory is None else inventory
+
+
+def same_inventory(first, last):
+    if first != last:
+        changed = sorted(path for path in first.keys() | last.keys() if first.get(path) != last.get(path))
+        raise RuntimeError(f"Recording or save inventory changed: {changed}")
+
+
+def take_paths(ctx, index, inventory=None):
+    original = snapshot_inventory(ctx, inventory)
+    if not isinstance(original, dict) or any(not isinstance(name, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                                             for name, digest in original.items()):
+        raise ValueError("Inventory must map admitted relative paths to complete SHA-256 digests")
+    macro, start = output_ids(ctx, original)
+    paths = {path for path in (original.keys() | batch.shared_owners(ctx).keys())
+             if re.fullmatch(r"(?:macros|saves)/[a-z0-9_-]+\.(?:json|pos)", path)}
+    paths.update((f"macros/{macro}.json", f"macros/{macro}.pos", f"saves/{start}.json"))
+    for key in (index.get("active") or {}).values():
+        if key:
+            paths.update((f"macros/{key}.json", f"macros/{key}.pos"))
+    if index.get("bound_save"):
+        paths.add(f"saves/{index['bound_save']}.json")
+    return sorted(paths)
+
+
+def library_snapshot(ctx, paths):
+    index = index_state(ctx)
+    files = {}
+    for path in paths:
+        raw = file_bytes(ctx, path, missing=True)
+        files[path] = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    saves = section(ctx, 8, 0)
+    try:
+        macros = section(ctx, 8, 1)
+    finally:
+        routes.tr_close(ctx)
+    return {"active": {role: (index.get("active") or {}).get(role) for role in ("player", "cpu")},
+            "bound_save": index.get("bound_save"), "files": files,
+            "counts": [int(saves["list.count"]), int(macros["list.count"])]}
+
+
+def prove_discard(active, after, role, before, final):
+    if active.values.get("recording.capture.role") != role:
+        raise RuntimeError("The recorded role was not active before the boundary")
+    if active.clock[:2] != after.clock[:2] or active.clock[2] >= after.clock[2]:
+        raise RuntimeError("Discard needs a later tr.menu sample in the same boot")
+    if any(after.values.get(key) != value for key, value in IDLE.items()):
+        raise RuntimeError(f"Capture or playback survived: {after.values}")
+    if before != final:
+        changed = [key for key in before if before[key] != final.get(key)]
+        raise RuntimeError(f"Take retirement changed library data: {changed}")
+
+
+def coordinates(bodies):
+    return [(float(bodies[seat]["x"]), float(bodies[seat]["y"])) for seat in (0, 1)]
+
+
+def poses(ctx):
+    return coordinates(pair(ctx)["positions"])
+
+
+def settled_pose(ctx):
+    deadline = time.monotonic() + 8
+    previous = None
+    while time.monotonic() < deadline:
+        bodies = pair(ctx)["positions"]
+        ctx.check_stop()
+        current = {i:{**body, "status":int(body["status"]), "situation":int(body["situation"])}
+                   for i,body in bodies.items()}
+        if routes.settled(previous, current) and all(int(current[i]["frame"]) > int(previous[i]["frame"])
+                                                     for i in (0, 1)):
+            return current
+        previous = current
+    raise RuntimeError("No two consecutive grounded, stationary samples for both seats")
+
+
+def pose_matches(actual, expected):
+    return all(same_f32(a, b) for pair_a, pair_b in zip(actual, expected, strict=True)
+               for a, b in zip(pair_a, pair_b, strict=True))
+
+
+def await_pose(ctx, expected):
+    end = time.monotonic() + 8
+    while time.monotonic() < end:
+        ctx.check_stop()
+        actual = poses(ctx)
+        if pose_matches(actual, expected):
+            return actual
+    raise RuntimeError(f"Both grounded fighters did not reach {expected}; last observed {actual}")
+
+
+def bound_pair(ctx, boot, key, inventory, proof):
+    if not key or not proof:
+        raise RuntimeError("Accepted Load needs the current boot's grounded, native two-role save receipt")
+    path = f"saves/{key}.json"
+    raw = file_bytes(ctx, path)
+    digest = hashlib.sha256(raw).hexdigest()
+    data = json.loads(raw)
+    bound = proof["bound"]
+    if (proof["boot"] != boot or bound["id"] != key or bound["path"] != path or
+            inventory.get(path) != digest or bound["sha256"] != digest):
+        raise RuntimeError("The bound save differs from this boot's native Save receipt")
+    actors = {name:data[name] for name in ("player", "cpu")}
+    if any(actor != bound[name] or actor["situation_kind"] != 0 for name, actor in actors.items()):
+        raise RuntimeError("The native Save receipt lacks its two original grounded actors")
+    return actors
+
+
+def accepted_placement(ctx, saved):
+    """Fence the actual external Load; both native placements must match the bound file."""
+    cursor = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
+    placed = {}
+    lines = []
+    def receive(line):
+        if "state costume" in line:
+            raise RuntimeError("Costume restore observed during the ordinary Load control")
+        found = re.search(r"\[TrainingRooms\] state placed entry=([01]) x=(\S+) y=(\S+) lr=(-?[0-9.]+)", line)
+        if found:
+            seat = int(found[1])
+            actor = saved[("player", "cpu")[seat]]
+            pose = dict(zip(("x", "y", "lr"), found.groups()[1:], strict=True))
+            if any(not same_f32(value, actor[key]) for key,value in pose.items()):
+                raise RuntimeError("Accepted placement differs from the native bound save")
+            placed[seat] = pose
+            lines.append(found[0])
+        return placed if len(placed) == 2 else None
+    try:
+        digest = routes.play(ctx, "tr-load")
+        routes._wait_bridge_lines(ctx, cursor, time.monotonic()+10, receive, "both accepted external Load placements")
+        return {"chord":"tr-load", "sha256":digest, "line":lines[-1], "lines":lines, "placed":placed}
+    finally:
+        cursor.close()
+
+
+def restore_role(ctx, original, boot):
+    current = observe(ctx, "tr.menu", {})
+    if current.clock[0] != boot:
+        raise RuntimeError("Cannot restore the Recording role on a different boot")
+    if current.values.get("scene") == "training" and current.values.get("recording.capture.role") == "":
+        set_popup_role(ctx, original)
+        return True
+    return False
+
+
+@contextmanager
+def role_cleanup(ctx, original, boot):
+    try:
+        yield
+    except BaseException as primary:
+        try:
+            if not restore_role(ctx, original, boot):
+                primary.add_note("Original popup role could not be restored in idle Training")
+        except Exception as cleanup:
+            primary.add_note(f"Recording role cleanup also failed: {cleanup}")
+        raise
+    else:
+        if not restore_role(ctx, original, boot):
+            raise RuntimeError("Could not restore the original popup role in idle Training")
+
+
+def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=None):
+    if event not in ("reset", "quit", "load"):
+        raise ValueError(f"Unknown retirement event {event}")
+    role = "cpu"
+    ready_fields = {"scene":"training", "open":"0", "recording.popup.open":"0", **IDLE}
+    role_bindings = json.loads((Path(ctx.runner.base) / "recording-bindings.json").read_bytes())["menu"]
+    settings = json.loads(routes._fetch_settings(ctx))["menu"]
+    if any(settings.get(key) != role_bindings[key] for key in ("input_record", "recording_popup")):
+        raise RuntimeError("The active Recording or popup chord differs from the packet")
+    io = routes.BridgePickerIO(ctx)
+    original = None
+    try:
+        first = observe(ctx, "tr.menu", ready_fields, io=io)
+        original = dict(snapshot_inventory(ctx, inventory))
+        index = index_state(ctx)
+        paths = take_paths(ctx, index, original)
+        saved = expected = None
+        if event == "load":
+            if load_proof is None:
+                load_proof = json.loads((Path(ctx.row_dir) / "ko-native-save.json").read_bytes())
+            admitted = {**original, **batch.shared_owners(ctx)}
+            saved = bound_pair(ctx, first.clock[0], index.get("bound_save"), admitted, load_proof)
+            bodies = settled_pose(ctx)
+            for i, name in enumerate(("player", "cpu")):
+                actor = saved[name]
+                if (int(bodies[i]["kind"]) != actor["fighter_kind"] or
+                        any(not same_f32(bodies[i][k], actor[k]) for k in ("x","y","lr"))):
+                    raise RuntimeError("The freshly saved grounded actors must still be at the native save poses")
+            expected = coordinates(bodies)
+        elif event == "reset":
+            ctx.play("quick-reset")
+            expected = coordinates(settled_pose(ctx))
+        before = library_snapshot(ctx, paths)
+        original_role = set_popup_role(ctx, role)
+        label = "recording-discard-" + event
+        with role_cleanup(ctx, original_role, first.clock[0]), take(ctx, label, 240 if event == "quit" else 70) as cue:
+            ready = observe(ctx, "tr.menu", {**ready_fields,"recording.popup.role":role}, first, io=io)
+            ctx.play("record-cpu")
+            active = observe(ctx, "tr.menu", {"scene":"training","recording.capture.role":role}, ready, io=io)
+            start = poses(ctx)
+            ctx.stick(.75, 0, ms=270)
+            moved = poses(ctx)
+            if moved[1][0] <= start[1][0]:
+                raise RuntimeError("The recorded CPU did not move right under its rightward input")
+            cue("take-active")
+            active = observe(ctx, "tr.menu", {"scene":"training","recording.capture.role":role}, active, io=io)
+            witness = {"event":event, "role":role, "before":before, "active_clock":active.clock,
+                       "active_values":active.values, "start":start, "moved":moved, "inventory_before":original}
+            save(ctx, label, witness)
+            if event == "quit":
+                transition = routes.quit_training(ctx)
+                if transition["boot"] != active.clock[0] or transition["screen"] != "css.training":
+                    raise RuntimeError(f"Quit did not reach native Training CSS on this boot: {transition}")
+                cue("left-training")
+                p1, cpu = reentry_fighters
+                routes.reach_training(ctx, p1=p1, cpu=cpu, stage="Battlefield", cap=150)
+                actual = settled_pose(ctx)
+                if any(int(actual[i]["kind"]) != routes.fighter_entry(name)["kind"]
+                       for i,name in enumerate((p1,cpu))):
+                    raise RuntimeError("Native Training re-entry has different fighters")
+                transition["reentry_poses"] = actual
+            else:
+                if pose_matches(moved, expected):
+                    raise RuntimeError("No displacement from the destination before the event")
+                if event == "load":
+                    transition = accepted_placement(ctx, saved)
+                else:
+                    ctx.play("quick-reset")
+                    transition = {"chord":"quick-reset"}
+                transition["restored_poses"] = await_pose(ctx, expected)
+            save(ctx, label, {**witness, "transition":transition})
+            after = observe(ctx, "tr.menu", ready_fields, active, io=io)
+            cue("capture-ended")
+            final = library_snapshot(ctx, paths)
+            prove_discard(active, after, role, before, final)
+            cue("library-unchanged")
+        final_inventory = snapshot_inventory(ctx, inventory) if callable(inventory) else None
+        if final_inventory is not None:
+            same_inventory(original, final_inventory)
+        return save(ctx, label, {"event":event, "role":role, "restored_popup_role":original_role,
+                    "before":before, "after":final, "active_clock":active.clock, "idle_clock":after.clock,
+                    "start":start, "moved":moved, "transition":transition, "load_proof":load_proof,
+                    "inventory_before":original, "inventory_after":final_inventory})
+    except Exception as primary:
+        if original is not None and callable(inventory):
+            try:
+                latest = dict(inventory(ctx))
+                save(ctx, "discard-failure-inventory", {"before": original, "after": latest})
+                same_inventory(original, latest)
+            except Exception as comparison:
+                primary.add_note(f"Inventory readback: {comparison}")
+        raise
+    finally:
+        io.cursor.close()
+
+
+def reset(ctx, inventory=None):
+    return discard(ctx, "reset", inventory=inventory)
+
+
+def quit(ctx, reentry_fighters=("Mario", "Kazuya"), inventory=None):
+    return discard(ctx, "quit", reentry_fighters=reentry_fighters, inventory=inventory)
+
+
+def accepted_load(ctx, inventory=None, load_proof=None):
+    return discard(ctx, "load", inventory=inventory, load_proof=load_proof)
