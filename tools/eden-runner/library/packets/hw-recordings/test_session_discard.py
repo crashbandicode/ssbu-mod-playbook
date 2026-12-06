@@ -54,7 +54,7 @@ class FirstUseTests(unittest.TestCase):
 
     def test_unseen_bound_player_uses_empty_cpu_or_a_neutral_take_reset(self):
         ready_fields = {"scene": "training", "open": "0", "recording.popup.open": "0",
-                        "recording.popup.role": "cpu", **row.IDLE}
+                        "recording.popup.role": "", **row.IDLE}
         for cpu, game, neutral in ((None, "none", False), (None, "parry", True), ("bound", None, True)):
             with self.subTest(cpu=cpu, game=game):
                 ctx = Mock()
@@ -65,11 +65,14 @@ class FirstUseTests(unittest.TestCase):
                                            for data in (raw, after)])
                 current = dict(ready_fields)
                 def play(chord, **kwargs):
-                    if chord == "record-cpu":
+                    if chord == "record-popup":
+                        current.update({"recording.popup.open": "1", "recording.popup.role": "cpu"})
+                    elif chord == "record-cpu":
                         current["recording.capture.role"] = "cpu"
                     elif chord == "quick-reset":
                         current.update(row.IDLE)
                 ctx.play.side_effect = play
+                ctx.press.side_effect = lambda *_: current.update({"recording.popup.open": "0", "recording.popup.role": ""})
                 def read(_, provider, expected, *args, **kw):
                     values = {"game": game} if provider == "tr.practice" else {**current}
                     for key in expected.keys() - {"notice.header", "notice.body"}:
@@ -81,7 +84,7 @@ class FirstUseTests(unittest.TestCase):
                       patch.object(row, "take", return_value=nullcontext(Mock()))):
                     row.prepare_notice(ctx, row.MenuSample(ready_fields, ("boot", 2, 1)), Mock(), census)
                 self.assertEqual([c.args[0] for c in ctx.play.call_args_list],
-                                 ["record-cpu", "quick-reset"] if neutral else ["play-cpu"])
+                                 ["record-popup", "record-cpu", "quick-reset"] if neutral else ["play-cpu"])
 
     def test_occupied_seats_refuse_before_input_without_matching_reset_landing(self):
         raw = b'{"active":{"player":"a","cpu":"b"}}'
@@ -127,15 +130,16 @@ class FirstUseTests(unittest.TestCase):
             with self.subTest(active=active):
                 ctx = Mock()
                 current = row.MenuSample({**fields, "recording.capture.role": active}, ("boot", 2, 2))
-                ctx.play.side_effect = [RuntimeError("pad receipt lost"), None]
+                opened = row.MenuSample({**fields, "recording.popup.open": "1"}, ("boot", 2, 2))
+                ctx.play.side_effect = [None, RuntimeError("pad receipt lost"), None]
                 census = Mock(return_value={"recording-index.json": hashlib.sha256(raw).hexdigest()})
                 with (patch.object(row, "file_bytes", return_value=raw),
                       patch.object(row, "confirm_notice_pose"), patch.object(row, "notice_reset_landing"),
-                      patch.object(row, "observe", side_effect=[current, ready]),
+                      patch.object(row, "observe", side_effect=[opened, opened, ready, current, ready]),
                       patch.object(row, "take", return_value=nullcontext(Mock()))):
                     with self.assertRaisesRegex(RuntimeError, "pad receipt lost"):
                         row.prepare_notice(ctx, ready, Mock(), census)
-                self.assertEqual([call.args[0] for call in ctx.play.call_args_list], expected)
+                self.assertEqual([call.args[0] for call in ctx.play.call_args_list], ["record-popup", *expected])
 
     def test_first_chord_saves_native_defaults_in_an_initially_absent_index(self):
         native = b'{"schema_version":1,"migrated":false,"last_used":{"macro":{},"save":{},"sequence":{},"combo":{}},"hot":{"macro":[],"save":[],"sequence":[],"combo":[]},"loop":{"player":1,"cpu":1},"active":{"player":null,"cpu":null},"chord_notice_seen":true}'

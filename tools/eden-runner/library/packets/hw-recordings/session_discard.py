@@ -162,11 +162,21 @@ def prepare_notice(ctx, ready, io, census):
         cue("before-first-use")
         if chord == "record-cpu":
             # The Record binding records the popup's current role. No role switch or stop-and-save.
-            role = ready.values["recording.popup.role"]
-            if role not in ("player", "cpu"):
-                raise RuntimeError("First-use setup lacks the selected recording role")
             landing = notice_reset_landing(ctx, ready.clock[0])
             initial = confirm_notice_pose(ctx, landing)
+            try:
+                ctx.play("record-popup")
+                opened = observe(ctx, "tr.menu", {"scene": "training", "recording.popup.open": "1", **IDLE},
+                                 ready, io=io)
+                role = opened.values["recording.popup.role"]
+                if role not in ("player", "cpu"):
+                    raise RuntimeError("The open Recording popup lacks its selected role")
+            finally:
+                current = observe(ctx, "tr.menu", {}, ready, io=io)
+                if current.values.get("scene") == "training" and current.values.get("recording.popup.open") == "1":
+                    ctx.press("b", 100)
+            ready = observe(ctx, "tr.menu", idle, opened, io=io)
+            confirm_notice_pose(ctx, landing)
             capturing = {**idle, "recording.capture.role": role}
             try:
                 ctx.play("record-cpu")
