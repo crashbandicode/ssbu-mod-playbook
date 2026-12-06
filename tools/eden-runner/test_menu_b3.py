@@ -35,6 +35,15 @@ class ShieldReadoutTests(unittest.TestCase):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                 rows.shield_contact([shield, *suffix], 42)
 
+    def test_neutral_air_waits_for_the_fenced_air_situation(self):
+        ctx = Mock()
+        grounded = [{"frame": 101, "situation": 0}, {}]
+        airborne = [{"frame": 102, "situation": 2}, {}]
+        with patch.object(rows, "tap_action") as tap:
+            samples = rows.shield_attack(ctx, 54, [{"lr": 1}], Mock(side_effect=[grounded, airborne]))
+        self.assertEqual(samples, [grounded, airborne])
+        self.assertEqual([call.args[1] for call in tap.call_args_list], ["jump", "attack"])
+
     def test_forward_smash_uses_sealed_macro_and_measured_switch_attack(self):
         for physical, expected in ((False, "cpu-smash-right"), (True, "cpu-smash-right-y")):
             with self.subTest(physical=physical):

@@ -80,7 +80,7 @@ def shield_attack(ctx, move, start, read):
         pair = read()
         if not air or pair[0]["frame"] > air[-1][0]["frame"]:
             air.append(pair)
-        if pair[0]["situation"] == 1:
+        if pair[0]["situation"] == 2:
             tap_action(ctx, "attack", 88)
             return air
     raise ValueError("P1 did not enter the air for the neutral aerial")
