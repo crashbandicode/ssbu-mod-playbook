@@ -75,6 +75,9 @@ _card_spec = importlib.util.spec_from_file_location('_eden_card', Path(__file__)
 _card = importlib.util.module_from_spec(_card_spec)
 _card_spec.loader.exec_module(_card)
 RUNNER = PLAYBOOK / 'tools/eden-runner/runner.py'
+_external_spec = importlib.util.spec_from_file_location('_eden_external_target', RUNNER.with_name('external_target.py'))
+external_target = importlib.util.module_from_spec(_external_spec)
+_external_spec.loader.exec_module(external_target)
 HARVEST = PLAYBOOK / 'tools/eden-runner/harvest.py'
 RUNS = host_os.RUNS_ROOT
 CARD_LINEUPS = Path('/home/intpa/smash-training-lobby/artifacts/phase23/card-lineup')
@@ -1446,7 +1449,14 @@ def check_run(run, skip_setup_plan=False, allow_volatile_pins=False):
             problems.append(f'volatile pins: {paths}; shared inputs belong in {run.parent}/_<name>/ '
                             'because the host janitor keeps only those '
                             '(configs that pin inputs-* folders: move them to _<name>/ or pass --allow-volatile-pins)')
-    target = (spec.get('target') or {}).get('plugin') or {}
+    declared = spec.get('target') or {}
+    if isinstance(declared, dict) and declared.get('kind') == 'external-release':
+        try:
+            external_target.verify_config(declared, config)
+        except ValueError as error:
+            problems.append(f'external release: {error}')
+        return problems
+    target = declared.get('plugin') or {}
     sha256, commit = target.get('nro_sha256'), target.get('commit', '')
     if sha256:
         matches = [pin for instance in config.get('instances', []) for pin in instance.get('plugins', [])
@@ -1948,6 +1958,7 @@ def results_md(run, config):
     manifests = sorted((run / 'out' / 'manifests').glob('*.json')) if (run / 'out' / 'manifests').is_dir() else []
     apps = sorted({f'{i["app"]["path"]} ({i["app"]["sha256"][:12]}…)' for i in config['instances']})
     lines = [f'# {config["label"]} — {time.strftime("%Y-%m-%d", time.gmtime())}',
+             *release_report_lines(run),
              f'- Eden: {"; ".join(apps)}',
              f'- Plugins: ' + ', '.join(f'{Path(p["path"]).name} {p["sha256"][:8]}' for p in config['instances'][0].get('plugins', [])),
              f'- Rows: {len(passed)} PASS, {len(failed)} FAILED, {len(unrun)} unrun{stall_suffix}; {retained} earlier failed attempts retained '
@@ -2237,6 +2248,20 @@ def report_counts(run):
     return counts
 
 
+def release_report_lines(run):
+    rows = Path(run) / 'rows' / 'rows.json'
+    if not rows.is_file():
+        return []
+    try:
+        target = json.loads(rows.read_bytes()).get('target')
+        if not isinstance(target, dict) or target.get('kind') != 'external-release':
+            return []
+        external_target.validate(target)
+    except (ValueError, OSError) as error:
+        return [f'- Target declaration unreadable: {error}']
+    return [f'- Target: {external_target.label(target)}']
+
+
 def report_md(run):
     """The run's report: the NRO hashes, then every row as PASS, FAIL or NOT RUN with the reason and the proof, read
     from the run folder alone. Works while Eden is still up and again after Down."""
@@ -2288,6 +2313,7 @@ def report_md(run):
     storage = [item['profile_pin_storage'] for item in json.loads(journal_path.read_text()).get('instances', [])
                if 'profile_pin_storage' in item] if journal_path.is_file() else []
     lines = [f'# {config.get("label", run.name)}: test report',
+             *release_report_lines(run),
              f'- State: {state}',
              f'- Runner: {len(ends)} call(s) ended: ' + ('; '.join(ends) if ends else 'no end line in runner.log'),
              card_lineup_report(config),
@@ -2568,7 +2594,15 @@ def _go_targets(rows):
     repos = target.get('repos', {})
     if not isinstance(repos, dict):
         raise SystemExit('target repos must be an object')
-    specs = [('plugin', target.get('plugin'))]
+    kind = target.get('kind', 'build')
+    if kind == 'external-release':
+        try:
+            external_target.validate(target)
+        except ValueError as error:
+            raise SystemExit(f'external release: {error}') from error
+    elif kind != 'build':
+        raise SystemExit(f'unsupported target kind {kind!r}')
+    specs = [('plugin', target.get('plugin'))] if kind == 'build' or 'plugin' in target else []
     if 'bridge' in target:
         specs.append(('bridge', target['bridge']))
     specs.extend((f'repos.{name}', spec) for name, spec in repos.items())

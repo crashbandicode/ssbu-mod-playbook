@@ -153,7 +153,9 @@ import harness  # noqa: E402
 import judge_queue  # noqa: E402
 import macro_gate  # noqa: E402
 import still_fresh  # noqa: E402
+import external_target  # noqa: E402
 import packet_gate  # noqa: E402
+import parity_admission  # noqa: E402
 import trace_text  # noqa: E402
 import subprocess  # noqa: E402
 
@@ -1147,6 +1149,18 @@ def up_check(manifest_path, config=None):
         report['errors'].append('packet gate: rows.json has no "target" (the build the rows were checked against)')
         report['result'] = 'BROKEN'
     declared = plan.get('target')
+    if isinstance(declared, dict) and declared.get('kind') == 'external-release':
+        try:
+            if config is None and manifest_path.parent.name == 'rows':
+                config = json.loads((manifest_path.parent.parent / 'config.json').read_bytes())
+            external_target.verify_config(declared, config)
+            report['packet_gate']['target_label'] = external_target.label(declared)
+        except (OSError, ValueError) as error:
+            message = f'packet gate: external release: {error}'
+            report['errors'].append(message)
+            report['packet_gate']['errors'] = [*report['packet_gate'].get('errors', []), message]
+            report['packet_gate']['result'] = report['result'] = 'BROKEN'
+        return report
     target = declared.get('plugin') if isinstance(declared, dict) else {}
     target = target if isinstance(target, dict) else {}
     sha256 = target.get('nro_sha256')
@@ -1403,6 +1417,12 @@ class PipeClient:
 SWITCH_SCHEMES = ('usb://', 'pi://', 'switch://', 'autopilot://')
 
 
+def require_instance_targets(plan, instances):
+    if any(seat.get('hardware') or str(seat.get('socket', '')).startswith(SWITCH_SCHEMES)
+           for seat in instances.values()):
+        parity_admission.require_switch_target(plan)
+
+
 def switch_remote_dir():
     """Where the real-Switch client lives (ssbu-switch-remote tools/host), like EDENCTL_DIR for Eden."""
     import os
@@ -1463,6 +1483,7 @@ class Runner:
         self.manifest_path = manifest_path
         self.base = manifest_path.parent
         self.plan = expand_library(json.loads(published_path(manifest_path).read_text()))
+        require_instance_targets(self.plan, instances)
         self.instances = instances
         self.instances_sha256 = instances_sha256
         self.default = next(iter(instances))
@@ -4101,6 +4122,10 @@ class Runner:
                        'plan_identity': plan_identity(self.plan), 'instances_sha256': self.instances_sha256,
                        'inputs_identity': packet_gate.inputs_identity(self.base, self.plan),
                        'started': time.time(), 'results': [], 'captures': self.captures}
+            target = self.plan.get('target') or {}
+            if target.get('kind') == 'external-release':
+                receipt['target_label'] = external_target.label(target)
+                receipt['target'] = target
             self.session_attempt_started = receipt['started']
             try:
                 self.session_start()
@@ -4312,6 +4337,7 @@ def record_command(mode, manifest, instances, name, on, start_gate=None, client_
     manifest = manifest.resolve()
     plan = json.loads(manifest.read_text()) if manifest.is_file() else {'start': 'unknown', 'segments': {}, 'gates': {},
                                                                          'rows': []}
+    require_instance_targets(plan, instances)
     on = on or next(iter(instances))
     client = (client_factory or default_client_factory())(instances[on]['socket'])
     path = manifest.parent / 'segments' / f'{name}.edenmacro.json'
@@ -4639,7 +4665,23 @@ def main(argv=None):
                                         args.segment, args.on, args.start_gate)))
         return 0
     manifest = args.manifest.resolve()
-    report = up_check(manifest) if args.mode in ('up-check', 'run', 'self-test', 'capture-fixture') else dry_run(manifest)
+    config = None
+    plan = json.loads(manifest.read_bytes())
+    external = parity_admission.is_external_release(plan)
+    if external and args.instances:
+        try:
+            require_instance_targets(plan, json.loads(args.instances.read_bytes()))
+            if args.mode in ('run', 'self-test', 'capture-fixture'):
+                config = json.loads((args.instances.resolve().parent.parent / 'config.json').read_bytes())
+        except (ValueError, OSError) as error:
+            print(f'external release instance admission: {error}', file=sys.stderr)
+            return 1
+    managed_dry_run = (external and args.mode == 'dry-run' and manifest.parent.name == 'rows'
+                       and (manifest.parent.parent / 'config.json').is_file())
+    if managed_dry_run or args.mode in ('up-check', 'run', 'self-test', 'capture-fixture'):
+        report = up_check(manifest, config)
+    else:
+        report = dry_run(manifest)
     out = (args.out or manifest.parent / 'out').resolve()
     out.mkdir(parents=True, exist_ok=True)
     (out / 'dry-run.json').write_text(json.dumps(report, indent=2) + '\n')

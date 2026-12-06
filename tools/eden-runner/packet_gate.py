@@ -2348,6 +2348,9 @@ def check(plan, base, raw, *, lineup=None):
         return report
     errors = report['errors']
     repos, settings = _target(plan, base, errors, lineup)
+    target = plan['target']
+    if isinstance(target, dict) and target.get('kind') == 'external-release' and not errors:
+        report['target_label'] = external_target.label(target)
     modules = _hooks(plan, base, errors)
     if isinstance(plan['target'], dict):
         providers = _providers(plan, errors, report['warnings'])
