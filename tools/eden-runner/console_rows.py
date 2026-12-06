@@ -55,6 +55,20 @@ def terminal_footprint(baseline, *directories):
     return {files.declared_path(name) for name in names}
 
 
+def terminal_save_claims(*directories):
+    """Collect explicit native digests for immutable Saves across the owned boots."""
+    claims = {}
+    for directory in directories:
+        for name, digest in read(Path(directory) / "parity-owned-files.json", {}).items():
+            if not re.fullmatch(r"saves/[^/]+\.json", name):
+                continue
+            if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                    or claims.get(name, digest) != digest):
+                raise RuntimeError("invalid or conflicting claimed Save digest: " + name)
+            claims[files.declared_path(name)] = digest
+    return claims
+
+
 def native_owned(directory):
     ledgers = [read(Path(directory) / name, {}) for name in ("parity-course-cleanup.json", "parity-owned-files.json")]
     if ledgers[0].keys() & ledgers[1].keys():
@@ -316,7 +330,7 @@ def play_packet(spec, rig, baseline, directory, *, manual_guest_authorization=No
     def client(socket):
         return peer if peer and socket == peer.endpoint else rig.runner_client(socket)
     tool = runner.Runner(manifest, instances, directory, 15, client_factory=client,
-                         on_failure="stop", instances_sha256=hashlib.sha256(instance_bytes).hexdigest())
+                         on_failure="stop", instances_sha256=hashlib.sha256(instance_bytes).hexdigest(), boot_directory=rig.run)
     journal = read(rig.run / "journal.json")
     observer = Observations(rig.run, journal["physical_identity"]["boot"])
     tool.ldn_ordered_leave = lambda ctx, role, owner: ordered_room_leave(ctx, rig, observer.boot, role, owner)

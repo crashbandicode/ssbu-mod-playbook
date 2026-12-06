@@ -51,7 +51,7 @@ class ComboInputs(unittest.TestCase):
         self.assertEqual(json.loads((self.run / "config.json").read_bytes()), configured)
 
     def test_wrong_original_or_undeclared_restoration_leaves_all_pins_untouched(self):
-        for bad in ("hash", "footprint", "conflict", "live"):
+        for bad in ("hash", "footprint", "conflict", "alias", "live"):
             with self.subTest(bad=bad):
                 name = "combos/kirby-tilt-up-2.json"
                 file = self.rows / "fixtures" / name
@@ -64,6 +64,9 @@ class ComboInputs(unittest.TestCase):
                 if bad == "conflict":
                     self.config["instances"][0]["files"].append({"to":"user/sdmc/ultimate/TrainingRooms/"+name,
                       "path":"foreign","sha256":"1"*64})
+                if bad == "alias":
+                    self.config["instances"][0]["files"].append(
+                        {"to":"user/sdmc/ultimate/TrainingRooms/./"+name,"path":"foreign","sha256":"1"*64})
                 if bad == "live":
                     (self.run / "state").mkdir()
                     (self.run / "state/lifecycle.json").write_text("{}")

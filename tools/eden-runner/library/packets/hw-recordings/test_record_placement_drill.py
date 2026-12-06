@@ -20,6 +20,25 @@ def positions(x):
 
 
 class PlacementDrill(unittest.TestCase):
+    def test_foreign_jab_calibration_needs_this_facing_pair_and_real_damage(self):
+        before = positions(31.8)
+        for index, kind, facing in ((0, 9, 1), (1, 2, -1)):
+            before["positions"][index].update(kind=kind, lr=facing, frame=12, status=0, situation=0)
+        for key, value in (("dmg", 0), ("kind", 99), ("frame", 12)):
+            after = copy.deepcopy(before)
+            for body in after["positions"].values():
+                body["frame"] = 19
+            after["positions"][1]["dmg"] = 2
+            after["positions"][1][key] = value
+            self.assertIsNone(drill.jab_contact(before, after, (9, 2)))
+        hit = copy.deepcopy(before)
+        for body in hit["positions"].values():
+            body["frame"] = 19
+        hit["positions"][1]["dmg"] = 2
+        self.assertEqual(drill.jab_contact(before, hit, (9, 2)), 40 - 31.8)
+        before["positions"][0]["lr"] = -1
+        self.assertIsNone(drill.jab_contact(before, hit, (9, 2)))
+
     def test_check_uses_both_live_poses_and_both_reset_positions(self):
         before = {"reset": positions(-40), "play": positions(-50)}
         after = {"reset": positions(-40), "play": positions(-45)}
@@ -30,6 +49,39 @@ class PlacementDrill(unittest.TestCase):
             wrong[stage]["positions"][seat][field] += 1
             with self.subTest(stage=stage, seat=seat, field=field), self.assertRaises(RuntimeError):
                 place.check_replay(before, wrong, 5)
+
+    def test_change_placement_qualifies_the_open_menu_before_entering_picker(self):
+        ctx = Mock()
+        open_role = {"recording.popup.role": ""}
+        def focus(*_):
+            open_role["recording.popup.role"] = "player"
+        def destination(*_, **__):
+            if open_role["recording.popup.role"] != "player":
+                raise RuntimeError("closed model has no role")
+            return b"owned"
+        with patch.object(place, "focus_option", side_effect=focus), \
+                patch.object(place, "placement_target", side_effect=destination), \
+                patch.object(place.routes, "BridgePickerIO"), patch.object(place, "picker_menu"), \
+                patch.object(place, "menu", return_value={}), \
+                patch.object(place, "write_picker", return_value=(b"edited", [])):
+            self.assertEqual(place.edit(ctx, "mine", "saves/start.json", 1), (b"edited", []))
+        self.assertEqual([call.args[0] for call in ctx.press.call_args_list], ["down", "a"])
+
+    def test_picker_uses_active_placement_seat_and_checks_the_current_macro(self):
+        ctx = Mock()
+        for seat, active, allowed in (("p1", "mine", True), ("cpu", "mine", False), ("p1", "other", False)):
+            state = {"recording.popup.role": "", "place.phase":"pages","place.page":"spot","place.edit":seat}
+            with self.subTest(seat=seat, active=active), \
+                    patch.object(place, "menu", return_value=state), \
+                    patch.object(place, "index", return_value={"active":{"player":active}}), \
+                    patch.object(place, "macros", return_value={"mine":{"start_save":"start"}}), \
+                    patch.object(place, "owned_bytes", side_effect=[b'{"start_save":"start"}',b"start"]), \
+                    patch.object(place.batch, "originals", return_value={}), patch.object(place, "file_bytes", return_value=None):
+                if allowed:
+                    self.assertEqual(place.placement_target(ctx, "mine", "saves/start.json", picker=True), b"start")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        place.placement_target(ctx, "mine", "saves/start.json", picker=True)
 
     def test_each_picker_step_moves_only_selected_p1_one_unit(self):
         first = {"place.p1": "on -50 24.119 standard 0", "place.cpu":"on 40 24.129 standard 0"}
@@ -46,9 +98,15 @@ class PlacementDrill(unittest.TestCase):
         ctx = Mock()
         point = {"place.p1":"on -47 24 standard 0", "place.cpu":"on 40 24 standard 0"}
         moved = {**point, "place.p1":"on -46 24 standard 0"}
-        with patch.object(place, "placement_target", side_effect=[b"before", RuntimeError("different active")]), \
+        before = b'{"name":"Owned","player":{"x":-47},"cpu":{"x":40}}'
+        with patch.object(place, "placement_target", side_effect=[before, RuntimeError("different active")]), \
+                patch.object(place, "ask_target"), \
+                patch.object(place.routes, "BridgePickerIO"), \
                 patch.object(place, "focus_option"), patch.object(place.time, "sleep"), \
-                patch.object(place, "menu", side_effect=[{}, {}, {}, point, moved, {"place.phase":"idle"}]), \
+                patch.object(place, "menu", return_value={}), \
+                patch.object(place, "picker_menu", side_effect=[
+                    Mock(), Mock(), Mock(), Mock(), Mock(values=point), Mock(values=moved),
+                    Mock(values={"place.phase":"idle"})]), \
                 patch.object(place.batch, "readback") as claim:
             with self.assertRaisesRegex(RuntimeError, "different active"):
                 place.edit(ctx, "mine", "saves/start.json", 1, steps=1)
@@ -74,15 +132,17 @@ class PlacementDrill(unittest.TestCase):
                         place.placement_target(ctx, "mine", "saves/start.json")
 
     def test_activation_restore_only_changes_the_scratch_player_slot(self):
-        ctx=Mock()
+        ctx, io, anchor = Mock(), Mock(), Mock()
         original={"player":None,"cpu":"cpu-recording"}
-        with patch.object(place, "index", side_effect=[{"active":{"player":"mine","cpu":"cpu-recording"}},
-                    {"active":{"player":"other","cpu":"cpu-recording"}}]), \
+        owned={"active":{"player":"mine","cpu":"cpu-recording"}}
+        unrelated = {"active":{"player":"other","cpu":"cpu-recording"}}
+        with patch.object(place, "file_bytes", side_effect=[json.dumps(owned), json.dumps(unrelated)]), \
+                patch.object(place, "index", return_value=owned), patch.object(place, "picker_menu"), \
                 patch.object(place, "owned_bytes", return_value=b"macro"), patch.object(place, "restore_roles") as restore:
-            place.restore_active(ctx,"mine",original)
+            place.restore_active(ctx,"mine",original,io=io,anchor=anchor)
             restore.assert_called_once_with(ctx,original)
             with self.assertRaises(RuntimeError):
-                place.restore_active(ctx,"mine",original)
+                place.restore_active(ctx,"mine",original,io=io,anchor=anchor)
             restore.assert_called_once()
 
     def test_unordered_tied_combo_names_cannot_select_a_drill(self):
@@ -111,21 +171,25 @@ class PlacementDrill(unittest.TestCase):
             change.assert_called_once()
 
     def test_failed_edit_cancels_the_observed_spot_without_writing(self):
-        ctx=Mock()
-        with patch.object(place, "menu", side_effect=[{"place.phase":"pages","place.edit":"p1","place.page":"spot"},
-                    {"place.phase":"pages","place.edit":"p1","place.page":"where"}, {"place.phase":"idle"}]):
-            place.cancel_picker(ctx)
+        ctx, io, anchor = Mock(), Mock(), Mock()
+        spot = {**place.SPOT}
+        where = {**spot, "place.page": "where"}
+        with patch.object(place, "picker_menu", side_effect=[Mock(values=spot),
+                    Mock(values=where), Mock(values={"place.phase":"idle"})]):
+            place.cancel_picker(ctx, io, anchor)
         self.assertEqual([call.args for call in ctx.press.call_args_list], [("b",88),("b",88)])
 
-    def test_duplicate_cold_names_do_not_hide_explicit_hot_combo_id(self):
+    def test_duplicate_name_remains_ambiguous_for_one_or_two_hot_files(self):
         ctx=Mock()
         hashes={"combos/a.json":"a"*64,"combos/b.json":"b"*64}
         with patch.object(combos.batch,"originals",return_value=hashes), patch.object(combos.batch,"shared_owners",return_value={}), \
                 patch.object(combos,"combo_fixture",return_value={"name":"Twin"}), \
-                patch.object(combos,"file_bytes",return_value=b'{"hot":{"combo":["b","b"]}}'), \
-                patch.object(combos,"section",return_value={"list.count":"4"}), patch.object(combos,"at") as focus:
-            combos.focus_combo(ctx,"b")
-            focus.assert_called_once_with(ctx,combos.PAGE,1)
+                patch.object(combos,"file_bytes") as read, patch.object(combos,"section") as section:
+            for recent in (["b","b"], ["b","a"]):
+                read.return_value = json.dumps({"hot":{"combo":recent}}).encode()
+                with self.subTest(recent=recent), self.assertRaisesRegex(RuntimeError,"ambiguous"):
+                    combos.focus_combo(ctx,"b")
+            section.assert_not_called()
 
     def test_foreign_drill_requires_identified_pair_selected_id_and_actual_contact(self):
         start = positions(0)
@@ -149,15 +213,23 @@ class PlacementDrill(unittest.TestCase):
         with ExitStack() as cleanup:
             def stub(name, **kwargs):
                 return cleanup.enter_context(patch.object(place, name, **kwargs))
-            stub("training")
+            selected = {"place.role": "cpu"}
+            counts = {"player": 2}
+            stub("training", return_value=selected)
+            stub("index", return_value={"loop": counts})
+            stub("picker_menu", side_effect=lambda *_, **__: Mock(values={
+                **selected, "recording.popup.open": "0"
+            }))
+            cleanup.enter_context(patch.object(place.routes, "BridgePickerIO"))
             cleanup.enter_context(patch.object(place.routes, "_fetch_settings", return_value=b'{"menu":{}}'))
             stub("take", return_value=nullcontext(Mock()))
             stub("reset", return_value=positions(-40))
-            role = stub("set_popup_role", return_value="cpu")
+            role = stub("set_popup_role", side_effect=lambda ctx, value:
+                        selected.update({"place.role": "p1" if value == "player" else "cpu"}))
             stub("stationary", return_value=("mine", "start"))
             stub("owned_bytes", side_effect=[raw, b'macro',changed])
             stub("file_bytes", return_value=changed)
-            loops = stub("loop", return_value=2)
+            loops = stub("loop", side_effect=lambda ctx, role, count: counts.update({role: count}))
             stub("replay", side_effect=[before, before])
             edits = stub("edit", side_effect=[(changed, []), (raw, [])])
             with self.assertRaisesRegex(RuntimeError, "expected x"):
