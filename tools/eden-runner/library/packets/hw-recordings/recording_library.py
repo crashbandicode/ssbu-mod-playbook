@@ -72,7 +72,7 @@ def empty_saves_heading(path):
         expected = [bit == "1" for row in rows for bit in f"{int(row, 16):0{width}b}"]
         ink = routes._ink(game.crop(box))
         distances[key] = routes.ink_mismatch(expected, ink)
-        if key == "zero" and len(ink) == len(expected):
+        if key == "zero" and ink is not None:
             # Both registered zeros have an open center through these seven scanlines.
             # A central bar can turn the zero into an eight within the .30 pixel limit.
             if not any(all(not ink[y * width + x] for y in range(4, 11)) for x in (4, 5)):
