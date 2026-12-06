@@ -309,6 +309,10 @@ def _fingerprints(payloads):
     return {name: _bytes_receipt(raw) for name, raw in payloads.items()}
 
 
+def _capture_dependency(ctx):
+    return batch.journal(ctx).with_name(CAPTURE + "-dependency.json")
+
+
 def _asset_paths(key, start):
     return [f"macros/{key}.json", f"macros/{key}.pos", f"saves/{start}.json"]
 
@@ -424,7 +428,7 @@ def capture(ctx):
                "active_before": before, "active_after": after, "capture_role": active, "capture_ended": ended,
                "first": first, "during": during, "activity": activity}
     save(ctx, CAPTURE + "-proof", witness)
-    physical_bridge.atomic_json(batch.directory(ctx) / (CAPTURE + "-dependency.json"), witness)
+    physical_bridge.atomic_json(_capture_dependency(ctx), witness)
     return witness
 
 
@@ -449,15 +453,13 @@ def _verify_asset(ctx, witness, boot):
 
 def play_refusal(ctx):
     profile, token, boot = _admit(ctx)
-    witness = json.loads((batch.directory(ctx) / (CAPTURE + "-dependency.json")).read_bytes())
+    witness = json.loads(_capture_dependency(ctx).read_bytes())
     before = _verify_asset(ctx, witness, boot)
     with take(ctx, REFUSAL, 85) as cue, _pilot_control(ctx, cue, profile, token, REFUSAL, boot):
         menu(ctx, **{"playback.indicator": ""})
         if menu(ctx).get("notice.body") == NOTICE:
             raise RuntimeError("Existing refusal notice cannot prove a new Play press")
-        index_path = "recording-index.json"
-        if _bytes_receipt(file_bytes(ctx, index_path)) != before[index_path]:
-            raise RuntimeError("Active Player index changed before the refusal input")
+        _verify_asset(ctx, witness, boot)
         ctx.play("play-player")
         notice = menu(ctx, **{"notice.header": "Input Recording", "notice.body": NOTICE,
                               "playback.indicator": "", "recording.capture.role": ""})

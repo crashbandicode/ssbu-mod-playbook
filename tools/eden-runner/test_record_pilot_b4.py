@@ -1,3 +1,4 @@
+from contextlib import contextmanager, nullcontext
 import json
 from pathlib import Path
 import sys
@@ -50,6 +51,38 @@ class PilotCaptureTests(TestCase):
         second["positions"][1]["kind"] = "1"
         with self.assertRaisesRegex(RuntimeError, "lost the fenced fighter pair"):
             rows._same_pair(start, second)
+
+    def test_play_refuses_a_replaced_track_after_pilot_takeover(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ctx = SimpleNamespace(runner=SimpleNamespace(boot_directory=root, out=root / "other" / "out"),
+                                  play=MagicMock())
+            key, start = "macro-1", "macro-1-start"
+            macro, track, pose = rows._asset_paths(key, start)
+            files = {macro: b"recording", track: b"original track", pose: b"pose",
+                     rows.RECORDING_INDEX: json.dumps({"active": {"player": key}}).encode()}
+            proof = {"row": rows.CAPTURE, "id": key, "start_id": start, "boot": "same",
+                     "paths": rows._fingerprints(files)}
+            rows.batch.write(ctx, {"files": {p: {"row": rows.CAPTURE, "state": "created",
+                                                 "preclose_sha": rows._digest(files[p])}
+                                             for p in (macro, track, pose)}})
+            dependency = root / (rows.CAPTURE + "-dependency.json")
+            rows.physical_bridge.atomic_json(dependency, proof)
+
+            @contextmanager
+            def takeover(*args):
+                files[track] = b"replaced while navigating the Pilot page"
+                yield
+
+            with (patch.object(rows, "_admit", return_value=(root, "owned", "same")),
+                  patch.object(rows, "take", return_value=nullcontext(MagicMock())),
+                  patch.object(rows, "_pilot_control", takeover),
+                  patch.object(rows, "menu", return_value={}),
+                  patch.object(rows, "file_bytes", side_effect=lambda ctx, name: files[name]),
+                  self.assertRaisesRegex(RuntimeError, "changed from the exact row-owned dependency")):
+                rows.play_refusal(ctx)
+            ctx.play.assert_not_called()
+            self.assertEqual(rows._capture_dependency(ctx), dependency)
 
     def test_non_eden_is_refused_before_game_input(self):
         for fn in (rows.capture, rows.play_refusal):

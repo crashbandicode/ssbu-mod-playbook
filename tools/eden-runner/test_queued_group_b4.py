@@ -1,4 +1,5 @@
 """Focused release-log checks for the queued fighter-group row."""
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -78,6 +79,25 @@ class QueuedGroupCheckoutTests(unittest.TestCase):
             restore_lists.assert_not_called()
             swapping.assert_not_called()
         ctx.call.assert_called_once_with("input.reset", {})
+
+    def test_restore_reselects_pikachu_if_only_the_saved_selector_changed(self):
+        ctx = Mock()
+        original = {"player_character": [0, 1], "player_roster": [], "cpu_roster": [],
+                    "trio_practice": [1, 0]}
+        baseline = json.dumps({"menu": original}).encode()
+        after_mario = json.dumps({"menu": {**original, "player_character": [1, 0]}}).encode()
+        with (patch.object(row.roster, "state"), patch.object(row.routes, "tr_close"),
+              patch.object(row, "qualify"), patch.object(row.routes, "fenced_positions"),
+              patch.object(row.roster, "kinds", return_value=[8, 2]),
+              patch.object(row.roster, "settings", side_effect=[after_mario, baseline]),
+              patch.object(row.roster, "pick") as pick, patch.object(row.roster, "swapping"),
+              patch.object(row.roster, "restore_lists") as lists,
+              patch.object(row.roster, "evidence_end") as verify):
+            proof = {}
+            row.restore(ctx, "boot-a", baseline, original, [8, 2], proof)
+            pick.assert_called_once_with(ctx, 0, row.P1)
+            lists.assert_not_called()
+            verify.assert_called_once_with(ctx, baseline, proof)
 
     def test_interruption_releases_pad_without_menu_actions(self):
         ctx = Mock()

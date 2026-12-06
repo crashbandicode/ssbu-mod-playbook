@@ -135,9 +135,10 @@ def restore(ctx, boot, baseline, original, primary, proof):
     routes.tr_close(ctx)
     qualify(ctx, boot)
     live = routes.fenced_positions(ctx)
-    if roster.kinds(live)[0] != primary[0]:
-        roster.pick(ctx, 0, P1)
     current = json.loads(roster.settings(ctx))["menu"]
+    if roster.kinds(live)[0] != primary[0] or current["player_character"] != original["player_character"]:
+        roster.pick(ctx, 0, P1)
+        current = json.loads(roster.settings(ctx))["menu"]
     if current["player_roster"] != original["player_roster"] or current["cpu_roster"] != original["cpu_roster"]:
         roster.restore_lists(ctx, baseline)
     roster.swapping(ctx, original["trio_practice"] == [1, 0])
