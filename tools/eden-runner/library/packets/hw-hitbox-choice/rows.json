@@ -59,6 +59,30 @@
         "fps": 60,
         "min_frames": 2
       }
+    },
+    "fair-tight-right": {
+      "recipe": [
+        {
+          "buttons": "r",
+          "frames": 2
+        },
+        {
+          "buttons": "r",
+          "with_stick": [
+            0.525,
+            0
+          ],
+          "frames": 2,
+          "gap_frames": 9
+        }
+      ],
+      "file": "segments/fair-tight-right.edenmacro.json",
+      "sha256": "c2c631e049d0c0796df01550d42203a05cd75e9a86f55d4b9605e991b0e71d1a",
+      "compiled": {
+        "by": "recipe_macro.py",
+        "fps": 60,
+        "min_frames": 2
+      }
     }
   },
   "setup": [
@@ -88,7 +112,8 @@
           "run": "routes:measure_gameplay",
           "args": {
             "actions": [
-              "attack"
+              "attack",
+              "jump"
             ]
           },
           "check": true
@@ -249,10 +274,42 @@
       "outcome": "visual"
     },
     {
-      "id": "moving-feedback-floor",
+      "id": "moving-fair-purple",
       "on": "offline",
       "role": "test",
       "start": "moving-any-observed",
+      "end": "moving-fair-purple-observed",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "steps": [
+        {
+          "run": "moving_course_reset.py:run",
+          "args": {},
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
+    },
+    {
+      "id": "moving-feedback-floor",
+      "on": "offline",
+      "role": "test",
+      "start": "moving-fair-purple-observed",
       "end": "moving-feedback-floor-observed",
       "on_failure": "stop",
       "budget_min": 5,

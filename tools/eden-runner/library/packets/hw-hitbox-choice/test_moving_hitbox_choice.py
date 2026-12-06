@@ -62,6 +62,15 @@ class MovingCourse(unittest.TestCase):
                                             **({"any": True} if any_hit else {"random": False})}
             moving.verify_course(course, any_hit=any_hit, feedback=feedback, original=baseline)
 
+    def test_flash_off_control_keeps_accuracy_on_and_uses_identical_geometry(self):
+        baseline = layout()
+        course = copy.deepcopy(baseline)
+        course["precision"]["options"]["flash"] = False
+        moving.verify_course(course, any_hit=False, feedback=False, accuracy=True, original=baseline)
+        course["precision"]["options"]["counters"] = False
+        with self.assertRaises(RuntimeError):
+            moving.verify_course(course, any_hit=False, feedback=False, accuracy=True, original=baseline)
+
     def test_static_wrong_slot_reversed_or_different_path_are_rejected(self):
         baseline = layout()
         for patch in ({"via": []}, {"via": [[-320, 69]]}, {"via": [[-300, 70]]},

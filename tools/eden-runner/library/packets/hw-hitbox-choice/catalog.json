@@ -84,10 +84,18 @@
     {
       "procedure": "v051-moving-feedback-floor",
       "row": "moving-feedback-floor",
-      "coverage": "Same T1 and spare, selected rule, matched floor/facing, B 90 ms. Compare Off and On at input +660 ms, with score zero in each.",
+      "coverage": "Same moving T1 and spare, selected Jab, same floor pose and neutral B for 90 ms. Repeat both Off, flash Off with accuracy On, and both On. Each native score remains zero.",
       "physical": "artifacts/phase23/hw-console/rows/v051-moving-feedback-floor/verdict.json",
-      "review": "moving-feedback-floor-take.json. Inspect each “Feedback off/on” strike at input +660 ms. In both arms the Jolt reaches intact T1 at 0/2. Off shows neither flash nor accuracy pane. On shows the impact, Wrong hit, Valid 0 / Wrong 1 / 0%.",
-      "remaining": "The original physical receipt passed. Shared-runner gameplay and visual grading on the newly bound file remain pending."
+      "review": "moving-feedback-floor-take.json. Use one actual Jolt/T1 overlap frame from each cast; +660 ms is a locator. Both Off: intact T1, no flash or accuracy pane. Flash Off, accuracy On: intact T1 and Valid 0 / Wrong 1 / 0%, no flash. Both On: same counters and intact T1 with Wrong hit feedback. Missing overlap in any arm leaves that claim open.",
+      "remaining": "The historical two-arm shared Eden Off film did not show overlap. The added flash-Off/accuracy-On control and matched three-cue grade are source only."
+    },
+    {
+      "procedure": "ledger-116-fair-purple",
+      "row": "moving-fair-purple",
+      "coverage": "One Pikachu forward aerial contacts the same moving red twice under a selected Jab rule. A grounded Thunder Jolt hits the moving purple and resets the same running attempt.",
+      "physical": "Not yet flown.",
+      "review": "moving-fair-purple-take.json. At “One mapped Jump” inspect two source frames in the single forward aerial: the intact moving red at Wrong 1, then the same red at Wrong 2 with Valid 0. At “Grounded neutral Special”, inspect the purple burst/start-over notice and returning discs. The bridge must transition from a running clock to Ready/0 without Retry.",
+      "remaining": "Source only. Ordinary release HUD and native film can show two wrong strikes from one aerial. The issuer clock, early overlap without credit, and exact fighter-frame interval were measured only in the older diagnostic donor."
     }
   ]
 }

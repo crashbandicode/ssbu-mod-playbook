@@ -18,7 +18,7 @@ JAB = {"number": 0, "key": {"kind": 8, "motion": 41277334910, "slot": 0, "part":
                             "line": 262685448891185, "ordinal": 1}}
 
 
-def verify_course(layout, *, any_hit, feedback, original=None):
+def verify_course(layout, *, any_hit, feedback, accuracy=None, original=None):
     targets, paths = layout["targets"], layout.get("paths", [])
     if (layout["schema_version"] != 4 or layout["stage"] != 0 or len(targets) != 2
             or len(paths) != 1 or paths[0]["slot"] != 0):
@@ -32,7 +32,7 @@ def verify_course(layout, *, any_hit, feedback, original=None):
         raise RuntimeError("The selected and ordinary controls have different native geometry")
     rules = layout["precision"]
     # CourseOptions serializes Any hit in place of the random field.
-    expected_options = {"flash": feedback, "counters": feedback}
+    expected_options = {"flash": feedback, "counters": feedback if accuracy is None else accuracy}
     expected_options["any" if any_hit else "random"] = any_hit
     if rules["selections"] != [JAB] or rules["options"] != expected_options:
         raise RuntimeError(f"Saved Jab or course options differ: {rules}")
@@ -97,19 +97,21 @@ def setup(ctx):
     return d
 
 
-def arm(ctx, d, any_hit, feedback):
+def arm(ctx, d, any_hit, feedback, *, accuracy=None):
+    if accuracy is None:
+        accuracy = feedback
     base = prepared(ctx)
     common.stop(ctx)
     for key, value in (("btt_requirement", "Any hit" if any_hit else "Any selected"),
                        ("btt_wrong_flash", "On" if feedback else "Off"),
-                       ("btt_accuracy", "On" if feedback else "Off")):
+                       ("btt_accuracy", "On" if accuracy else "Off")):
         choice.option(ctx, key, value)
     d["arrival"] = terrain.ensure_floor(ctx)
     common.place_editor(ctx)
     editor.placement(ctx, 2)
     d["saved"] = editor.save_native(ctx, "active-" + ("any" if any_hit else "selected") +
                                      ("-on" if feedback else "-off"))
-    verify_course(d["saved"]["layout"], any_hit=any_hit, feedback=feedback, original=base["saved"]["layout"])
+    verify_course(d["saved"]["layout"], any_hit=any_hit, feedback=feedback, accuracy=accuracy, original=base["saved"]["layout"])
     ctx.press("plus", 88)
     d["ready"] = common.ready_zero(ctx, 2)
     d["fence"] = pose(ctx, first_player(base["origin"]))
@@ -167,9 +169,9 @@ def ordinary(ctx):
 def feedback(ctx):
     d = {}
     with choice.take(ctx, "moving-feedback-floor", d, cap=220) as cue:
-        for enabled, name in ((False, "off"), (True, "on")):
+        for flash, accuracy, name in ((False, False, "off"), (False, True, "flash-off"), (True, True, "on")):
             leg = d[name] = {}
-            arm(ctx, leg, False, enabled)
+            arm(ctx, leg, False, flash, accuracy=accuracy)
             cue(f"Feedback {name}, same floor Jab rule, neutral B and matched 660 ms cue")
             leg["contact"] = timed_strike(ctx, "b", 90, 660, f"matched-{name}-jolt-at-t1")
             leg["survived"] = common.observe(ctx, game="btt", phase="live", score=0, **{"target.count":2})
