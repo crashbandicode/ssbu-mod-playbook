@@ -25,7 +25,7 @@ def one_stock(state, stage, pair=None):
     scene, fighters = state.get("scene", {}), state.get("fighters", {})
     return (scene.get("class") == "local_vs" and scene.get("ldn") in ("none", "off")
             and scene.get("netplay") is False and scene.get("battle") is True and scene.get("init") is True
-            and scene.get("stage") == stage and set(fighters) == {0, 1}
+            and state.get("stage") == stage and set(fighters) == {0, 1}
             and all(fighters[i].get("stock") == 1 and fighters[i].get("dead") == 0
                     and type(fighters[i].get("kind")) is int for i in (0, 1))
             and (pair is None or tuple(fighters[i]["kind"] for i in (0, 1)) == pair))

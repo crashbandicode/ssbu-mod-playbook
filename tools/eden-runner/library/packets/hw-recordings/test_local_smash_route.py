@@ -13,10 +13,10 @@ import local_smash_route as route
 
 class LocalSmashTests(unittest.TestCase):
     def test_one_stock_requires_both_live_fighters_and_same_picks(self):
-        scene = {"class":"local_vs", "ldn":"none", "netplay":False, "battle":True, "init":True, "stage":9}
+        scene = {"class":"local_vs", "ldn":"none", "netplay":False, "battle":True, "init":True}
         fighters = {i:{"stock":1, "dead":0, "kind":k} for i,k in enumerate((0,2))}
         self.assertTrue(route.one_stock({"scene":scene, "fighters":fighters, "stage":9}, 9, (0,2)))
-        self.assertFalse(route.one_stock({"stage": 9, "scene":{**scene,"stage":0}, "fighters":fighters}, 9, (0,2)))
+        self.assertFalse(route.one_stock({"stage": 0, "scene":{**scene,"stage":9}, "fighters":fighters}, 9, (0,2)))
         for altered in ({**scene,"netplay":True}, {**scene,"ldn":"connected"}):
             self.assertFalse(route.one_stock({"scene":altered, "fighters":fighters, "stage":9}, 9, (0,2)))
         for field, value in (("stock", 2), ("dead", 1), ("kind", 9)):
