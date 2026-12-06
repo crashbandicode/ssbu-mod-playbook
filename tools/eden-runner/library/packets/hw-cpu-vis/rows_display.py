@@ -9,8 +9,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import predicates as p
-from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, await_setting, held, menu, normal_speed, observe, play, reset, restoring,
-                    roles, save, select_train, set_option, settings, speed, speed_popup, state, taking, tap, tap_action, tap_menu)
+from native import (DISPLAY, action_button, action_positions, approach, await_setting, held, menu, normal_speed, observe, play, reset, restoring,
+                    roles, save, select_train, set_option, settings, speed, speed_popup, state, taking, tap, tap_action, tap_menu, training_fixture)
 from rows_cpu import jab_from, jab_trial, quiet_options
 import routes
 
@@ -155,8 +155,7 @@ def recorded_quarter(ctx, proof, restored_key):
 def hit_grab(ctx):
     pair = ("Mario", "Link")
     read = partial(roles, ctx, "Battlefield", pair)
-    select_train(ctx, "Battlefield", pair)
-    try:
+    with training_fixture(ctx, "Battlefield", pair):
         with taking(ctx, "display-hit-hurt-grab", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             adjust("hitbox_vis", (0, 1, 2, 6), "checklist", DISPLAY)
@@ -177,16 +176,13 @@ def hit_grab(ctx):
             adjust("hitbox_vis", (6,), "checklist", DISPLAY)
             mark("Main hurtboxes and hitboxes Off; native shield and fighters remain")
             time.sleep(.65)
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
 
 def fireball(ctx):
     pair = ("Mario", "Link")
     read = partial(roles, ctx, "Battlefield", pair)
-    select_train(ctx, "Battlefield", pair)
-    try:
+    with training_fixture(ctx, "Battlefield", pair):
         with taking(ctx, "display-mario-fireball", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             proof["moves"] = []
@@ -195,8 +191,6 @@ def fireball(ctx):
                 reset(ctx, read)
                 label = "Hitboxes On; Mario fireball" if on else "Hitboxes Off; stock fireball control"
                 proof["moves"].append(fighter_action(ctx, proof, mark, read, label, "special", 476))
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
 def save_notice(ctx):
@@ -249,8 +243,7 @@ def save_notice(ctx):
 def ganondorf_wind(ctx):
     pair = ("Ganondorf", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "display-ganondorf-wind", 150) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             proof["normal_control"] = routes.native_state(ctx, fresh=("speed",), cap=6)["speed"]
@@ -272,8 +265,6 @@ def ganondorf_wind(ctx):
                         ctx.call("input.stick", {"stick": "left", "x": 0, "y": 0, "lease_ms": 100})
                     observe(ctx, trace, read, 4)
                 proof["moves"] = p.wind_whiffs(proof["samples"]["Windboxes On"], proof["samples"]["Windboxes Off"])
-    finally:
-        select_train(ctx, "Battlefield", P1_CPU)
     return proof
 
 def gameplay_taunts(ctx, proof, mark):

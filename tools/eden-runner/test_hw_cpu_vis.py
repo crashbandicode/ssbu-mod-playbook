@@ -254,7 +254,7 @@ class NativeGateTests(unittest.TestCase):
 
         stop = RuntimeError("stop after recorder request")
         ctx = object()
-        with (patch("rows_grid.select_train"),
+        with (patch("rows_grid.training_fixture"),
               patch("rows_grid.taking", side_effect=stop) as taking):
             for comparator in ("di", "air-dodge", "getup", "hide"):
                 with self.subTest(comparator=comparator):
@@ -292,7 +292,7 @@ class NativeGateTests(unittest.TestCase):
 
         ctx, adjust = Mock(), Mock()
         proof = {"samples": {}}
-        with (patch("rows_display.select_train"),
+        with (patch("rows_display.training_fixture"),
               patch("rows_display.taking", return_value=nullcontext((proof, Mock()))),
               patch("rows_display.restoring", return_value=nullcontext(adjust)),
               patch("rows_display.quiet_options"),
@@ -561,6 +561,79 @@ class NativeGateTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 predicates.wind_whiffs([start, tilt, settle], bad)
 
+
+    def test_partial_stock_roster_setup_restores_bodies_and_both_native_selectors(self):
+        from contextlib import ExitStack
+        import native
+        import rows_display
+        import rows_grid
+
+        cases = [rows_display.hit_grab, rows_display.fireball, rows_display.ganondorf_wind,
+                 lambda ctx: rows_grid.grid_cpu(ctx, "air-dodge"),
+                 lambda ctx: rows_grid.grid_cpu(ctx, "di")]
+        for entry in cases:
+            with self.subTest(row=entry), ExitStack() as stack:
+                ctx = object()
+                prior = {"player_character": [0, 2], "cpu_character": [0, 1]}
+                current = prior.copy()
+                calls = []
+
+                def setup(*args):
+                    current["cpu_character"] = [1, 0]
+                    calls.append("CSS")
+                    raise RuntimeError("setup acknowledgement lost")
+
+                def return_route(*args, **kwargs):
+                    self.assertEqual((kwargs["stage"], kwargs["p1"], kwargs["cpu"]),
+                                     ("Battlefield", "Pikachu", "Link"))
+                    calls.append("Training")
+
+                def restore_cpu(ctx, name):
+                    self.assertEqual(name, "Link")
+                    current["cpu_character"] = prior["cpu_character"]
+
+                def roles(*args):
+                    calls.append("baseline pair")
+                    return [{"kind": 8}, {"kind": 2}]
+
+                for module in (native, rows_display, rows_grid):
+                    stack.enter_context(patch.object(module, "select_train", side_effect=setup, create=True))
+                stack.enter_context(patch.object(native, "roles", side_effect=roles))
+                stack.enter_context(patch.object(native, "settings", side_effect=lambda _: current.copy()))
+                stack.enter_context(patch.object(native.routes, "_roster_value",
+                                                 return_value=prior["cpu_character"]))
+                stack.enter_context(patch.object(native.routes, "reach_training", side_effect=return_route))
+                setter = stack.enter_context(patch.object(native.routes, "set_cpu", side_effect=restore_cpu))
+                with self.assertRaisesRegex(RuntimeError, "setup acknowledgement lost"):
+                    entry(ctx)
+                self.assertEqual(calls, ["baseline pair", "CSS", "Training", "baseline pair", "baseline pair"])
+                setter.assert_called_once_with(ctx, "Link")
+                self.assertEqual(current, prior)
+
+    def test_unrestorable_cpu_selector_refuses_before_setup_and_foreign_player_change_refuses_handback(self):
+        import native
+
+        ctx = object()
+        prior = {"cpu_character": [0, 1], "player_character": [0, 2]}
+        with (patch.object(native, "roles", return_value=[{"kind": 8}, {"kind": 2}]),
+              patch.object(native, "settings", return_value=prior) as settings,
+              patch.object(native.routes, "_roster_value") as selector,
+              patch.object(native, "select_train") as setup,
+              patch.object(native.routes, "reach_training") as restore,
+              patch.object(native.routes, "set_cpu") as set_cpu):
+            selector.return_value = [0, 2]
+            with self.assertRaisesRegex(ValueError, "cannot restore"):
+                with native.training_fixture(ctx, "Training", ("Mario", "Mario")):
+                    self.fail("invalid fixture was admitted")
+            setup.assert_not_called()
+            restore.assert_not_called()
+            selector.return_value = prior["cpu_character"]
+            changed = {**prior, "player_character": [1, 0]}
+            settings.side_effect = [prior, changed, changed]
+            with self.assertRaisesRegex(ValueError, "selectors"):
+                with native.training_fixture(ctx, "Training", ("Mario", "Mario")):
+                    pass
+            set_cpu.assert_not_called()
 
     def test_followup_restores_partial_speed_selection_only_after_identifying_x1(self):
         from contextlib import nullcontext
