@@ -3,10 +3,19 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import string
 import time
 
 import physical_bridge
 import routes
+
+
+LAYOUT_PATH = re.compile(r"layouts/[A-Za-z0-9_-]+\.json")
+NATIVE_LAYOUT_ID = re.compile(r"layouts/[a-z0-9_-]{1,48}\.json")
+STAGE_NAMES = {0: "Battlefield", 2: "Big Battlefield"}
+ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+LEGACY_LAYOUT_LIMIT = 4 * 1024
+MAX_LAYOUT_SUFFIX = 9999
 
 
 def digest(raw):
@@ -19,7 +28,8 @@ def session(ctx):
 
 def file_bytes(ctx, name, *, missing_ok=False):
     """Pair the new transfer's declared length and SHA with its completed host mirror."""
-    if not (name in ("events.log", "save_states.json") or re.fullmatch(r"layouts/[A-Za-z0-9_-]+\.json", name)):
+    if not (name in ("events.log", "save_states.json") or LAYOUT_PATH.fullmatch(name)
+            or name.endswith((".tmp", ".bak")) and LAYOUT_PATH.fullmatch(name[:-4])):
         raise ValueError(f"Unexpected TR relative filename: {name}")
     log = routes.instance_path(ctx, "bridge_log")
     cursor = routes.LogCursor(log, hold=False)
@@ -86,29 +96,166 @@ def inventory(ctx):
     return docs
 
 
-def next_name(docs, stage=0):
-    stage_name = {0: "Battlefield", 2: "Big Battlefield"}[stage]
-    names = {doc["name"] for doc in docs.values() if doc["stage"] == stage}
+def layout_baseline(ctx):
+    checks = getattr(ctx.runner, "session_checks", None)
+    baseline = getattr(checks, "baseline", None)
+    if baseline is None and isinstance(getattr(checks, "session", None), (str, Path)):
+        baseline = Path(checks.session) / "data"
+    if not isinstance(baseline, (str, Path)):
+        raise RuntimeError("Native layout writes require an admitted fixture checkout")
+    manifest = json.loads((Path(baseline) / "baseline.json").read_bytes())
+    original = {path: entry["sha256"] for path, entry in manifest["files"].items()}
+    directories = set(manifest["directories"])
+    spec = session(ctx)
+    if spec.get("file_inventory") != original or spec.get("layout_inventory") != {
+            path: value for path, value in original.items() if re.fullmatch(r"layouts/[^/]+\.json", path)}:
+        raise RuntimeError("Native layout writes require the complete admitted file inventory")
+    if (any(path.casefold() == "layouts" for path in original)
+            or any(path != "layouts" and path.casefold() == "layouts" for path in directories)):
+        raise RuntimeError("The admitted layouts directory spelling or type is ambiguous")
+    for path in original:
+        if path.endswith(".bak") and NATIVE_LAYOUT_ID.fullmatch(path[:-4]) and path[:-4] not in original:
+            # Store::listing_names can restore this backup even before Save or Load.
+            raise RuntimeError(f"Unresolved original layout recovery file: {path}")
+    return original, set(original) | directories
+
+
+def companions(path):
+    if not LAYOUT_PATH.fullmatch(path):
+        raise ValueError(f"Unexpected native layout path: {path}")
+    return path + ".tmp", path + ".bak"
+
+
+def require_absent(ctx, paths, original=()):
+    inherited = {path.casefold() for path in original}
+    for path in paths:
+        ctx.check_stop()
+        if path.casefold() in inherited or file_bytes(ctx, path, missing_ok=True) is not None:
+            raise RuntimeError(f"Native layout transaction path already exists: {path}")
+
+
+def reserve_companions(ctx, paths):
+    """Keep terminal intent for transient paths separate from mutable layout digests."""
+    path = routes.fixture_directory(ctx) / "parity-file-intents.json"
+    intents = json.loads(path.read_bytes()) if path.exists() else {}
+    for name in paths:
+        item = intents.get(name)
+        if item is not None and (item.get("was_absent") is not True or not item.get("row")):
+            raise RuntimeError(f"Incomplete prior layout companion intent: {name}")
+    if any(name not in intents for name in paths):
+        intent = {"row": Path(ctx.row_dir).name, "was_absent": True}
+        physical_bridge.atomic_json(path, {**{name: intent for name in paths}, **intents})
+
+
+def next_layout_slot(docs, stage, occupied, qualify=None):
+    stage_name = STAGE_NAMES[stage]
+    labels = {}
+    for path, doc in docs.items():
+        if (NATIVE_LAYOUT_ID.fullmatch(path) and isinstance(doc, dict)
+                and doc.get("stage") == stage and isinstance(doc.get("name"), str)):
+            labels.setdefault(doc["name"].translate(ASCII_LOWER), []).append(path)
     n = 1
-    while f"Layout {n} · {stage_name}" in names:
+    while donors := labels.get(f"layout {n} · {stage_name.lower()}"):
+        if qualify is not None:
+            qualify(donors)
         n += 1
     stem = f"layouts/layout-{n}-" + stage_name.lower().replace(" ", "-")
-    path = stem+".json"
-    suffix = 2
-    while path in docs:
-        path = f"{stem}-{suffix}.json"
-        suffix += 1
+    for suffix in range(1, MAX_LAYOUT_SUFFIX + 1):
+        path = (stem if suffix == 1 else f"{stem}-{suffix}") + ".json"
+        if path not in occupied and path + ".bak" not in occupied:
+            return path
+    raise RuntimeError(f"No native layout ID remains for Layout {n} · {stage_name}")
+
+
+def next_name(docs, stage=0):
+    return next_layout_slot(docs, stage, docs)
+
+
+def legacy_layout_visible(raw):
+    """Prove a plain inherited layout is counted by the pinned Store decoder."""
+    if len(raw) > LEGACY_LAYOUT_LIMIT:
+        return False
+
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("duplicate layout field")
+        return fields
+
+    def invalid_constant(value):
+        raise ValueError(f"non-JSON numeric value: {value}")
+
+    try:
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+        json.dumps(doc, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if (type(doc["schema_version"]) is not int or doc["schema_version"] not in (1, 2)
+                or type(doc["stage"]) is not int or not 0 <= doc["stage"] < (1 << 31)
+                or type(doc.get("used", 0)) is not int or not 0 <= doc.get("used", 0) < (1 << 64)
+                or "precision" in doc or "paths" in doc):
+            return False
+        targets = doc["targets"]
+        if not isinstance(targets, list) or not 1 <= len(targets) <= 30:
+            return False
+        for point in targets:
+            if (not isinstance(point, list) or len(point) != 2
+                    or any(type(value) not in (int, float) or not abs(value) <= 3.4028234663852886e38
+                           for value in point)):
+                return False
+        purple = doc.get("purple", [])
+        if not isinstance(purple, list) or any(type(i) is not int or not 0 <= i < len(targets) for i in purple):
+            return False
+        start = doc.get("start_save")
+        if start is not None and not isinstance(start, str):
+            return False
+        # Include a conservative encoded-size bound under the native limit. Each finite f32's
+        # shortest JSON spelling uses fewer than 32 characters; the name is a generated label.
+        metadata = {key: doc[key] for key in ("schema_version", "name", "stage", "used", "purple", "start_save")
+                    if key in doc}
+        size = len(json.dumps(metadata, ensure_ascii=True, separators=(",", ":")))
+        return size + 70 * len(targets) + 32 <= LEGACY_LAYOUT_LIMIT
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def predict_save(ctx, stage=0):
+    original, inherited = layout_baseline(ctx)
+    docs = inventory(ctx)
+    owned = ledger(ctx)
+
+    def qualify(paths):
+        if any(path in owned for path in paths):
+            return
+        for path in paths:
+            raw = file_bytes(ctx, path)
+            if digest(raw) == original[path] and legacy_layout_visible(raw):
+                return
+        raise RuntimeError(f"Cannot prove native default-layout numbering from {', '.join(paths)}")
+
+    # Store skips an occupied primary or .bak. The selected spelling must also be absent
+    # under case-folding so that the same checkout works on card and host filesystems.
+    path = next_layout_slot(docs, stage, set(original) | set(owned), qualify)
+    require_absent(ctx, (path, *companions(path)), inherited)
     return path
 
 
-def prepare_save(ctx, stage=0):
-    docs = inventory(ctx)
-    name = next_name(docs, stage)
-    if file_bytes(ctx, name, missing_ok=True) is not None:
-        raise RuntimeError(f"Uninventoried layout already exists: {name}")
-    # A failed run still tells checkout which newly allocated ID to inspect.
+def prepare_save(ctx, stage=0, *, expected=None):
+    name = predict_save(ctx, stage)
+    if expected is not None and name != expected:
+        raise RuntimeError("The declared course pathname is not the next absent native fixture slot")
+    reserve_companions(ctx, companions(name))
+    # A primary can change recency after a Load. Its independent ledger is mutable.
     mark(ctx, name, "pending-native-save")
     return name
+
+
+def prepare_load(ctx, path):
+    _, inherited = layout_baseline(ctx)
+    if (not re.fullmatch(r"[0-9a-f]{64}", ledger(ctx).get(path, ""))
+            or path.casefold() in {name.casefold() for name in inherited}):
+        raise RuntimeError(f"Load requires a run-owned course: {path}")
+    paths = companions(path)
+    require_absent(ctx, paths, inherited)
+    reserve_companions(ctx, paths)
 
 
 def collected(ctx, path, label, *, cap=8):
@@ -118,6 +265,13 @@ def collected(ctx, path, label, *, cap=8):
         raw = file_bytes(ctx, path, missing_ok=True)
         if raw is not None:
             doc = json.loads(raw)
+            expected = re.fullmatch(r"layouts/layout-(\d+)-(battlefield|big-battlefield)(?:-\d+)?\.json", path)
+            if expected is None or ledger(ctx).get(path) != "pending-native-save":
+                raise RuntimeError(f"No native layout Save reservation: {path}")
+            stage = 0 if expected[2] == "battlefield" else 2
+            if doc.get("name") != f"Layout {expected[1]} · {STAGE_NAMES[stage]}" or doc.get("stage") != stage:
+                raise RuntimeError(f"Native Save did not publish the reserved layout identity: {path}")
+            require_absent(ctx, companions(path))
             sha = digest(raw)
             mark(ctx, path, sha)
             (Path(ctx.row_dir)/(label+"-course.json")).write_bytes(raw)
@@ -126,8 +280,8 @@ def collected(ctx, path, label, *, cap=8):
     raise RuntimeError(f"Native Save did not publish {path}")
 
 
-def save_native(ctx, name):
-    target = prepare_save(ctx)
+def save_native(ctx, name, *, expected=None):
+    target = prepare_save(ctx, expected=expected)
     routes.play(ctx, "tr-save")
     return collected(ctx, target, name)
 
@@ -142,6 +296,7 @@ def accept_used(ctx, path, previous):
         if new["used"] > previous["used"]:
             if {**previous, "used":new["used"]} != new:
                 raise RuntimeError("Native Load changed course content")
+            require_absent(ctx, companions(path))
             mark(ctx, path, digest(raw))
             return new
         time.sleep(.1)
