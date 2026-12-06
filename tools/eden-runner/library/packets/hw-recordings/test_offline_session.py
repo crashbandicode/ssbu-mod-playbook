@@ -109,6 +109,38 @@ class StockTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "same bound save"):
                 row.run(ctx, load_proof=proof)
 
+    def test_guard_extension_is_fresh_same_bout_separately_filmed_and_once_only(self):
+        def match(n):
+            return {**frame(n), "stage": 3}
+        def sample(broken=False, **fields):
+            return {"boot":"b", "actor_ids":[123,456], "cpu_hit":True, "shield_damage":True,
+                    "native_break":broken, **fields}
+        for case in ("first", "second", "no-break", "changed-actor", "lost-stock", "stale"):
+            with self.subTest(case=case):
+                end = match(12)
+                if case == "lost-stock":
+                    end["fighters"][1]["stock"] = 0
+                fresh = match(12 if case == "stale" else 15)
+                predicate = Mock(side_effect=[sample(), sample(case == "first"),
+                                 sample(actor_ids=[123,999] if case=="changed-actor" else [123,456]),
+                                 sample(case=="second")])
+                rotate = Mock()
+                with (patch.object(row, "first_guard", side_effect=[end,match(22)]) as guards,
+                      patch.object(row, "save") as saved, patch.object(row,"battle_state",return_value=fresh)):
+                    args = (Mock(),match(8),Mock(),Mock(),predicate,"b",rotate)
+                    if case in ("first","second"):
+                        row.guard_trials(*args)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            row.guard_trials(*args)
+                    second = case in ("second","no-break")
+                    self.assertEqual(guards.call_count, 2 if second else 1)
+                    self.assertEqual([call.args[1] for call in saved.call_args_list],
+                                     ["ordinary-smash-guard-1"]+(["ordinary-smash-guard-2"] if second else []))
+                    self.assertEqual(rotate.call_count, int(case not in ("first","lost-stock")))
+                    if second:
+                        self.assertIs(guards.call_args.args[2], rotate.return_value)
+
     def test_release_point_is_unique_live_and_counts_across_the_whole_window(self):
         point = {"id": "7", "address": "0x1200", "process_id":"3", "target":"libtraining_rooms.nro!on_load_request",
                  "mode":"counters", "state":"armed", "hits":"2"}

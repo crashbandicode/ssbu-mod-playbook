@@ -1,4 +1,5 @@
 """Two ordinary one-stock matches with a bound practice save and automatic KO loading armed."""
+from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -133,8 +134,59 @@ def first_guard(ctx, start, cue, observer):
     return current
 
 
+def shield_sample(ctx, predicate, state, boot, actors=None):
+    sample = predicate(ctx, 1, state)
+    ids = sample["actor_ids"]
+    if (sample.get("boot") != boot or not isinstance(ids, (list, tuple)) or len(ids) != 2
+            or any(type(actor) not in (int, str) or actor == "" for actor in ids)
+            or ids[0] == ids[1] or (actors is not None and tuple(ids) != tuple(actors))
+            or any(type(sample.get(key)) is not bool for key in ("cpu_hit","shield_damage","native_break"))):
+        raise RuntimeError("Shield observation lacks this boot's two native actors and evidence flags")
+    return sample
+
+
+def shield_proved(sample):
+    return all(sample[key] for key in ("cpu_hit", "shield_damage", "native_break"))
+
+
+def guard_trials(ctx, start, cue, observer, predicate, boot, next_film):
+    if predicate is None:
+        first_guard(ctx, start, cue, observer)
+        return cue
+    baseline = shield_sample(ctx, predicate, start, boot)
+    actors = baseline["actor_ids"]
+    finish = first_guard(ctx, start, cue, observer)
+    outcome = shield_sample(ctx, predicate, finish, boot, actors)
+    save(ctx, "ordinary-smash-guard-1", {"start":start, "finish":finish, "evidence":outcome,
+                                        "baseline":baseline, "film":"ordinary-smash-bout-1"})
+    if shield_proved(outcome):
+        return cue
+
+    def same_match(state):
+        return (live(state) and all(state["scene"][k] == start["scene"][k] for k in ("mode", "melee"))
+                and state["stage"] == start["stage"]
+                and all(state["fighters"][i]["kind"] == start["fighters"][i]["kind"]
+                        and (state["fighters"][i]["stock"], state["fighters"][i]["dead"]) == (1, 0) for i in (0,1)))
+
+    if not same_match(finish):
+        raise RuntimeError("No second guard after a stock, fighter or match change")
+    cue = next_film()
+    again = battle_state(ctx)
+    if (not same_match(again) or again["scene"]["frame"] <= finish["scene"]["frame"]
+            or any(again["fighters"][i]["frame"] <= finish["fighters"][i]["frame"] for i in (0,1))):
+        raise RuntimeError("Second guard needs a fresh, stable one-stock pair in the same bout")
+    rechecked = shield_sample(ctx, predicate, again, boot, actors)
+    finish = first_guard(ctx, again, cue, observer)
+    outcome = shield_sample(ctx, predicate, finish, boot, actors)
+    save(ctx, "ordinary-smash-guard-2", {"start":again, "finish":finish, "evidence":outcome,
+                                        "before":rechecked, "film":"ordinary-smash-guard-2-and-ko"})
+    if not shield_proved(outcome):
+        raise RuntimeError("CPU contact, shield damage and native break unproved after two guard intervals")
+    return cue
+
+
 def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inventory=None, load_proof=None, load_counter=None,
-        on_ready_timeout=None):
+        on_ready_timeout=None, guard_evidence=None):
     original = inventory(ctx) if callable(inventory) else inventory
     paths = take_paths(ctx, index_state(ctx), original)
     before = armed_library(ctx, paths)
@@ -160,7 +212,13 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
     notes = []
     route = None
     for bout, loser in ((1, 0), (2, 1)):
-        with take(ctx, f"ordinary-smash-bout-{bout}", 595) as cue:
+        with ExitStack() as films:
+            cue = films.enter_context(take(ctx, f"ordinary-smash-bout-{bout}", 595))
+
+            def next_film():
+                films.close()
+                return films.enter_context(take(ctx, "ordinary-smash-guard-2-and-ko", 595))
+
             if route is None:
                 route = LocalSmashRoute(ctx, cue)
             route.cue = cue
@@ -187,7 +245,8 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
             if on_match_start:
                 on_match_start(ctx, bout, initial, cue)
             if bout == 1:
-                first_guard(ctx, initial, cue, guard_sample)
+                cue = guard_trials(ctx, initial, cue, guard_sample, guard_evidence, quiet.clock[0], next_film)
+                route.cue = cue
             for segment in ("record-popup", "record-cpu"):
                 ctx.play(segment, among=("record-popup", "record-cpu"))
                 quiet = observe(ctx, "tr.menu", {}, quiet)
