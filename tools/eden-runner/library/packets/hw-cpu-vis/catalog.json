@@ -1013,7 +1013,7 @@
       "row": "input-delay-frames",
       "description": "Measure an 18-frame player input delay at normal and quarter speed against zero delay.",
       "review": [
-        "Read the zero and eighteen frame timing intervals at each speed."
+        "Read the Jab onset bounds for 0 and 18 at each speed. The admitted difference must resolve to 18 game frames."
       ],
       "coverage": "full",
       "physical": "not yet run",
@@ -1024,7 +1024,7 @@
       "row": "fast-fall-delay-frames",
       "description": "Compare the CPU full hop with immediate fast fall and with ten frames of delay.",
       "review": [
-        "Compare the descent after the apex in each pair of jumps."
+        "At each speed, align both jumps by the apex and identify the rapid descent or fast-fall flash. Check that it begins later with 10 selected. Record onset times and the game-counter bounds."
       ],
       "coverage": "full",
       "physical": "not yet run",
@@ -1046,7 +1046,7 @@
       "row": "samus-tether-lifetime",
       "description": "Follow a connected Samus tether from extension through pull.",
       "review": [
-        "Watch the single grab capsule extend, then disappear as Mario is pulled in."
+        "Follow the tether through contact. Check the grab shapes at contact, their absence in the next captured frame, and the rest of the pull for any reappearance."
       ],
       "coverage": "full",
       "physical": "not yet run",

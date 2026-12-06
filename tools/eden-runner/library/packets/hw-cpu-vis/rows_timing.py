@@ -10,8 +10,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import routes
-from native import (DISPLAY, action_positions,
-                    observe, reset, restoring, roles, select_train, speed, state, taking, tap_action)
+from native import (DISPLAY, P1_CPU, action_positions,
+                    normal_speed, observe, reset, restoring, roles, select_train, settings, speed, state, taking, tap_action)
 from predicates import require
 from rows_cpu import mash, quiet_options, YES_NO
 from rows_display import idle
@@ -19,11 +19,20 @@ from rows_display import idle
 
 @contextmanager
 def quarter(ctx):
-    speed(ctx, "left", .25)
+    armed = False
+    def remember_normal():
+        nonlocal armed
+        armed = True
     try:
+        speed(ctx, "left", .25, on_open=remember_normal)
         yield
     finally:
-        speed(ctx, "right", 1)
+        if armed:
+            try:
+                normal_speed(ctx, restore=True)
+            except (RuntimeError, ValueError, OSError):
+                # The previous press may have landed. Reopen and read its actual speed.
+                normal_speed(ctx, restore=True)
 
 
 def game_count(ctx):
@@ -37,12 +46,16 @@ def jab_interval(ctx, mark, label):
     before = game_count(ctx)
     tap_action(ctx, "attack", 88)
     after = game_count(ctx)
+    require(after >= before, "game counter moved backwards during input")
     last_idle = before
+    last_read = after
     end = time.monotonic() + 5
     while time.monotonic() < end:
         lower = game_count(ctx)
         fighter = action_positions(ctx, base)[0]
         upper = game_count(ctx)
+        require(last_read <= lower <= upper, "game counter moved backwards during Jab observation")
+        last_read = upper
         if fighter["status"] == 0x27:
             return [max(0, last_idle - after), upper - before]
         require(fighter["status"] == 0, f"P1 left idle with status {fighter['status']} before Jab")
@@ -51,19 +64,27 @@ def jab_interval(ctx, mark, label):
 
 
 def count_input(ctx, adjust, mark, label):
-    intervals = []
+    trials = {}
     for delay in (0, 18):
-        adjust("input_delay", (delay,), "number", DISPLAY, tuple(map(str, range(30))))
-        intervals.append(jab_interval(ctx, mark, f"{label}: tap Attack with delay {delay}"))
-    control, delayed = intervals
-    lo, hi = delayed[0] - control[1], delayed[1] - control[0]
-    require(0 < lo <= 18 <= hi and hi - lo < 18,
-            f"{label}: observations do not separate an 18-frame delay from the control: {intervals}")
-    return {"zero": control, "eighteen": delayed, "extra_frames": [lo, hi]}
+        adjust("input_delay", (delay,), "number", DISPLAY, tuple(map(str, range(31))))
+        samples = trials[delay] = []
+        for _ in range(3):
+            samples.append(jab_interval(ctx, mark, f"{label}: tap Attack with delay {delay}"))
+            if max(lo for lo, _ in samples) >= min(hi for _, hi in samples):
+                break
+    def overlap(samples):
+        lo, hi = max(lo for lo, _ in samples), min(hi for _, hi in samples)
+        require(0 <= lo <= hi, f"{label}: inconsistent Jab intervals {samples}")
+        return lo, hi
+    control, delayed = overlap(trials[0]), overlap(trials[18])
+    bounds = [delayed[0] - control[1], delayed[1] - control[0]]
+    require(bounds == [18, 18], f"{label}: extra game frames inconclusive or incorrect: {bounds}, {trials}")
+    return {"zero": trials[0], "eighteen": trials[18], "extra_frames": bounds}
 
 
 def input_delay(ctx):
     with taking(ctx, "input-delay-frames", 240) as (proof, mark), restoring(ctx, proof) as adjust:
+        normal_speed(ctx)
         proof["samples"]["x1"] = count_input(ctx, adjust, mark, "x1")
         with quarter(ctx):
             proof["samples"]["quarter"] = count_input(ctx, adjust, mark, "quarter speed")
@@ -95,6 +116,11 @@ def jump(ctx, adjust, mark, label):
 
 def fast_fall(ctx):
     with taking(ctx, "fast-fall-delay-frames", 330) as (proof, mark), restoring(ctx, proof) as adjust:
+        normal_speed(ctx)
+        original = settings(ctx)
+        require(original.get("fast_fall_delay_range", []) == [] and len(original["fast_fall_delay"]) == 31
+                and all(weight in (0, 1) for weight in original["fast_fall_delay"]),
+                "fast-fall comparison requires editable delay ticks without an inherited range or weights")
         quiet_options(adjust)
         adjust("mash_state", ())
         adjust("full_hop", (0,), "list", labels=YES_NO)
@@ -118,7 +144,7 @@ def dodge_series(ctx, proof, mark, label):
     proof.setdefault("states", {})[label] = [(cpu["frame"], cpu["status"]) for _, cpu in samples]
     starts = [(a[1]["frame"] + 1, b[1]["frame"]) for a, b in zip(samples, samples[1:])
               if a[1]["status"] != 31 and b[1]["status"] == 31]
-    require(len(starts) >= 6, f"{label}: only {len(starts)} observed spot dodges")
+    require(len(starts) >= 7, f"{label}: only {len(starts)} observed spot dodges")
     return [(b[0] - a[1], b[1] - a[0]) for a, b in zip(starts, starts[1:])]
 
 
@@ -138,16 +164,22 @@ def dodge_staling(ctx):
         fresh.extend(window(gaps[label][-3:]) for label in ("Off", "Off after reset"))
         require(max(lo for lo, _ in fresh) <= min(hi for _, hi in fresh),
                 f"fresh dodge intervals diverged before and after reset: {fresh}")
-        require(window(gaps["On"][-3:])[0] > max(hi for _, hi in fresh),
-                f"no separate stale interval with the setting On: {gaps}")
+        early = window(gaps["On"][:3])
+        late = window(gaps["On"][-3:])
+        require(late[0] > max(early[1], *(hi for _, hi in fresh)),
+                f"late On dodges did not slow relative to early On and both fresh series: {gaps}")
     return proof
 
 
 def tether(ctx):
     pair = ("Samus", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
+    _, cpu = roles(ctx)
+    original = settings(ctx)
+    baseline_cpu = routes._roster_value({"menu": original}, "cpu_character", cpu["kind"])
+    require(sum(baseline_cpu) == 1, "the roster route cannot restore inherited CPU form or weights")
     try:
+        select_train(ctx, "Training", pair)
         with taking(ctx, "samus-tether-lifetime", 180) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             adjust("hitbox_vis", (1,), "checklist", DISPLAY)
@@ -165,9 +197,17 @@ def tether(ctx):
                 statuses = [a["status"] for a, _ in samples]
                 require(55 in statuses and 56 in statuses[statuses.index(55)+1:],
                         "no connected grab followed by CATCH_PULL")
-                require(any(abs(b["x"] - a["x"]) < abs(base[1]["x"] - base[0]["x"]) and b["status"] in (65, 66) for a, b in samples),
+                pull = statuses.index(56, statuses.index(55) + 1)
+                require(any(abs(b["x"] - a["x"]) < abs(base[1]["x"] - base[0]["x"]) and b["status"] in (65, 66)
+                            for a, b in samples[pull:]),
                         "Mario did not move toward Samus in capture")
                 proof["samples"]["grab_then_pull"] = samples
     finally:
-        select_train(ctx)
+        # An interrupted selection can still be on CSS without any position samples.
+        routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=210)
+        roles(ctx)
+        if settings(ctx)["cpu_character"] != baseline_cpu:
+            routes.set_cpu(ctx, "Link")
+        require(settings(ctx)["cpu_character"] == baseline_cpu, "CPU selection did not return to its saved baseline")
+        roles(ctx)
     return proof
