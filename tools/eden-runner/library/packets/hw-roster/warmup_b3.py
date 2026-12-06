@@ -16,7 +16,9 @@ import roster
 
 
 _NAME = "fighters-cycle-warmup"
-_WARM_CAP = 6
+_READY_FIGHTERS = "cycle_preload_ready_fighters"
+_INITIAL_CAP = 6
+_PROBE_CAP = 5
 _START = ["Mario", "Link"]
 _WARM_FIGHTER = "Donkey Kong"
 _COLD_FIGHTER = "Samus"
@@ -40,15 +42,44 @@ def _full(body, capacity):
     return bool(match and (int(match[1]), int(match[2])) == (capacity, capacity + 1))
 
 
-def _settled_ready(ctx):
+def _shortfall(body, capacity):
+    match = re.search(r" · Ready Fighters (\d+)/(\d+): (\d+) stays? cold$", body)
+    if match and int(match[1]) == capacity < int(match[2]) and int(match[3]) > 0:
+        return int(match[2])
+    return 0
+
+
+def _wait_for_notice(ctx, accept, error):
     deadline = time.monotonic() + 18
     while time.monotonic() < deadline:
         ctx.check_stop()
         notice = _fighters_notice(roster.menu(ctx, open=0))
-        if _ready_count(notice.get("body", "")):
+        if accept(notice.get("body", "")):
             return notice
         time.sleep(.1)
-    raise RuntimeError("No settled Fighters Ready notice for the unedited list")
+    raise RuntimeError(f"{error}: {notice}")
+
+
+def _prepare_capacity(ctx, arm):
+    # Ready n/n includes parked Training seats. Only the shortfall suffix
+    # reports the planner's budget and whole-cycle body demand.
+    preload.loading_choice(ctx, _READY_FIGHTERS, _PROBE_CAP - 2)
+    probe = _wait_for_notice(
+        ctx, lambda body: _shortfall(body, _PROBE_CAP),
+        "No native notice reported the current Ready Fighters demand",
+    )
+    arm["capacity_probe"] = probe
+    demand = arm["demand_before_edit"] = _shortfall(probe["body"], _PROBE_CAP)
+    capacity = arm["capacity"] = demand + (0 if arm["full"] else 1)
+    if capacity - 2 >= len(preload.CHOICES[_READY_FIGHTERS]):
+        raise RuntimeError(f"Requested Ready Fighters {capacity} exceeds the menu range")
+    preload.loading_choice(ctx, _READY_FIGHTERS, capacity - 2)
+    arm["before_notice"] = _wait_for_notice(
+        ctx, _ready_count, "No settled Fighters Ready notice for the unedited list",
+    )
+    saved = arm["capacity_setting"] = json.loads(roster.settings(ctx))["menu"][_READY_FIGHTERS]
+    if saved.count(1) != 1 or saved.index(1) != capacity - 2:
+        raise RuntimeError(f"Pre-edit warm-up requires Ready Fighters {capacity}")
 
 
 def _notice_after_edit(ctx, arm, before):
@@ -72,22 +103,22 @@ def _notice_after_edit(ctx, arm, before):
 
 
 def _arm(ctx, cue, arm):
-    capacity, fighter = arm["capacity"], arm["fighter"]
+    fighter = arm["fighter"]
     label = "Full" if arm["full"] else "Room"
     current = _WARM_FIGHTER if arm["full"] else "Mario"
     start = _START + [_WARM_FIGHTER] if arm["full"] else _START
     key, other = roster.ROLE_ROSTERS
     kinds = [routes.fighter_entry(current)["kind"], 2]
-    arm["before"] = roster.settled(ctx, kinds)
     before = json.loads(roster.settings(ctx))["menu"]
     expected = start + [fighter]
-    if roster.names(before[key]) != start or roster.names(before[other]) != ["Link"]:
-        raise RuntimeError(f"{label} start lists must be Player {start} and CPU [Link]")
-    if before["cycle_preload_ready_fighters"].index(1) != capacity - 2:
-        raise RuntimeError(f"{label} warm-up requires Ready Fighters {capacity}")
-    arm["before_notice"] = _settled_ready(ctx)
-    if arm["full"] and _ready_count(arm["before_notice"]["body"]) + 2 != capacity:
-        raise RuntimeError("Ready Fighters did not remain full after applying its capacity")
+    if (roster.names(before[key]) != start or roster.names(before[other]) != ["Link"]
+            or fighter in start or fighter == "Link"):
+        raise RuntimeError(f"{label} start lists must be Player {start} and CPU [Link], without {fighter}")
+    if before["cycle_preload_group_swap"] != [1, 0] or before["cycle_preload_bank_members"][0] != 0:
+        raise RuntimeError(f"{label} Ready Fighters needs Group Swap On and an active body bank")
+    _prepare_capacity(ctx, arm)
+    arm["before"] = roster.settled(ctx, kinds)
+    cue(f"{label}: Ready Fighters {arm['capacity']}; current cycle needs {arm['demand_before_edit']}")
     roster.roster_grid(ctx, 0)
     arm["focused_tile"] = roster.cell(ctx, routes.fighter_entry(fighter)["tile"])
     cue(f"{label}: read the existing cycle numbers; {fighter} is unnumbered")
@@ -101,11 +132,13 @@ def _arm(ctx, cue, arm):
     cue(f"{label}: close Character Cycles without cycling")
     roster.close_grid(ctx)
     arm["closed_monotonic"] = time.monotonic()
-    arm["before_cycle_notice"] = _notice_after_edit(ctx, arm, arm["before_notice"])
-    after = json.loads(roster.settings(ctx))["menu"]
-    if roster.names(after[key]) != expected or after[other] != before[other]:
-        raise RuntimeError(f"{label} cycle edit did not append only {fighter} to Player 1")
-    arm["ordered_cycle"] = roster.names(after[key])
+    try:
+        arm["before_cycle_notice"] = _notice_after_edit(ctx, arm, arm["before_notice"])
+    finally:
+        after = json.loads(roster.settings(ctx))["menu"]
+        arm["ordered_cycle"] = roster.names(after[key])
+        if arm["ordered_cycle"] != expected or after[other] != before[other]:
+            raise RuntimeError(f"{label} cycle edit did not append only {fighter} to Player 1")
     arm["before_cycle"] = roster.settled(ctx, kinds)
     cue(f"{label}: read Fighters notice with {current} still on screen, before any cycle press")
     time.sleep(.7)
@@ -127,19 +160,14 @@ def cycle_warmup(ctx):
         roster.set_list(ctx, 1, ["Link"])
         roster.swapping(ctx, True)
         preload.loading_choice(ctx, "cycle_preload_sources", 0)  # Fighters
-        preload.loading_choice(ctx, "cycle_preload_ready_fighters", _WARM_CAP - 2)
+        preload.loading_choice(ctx, _READY_FIGHTERS, _INITIAL_CAP - 2)
         preload.slots(ctx, 2)
         result["prime_mario"] = roster.cycle(ctx, 0, routes.fighter_entry("Mario")["kind"])
         with film.take(ctx, _NAME, cap=260, stop_after_body=True, sample_game=True) as cue:
-            room = {"capacity": _WARM_CAP, "fighter": _WARM_FIGHTER, "full": False}
+            room = {"fighter": _WARM_FIGHTER, "full": False}
             result["arms"].append(room)
             _arm(ctx, cue, room)
-            # The Fighters notice counts ready extras, while Ready Fighters
-            # capacity also includes the two visible native bodies.
-            result["before_capacity_change"] = _settled_ready(ctx)
-            used = _ready_count(result["before_capacity_change"]["body"]) + 2
-            preload.loading_choice(ctx, "cycle_preload_ready_fighters", used - 2)
-            full = {"capacity": used, "fighter": _COLD_FIGHTER, "full": True}
+            full = {"fighter": _COLD_FIGHTER, "full": True}
             result["arms"].append(full)
             _arm(ctx, cue, full)
     finally:
