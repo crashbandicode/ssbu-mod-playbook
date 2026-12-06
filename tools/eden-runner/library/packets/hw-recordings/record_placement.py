@@ -70,13 +70,10 @@ def interior(saved, initial):
 
 
 def admitted_index(ctx):
-    raw = file_bytes(ctx, batch.INDEX, missing=True)
-    current = hashlib.sha256(raw).hexdigest() if raw is not None else None
     recorded = batch.load(ctx)["files"].get(batch.INDEX, {})
-    expected = recorded["preclose_sha"] if "preclose_sha" in recorded else batch.originals(ctx).get(batch.INDEX)
-    if current != expected:
-        batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
-        raise RuntimeError("Placement index differs from its last verified bytes")
+    raw, _, _, _, refusals = batch.admitted_index(ctx, batch.originals(ctx), recorded, read=file_bytes)
+    if refusals:
+        raise RuntimeError("Placement index differs from its last verified bytes: " + "; ".join(refusals))
     return raw, index_doc(raw)
 
 

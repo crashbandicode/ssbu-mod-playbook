@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 
 import routes
-from console_fixtures import RECORDING_INDEX_COMPANIONS, protect_collision
+from console_fixtures import (RECORDING_INDEX as INDEX, RECORDING_INDEX_COMPANIONS,
+                              RECORDING_STARTUP, protect_collision, recording_startup)
 from hw_recordings import file_bytes
 
 
@@ -54,9 +55,6 @@ def removed(ctx, row, path, digest):
         raise RuntimeError(f"Removal differs from the shared owner: {path}")
     from physical_bridge import atomic_json
     atomic_json(routes.fixture_directory(ctx) / "parity-owned-files.json", owners)
-
-
-INDEX = "recording-index.json"
 
 
 def index_doc(raw):
@@ -140,7 +138,65 @@ def protect_pre_dispatch(ctx, path, raw):
     protect_collision(journal(ctx).parent, path, digest)
 
 
-def reserve(ctx, label, paths, originals):
+def startup_index(ctx):
+    from console_rows import RowChecks
+    from eden_checkout import EdenRowChecks
+
+    checks = getattr(ctx.runner, "session_checks", None)
+    if isinstance(checks, RowChecks):
+        baseline = checks.baseline
+    elif isinstance(checks, EdenRowChecks) and checks.tool is ctx.runner and checks.instance == ctx.on:
+        baseline = checks.session / "data"
+    else:
+        return None
+    if (baseline / RECORDING_STARTUP).is_file():
+        return recording_startup(baseline, routes.fixture_directory(ctx), routes.instance_path(ctx, "bridge_log"))
+
+
+def admitted_index(ctx, originals, prior_index, *, read=None):
+    """Return the live bytes and any pre-dispatch refusal, leaving the collision protected."""
+    read = read or file_bytes
+    refusals = []
+    expected = prior_index.get("preclose_sha", prior_index.get("before_sha", originals.get(INDEX)))
+    startup = None
+    if INDEX not in originals and (not prior_index or (
+            "preclose_sha" not in prior_index and prior_index.get("startup_boot"))):
+        startup = startup_index(ctx)
+    if startup:
+        io = routes.BridgePickerIO(ctx)
+        first = io.read("ssbu.ui", 6)
+    raw = read(ctx, INDEX, missing=True)
+    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    startup_boot = prior_index.get("startup_boot")
+    if startup:
+        from native_picker import same_epoch
+        try:
+            same_epoch(first, io.read("ssbu.ui", 6), in_flight=True)
+        except RuntimeError:
+            protect_pre_dispatch(ctx, INDEX, raw)
+            raise
+        if first.block["boot"] == startup["boot"] and (startup_boot is None or startup_boot == startup["boot"]):
+            if not prior_index:
+                expected = startup["sha256"]
+            startup_boot = startup["boot"]
+        else:
+            protect_pre_dispatch(ctx, INDEX, raw)
+            refusals.append("Recording index startup belongs to a different native boot")
+    elif startup_boot and "preclose_sha" not in prior_index:
+        protect_pre_dispatch(ctx, INDEX, raw)
+        refusals.append("Recording index startup custody no longer matches the admitted boot")
+    if digest != expected:
+        protect_pre_dispatch(ctx, INDEX, raw)
+        if not prior_index:
+            refusals.append("Recording index differs from the baseline before its first reservation")
+        elif digest is None and INDEX in originals:
+            refusals.append("The inherited recording index disappeared during the recording session")
+        else:
+            refusals.append("Recording index changed before dispatch")
+    return raw, digest, expected, startup_boot, refusals
+
+
+def reserve(ctx, label, paths, originals, *, confirm_owner=None):
     """Check each native write target before recording any part of its terminal footprint."""
     paths = tuple(paths)
     if not paths or len(paths) != len(set(paths)):
@@ -184,6 +240,8 @@ def reserve(ctx, label, paths, originals):
     if prior_index and prior_index.get("restore") != "baseline":
         raise RuntimeError("Recording index has a conflicting custody receipt")
 
+    if confirm_owner is not None:
+        confirm_owner()
     refusals = []
     for parent in sorted(updates):
         existing = file_bytes(ctx, parent, missing=True)
@@ -198,19 +256,12 @@ def reserve(ctx, label, paths, originals):
 
     # All writers share one index. An unissued reservation, even for another
     # output, cannot vouch for a change. Advance only from native readback.
-    raw = file_bytes(ctx, INDEX, missing=True)
-    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    _, digest, expected, startup_boot, index_refusals = admitted_index(ctx, originals, prior_index)
+    refusals.extend(index_refusals)
+    if confirm_owner is not None:
+        confirm_owner()
     outputs = primary - {INDEX}
-    expected = prior_index.get("preclose_sha", originals.get(INDEX))
-    if digest != expected:
-        protect_pre_dispatch(ctx, INDEX, raw)
-        if not prior_index:
-            refusals.append("Recording index differs from the baseline before its first reservation")
-        elif digest is None and INDEX in originals:
-            refusals.append("The inherited recording index disappeared during the recording session")
-        else:
-            refusals.append("Recording index changed before dispatch")
-    elif any(path in files and files[path].get("index_before_sha", expected) != digest for path in outputs):
+    if not index_refusals and any(path in files and files[path].get("index_before_sha", expected) != digest for path in outputs):
         # A separate confirmed write may have advanced the global receipt while
         # this specific output still had an earlier unissued reservation.
         refusals.append("Recording index changed since the output was reserved")
@@ -223,6 +274,8 @@ def reserve(ctx, label, paths, originals):
     for path in outputs:
         files[path].setdefault("index_before_sha", digest)
     files[INDEX]["before_sha"] = digest
+    if startup_boot:
+        files[INDEX]["startup_boot"] = startup_boot
     write(ctx, batch)
 
 
@@ -287,8 +340,12 @@ def remember(ctx, role, identifier):
     write(ctx, batch)
 
 
-def index_receipt(ctx, label, *, expected=None):
+def index_receipt(ctx, label, *, expected=None, confirm_owner=None):
+    if confirm_owner is not None:
+        confirm_owner()
     raw = file_bytes(ctx, INDEX)
+    if confirm_owner is not None:
+        confirm_owner()
     if expected is not None and raw != expected:
         protect_pre_dispatch(ctx, INDEX, raw)
         raise RuntimeError("Recording index changed after the native write witness")

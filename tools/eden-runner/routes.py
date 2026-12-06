@@ -5501,7 +5501,12 @@ def bridge_on(ctx, port=None, cap=60):
             if boundary is None:
                 boundary = lines[start] if start < len(lines) else 'greeting disappeared'
             raise _bridge_on_connection_changed(boundary)
-    return _save(ctx, name, receipt)
+    saved = _save(ctx, name, receipt)
+    from eden_checkout import EdenRowChecks
+    checkout = getattr(ctx.runner, "session_checks", None)
+    if isinstance(checkout, EdenRowChecks):
+        checkout.admit_recording_startup(ctx, receipt)
+    return saved
 
 
 def _apply_settings(ctx, data, cap=30):

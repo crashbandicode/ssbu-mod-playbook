@@ -30,7 +30,11 @@ NATIVE_OUTPUTS = {DIAGNOSTIC, PREVIOUS, GATES, MIGRATION}
 ROOT_BOOKKEEPING |= NATIVE_OUTPUTS
 APPEND_LOGS = {"events.log", DIAGNOSTIC, GATES}
 
-RECORDING_INDEX_COMPANIONS = {"recording-index.json.tmp", "recording-index.json.bak"}
+RECORDING_INDEX = "recording-index.json"
+RECORDING_INDEX_COMPANIONS = {RECORDING_INDEX + suffix for suffix in (".tmp", ".bak")}
+# v0.5.3 hot.rs write_locked + migrate.rs empty import, including the final LF.
+VIRGIN_RECORDING_INDEX_SHA = "8fa068872193d11971a5f3c617b3d329bc90c60b457a391976b4d51fc4a71c1b"
+RECORDING_STARTUP = "recording-index-startup.json"
 
 # Native replace_file uses .bak; the preload cache names its previous copy .previous.
 ROOT_TRANSACTIONS = RECORDING_INDEX_COMPANIONS | {
@@ -187,10 +191,61 @@ def startup_files(out, boot, observe):
     """Claim a known game-created root file only after baseline absence and a fresh read."""
     out = Path(out)
     original = json.loads((out / "baseline.json").read_bytes())["files"]
-    for name in sorted(ROOT_BOOKKEEPING - NATIVE_OUTPUTS - original.keys()):
+    for name in sorted(ROOT_BOOKKEEPING - NATIVE_OUTPUTS - {RECORDING_INDEX} - original.keys()):
         digest = observe(name, allow_absent=True)
         if digest:
             record_owned(out, "startup-" + boot, name, digest)
+
+
+def recording_baseline_absent(out):
+    baseline = json.loads((Path(out) / "baseline.json").read_bytes())
+    return not any(name.casefold() == RECORDING_INDEX
+                   for name in (*baseline["files"], *baseline["directories"]))
+
+
+def observe_recording_startup(out, run, log, first, observe, last):
+    """One post-launch read in the first owned native startup interval."""
+    out, run, log = Path(out).resolve(), Path(run).resolve(), Path(log).resolve()
+    receipt = out / RECORDING_STARTUP
+    if receipt.exists() or not recording_baseline_absent(out):
+        return
+    # A failed observation consumes this startup. A restart or later read cannot relabel it.
+    boot = first.block["boot"]
+    if not re.fullmatch(r"0x[0-9a-f]{16}", boot):
+        raise RuntimeError("Recording startup requires a native boot identity")
+    context = {"boot": boot, "run": str(run), "log": str(log)}
+    atomic_json(receipt, {**context, "state": "observing"})
+    digest = observe(RECORDING_INDEX, allow_absent=True)
+    from native_picker import same_epoch
+    try:
+        same_epoch(first, last(), in_flight=True)
+    except BaseException:
+        if digest is not None:
+            protect_collision(run, RECORDING_INDEX, digest)
+        raise
+    if digest != VIRGIN_RECORDING_INDEX_SHA:
+        if digest is not None:
+            protect_collision(run, RECORDING_INDEX, digest)
+        atomic_json(receipt, {**context, "state": "refused", "sha256": digest})
+        return
+    baseline_sha = hashlib.sha256((out / "baseline.json").read_bytes()).hexdigest()
+    record_owned(out, "startup-" + boot, RECORDING_INDEX, digest)
+    atomic_json(receipt, {**context, "state": "verified", "sha256": digest,
+                          "baseline_sha256": baseline_sha})
+
+
+def recording_startup(out, run, log):
+    """Read only startup provenance bound to this actual checkout and capture."""
+    path = Path(out) / RECORDING_STARTUP
+    if not path.is_file() or not recording_baseline_absent(out):
+        return None
+    witness = json.loads(path.read_bytes())
+    if (witness.get("state") == "verified" and witness.get("sha256") == VIRGIN_RECORDING_INDEX_SHA
+            and witness.get("run") == str(Path(run).resolve())
+            and witness.get("log") == str(Path(log).resolve())
+            and witness.get("baseline_sha256") == hashlib.sha256(
+                (Path(out) / "baseline.json").read_bytes()).hexdigest()):
+        return witness
 
 
 def preclose_log(out, name, path, digest):
