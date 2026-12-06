@@ -195,6 +195,47 @@ class BaselineTests(unittest.TestCase):
         self.assertFalse(profile.exists())
         self.assertEqual(json.loads((data / "restored-profile.json").read_bytes())["terminal_profile"], str(stopped))
 
+    def test_eden_down_retains_protected_sidecar_and_resumes_when_it_is_absent(self):
+        import eden_checkout
+
+        run = self.root / "run"
+        state = run / "state"
+        profile = run / "work/profiles/profile-offline"
+        stopped = state / "post-run-offline"
+        output = stopped / "user/sdmc/ultimate/TrainingRooms"
+        (output / "macros").mkdir(parents=True)
+        (output / "layouts").mkdir()
+        (output / "layouts/a.json").write_bytes(b"original layout")
+        (output / "settings.json").write_bytes(b"edited settings")
+        (output / "events.log").write_bytes(b"initial log")
+        collision = "macros/run.pos.bak"
+        partial = "macros/run.json.tmp"
+        (output / collision).write_bytes(b"foreign sidecar")
+        (output / partial).write_bytes(b"run-generated after dispatch")
+        atomic_json(self.data / "eden.json", {"profile": str(profile), "instance": "offline"})
+        atomic_json(state / "instances.json", {"offline": {"profile": str(profile)}})
+        atomic_json(state / "fixture-checkout.json", {"token": "held", "session": str(self.root), "instance": "offline"})
+        atomic_json(state / "lifecycle.json", {"token": "held", "phase": "down", "released": True,
+                    "instances": [{"key": "offline", "profile": str(profile), "snapshot": str(state / "snapshot-offline"),
+                                  "restored": True, "verified": True}]})
+        atomic_json(run / "recording-footprint.json", {"files": {
+            name: {"state": "reserved", "restore": "remove-owned"} for name in (collision, partial)}})
+        atomic_json(run / "pre-dispatch-collisions.json", {collision: [sha(b"foreign sidecar")]})
+
+        with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision.*run.pos.bak"):
+            eden_checkout.restore_after_down(run)
+        self.assertEqual((output / collision).read_bytes(), b"foreign sidecar")
+        self.assertEqual((output / partial).read_bytes(), b"run-generated after dispatch")
+        self.assertEqual((output / "settings.json").read_bytes(), b"edited settings")
+        self.assertFalse((self.data / "terminal-removed").exists())
+        self.assertFalse((self.data / "restored-profile.json").exists())
+
+        (output / collision).unlink()
+        eden_checkout.restore_after_down(run)
+        self.assertEqual(fixtures.inventory(ProfileFiles(output)), self.baseline)
+        self.assertEqual((self.data / "terminal-removed" / partial).read_bytes(), b"run-generated after dispatch")
+        self.assertFalse((self.data / "terminal-removed" / collision).exists())
+
     def test_full_card_checkout_including_log_and_identical_tree_after_restore(self):
         (self.sd / "settings.json").write_bytes(b"row change")
         (self.sd / "events.log").write_bytes(b"native close")

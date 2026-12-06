@@ -55,6 +55,50 @@ class RosterEvidence(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Expected the settled native roster"):
                     roster.cycle(Mock(), seat, 75)
 
+    def test_cpu_edits_stop_before_the_first_cell_when_the_role_tap_is_unconfirmed(self):
+        ctx = Mock()
+        with (patch.object(roster, "open_grid", return_value={"ack": "12"}) as opened,
+              patch.object(roster, "menu", side_effect=RuntimeError("unconfirmed role tap")) as read,
+              patch.object(roster, "touch") as pulse,
+              patch.object(roster, "cell") as cell):
+            with self.assertRaisesRegex(RuntimeError, "unconfirmed role tap"):
+                roster.modify_list(ctx, 1, [("a", "All")])
+        opened.assert_called_once_with(ctx, "player_roster")
+        read.assert_called_once_with(ctx, open=1, page="fighters_stages", depth=1,
+                                     ack=13, **{"ack.result": "handled"})
+        pulse.assert_called_once_with(ctx, "zr")
+        cell.assert_not_called()
+
+    def test_restore_lists_does_not_reset_the_untouched_custom_player_roster(self):
+        catalog = roster.routes.tables()["roster_catalog"]
+
+        def packed(order, forms=None):
+            ranks = {name: i for i, name in enumerate(order, 1)}
+            return [0, *(ranks.get(f["name"], 0) for f in catalog),
+                    *((forms or {}).get(f["name"], 0) for f in catalog)]
+
+        wanted = {"player_roster": packed(["Olimar"], {"Olimar": 2}),
+                  "cpu_roster": packed(["Mario", "Link"])}
+        defaults = {"player_roster": packed(["Mario"]), "cpu_roster": wanted["cpu_roster"]}
+        live = {**wanted, "cpu_roster": packed(["Ness"])}
+
+        def settings(_ctx):
+            return json.dumps({"menu": live, "defaults_menu": defaults}).encode()
+
+        baseline = json.dumps({"menu": wanted, "defaults_menu": defaults}).encode()
+        ctx = Mock()
+        with (patch.object(roster, "settings", side_effect=settings),
+              patch.object(roster, "root_row", return_value={"ack": "100"}),
+              patch.object(roster, "menu_tap", side_effect=lambda *_a, **_kw: live.update(defaults)) as reset,
+              patch.object(roster.routes, "tr_close"),
+              patch.object(roster, "modify_list",
+                           side_effect=lambda _ctx, seat, ops: live.update({roster.ROLE_ROSTERS[seat]: packed(
+                               [name for press, name in ops if press == "a" and name != "All"])})) as edit):
+            roster.restore_lists(ctx, baseline)
+        reset.assert_not_called()
+        edit.assert_called_once_with(ctx, 1, [("a", "All"), ("a", "Mario"), ("a", "Link")])
+        self.assertEqual(live, wanted)
+
     def test_root_row_waits_for_handled_navigation_before_detecting_wrap(self):
         import fake_clock
         import test_setup_blocks
