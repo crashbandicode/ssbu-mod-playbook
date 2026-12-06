@@ -53,16 +53,31 @@ class PilotCaptureTests(TestCase):
                      "hot": {"macro": [key], "save": [start]}}
             committed = {
                 paths[0]: json.dumps({"schema_version": 1, "name": "Macro 1", "game_version": "13.0.5",
-                                      "start_save": start, "start": {"fighter_kind": 0},
+                                      "start_save": start, "start": {"fighter_kind": 0, "facing": 1.0,
+                                                                      "situation": 0},
                                       "frames": [frame(), frame(1), frame()]}).encode(),
                 paths[1]: track,
                 paths[2]: json.dumps({"schema_version": 1, "name": "Macro 1 · start",
-                                      "player": {"fighter_kind": 0}, "cpu": {"fighter_kind": 2}}).encode(),
+                                      "player": {"fighter_kind": 0, "lr": 1.0, "situation_kind": 0,
+                                                 "x": -10.0, "y": 0.0},
+                                      "cpu": {"fighter_kind": 2, "x": 20.0, "y": 0.0}}).encode(),
                 rows.RECORDING_INDEX: json.dumps(index).encode(),
             }
             if corrupt == "index":
                 index["loop"] = {"cpu": 2}
                 committed[rows.RECORDING_INDEX] = json.dumps(index).encode()
+            elif corrupt == "track-binding":
+                changed = bytearray(track)
+                changed[24] ^= 1
+                committed[paths[1]] = bytes(changed)
+            elif corrupt == "save-fighter":
+                changed = json.loads(committed[paths[2]])
+                changed["cpu"]["fighter_kind"] = 3
+                committed[paths[2]] = json.dumps(changed).encode()
+            elif corrupt == "save-facing":
+                changed = json.loads(committed[paths[2]])
+                changed["player"]["lr"] = -1.0
+                committed[paths[2]] = json.dumps(changed).encode()
             elif corrupt is not None:
                 committed[paths[corrupt]] = b"unrelated output"
 
@@ -132,7 +147,7 @@ class PilotCaptureTests(TestCase):
             self.assertEqual(rows._capture_dependency(ctx).exists(),
                              valid and not broken_handback and not lost_start and not lost_stop)
     def test_capture_claims_no_member_of_an_unproved_native_transaction(self):
-        for member in (0, 1, 2, "index"):
+        for member in (0, 1, 2, "track-binding", "save-fighter", "save-facing", "index"):
             with self.subTest(member=member):
                 self.exercise_capture_custody(corrupt=member)
 

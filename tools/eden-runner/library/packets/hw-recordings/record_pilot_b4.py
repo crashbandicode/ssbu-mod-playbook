@@ -411,14 +411,17 @@ def _capture_assets(ctx, boot, before, key, start, paths, chord_frames, fighters
         linked = json.loads(payloads[save_path])
         if (not active or fighters is None or _training_boot(ctx) != boot):
             raise RuntimeError("Pilot payloads lack capture ownership on the original Training boot")
+        start_state, player, cpu = macro["start"], linked["player"], linked["cpu"]
         if (macro.get("schema_version") != 1 or macro.get("game_version") != "13.0.5"
                 or macro.get("start_save") != start
-                or macro["start"]["fighter_kind"] != int(fighters[0]["kind"])
+                or start_state["fighter_kind"] != int(fighters[0]["kind"])
                 or not _recorded_track(key, macro["frames"], payloads[track_path])
                 or linked.get("schema_version") != 1 or not isinstance(macro.get("name"), str)
                 or linked.get("name") != macro["name"] + " · start"
-                or linked["player"]["fighter_kind"] != int(fighters[0]["kind"])
-                or linked["cpu"]["fighter_kind"] != int(fighters[1]["kind"])):
+                or player["fighter_kind"] != start_state["fighter_kind"]
+                or cpu["fighter_kind"] != int(fighters[1]["kind"])
+                or player["lr"] != start_state["facing"] or player["situation_kind"] != start_state["situation"]
+                or not all(math.isfinite(body[coord]) for body in (player, cpu) for coord in ("x", "y"))):
             raise RuntimeError("Pilot recording, position track and linked Save do not agree")
         checked["activity"] = _mapped_activity(macro["frames"], chord_frames)
         checked["index"] = validate_index(payloads[RECORDING_INDEX], before, recording=(key, start))
@@ -496,8 +499,7 @@ def capture(ctx):
                             raise RuntimeError("Run changed boot before Pilot Record Stop")
                         current = menu(ctx)
                         if current["recording.capture.role"] == "player":
-                            if current.get("recording.indicator") == "player":
-                                active = active or current
+                            active = active or current
                             ctx.play("record-player")
                         ended = menu(ctx, **{"recording.capture.role": "", "recording.indicator": ""})
                 except BaseException as failure:
