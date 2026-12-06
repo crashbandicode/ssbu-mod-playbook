@@ -33,3 +33,5 @@ python3 tools/eden-runner/runner.py record-read <materialized-rows.json> --out <
 Use `FAIL` when the requested render differs. A failed setup, native assertion or custody check keeps its failure receipt.
 
 To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)
+
+The `fighters-queued-group-swap` row sends one Cycle input while a newly selected Ice Climbers group is building. Look for the Loading notice before the press and both Climbers afterward, with CPU Link unchanged. The row pairs these pictures with the native build, queue, attach and swap events.
