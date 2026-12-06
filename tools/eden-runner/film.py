@@ -304,9 +304,11 @@ def obs_take(ctx, name, cap, before, after, stop_after_body, on_started):
 
 @contextmanager
 def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, on_started=None, backend=None,
-         *, sample_game=False):
+         *, sample_game=False, end_at_cap=False):
     import routes
     if physical_instance(ctx):
+        if end_at_cap:
+            raise ValueError('film: end_at_cap requires the native Eden recorder')
         if backend not in (None, 'obs', 'native'):
             raise ValueError('physical film backend must be obs')
         capture = obs_row_marks if getattr(ctx.runner, 'session_checks', None) else obs_take
@@ -352,6 +354,7 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
                 mark.update(game_fps=live['game_fps'], system_fps=live.get('system_fps'),
                             emulation_speed=live.get('emulation_speed'), stats_age_ms=live.get('stats_age_ms'),
                             frame_time_ms=live.get('frame_time_ms'))
+        cue.remaining = lambda: max(0, origin + cap - time.monotonic())
         if sample_game:
             cue('take-start')
         time.sleep(before)
@@ -379,7 +382,8 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
         if error is not None:
             receipt['film_probe_error'] = error
         routes._save(ctx, f'{name}-take', receipt)
-        if ended_early and completed:
+        cap_reached = end_at_cap and status.get('elapsed_ms', -1) >= round(cap * 1000)
+        if ended_early and completed and not cap_reached:
             raise RuntimeError(f'1080p capture ended before the rehearsal body: {output}')
         if completed:
             if status['returncode']:

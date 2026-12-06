@@ -24,7 +24,10 @@ def caption_distances(path, names):
         left, _, right, _ = reference["box"]
         width = right - left
         pixels = [bit == "1" for row in reference["rows"] for bit in f"{int(row, 16):0{width}b}"]
-        distances[name] = routes.ink_mismatch(pixels, routes._ink(frame.crop(reference["box"])))
+        actual = routes._ink(frame.crop(reference["box"]))
+        if reference.get("dark") and actual is not None:
+            actual = [not bit for bit in actual]
+        distances[name] = routes.ink_mismatch(pixels, actual)
     return distances
 
 
@@ -61,42 +64,141 @@ def changed_damage(before, after):
             for entry, body in after["positions"].items()}
 
 
-def run(ctx):
+def stock_state(ctx, label):
+    """Identify the stock overlay, its focus and both current values."""
+    import smoke_common as common
+
+    still = common.still(ctx, label)
+    distances = caption_distances(still, GLYPHS)
+
+    def one_of(*names):
+        matches = [name for name in names if distances[name] <= LIMIT]
+        if len(matches) != 1:
+            raise RuntimeError(f"Ambiguous native stock panel {label}: {distances}")
+        return matches[0].split("_")[0]
+
+    one_of("leave")
+    focus = one_of("partners_selected", "behavior_selected")
+    count = one_of("one_selected", "two_selected") if focus == "partners" else one_of("one_dim", "two_dim")
+    behavior = one_of("stop_selected", "attack_selected") if focus == "behavior" else one_of("stop_dim", "attack_dim")
+    return {"focus": focus, "count": count, "behavior": behavior, "still": str(still),
+            "distances": distances, "limit": LIMIT}
+
+
+BASELINE = ("partners", "one", "stop")
+
+
+def verified_stock(ctx, label, expected=None):
+    state = stock_state(ctx, label)
+    if expected is not None and tuple(state[key] for key in ("focus", "count", "behavior")) != expected:
+        raise RuntimeError(f"Unexpected native stock panel {label}: {state}")
+    return state
+
+
+def move_stock(ctx, owner, button, label, expected):
+    import room_controls as control
+
+    control.identity(ctx, owner)
+    tap(ctx, button)
+    return verified_stock(ctx, label, expected)
+
+
+def restore_stock(ctx, owner, closed):
+    """Read the current overlay before every recovery sequence, including after a partial input."""
+    import room_controls as control
+
+    data = {}
+    control.identity(ctx, owner)
+    if closed:
+        data["closed_before_reopen"] = screen(ctx, "native-restore-closed", ("leave",), visible=False)
+        tap(ctx, "plus")
+    state = data["before"] = verified_stock(ctx, "native-restore-stock-state")
+    count, behavior = state["count"], state["behavior"]
+    if behavior == "attack":
+        if state["focus"] != "behavior":
+            state = data["behavior_focused"] = move_stock(
+                ctx, owner, "down", "native-restore-behavior-focus", ("behavior", count, "attack"))
+        state = data["stopped"] = move_stock(
+            ctx, owner, "right", "native-restore-stopped", ("behavior", count, "stop"))
+    if state["focus"] != "partners":
+        data["partners_focused"] = move_stock(
+            ctx, owner, "up", "native-restore-partners-focus", ("partners", count, "stop"))
+    data["baseline"] = (move_stock(ctx, owner, "left", "native-restore-one", BASELINE)
+                        if count == "two" else verified_stock(ctx, "native-stock-baseline", BASELINE))
+    return data
+
+
+def close_stock(ctx, owner, label, button):
+    import room_controls as control
+
+    control.identity(ctx, owner)
+    verified_stock(ctx, label + "-open")
+    tap(ctx, button)
+    closed = screen(ctx, label + "-closed", ("leave",), visible=False)
+    control.identity(ctx, owner)
+    return closed
+
+
+def reset_pair(ctx, owner, baseline):
+    import room_controls as control
+
+    control.identity(ctx, owner)
+    routes.play(ctx, "reset-lra")
+    time.sleep(.42)
+    after = pair(ctx)
+    control.identity(ctx, owner)
+    if not unchanged(baseline, after, .75):
+        raise RuntimeError("Fresh reset did not restore the admitted stock same-room pair")
+    return after
+
+
+def run(ctx, qualified_chain=False):
     import room_controls as control
     import smoke_common as common
+
     data = {}
     owner = data["owner"] = control.idle(ctx, None)["identity"]
     initial = routes._current_settings(ctx, 8)["menu"]
     display = {"input_display_strip": [0, 1], "frame_advantage": [1, 0]}
     data["module"] = "Stock one-host Waiting; ssbu.ui does not expose the panel's fields"
-    panel = False
+    opened = False
+    stock_changed = False
+    moved = False
+    display_attempted = []
     try:
-        data["setup"] = {key: control.room_setting(ctx, key, value, owner)
-                         for key, value in display.items()}
+        data["setup"] = {}
+        for key, value in display.items():
+            display_attempted.append(key)
+            data["setup"][key] = control.room_setting(ctx, key, value, owner)
         with common.take(ctx, "solo-room-native-training-partner-panel", data, cap=130) as cue:
             data["before_panel"] = control.identity(ctx, owner)
             data["baseline"] = pair(ctx)
             cue("Open native Plus; read Training Partners 1 and Stop from the actual stock panel.")
+            opened = True
             tap(ctx, "plus")
-            panel = True
-            data["stock"] = screen(ctx, "panel-native-one-and-stop",
-                                   ("leave", "partners_selected", "one_selected", "stop_unselected"))
-            for button in ("right", "down", "left"):
-                tap(ctx, button)
-            data["active_panel"] = screen(ctx, "panel-two-and-attack", ("leave", "two_unselected", "attack_selected"))
-            tap(ctx, "b")
-            panel = False
+            data["stock"] = verified_stock(ctx, "panel-native-one-and-stop", BASELINE)
+            stock_changed = True
+            data["stock_two"] = move_stock(ctx, owner, "right", "panel-two-stop", ("partners", "two", "stop"))
+            data["stock_behavior"] = move_stock(ctx, owner, "down", "panel-focus-stop", ("behavior", "two", "stop"))
+            data["active_panel"] = move_stock(ctx, owner, "left", "panel-two-and-attack", ("behavior", "two", "attack"))
+            data["panel_closed"] = close_stock(ctx, owner, "native-panel", "b")
+            opened = False
             data["after_panel_change"] = control.identity(ctx, owner)
-            data["panel_closed"] = screen(ctx, "native-panel-closed", ("leave",), visible=False)
             data["two_cpu_before"] = pair(ctx, (0, 4, 5))
             cue("Close with B and capture four real attacks against the active training partners.")
             p1 = data["two_cpu_before"]["positions"][0]
             cpu = data["two_cpu_before"]["positions"][4]
             direction = 1 if float(cpu["x"]) > float(p1["x"]) else -1
+            attack = common.mapped_button(ctx, "attack") if routes.on_switch(ctx) else None
+            control.identity(ctx, owner)
+            moved = True
             ctx.stick(.88 * direction, 0, 680)
-            attack = common.mapped_button(ctx, "attack")
             for _ in range(4):
-                ctx.press(attack, 80)
+                control.identity(ctx, owner)
+                if attack is None:
+                    common.attack_jab(ctx)
+                else:
+                    ctx.press(attack, 80)
                 time.sleep(.178)
             data["two_cpu_after"] = pair(ctx, (0, 4, 5))
             data["damage_delta"] = changed_damage(data["two_cpu_before"], data["two_cpu_after"])
@@ -106,31 +208,23 @@ def run(ctx):
             data["exchange_still"] = common.still(ctx, "live-exchange-with-two-training-partners")
 
             cue("Restore Training Partners to 1 and behavior to Stop. Try native Reset with the panel open.")
+            control.identity(ctx, owner)
+            opened = True
             tap(ctx, "plus")
-            panel = True
-            data["panel_reopened"] = screen(ctx, "panel-reopened", ("leave", "two_unselected", "attack_selected"))
-            for button in ("right", "up", "left"):
-                tap(ctx, button)
-            data["restored_panel"] = screen(ctx, "panel-restored-one-and-stop",
-                                           ("leave", "partners_selected", "one_selected", "stop_unselected"))
+            data["restored_panel"] = restore_stock(ctx, owner, closed=False)
+            stock_changed = False
             data["before_blocked_reset"] = pair(ctx)
+            control.identity(ctx, owner)
             routes.play(ctx, "reset-lra")
-            data["panel_still_after_reset"] = screen(ctx, "panel-retained-during-reset",
-                                                    ("leave", "partners_selected", "one_selected", "stop_unselected"))
+            data["panel_still_after_reset"] = verified_stock(ctx, "panel-retained-during-reset", BASELINE)
             data["after_blocked_reset"] = pair(ctx)
             if unchanged(data["baseline"], data["after_blocked_reset"], .75):
                 raise RuntimeError("Blocked-reset control returned to the original pair with the panel still up")
-            tap(ctx, "plus")
-            panel = False
-            data["before_fresh_reset"] = control.identity(ctx, owner)
-            data["panel_closed_again"] = screen(ctx, "panel-closed-with-plus", ("leave",), visible=False)
+            data["panel_closed_again"] = close_stock(ctx, owner, "panel-with-plus", "plus")
+            opened = False
             cue("Fresh Reset after Plus closes the panel; require the original stock poses and damage.")
-            routes.play(ctx, "reset-lra")
-            time.sleep(.42)
-            data["after_fresh_reset"] = pair(ctx)
-            data["after_reset_room"] = control.identity(ctx, owner)
-            if not unchanged(data["baseline"], data["after_fresh_reset"], .75):
-                raise RuntimeError("Fresh reset did not restore the admitted stock same-room pair")
+            data["after_fresh_reset"] = reset_pair(ctx, owner, data["baseline"])
+            moved = False
             data["visual_to_verify"] = [
                 "The stock Plus panel covers the frame strip and combo bar; closing restores both.",
                 "TRUE exchange is visibly identified in the active-partner capture.",
@@ -138,15 +232,52 @@ def run(ctx):
             ]
     finally:
         try:
-            if panel:
-                # A panel identified with a preceding native read cannot be
-                # confused with the Training Rooms menu. Recheck before input.
-                screen(ctx, "stop-stock-panel-identified", ("leave",))
-                tap(ctx, "plus")
-            data["restored_display"] = {key: control.room_setting(ctx, key, initial[key], owner)
-                                        for key in display}
-            if routes._current_settings(ctx, 8)["menu"] != initial:
-                raise RuntimeError("Stock panel changed TrainingRooms settings")
+            restore(ctx, owner, data, initial, display_attempted,
+                    opened=opened, stock_changed=stock_changed, moved=moved)
+        except Exception as error:
+            data["restoration_error"] = str(error)
+            if qualified_chain:
+                ctx.runner.stop_input(ctx.runner.current_row, f"Stock panel restoration unverified: {error}")
+            raise
         finally:
             common.save(ctx, "solo-room-panel", data)
     return data
+
+
+def restore(ctx, owner, data, initial, display_attempted, *, opened, stock_changed, moved):
+    import room_controls as control
+
+    ctx.check_stop()
+    errors = []
+    try:
+        if stock_changed:
+            # A failed button acknowledgement can leave the overlay in either state.
+            still = screen(ctx, "native-panel-restoration-state", ())
+            closed = caption_distances(still["still"], ("leave",))["leave"] > LIMIT
+            data["rollback_stock"] = restore_stock(ctx, owner, closed=closed)
+            opened = True
+        if opened:
+            still = screen(ctx, "native-panel-before-handback", ())
+            if caption_distances(still["still"], ("leave",))["leave"] <= LIMIT:
+                data["rollback_close"] = close_stock(ctx, owner, "native-panel-handback", "plus")
+        control.identity(ctx, owner)
+        if moved:
+            data["rollback_reset"] = reset_pair(ctx, owner, data["baseline"])
+    except RuntimeError as error:
+        errors.append(f"native panel/actors: {error}")
+
+    # Only touch the independent fields with the stock overlay positively gone.
+    ctx.check_stop()
+    data["handoff_panel_closed"] = screen(ctx, "native-panel-before-display-handback", ("leave",), visible=False)
+    control.identity(ctx, owner)
+    data["restored_display"] = {}
+    for key in display_attempted:
+        try:
+            data["restored_display"][key] = control.room_setting(ctx, key, initial[key], owner)
+        except RuntimeError as error:
+            errors.append(f"{key}: {error}")
+    if routes._current_settings(ctx, 8)["menu"] != initial:
+        errors.append("original TrainingRooms settings did not read back")
+    if errors:
+        raise RuntimeError(f"Stock panel restoration incomplete: {errors}")
+    data["restored_idle"] = control.idle(ctx, owner)

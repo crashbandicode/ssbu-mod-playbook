@@ -199,11 +199,13 @@ def position_delta(a, b):
                    for axis in ("x", "y")} for seat in (0, 4)}
 
 
-def items(ctx):
+def items(ctx, traced_reentry=False):
     initial = require_chord(ctx)["lobby_items"]
     if initial not in ([0, 1], [1, 0]):
         raise RuntimeError("Invalid admitted native Lobby Items setting")
     data = {"original_setting": initial}
+    if traced_reentry:
+        return traced_items(ctx, initial, data)
     owner = data["before"] = idle(ctx, None)
     owner = owner["identity"]
     data["main_module"] = item_ram.attest(ctx)
@@ -220,49 +222,149 @@ def items(ctx):
             active = data["on_samples"][-1]["items"]
             if not active:
                 raise RuntimeError("No natural room item appeared in the bounded live wait")
-            data["quarter_popup"] = {}
-            select_speed(ctx, owner, "1/4", data["quarter_popup"], initial="x1",
-                         label="room-quarter-before-item-clear")
-            data["before_clear_pos"] = routes.fenced_positions(ctx, entries=(0, 4))
-            data["before_clear_still"] = common.still(ctx, "natural-item-lobby-items-on")
-            cue("Watch the same natural item clear when Lobby Items changes to Off.")
+            clear_items(ctx, owner, data, active, cue)
+    finally:
+        try:
+            restore_items(ctx, owner, initial, data)
+        finally:
+            common.save(ctx, "solo-room-natural-item-clear", data)
+    return data
 
-            def before_toggle():
-                latest = item_ram.snapshot(ctx)
-                witnessed = {item["id"] for item in active}
-                if not witnessed.intersection(item["id"] for item in latest["items"]):
-                    raise RuntimeError("The sampled natural item disappeared before Off was applied")
-                return latest
 
-            data["off"] = lobby_items(ctx, False, owner, before_toggle=before_toggle)
-            data["empty_after_off"] = item_interval(ctx, 6, due=False)[-1]
-            if data["empty_after_off"]["items"]:
-                raise RuntimeError("Lobby Items Off failed to clear the native item manager")
-            data["after_clear_still"] = common.still(ctx, "same-view-item-off")
-            data["after_clear_pos"] = routes.fenced_positions(ctx, entries=(0, 4))
-            data["position_delta"] = position_delta(data["before_clear_pos"], data["after_clear_pos"])
-            if any(delta for axes in data["position_delta"].values() for delta in axes.values()):
-                raise RuntimeError("Original controlled room positions were not retained across item clear")
-            until = time.monotonic() + 31.61
-            data["off_samples"] = []
-            while time.monotonic() < until:
-                ctx.check_stop()
-                snapshot = item_ram.snapshot(ctx)
-                data["off_samples"].append(snapshot)
-                if snapshot["items"]:
-                    raise RuntimeError("A native item reappeared in the matched Off interval")
-                time.sleep(.65)
-            data["visual_to_verify"] = ["Native natural item present at quarter speed immediately before Off.",
-                                         "Same camera and fighters, item absent after Off and during control."]
+def restore_items(ctx, owner, initial, data):
+    try:
+        if data.get("quarter_popup", {}).get("direction_attempted"):
+            data["restore_speed_popup"] = {}
+            select_speed(ctx, owner, "x1", data["restore_speed_popup"], label="room-items-restore-x1")
+    finally:
+        data["restored_items"] = lobby_items(ctx, initial == [1, 0], owner)
+        data["after"] = idle(ctx, owner)
+
+
+def clear_items(ctx, owner, data, active, cue, trace=None):
+    data["quarter_popup"] = {}
+    select_speed(ctx, owner, "1/4", data["quarter_popup"], initial="x1",
+                 label="room-quarter-before-item-clear")
+    data["before_clear_pos"] = routes.fenced_positions(ctx, entries=(0, 4))
+    data["before_clear_still"] = common.still(ctx, "natural-item-lobby-items-on")
+    cue("Watch the same natural item clear when Lobby Items changes to Off.")
+
+    def before_toggle():
+        latest = item_ram.snapshot(ctx)
+        witnessed = {item["id"] for item in active}
+        if not witnessed.intersection(item["id"] for item in latest["items"]):
+            raise RuntimeError("The sampled natural item disappeared before Off was applied")
+        return latest
+
+    data["off"] = lobby_items(ctx, False, owner, before_toggle=before_toggle)
+    data["empty_after_off"] = item_interval(ctx, 6, due=False)[-1]
+    if data["empty_after_off"]["items"]:
+        raise RuntimeError("Lobby Items Off failed to clear the native item manager")
+    if trace is not None:
+        trace.checkpoint("cleared")
+    data["after_clear_still"] = common.still(ctx, "same-view-item-off")
+    data["after_clear_pos"] = routes.fenced_positions(ctx, entries=(0, 4))
+    data["position_delta"] = position_delta(data["before_clear_pos"], data["after_clear_pos"])
+    if any(delta for axes in data["position_delta"].values() for delta in axes.values()):
+        raise RuntimeError("Original controlled room positions were not retained across item clear")
+    until = time.monotonic() + 31.61
+    data["off_samples"] = []
+    while time.monotonic() < until:
+        ctx.check_stop()
+        snapshot = item_ram.snapshot(ctx)
+        data["off_samples"].append(snapshot)
+        if snapshot["items"]:
+            raise RuntimeError("A native item reappeared in the matched Off interval")
+        time.sleep(.65)
+    data["visual_to_verify"] = ["Native natural item present at quarter speed immediately before Off.",
+                                 "Same camera and fighters, item absent after Off and during control."]
+
+
+ITEM_RECORDING_CAP = 165
+
+
+def observe_natural_items(ctx, owner, data, cue, trace):
+    """Observe qualified native updates until an item or the original native take cap."""
+    data["empty_manager"] = item_interval(ctx, 6, due=False)[-1]
+    if data["empty_manager"]["items"]:
+        raise RuntimeError("The item manager never cleared before the natural item control")
+    data["off_room"] = idle(ctx, owner)
+    trace.checkpoint("off")
+    trace.sample("off")
+    cue("Original Lobby Items Off. Trace the native baseline in the new room.")
+    data["off_baseline_samples"] = item_interval(ctx, 6, due=True)
+    if data["off_baseline_samples"][-1]["items"]:
+        raise RuntimeError("Lobby Items Off produced an unexpected active native item")
+    cue("Enable Lobby Items and watch the native countdown, eligibility and lottery.")
+    trace.checkpoint("off_end")
+    data["on_attempted"] = True
+    data["on"] = lobby_items(ctx, True, owner)
+    trace.checkpoint("on")
+    trace.sample("on")
+    data["on_samples"] = []
+    on_budget = cue.remaining()
+    while (remaining := cue.remaining()) > 0:
+        ctx.check_stop()
+        if remaining <= on_budget / 4 and "terminal_room" not in data:
+            data["terminal_room"] = idle(ctx, owner)
+            menu = editor.state(ctx, "tr.menu", {"scene": "lobby", "open": 0})
+            if menu["boot"] != owner["boot"] or routes._current_settings(ctx, 8)["menu"]["lobby_items"] != [1, 0]:
+                raise RuntimeError("Terminal item sample requires closed native On in the same room")
+            data["terminal_menu"] = menu
+            trace.sample("terminal")
+        trace.collect()
+        snapshot = item_ram.snapshot(ctx)
+        data["on_samples"].append(snapshot)
+        if snapshot["items"]:
+            data["spawn_room"] = idle(ctx, owner)
+            cue("A new native item is in the active vector at ×1.")
+            data["spawn_still"] = common.still(ctx, "natural-room-item")
+            return snapshot["items"]
+        time.sleep(min(.65, cue.remaining()))
+    return []
+
+
+def traced_items(ctx, initial, data):
+    from room_item_trace import RoomItemTrace
+
+    if initial != [0, 1] or routes.on_switch(ctx):
+        raise RuntimeError("The traced follow-up needs the admitted Eden room with original Lobby Items Off")
+    owner = room.entered_identity(ctx, "solo-room-items-entry")
+    data["before"] = idle(ctx, owner)
+    data["main_module"] = item_ram.attest(ctx)
+    data["factory_guard"] = item_ram.attest_factory(ctx)
+    data["off_baseline"] = lobby_items(ctx, False, owner)
+    data["initial_speed"] = {}
+    select_speed(ctx, owner, "x1", data["initial_speed"], initial="x1", label="room-items-initial-x1")
+    paths = Path(ctx.runner.base)
+    trace = RoomItemTrace(ctx, paths / "room-item-trace-contract.json", paths / "room-item-trace-samples.json")
+    try:
+        with trace:
+            spawn = {}
+            try:
+                with common.take(ctx, "solo-room-natural-item-on", spawn,
+                                 cap=ITEM_RECORDING_CAP, sample_game=True, end_at_cap=True) as cue:
+                    active = observe_natural_items(ctx, owner, data, cue, trace)
+                    trace.checkpoint("final")
+                    if not active:
+                        data["after_on_room"] = idle(ctx, owner)
+                        outcome = trace.report()["assessment"]["outcome"]
+                        raise RuntimeError(f"No active item before the native recording cap: {outcome}")
+            finally:
+                data["spawn_take"] = spawn.get("capture")
+            with common.take(ctx, "solo-room-natural-item-clear", data, cap=ITEM_RECORDING_CAP) as cue:
+                clear_items(ctx, owner, data, active, cue, trace=trace)
+                witnessed = {item["id"] for item in data["off"]["before_toggle"]["items"]}
+                original = {item["id"] for item in active} & witnessed
+                if not original.intersection(trace.report()["removal_ids"]):
+                    raise RuntimeError("The native removal trace did not witness an active item kept through the Off edge")
     finally:
         try:
             try:
-                if data.get("quarter_popup", {}).get("direction_attempted"):
-                    data["restore_speed_popup"] = {}
-                    select_speed(ctx, owner, "x1", data["restore_speed_popup"], label="room-items-restore-x1")
+                data["trace"] = trace.report()
             finally:
-                data["restored_items"] = lobby_items(ctx, initial == [1, 0], owner)
-                data["after"] = idle(ctx, owner)
+                if data.get("on_attempted"):
+                    restore_items(ctx, owner, initial, data)
         finally:
             common.save(ctx, "solo-room-natural-item-clear", data)
     return data

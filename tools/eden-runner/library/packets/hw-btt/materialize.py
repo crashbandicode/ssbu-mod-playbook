@@ -80,6 +80,42 @@ def project(plan, instance, *, hardware=False):
             "rows": rows}
 
 
+def solo_final_project(plan, instance):
+    """One scoped solo follow-up, with read-only recovery gates between independent rows."""
+    by_id = {row["id"]: row for row in plan["rows"]}
+    training, entry, panel, motion, returning, items = (by_id[name] for name in (
+        "training", "solo-room-entry", "solo-room-panel", "solo-room-motion", "solo-room-return", "solo-room-items"))
+    leave = supplemental("solo-room-leave", "run", "stock-main-after-room", 6)
+    leave["steps"][0].update(run="smoke_room.py:depart", effect=True)
+    leave.pop("outcome")
+    reentry = supplemental("solo-room-items-entry", "run", "solo-room-items-idle", 6)
+    reentry["steps"][0].update(run="smoke_room.py:enter", args={"reenter": True})
+    panel["steps"][0]["args"] = {"qualified_chain": True}
+    motion["steps"][0]["args"].update(after_controls=True, separate_leave=True)
+    motion["end"] = "solo-room-motion-restored"
+    returning["steps"][0]["args"] = {"separate_leave": True}
+    items["steps"][0]["args"] = {"traced_reentry": True}
+    panel["on_failure"] = motion["on_failure"] = "continue"
+    motion["recover"] = [{"run": "smoke_room.py:after_panel", "check": True}]
+    leave["recover"] = [{"run": "smoke_room.py:after_motion", "check": True}]
+    for row, handback in ((motion, "after_panel"), (leave, "after_motion")):
+        row["start_gate"] = "settled-solo-host"
+        row["steps"].insert(0, {"run": f"smoke_room.py:{handback}", "check": True})
+    gates = {**plan.get("gates", {}), "settled-solo-host": {
+        "kind": "state", "provider": "ssbu.ui", "cap": 8, "where": {
+            "screen": "ldn.waiting", "ldn.role": "host", "ldn.net.nodes": "1/8",
+            "ldn.request_pending": "no", "observation.active": "yes",
+            "input.owner": "native", "input.ready": "yes", "dialog": "none",
+        },
+    }}
+    rows = [training, entry, panel, motion, leave, returning, reentry, items]
+    state = plan["start"]
+    for row in rows:
+        row.update(start=state, on=instance)
+        state = row["end"]
+    return {**plan, "rows": rows, "gates": gates}
+
+
 def cold_project(plan, instance, mode, layout_path, save_id, control_id):
     if (not re.fullmatch(r"layouts/layout-\d+-battlefield(?:-\d+)?\.json", layout_path)
             or any(not re.fullmatch(r"save-\d+(?:-\d+)?", name) for name in (save_id, control_id))

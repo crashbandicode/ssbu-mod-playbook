@@ -63,8 +63,8 @@ PRACTICE_HOST = {**SOLO_HOST, "input.owner": "native", "input.ready": "yes",
                  "dialog": "none"}
 
 
-def entered_identity(ctx):
-    return common.read_prior(ctx, "solo-room-entry", "solo-room-entry")["entered"]["identity"]
+def entered_identity(ctx, row="solo-room-entry"):
+    return common.read_prior(ctx, row, "solo-room-entry")["entered"]["identity"]
 
 
 def practice_ready(ctx, owner):
@@ -111,8 +111,22 @@ def frontend(ctx):
     return result
 
 
-def enter(ctx):
+def enter(ctx, reenter=False):
     data = {}
+    previous = None
+    if reenter:
+        previous = entered_identity(ctx)
+        returned = common.read_prior(ctx, "solo-room-return", "solo-room-return")["training"]
+        now = editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
+        if returned["boot"] != now["boot"] or now["boot"] != previous["boot"]:
+            raise RuntimeError("Items re-entry requires the proved same-boot ordinary Training return")
+        wanted_fighters = {i: routes.fighter_entry(name)["kind"] for i, name in enumerate(("Pikachu", "Link"))}
+        data["return_scene"] = routes.wait_native(ctx, lambda live: (
+            live.get("stage") == 0 and (scene := live.get("scene", {})).get("class") == "training"
+            and scene.get("battle") is True and all(live.get("fighters", {}).get(role, {}).get("kind") == kind
+                                                    for role, kind in wanted_fighters.items())),
+            fresh=("scene", "fighters"), cap=10)
+        data["return_training"] = now
     with common.take(ctx, "solo-room-entry", data, cap=240) as cue:
         common.stop(ctx)
         wanted = {**terrain.SETTINGS, "lobby_practice": [1, 0], "lobby_items": [0, 1]}
@@ -135,6 +149,12 @@ def enter(ctx):
         entered = waiting(ctx, stock=True)
         if entered["native"]["fighters"][0]["kind"] != int(data["route"]["tile"]["p1.placed.kind"]):
             raise RuntimeError("Live lobby fighter differs from the native CSS token")
+        if previous is not None:
+            new = entered["identity"]
+            if new["boot"] != previous["boot"] or all(
+                    new[key] == previous[key] for key in ("ldn.net.key", "ldn.net.session")):
+                raise RuntimeError("Items requires a newly hosted native room on the original boot")
+            data["previous_room"] = previous
         data["entered"] = entered
         data["settings"] = terrain.witness_settings(ctx, scene="lobby")
         data["waiting_still"] = common.still(ctx, "one-native-host-in-waiting-room")
@@ -142,16 +162,12 @@ def enter(ctx):
     return common.save(ctx, "solo-room-entry", data)
 
 
-def proof(ctx, after_controls=False):
-    data = common.read_prior(ctx, "solo-room-entry", "solo-room-entry") if after_controls else enter(ctx)
-    owner = data["entered"]["identity"]
-    admission = practice_ready if after_controls else waiting
+def motion(ctx, owner, admission, data):
     data["before_motion"] = admission(ctx, owner)
     data["action"] = routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "btt_place"], then="press")
     editor.placement(ctx)
     data["motion"] = terrain.release_motion(ctx, scene="lobby")
     data["after_motion"] = admission(ctx, owner)
-    # Return from the ordinary motion proof’s Ready state via the lobby menu.
     routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "start.2"], then="press")
     editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
     routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "btt_place"], then="press")
@@ -159,8 +175,66 @@ def proof(ctx, after_controls=False):
     import smoke_snap
     data["snap"] = smoke_snap.prove_chain(ctx, room=True)
     data["after_snap"] = admission(ctx, owner)
-    data["departed"] = leave(ctx, owner, settled=after_controls)
-    return common.save(ctx, "solo-room", data)
+
+
+def restore_motion(ctx, owner):
+    ctx.check_stop()
+    scene = practice_ready(ctx, owner)
+    current = editor.state(ctx, "tr.practice", cap=8, fields=("game", "phase"))
+    if current["boot"] != owner["boot"]:
+        raise RuntimeError("Motion cleanup belongs to a different boot")
+    if current["values"]["game"] == "btt":
+        routes.tr_menu_in_room(ctx, page="fighters_stages", path=["game.2", "start.2"], then="press")
+    elif (current["values"]["game"], current["values"]["phase"]) != ("none", "idle"):
+        raise RuntimeError("The room does not own an idle or BTT motion state")
+    end = editor.state(ctx, "tr.practice", {"game": "none", "phase": "idle"})
+    if end["boot"] != owner["boot"]:
+        raise RuntimeError("Room idle after Motion belongs to a different boot")
+    return {"before": scene, "practice": end, "after": practice_ready(ctx, owner)}
+
+
+def proof(ctx, after_controls=False, separate_leave=False):
+    data = common.read_prior(ctx, "solo-room-entry", "solo-room-entry") if after_controls else enter(ctx)
+    owner = data["entered"]["identity"]
+    if separate_leave:
+        try:
+            motion(ctx, owner, practice_ready, data)
+        finally:
+            try:
+                data["restored_motion"] = restore_motion(ctx, owner)
+            except Exception as error:
+                data["restoration_error"] = str(error)
+                ctx.runner.stop_input(ctx.runner.current_row, f"Room motion restoration unverified: {error}")
+                raise
+            finally:
+                common.save(ctx, "solo-room", data)
+    else:
+        motion(ctx, owner, practice_ready if after_controls else waiting, data)
+        data["departed"] = leave(ctx, owner, settled=after_controls)
+        common.save(ctx, "solo-room", data)
+    return data
+
+
+def after_panel(ctx):
+    owner = entered_identity(ctx)
+    panel = common.read_prior(ctx, "solo-room-panel", "solo-room-panel")
+    if panel.get("restored_idle", {}).get("identity") != owner:
+        raise RuntimeError("No completed native panel handback for this room")
+    return practice_ready(ctx, owner)
+
+
+def after_motion(ctx):
+    owner = entered_identity(ctx)
+    proof = common.read_prior(ctx, "solo-room-motion", "solo-room")
+    if proof.get("restored_motion", {}).get("after", {}).get("identity") != owner:
+        raise RuntimeError("No completed motion handback for this room")
+    return practice_ready(ctx, owner)
+
+
+def depart(ctx):
+    owner = entered_identity(ctx)
+    data = {"entered": {"identity": owner}, "departed": leave(ctx, owner, settled=True)}
+    return common.save(ctx, "solo-room-departure", data)
 
 
 def leave(ctx, owner, *, stage=0, settled=False):
