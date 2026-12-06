@@ -83,7 +83,7 @@ def swapping_off(ctx, original):
             roster.swapping(ctx, True)
 
 
-def fighter_choices(ctx):
+def fighter_choices(ctx, *, switch_id=None):
     from record_other_fighter import (close_drill_view, open_qualified_drill, press_once,
                                       qualify_prior_drill, read_selection, record_index_if_present,
                                       restore_drill, restore_fighter, snapshot)
@@ -97,6 +97,8 @@ def fighter_choices(ctx):
     order = [KIRBY_ID, COMBO_1_ID]
     if previous.get("drill") == {"kind": "combo", "id": KIRBY_ID}:
         order.reverse()
+    if switch_id is not None and order[1] != switch_id:
+        raise RuntimeError("The starting drill cannot present both questions with Mario as the Switch donor")
     donors = {key: calibrated_combo(ctx, key, LABELS[key][0]) for key in order}
     fighters = {key: routes.fighter_entry(combo["recorded_on"]) for key, combo in donors.items()}
     if any(f["kind"] == player["kind"] for f in fighters.values()):
@@ -196,3 +198,30 @@ def fighter_choices(ctx):
     return save(ctx, "drill-fighter-choice-proof", {"choices": results, "restored": returned,
                 "capture": json.loads((Path(ctx.row_dir) / "drill-fighter-choices-take.json").read_bytes()),
                 "index_checkout": checkout})
+
+
+def luigi_switch(ctx):
+    """Run both qualified dialog answers as Luigi, then restore the admitted fighter pair."""
+    from record_drills import change
+    from record_other_fighter import read_selection, restore_fighter
+
+    training(ctx)
+    original = pair(ctx)
+    player, cpu = map(routes.fighter_entry, kinds(original))
+    luigi = routes.fighter_entry("Luigi")
+    if read_selection(ctx).get("drill") == {"kind": "combo", "id": KIRBY_ID}:
+        raise RuntimeError("Kirby is already active and cannot open the required first Keep question")
+    for identifier in (KIRBY_ID, COMBO_1_ID):
+        calibrated_combo(ctx, identifier, LABELS[identifier][0])
+    try:
+        if player["kind"] != luigi["kind"]:
+            change(ctx, 0, luigi["name"], cpu["kind"])
+        if kinds(pair(ctx)) != (luigi["kind"], cpu["kind"]):
+            raise RuntimeError("Luigi and the original CPU must be present before the two answers")
+        proof = fighter_choices(ctx, switch_id=COMBO_1_ID)
+    finally:
+        restore_fighter(ctx, player, cpu, luigi)
+    restored = pair(ctx)
+    if kinds(restored) != kinds(original):
+        raise RuntimeError("The original two fighters did not return after the Luigi trial")
+    return save(ctx, "luigi-switch-checkout", {"original": original, "restored": restored, "answers": proof})

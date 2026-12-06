@@ -15,6 +15,7 @@ ORIGINALS = {
 }
 ROW_INPUTS = {
     "recording-fighter-choices": (MARIO, KIRBY),
+    "recording-luigi-switch": (MARIO, KIRBY),
     "recording-other-fighter": (MARIO,),
     "recording-combo-connections": (KIRBY,),
     "recording-drill-footer": (MARIO, KIRBY),

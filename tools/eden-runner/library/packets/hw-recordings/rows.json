@@ -626,10 +626,46 @@
       "outcome": "visual"
     },
     {
-      "id": "recording-combo-connections",
+      "id": "recording-luigi-switch",
       "on": "offline",
       "role": "test",
       "start": "foreign-combo-graded",
+      "end": "luigi-mario-trial-restored",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/kirby-tilt-up-2.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/combo-1.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "record_fighter_choices.py:luigi_switch",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "variant_of": "recording-fighter-choices"
+    },
+    {
+      "id": "recording-combo-connections",
+      "on": "offline",
+      "role": "test",
+      "start": "luigi-mario-trial-restored",
       "end": "combo-connections-closed",
       "on_failure": "stop",
       "budget_min": 4,

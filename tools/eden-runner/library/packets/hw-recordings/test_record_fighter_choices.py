@@ -91,3 +91,41 @@ class ChoiceDispatch(unittest.TestCase):
 
     def test_pre_dispatch_foreign_switch_is_neither_restored_nor_stamped(self):
         self.failed_switch("before")
+
+class ExactLuigiProof(unittest.TestCase):
+    @staticmethod
+    def sample(kind, frame):
+        return {"positions": {0: {"kind": kind, "frame": frame}, 1: {"kind": 2, "frame": frame}}}
+
+    def test_owned_luigi_trials_return_original_pair_on_success_or_lost_activation(self):
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted):
+                ctx = Mock()
+                before = self.sample(8, 10)
+                result = "two observed answers"
+                with (patch.object(row, "training"), patch.object(drill, "read_selection", return_value={}),
+                      patch.object(row, "calibrated_combo"), patch("record_drills.change") as setup,
+                      patch.object(row, "pair", side_effect=[before, self.sample(9, 20), self.sample(8, 40)]),
+                      patch.object(drill, "restore_fighter") as restore, patch.object(row, "save") as saved,
+                      patch.object(row, "fighter_choices", return_value=result,
+                                   side_effect=RuntimeError("lost") if interrupted else None) as choices):
+                    if interrupted:
+                        with self.assertRaisesRegex(RuntimeError, "lost"):
+                            row.luigi_switch(ctx)
+                        saved.assert_not_called()
+                    else:
+                        row.luigi_switch(ctx)
+                        self.assertEqual(saved.call_args.args[2]["answers"], result)
+                    choices.assert_called_once_with(ctx, switch_id=row.COMBO_1_ID)
+                    setup.assert_called_once_with(ctx, 0, "Luigi", 2)
+                    self.assertEqual([actor["kind"] for actor in restore.call_args.args[1:]], [8, 2, 9])
+
+    def test_preselected_kirby_cannot_reverse_the_proof_and_switch_to_kirby(self):
+        ctx = Mock()
+        with (patch.object(row, "training"), patch.object(row, "pair", return_value=self.sample(8, 4)),
+              patch.object(drill, "read_selection", return_value={"drill": {"kind": "combo", "id": row.KIRBY_ID}}),
+              patch("record_drills.change") as place, patch.object(row, "fighter_choices") as answer):
+            with self.assertRaisesRegex(RuntimeError, "already active"):
+                row.luigi_switch(ctx)
+            place.assert_not_called()
+            answer.assert_not_called()

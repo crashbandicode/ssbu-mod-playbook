@@ -158,6 +158,13 @@
       "coverage": "Fresh absent-settings checkout. Observe the six native first-visit notices in order, the persisted intro_seen flag, and a 30-second same-boot re-entry.",
       "review": "In first-training-welcome from first-css-start to first-complete read the six plates at notice-1 through notice-6. On return-css-start through return-complete check for any repeated tutorial plate, including intervals between provider samples. Submit the original film and time.",
       "remaining": "A later cold boot has a distinct identity and requires a separate receipt."
+    },
+    {
+      "procedure": "ledger-47-luigi-switch",
+      "row": "recording-luigi-switch",
+      "coverage": "With Player Swapping Off, Keep leaves Luigi in play and Switch replaces Luigi with the Mario recorded in combo-1. Restore the original player and CPU.",
+      "review": "In drill-fighter-choices at keep-answer and switch-answer confirm the native question and its highlighted answer; compare the two native-pair cues with the measured identities in drill-fighter-choice-proof.json. Submit the original film name and cue time with record-read.",
+      "remaining": "Flight and signed film read required."
     }
   ]
 }
