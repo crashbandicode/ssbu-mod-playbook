@@ -1,5 +1,4 @@
 """Executable CPU rows. Only native role and effect observations qualify the run."""
-from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 import sys
@@ -7,8 +6,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from native import CPU, P1_CPU, settings, state, action_positions, approach, observe, reset, restoring, roles, select_train, speed, taking, tap_action
-import native
+from native import CPU, P1_CPU, settings, state, action_positions, approach, observe, recorded_quarter, reset, restoring, roles, taking, tap_action, training_fixture
 import predicates as p
 import routes
 
@@ -59,22 +57,13 @@ def followup(ctx):
             start = approach(ctx, read)
             p.require(abs(p.gap(start) - p.gap(trial[0])) <= 1,
                       "quarter-speed control did not match the ordinary Jab spacing")
-            with ExitStack() as rollback:
-                def own_speed():
-                    rollback.callback(native.normal_speed, ctx, restore=True)
-
-                proof["quarter_speed"] = speed(ctx, "left", .25, on_open=own_speed)
-                # The measured quarter-speed trial below now owns restoration.
-                rollback.pop_all()
-            try:
+            with recorded_quarter(ctx, proof, "restored_speed", slow_key="quarter_speed"):
                 qualified = read()
                 fields = ("kind", "x", "y", "lr", "dmg", "status", "situation")
                 p.require(all(before[key] == after[key] for before, after in zip(start, qualified) for key in fields),
                           "fighter poses changed while selecting quarter speed")
                 slow = jab_from(ctx, proof, mark, "x¼ control: independently sample jump", qualified, 4)
                 proof["quarter_statuses"] = p.jab_air(slow)
-            finally:
-                proof["restored_speed"] = speed(ctx, "right", 1)
         proof["gate"] = {"ordinary": ordinary, "quarter_control": proof.get("quarter_statuses")}
     return proof
 
@@ -234,8 +223,7 @@ def aerial_pair(ctx, comparator):
 def attack_angle(ctx):
     pair = ("Link", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "cpu-attack-angle", 155) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             mash(adjust, (19,))
@@ -250,16 +238,13 @@ def attack_angle(ctx):
                 proof["gate"][label] = p.angle_attack(trial)
             proof["review_still"] = str(ctx.shot("after-cpu-tilt-control"))
             proof["visual_review"] = "Compare CPU Forward Tilt geometry in the two native frame windows."
-    finally:
-        select_train(ctx)
-
+    return proof
 
 
 def autonomous_rolls(ctx):
     pair = ("Mario", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    select_train(ctx, "Training", pair)
-    try:
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "cpu-autonomous-rolls", 170) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             proof["gate"] = {}
@@ -273,8 +258,6 @@ def autonomous_rolls(ctx):
                 observe(ctx, trial, partial(action_positions, ctx, reference), 8.3)
                 proof["gate"][label] = p.roll_cycles(trial, forwards)
             proof["review_still"] = str(ctx.shot("live-cpu-roll-comparison"))
-    finally:
-        select_train(ctx)
     return proof
 
 
@@ -282,9 +265,9 @@ def level_entry_notice(ctx):
     levels = ("Off", *(str(i) for i in range(1, 10)))
     with taking(ctx, "cpu-level-entry", 220) as (proof, mark), restoring(ctx, proof) as adjust:
         adjust("cpu_level", (9,), "list", CPU, levels)
-        routes.tr_close(ctx)
-        routes.quit_training(ctx)
-        try:
+        with training_fixture(ctx):
+            routes.tr_close(ctx)
+            routes.quit_training(ctx)
             mark("Read stock Lv.3 on Training CSS before re-entry")
             routes.pick_fighters(ctx, P1_CPU[0], topology=routes.library_topology("css-training"), take_back=True)
             # The release judges the notice from the two levels, independently of CPU Behavior.
@@ -311,6 +294,4 @@ def level_entry_notice(ctx):
                 raise RuntimeError("insufficient native frames after the repeated mismatch")
             p.require(settings(ctx)["cpu_level"].index(1) == 9, "TrainingRooms changed the selected level")
             proof["repeat_interval"] = [start, frame]
-        finally:
-            routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=120)
     return proof

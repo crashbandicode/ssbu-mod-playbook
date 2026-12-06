@@ -1,4 +1,5 @@
 """Host tests for the scoped named-Setup row and its native text gates."""
+from contextlib import contextmanager
 from pathlib import Path
 import json
 import sys
@@ -11,6 +12,7 @@ RUNNER = Path(__file__).resolve().parent
 for packet in ("hw-cpu-vis", "hw-saves", "tr-smoke"):
     sys.path.insert(0, str(RUNNER / "library" / "packets" / packet))
 
+import cloud
 import named_setup as subject
 
 
@@ -145,30 +147,101 @@ class NamedSetupTests(unittest.TestCase):
         self.assertEqual([call.args[-1] for call in pad.call_args_list],
                          ["right", "right", "right", "left", "left", "left", "down"])
 
+    def test_restore_here_checks_slot_custody_before_confirming(self):
+        ctx = Mock()
+        menu = Mock()
+        raw = json.dumps(self.setup_json()).encode()
+        with (patch.object(subject, "displaced"), patch.object(subject, "menu_row"),
+              patch.object(subject, "pad") as pad, patch.object(subject, "find_setup"),
+              patch.object(subject, "screen"), patch.object(subject.native, "state"),
+              patch.object(subject.native, "menu", return_value=menu),
+              patch.object(subject, "numbered_target", side_effect=RuntimeError("slot occupied")),
+              patch.object(subject.routes, "tr_close") as close):
+            with self.assertRaisesRegex(RuntimeError, "slot occupied"):
+                subject.restore_saved(ctx, Mock(), Mock(), self.poses, "save-1", raw, self.setup_json(),
+                                      {}, Mock(), {"samples": {}}, Mock())
+        # Two A presses enter the library and open the file actions. There is no Restore A.
+        self.assertEqual([call.args[-1] for call in pad.call_args_list], ["a", "a"])
+        close.assert_not_called()
+
+    def test_restore_here_qualifies_the_serialized_setup_slot_pair(self):
+        doc = self.setup_json()
+        doc["player"]["held_item"] = {"kind": "item"}
+        doc["player"]["charge"] = {"charge": 22}
+        legacy_player, legacy_cpu = (subject.setup_slot_records(doc)[role] for role in ("player", "cpu"))
+        self.assertEqual(legacy_player, {**doc["player"], "state": "NoAction", "saved_stage": 0,
+                                        "steve_state": None, "mii": None})
+        self.assertEqual(legacy_cpu, {**doc["cpu"], "state": "NoAction", "saved_stage": 0,
+                                     "steve_state": None, "held_item": None, "mii": None})
+
+    def test_restore_here_withholds_restore_a_for_a_numbered_companion(self):
+        ctx = Mock()
+        raw = json.dumps(self.setup_json()).encode()
+        with (patch.object(subject, "displaced"), patch.object(subject, "menu_row"),
+              patch.object(subject, "pad") as pad, patch.object(subject, "find_setup"),
+              patch.object(subject, "screen"), patch.object(subject.native, "state"),
+              patch.object(subject.native, "menu"),
+              patch.object(subject, "numbered_target", return_value=("boot", 0, None)),
+              patch.object(subject, "reserve_numbered", side_effect=RuntimeError("save_states.json.bak")) as reserve,
+              patch.object(subject.routes, "tr_close") as close,
+              self.assertRaisesRegex(RuntimeError, r"save_states\.json\.bak")):
+            subject.restore_saved(ctx, Mock(), Mock(), self.poses, "save-1", raw, self.setup_json(),
+                                  {}, Mock(), {"samples": {}}, Mock())
+        reserve.assert_called_once_with(ctx, boot="boot")
+        self.assertEqual([call.args[-1] for call in pad.call_args_list], ["a", "a"])
+        close.assert_not_called()
+
+    def test_setup_run_refuses_companions_before_settings_or_binding_for_both_paths(self):
+        ctx = Mock()
+        for old in (None, "save-1"):
+            with (self.subTest(bound=old), patch.object(subject, "idle"),
+                  patch.object(subject.native, "roles", return_value=[{"status": 0, "situation": 0, "dmg": 0}]),
+                  patch.object(subject, "setup_files", return_value={}),
+                  patch.object(subject, "binding", return_value=old),
+                  patch.object(subject, "numbered_target", return_value=("boot", 0, None)),
+                  patch.object(subject, "reserve_numbered", side_effect=RuntimeError("inherited backup")) as reserve,
+                  patch.object(subject.native, "restoring") as settings,
+                  patch.object(subject, "binding_control") as binding,
+                  patch.object(subject, "pad") as pad,
+                  self.assertRaisesRegex(RuntimeError, "inherited backup")):
+                subject.run(ctx)
+            reserve.assert_called_once_with(ctx, boot="boot")
+            settings.assert_not_called()
+            binding.assert_not_called()
+            pad.assert_not_called()
+
     def test_bound_save_is_used_without_creating_or_changing_any_binding(self):
         ctx, set_value = Mock(), Mock()
-        with (patch.object(subject, "saves") as read, patch.object(subject, "set_binding") as setter):
+        with (patch.object(subject, "saves") as read, patch.object(subject, "numbered_save") as allocate):
             with subject.binding_control(ctx, "save-8", {}, set_value) as (chosen, owned):
                 self.assertEqual((chosen, owned), ("save-8", {}))
         read.assert_not_called()
-        setter.assert_not_called()
+        allocate.assert_not_called()
         set_value.assert_not_called()
 
     def test_unbound_profile_uses_reserved_native_save_then_unbinds(self):
         ctx, set_value = Mock(), Mock()
         proof = {}
+        @contextmanager
+        def allocate(inner_ctx, records, original, *, before_unbind):
+            self.assertEqual((inner_ctx, records, original), (ctx, {}, None))
+            yield "save-1", "frozen-digest"
+            before_unbind()
+
         with (patch.object(subject, "saves", return_value={}),
-              patch.object(subject, "reserve") as reserve,
-              patch.object(subject, "save_chord") as pad,
-              patch.object(subject, "binding", side_effect=["save-1", "save-1", None]),
-              patch.object(subject, "observed_file", return_value=b'{"name":"Save 1"}'),
-              patch.object(subject, "claim", return_value="frozen-digest") as claim,
-              patch.object(subject, "set_binding") as setter):
+              patch.object(subject, "numbered_save", side_effect=allocate)):
             with subject.binding_control(ctx, None, proof, set_value) as (chosen, owned):
                 self.assertEqual(chosen, "save-1")
                 self.assertEqual(owned, {"saves/save-1.json": "frozen-digest"})
-                setter.assert_not_called()
-        reserve.assert_called_once_with(ctx, "saves/save-1.json")
-        pad.assert_called_once_with(ctx, "down")
-        claim.assert_called_once_with(ctx, "saves/save-1.json", b'{"name":"Save 1"}')
-        setter.assert_called_once_with(ctx, {"save-1": {"name": "Save 1"}}, "save-1", False)
+                set_value.assert_not_called()
+        set_value.assert_called_once_with("save_state_enable", (0,), "toggle", "saves")
+        self.assertEqual(proof["numbered_control"], {"path": "saves/save-1.json", "sha256": "frozen-digest"})
+
+    def test_new_binding_appearing_after_reservation_blocks_native_save(self):
+        ctx = Mock()
+        with (patch.object(subject, "saves", return_value={}), patch.object(cloud, "reserve"),
+              patch.object(cloud, "index", return_value={"bound_save": "operator"}),
+              patch.object(cloud, "chord") as pad):
+            with self.assertRaisesRegex(ValueError, "still bound"), subject.binding_control(ctx, None, {}, Mock()):
+                self.fail("numbered Save accepted a live binding")
+        pad.assert_not_called()

@@ -13,9 +13,9 @@ import time
 
 import native
 import routes
-from cloud import binding as set_binding, chord as save_chord, next_save, saves
+from cloud import confirm_numbered_write, numbered_save, numbered_target, saves
 from predicates import coherent, contact, require
-from save_support import claim, ledger, near_pose, observed_file, reserve
+from save_support import claim, ledger, near_pose, observed_file, reserve, reserve_numbered
 
 NAME = "hw69"
 FILE = f"setups/{NAME}.json"
@@ -175,26 +175,11 @@ def binding_control(ctx, original, proof, set_value):
         yield original, {}
         return
     records = saves(ctx)
-    scratch = next_save(records)
-    path = f"saves/{scratch}.json"
-    reserve(ctx, path)
-    try:
-        save_chord(ctx, "down")
-        deadline = time.monotonic() + 8
-        while (actual := binding(ctx)) is None and time.monotonic() < deadline:
-            ctx.check_stop()
-            time.sleep(.08)
-        require(actual == scratch, "the native Save selected an unexpected binding")
-        raw = observed_file(ctx, path)
-        records[scratch] = json.loads(raw)
-        digest = claim(ctx, path, raw)
+    with numbered_save(ctx, records, original,
+                       before_unbind=lambda: set_value("save_state_enable", (0,), "toggle", "saves")) as (scratch, digest):
+        path = f"saves/{scratch}.json"
         proof["numbered_control"] = {"path": path, "sha256": digest}
         yield scratch, {path: digest}
-    finally:
-        if scratch in records and binding(ctx) == scratch:
-            set_value("save_state_enable", (0,), "toggle", "saves")
-            set_binding(ctx, records, scratch, False)
-        require(binding(ctx) == original, "the initial unbound state could not be restored")
 
 
 def wait_pose(ctx, read, saved):
@@ -244,6 +229,12 @@ def clear_eden_stock_pause(ctx):
     native.state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no", "input.owner": "native"})
 
 
+def setup_slot_records(doc):
+    # The Setup writer converts each FighterSetup into the corresponding SavedState.
+    return {role: {"state": "NoAction", "saved_stage": doc["stage_id"], "steve_state": None,
+                   "held_item": None, "mii": None, **doc[role]} for role in ROLES}
+
+
 def restore_saved(ctx, read, reset, saved, bound, raw, doc, inventory, set_value, proof, cue):
     moved = proof["samples"]["B"] = reset()
     proof["displacement"] = displaced(saved, moved)
@@ -255,8 +246,19 @@ def restore_saved(ctx, read, reset, saved, bound, raw, doc, inventory, set_value
     pad(ctx, "a")
     native.state(ctx, "tr.menu", SETUP_EDITOR)
     proof["setup_name"] = screen(ctx, "actions_name")
+    focused = native.menu(ctx)
     proof["restore_selected"] = screen(ctx, "restore_here", related=("restore_selected",))
     cue("hw69: Restore here")
+    target = numbered_target(ctx)
+    reserve_numbered(ctx, boot=target[0])
+    require(binding(ctx) == bound and observed_file(ctx, FILE) == raw,
+            "the Setup or Load binding changed before Restore here")
+    current = native.menu(ctx)
+    fields = (*SETUP_EDITOR, "ack", "row", "row_id", "list", "list.index", "editor.sel")
+    require(current.block["boot"] == focused.block["boot"] == target[0]
+            and all(current.values.get(key) == focused.values.get(key) for key in fields),
+            "Setup restore focus changed before input")
+    ctx.check_stop()
     pad(ctx, "a")
     routes.tr_close(ctx)
     proof["restore_notice"] = native.state(ctx, "tr.menu", {
@@ -267,6 +269,7 @@ def restore_saved(ctx, read, reset, saved, bound, raw, doc, inventory, set_value
     coherent([moved, actual])
     proof["samples"]["restored"] = actual
     proof["restore_comparison"] = comparison
+    proof["numbered_restore"] = confirm_numbered_write(ctx, target, setup_slot_records(doc))
     require(binding(ctx) == bound and observed_file(ctx, FILE) == raw,
             "restoring the setup changed its bytes or the Load binding")
 
@@ -293,13 +296,14 @@ def run(ctx):
             "named Setup requires idle stock spawn with both fighters at zero damage")
     inventory = setup_files(ctx)
     old_binding = binding(ctx)
+    reserve_numbered(ctx, boot=numbered_target(ctx)[0])
     if old_binding is not None:
         bound_file = f"saves/{old_binding}.json"
         admitted = ledger(ctx, "parity-session.json")["file_inventory"]
         owned = ledger(ctx, "parity-owned-files.json")
         inventory[bound_file] = owned[bound_file] if bound_file in owned else admitted[bound_file]
     verify_files(ctx, inventory)
-    reserve(ctx, FILE)
+    reserve(ctx, FILE, transaction_files=True)
 
     with native.taking(ctx, "named-setup", 420) as (proof, cue), native.restoring(ctx, proof) as set_value:
         proof["baseline"] = baseline

@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -84,6 +84,12 @@ class Materialization(unittest.TestCase):
                 self.assertIs(result["session_recording"]["per_row_files"], True)
                 self.assertTrue({"row-start", "row-end"} <= set(result["session_recording"]["marks"]))
                 self.assertTrue((self.root / mode / "catalog.json").is_file())
+
+    def test_standalone_eden_discovery_and_match_enable_the_required_guest_film(self):
+        for mode, arg in (("rooms-list", "native_film"), ("already-joined", "guest_native_film")):
+            with self.subTest(mode=mode):
+                plan = self.make(mode, pair=self.pair if mode == "already-joined" else None)
+                self.assertIs(plan["rows"][0]["steps"][0].get("args", {}).get(arg), True)
 
     def test_native_join_requires_explicit_qualified_bridge_and_never_uses_legacy_pin(self):
         with self.assertRaisesRegex(ValueError, "explicit"):
@@ -201,12 +207,15 @@ class Materialization(unittest.TestCase):
         self.assertEqual(join["end"], course["start"])
         self.assertEqual(course["end"], match["start"])
         self.assertEqual(course["on_failure"], "continue")
-        self.assertEqual(course["footprint"], [{"path": "settings.json", "restore": "baseline"}])
+        self.assertEqual(course["footprint"], [{"path": path, "restore": "baseline"}
+                                              for path in ("settings.json", "recording-index.json")])
         self.assertEqual(course["steps"], [{"run": "joined_course.py:run", "check": True, "effect": True, "on": "sw"}])
         self.assertEqual(match["start_gate"], "both-native-ready")
         self.assertEqual(match["recover"], [{"run": "paired.py:recover_joined", "check": True}])
         self.assertEqual(plan["gates"][match["start_gate"]]["function"], "ready_picture")
-        for name in ("joined_course.py", "course_io.py"):
+        self.assertTrue({"tr.menu:scene", "tr.menu:keyboard", "ssbu.ui:input.owner",
+                         "ssbu.ui:input.ready", "ssbu.ui:dialog"} <= set(course["reads"]))
+        for name in ("joined_course.py", "course_io.py", "layout_load.py"):
             self.assertTrue((self.root / "paired-session" / name).is_file())
 
     def test_optional_guest_eggs_materializes_physical_and_native_eden(self):
@@ -335,6 +344,52 @@ def member(boot, role, **extra):
 
 
 class PairedEvidence(unittest.TestCase):
+    def test_option_cleanup_requires_the_original_ready_visit(self):
+        host = member("0x0000000000000001", "host")
+        guest = member("0x0000000000000002", "guest")
+        visit = paired.joined(host, guest)
+        seats = {role: Mock() for role in ("host", "guest")}
+        for state, ready in ((guest, True), (guest, False), (member("0x0000000000000003", "guest"), True)):
+            with self.subTest(boot=state["boot"], ready=ready):
+                write, restore = Mock(), Mock()
+                with (patch.object(paired, "_ui", side_effect=[host, state]),
+                      patch.object(paired, "_still_ready", side_effect=None if ready else RuntimeError("unknown screen"))):
+                    paired.restore_waiting_option(seats, visit, {}, write, "speed", restore, "x1")
+                if state == guest and ready:
+                    restore.assert_called_once_with(seats, visit, "x1", write)
+                else:
+                    restore.assert_not_called()
+                    self.assertEqual(write.call_args.args[0], "speed-cleanup-handback")
+
+    def test_return_does_not_dispatch_from_stale_picture(self):
+        host = member("0x0000000000000001", "host")
+        guest = member("0x0000000000000002", "guest")
+        result = member(guest["boot"], "guest", screen="ldn.result")
+        visit = paired.joined(host, guest)
+        seats = {role: Mock() for role in ("host", "guest")}
+        profiles = {role: {} for role in seats}
+        steps = (
+            ("moves-to-waiting", [result, guest, guest], [("score", "old.png", {})], False),
+            ("picture-changes", [result, result, guest], [("score", "old.png", {}), (None, "unknown.png", {})], False),
+            ("same-result", [result, result, guest], [("score", "old.png", {}), ("score", "fresh.png", {})], True),
+        )
+        for label, frames, pictures, dispatches in steps:
+            with self.subTest(label=label):
+                write = Mock()
+                seats["guest"].press.reset_mock()
+                queue = iter(frames)
+                with (patch.object(paired, "_ui", side_effect=lambda ctx: host if ctx is seats["host"] else next(queue)),
+                      patch.object(paired, "_picture", side_effect=pictures),
+                      patch.object(paired, "_still_ready"),
+                      patch.object(paired.routes, "native_state", return_value={}),
+                      patch.object(paired.time, "sleep")):
+                    self.assertEqual(paired._return(seats, visit, profiles, 30, write), {"host": host, "guest": guest})
+                if dispatches:
+                    seats["guest"].press.assert_called_once_with("a", 88)
+                    write.assert_any_call("guest-dispatch-score", {"picture": "fresh.png", "match": {}, "button": "a"})
+                else:
+                    seats["guest"].press.assert_not_called()
+
     def test_two_independent_roles_and_native_boots_require_same_room(self):
         host = member("0x0000000000000001", "host")
         guest = member("0x0000000000000002", "guest")
