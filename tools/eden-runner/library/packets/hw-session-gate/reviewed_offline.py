@@ -45,6 +45,12 @@ def _visible_guest_without_keyboard(nodes):
                 or not isinstance(kind, str) or not kind.strip() or kind != kind.strip()
                 or not isinstance(visible, bool) or kind == "QtSoftwareKeyboardDialog"):
             return False
+        # Widgets and shortcuts carry a window. Actions instead report their associated objects.
+        if "window" not in node and not isinstance(node.get("associated"), list):
+            return False
+        # Only an ownerless shortcut can be hidden in a visible-only reply.
+        if not visible and not (node.get("window") == "" and isinstance(node.get("autorepeat"), bool)):
+            return False
         objects[ident] = node
         if visible and ("window" in node or kind == "GRenderWindow"):
             window = node.get("window")

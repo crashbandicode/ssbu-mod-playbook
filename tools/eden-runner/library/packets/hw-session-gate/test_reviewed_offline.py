@@ -124,7 +124,9 @@ class StockControls(unittest.TestCase):
         self.enterContext(patch.object(film, "take", recorder))
 
     def test_stock_main_allows_recorder_after_one_whole_visible_tree_read(self):
-        self.eden_recorder([{"modal": False}], [STOCK_TREE])
+        action = {"id": "action", "class": "QAction", "associated": [], "visible": True}
+        shortcut = {"id": "shortcut", "class": "QShortcut", "window": "", "autorepeat": True, "visible": False}
+        self.eden_recorder([{"modal": False}], [[*STOCK_TREE, action, shortcut]])
         gate.StockRecorder(self.ctx).call("recording.start", {})
         self.assertEqual([c.args[0] for c in self.ctx.call.call_args_list],
                          ["status", "ui.tree", "recording.start"])
@@ -147,6 +149,8 @@ class StockControls(unittest.TestCase):
     def test_partial_visible_tree_withholds_recorder(self):
         for tree in ([], STOCK_TREE[:1], STOCK_TREE[1:],
                      [*STOCK_TREE, {"id": "edit", "class": "QLineEdit", "window": "absent", "visible": True}],
+                     [*STOCK_TREE, {"id": "other", "class": "QWidget", "visible": True}],
+                     [*STOCK_TREE, {"id": "other", "class": "QWidget", "window": "main", "visible": False}],
                      [*STOCK_TREE, {"id": "other", "class": "QWidget"}],
                      [*STOCK_TREE, {"id": "other", "class": "QWidget", "visible": 1}],
                      [*STOCK_TREE, {"id": "other", "class": "", "visible": True}],
