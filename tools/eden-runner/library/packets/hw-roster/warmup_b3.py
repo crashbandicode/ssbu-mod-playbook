@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import preload
 import roster
+import roster_custody
 
 
 _NAME = "fighters-cycle-warmup"
@@ -164,13 +165,8 @@ def _restore(ctx, baseline, initial, result):
 def cycle_warmup(ctx):
     baseline, result = roster.evidence_start(ctx)
     initial = json.loads(baseline)["menu"]
-    # A live Pikachu alone does not establish the persisted picker choice.
-    catalog = routes.tables()["roster_catalog"]
-    pikachu = routes.fighter_entry("Pikachu")["kind"]
-    expected = [int(fighter["kind"] == pikachu) for fighter in catalog]
-    if expected.count(1) != 1 or initial.get("player_character") != expected:
-        raise RuntimeError("Cycle warm-up needs the saved ordinary Pikachu selector for exact rollback")
-    result["player_selector_before"] = initial["player_character"]
+    result["player_selector_before"] = roster_custody.require_ordinary_pikachu(initial)
+    result["roster_custody"] = roster_custody.admit(ctx, baseline, result["ui"]["boot"])
     result["arms"] = []
     original_error = None
     try:
@@ -208,4 +204,10 @@ def cycle_warmup(ctx):
                 if original_error is None:
                     raise
                 original_error.add_note(f"Cycle warm-up receipt write also failed: {error!r}")
+                if "restore_failure" in result:
+                    try:
+                        ctx.log({"row": _NAME, "restore_failure": result["restore_failure"],
+                                 "receipt_error": repr(error)})
+                    except OSError as log_error:
+                        original_error.add_note(f"Cycle warm-up action log also failed: {log_error!r}")
     return result

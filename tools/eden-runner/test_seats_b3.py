@@ -65,7 +65,9 @@ class CPUSeats(unittest.TestCase):
         boot = "boot"
         proof = {"samples": {}}
         ctx = Mock()
-        initial = {"menu": {"cpu_roster": ["original"], "cycle_preload_slots": [1, 0]}}
+        initial = {"menu": {"player_roster": ["unchanged"], "cpu_roster": ["original"],
+                            "cycle_preload_slots": [1, 0]},
+                   "defaults_menu": {"player_roster": ["unchanged"], "cpu_roster": ["original"]}}
         current = {"menu": dict(initial["menu"])}
         paused = False
         selected = active = 1
