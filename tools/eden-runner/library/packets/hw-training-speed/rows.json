@@ -1,0 +1,74 @@
+{
+  "game_id": "01006A800016E000",
+  "about": "Measure half and two-thirds Training speed and review the native stopwatch at every speed.",
+  "start": "admitted",
+  "target": {
+    "plugin": {
+      "tree": "",
+      "commit": "",
+      "nro_sha256": ""
+    }
+  },
+  "setup": [
+    {
+      "state": "battlefield-training",
+      "via": "hook",
+      "ref": "routes:parity_training"
+    }
+  ],
+  "rows": [
+    {
+      "id": "training",
+      "on": "offline",
+      "role": "setup",
+      "start": "admitted",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 15,
+      "reads": [],
+      "steps": [
+        {"run": "routes:parity_training", "check": true}
+      ],
+      "footprint": [
+        {"path": "settings.json", "restore": "baseline"},
+        {"path": "events.log", "restore": "baseline"},
+        {"path": "recording-index.json", "restore": "baseline"}
+      ]
+    },
+    {
+      "id": "training-speed-rates",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 3,
+      "reads": ["tr.menu:notice.body", "tr.practice:cpu.1.ai_thinks"],
+      "steps": [
+        {"run": "training_speed.py:speed_rates", "check": true, "effect": true}
+      ]
+    },
+    {
+      "id": "training-speed-stopwatch",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 3,
+      "reads": ["tr.menu:notice.body"],
+      "steps": [
+        {"run": "training_speed.py:speed_stopwatch", "check": true}
+      ],
+      "outcome": "visual",
+      "visual_captures": [
+        "hud-two-thirds",
+        "hud-half",
+        "hud-quarter",
+        "hud-one-frame",
+        "hud-one-and-half",
+        "hud-normal"
+      ]
+    }
+  ]
+}
