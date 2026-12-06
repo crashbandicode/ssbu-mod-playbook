@@ -28,6 +28,7 @@ MIGRATION = "migration.json"
 NATIVE_OUTPUTS = {DIAGNOSTIC, PREVIOUS, GATES, MIGRATION}
 ROOT_BOOKKEEPING |= NATIVE_OUTPUTS
 APPEND_LOGS = {"events.log", DIAGNOSTIC, GATES}
+RECORDING_INDEX_COMPANIONS = {"recording-index.json.tmp", "recording-index.json.bak"}
 
 
 def components(relative):
@@ -235,7 +236,7 @@ def observe_native_outputs(out, boot, read_bytes):
 
 def declared_path(name):
     parts = components(name)
-    if name not in ROOT_BOOKKEEPING and (len(parts) != 2 or parts[0] not in OWNED_DIRS):
+    if name not in ROOT_BOOKKEEPING | RECORDING_INDEX_COMPANIONS and (len(parts) != 2 or parts[0] not in OWNED_DIRS):
         raise ValueError("fixture path is outside declared TrainingRooms data: " + name)
     return name
 

@@ -1,0 +1,237 @@
+"""Reservation and stopped-checkout regression cases for native recording transactions."""
+from contextlib import nullcontext
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[2])]
+import console_fixtures as fixtures
+from console_rows import terminal_footprint
+from eden_checkout import ProfileFiles
+import record_placement
+import record_take
+import recording_batch as batch
+
+
+INDEX = "recording-index.json"
+INDEX_BYTES = b'{"active":{"player":"original","cpu":null}}'
+TAKE = ("macros/macro-1.json", "macros/macro-1.pos", "saves/macro-1-start.json")
+
+
+def companions(path):
+    return {path + ".tmp", path + ".bak"}
+
+
+class RecordingTransactions(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.card = self.root / "card"
+        self.card.mkdir()
+        self.disk = ProfileFiles(self.card)
+        self.boot = self.root / "boot"
+        self.boot.mkdir()
+        self.data = self.root / "baseline"
+        self.log = self.root / "bridge.log"
+        row_dir = self.root / "packet/out/row"
+        row_dir.mkdir(parents=True)
+        self.ctx = SimpleNamespace(
+            runner=SimpleNamespace(out=row_dir.parent, boot_directory=self.boot),
+            row_dir=row_dir, instance={"bridge_log": str(self.log)}, check_stop=lambda: None,
+            play=Mock(),
+        )
+        self.requests = self.enterContext(patch.object(
+            record_take.routes, "_spool_file", side_effect=self.reply))
+
+    def reply(self, ctx, request, payload):
+        self.assertIs(ctx, self.ctx)
+        self.assertEqual(request, "bridge-file.req")
+        name = payload.decode("ascii").removesuffix("\n")
+        path = self.card / name
+        if path.is_file():
+            raw = path.read_bytes()
+            mirror = self.root / "bridge/files" / name
+            mirror.parent.mkdir(parents=True, exist_ok=True)
+            mirror.write_bytes(raw)
+            line = (f"[Bridge] file_end name={name} bytes={len(raw)} "
+                    f"sha256={hashlib.sha256(raw).hexdigest()} result=ok mirrored=true")
+        else:
+            line = f"[Bridge] req file result=error reason=read name={name} error=Result code: 514"
+        with self.log.open("a", encoding="utf-8") as output:
+            output.write(line + " frame=1 wall=1\n")
+
+    def put(self, path, raw):
+        target = self.card / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+
+    def admit(self):
+        snapshot = fixtures.checkout(self.disk, self.data)
+        originals = {path: info["sha256"] for path, info in snapshot["files"].items()}
+        (self.boot / "parity-session.json").write_text(json.dumps({"file_inventory": originals}))
+        return originals
+
+    def files(self):
+        return batch.load(self.ctx)["files"]
+
+    def test_reserve_all_named_outputs_and_companions(self):
+        paths = (*TAKE, "combos/combo-1.json", "sequences/sequence-1.json", INDEX)
+        batch.reserve(self.ctx, "first", paths[:-1], self.admit())
+        expected = set(paths).union(*(companions(path) for path in paths))
+        self.assertEqual(set(self.files()), expected)
+        self.assertEqual({item["state"] for item in self.files().values()}, {"reserved"})
+        self.assertEqual({call.args[2].decode().strip() for call in self.requests.call_args_list},
+                         expected)
+        self.assertEqual(terminal_footprint(self.data, self.boot), expected)
+
+    def test_sidecar_conflict_rejects_entire_batch_before_journaling(self):
+        inherited = "macros/inherited.pos.bak"
+        self.put(inherited, b"inherited")
+        originals = self.admit()
+        (self.card / inherited).unlink()
+        live = "saves/live.json.tmp"
+        self.put(live, b"foreign native output")
+        claimed = "combos/claimed.json.bak"
+        batch.mark_shared(self.ctx, {claimed: hashlib.sha256(b"peer").hexdigest()})
+        reserved = "sequences/elsewhere.json.tmp"
+        batch.write(self.ctx, {"files": {reserved: {"row": "peer", "state": "reserved",
+                                                    "restore": "remove-owned"}}, "roles": {}})
+        original_journal = batch.journal(self.ctx).read_bytes()
+        for sidecar in (inherited, live, claimed, reserved):
+            with self.subTest(sidecar=sidecar):
+                primary = sidecar.rsplit(".", 1)[0]
+                with self.assertRaisesRegex(RuntimeError, re.escape(sidecar)):
+                    batch.reserve(self.ctx, "blocked", (TAKE[0], primary), originals)
+                self.assertEqual(batch.journal(self.ctx).read_bytes(), original_journal)
+        self.assertEqual((self.card / live).read_bytes(), b"foreign native output")
+
+    def test_successive_rows_can_reuse_clean_root_companions(self):
+        self.put(INDEX, INDEX_BYTES)
+        originals = self.admit()
+        for row, primary in (("first", TAKE[0]), ("second", "combos/combo-1.json")):
+            with self.subTest(row=row):
+                batch.reserve(self.ctx, row, (primary,), originals)
+        primaries = (TAKE[0], "combos/combo-1.json", INDEX)
+        expected = set(primaries).union(*(companions(path) for path in primaries))
+        self.assertEqual(set(self.files()), expected)
+        self.assertEqual((self.card / INDEX).read_bytes(), INDEX_BYTES)
+
+        sidecar = INDEX + ".tmp"
+        self.put(sidecar, b"still in use")
+        previous = batch.journal(self.ctx).read_bytes()
+        with self.assertRaisesRegex(RuntimeError, re.escape(sidecar)):
+            batch.reserve(self.ctx, "third", ("sequences/sequence-1.json",), originals)
+        self.assertEqual(batch.journal(self.ctx).read_bytes(), previous)
+
+    def record_until_chord(self):
+        def observe_at_dispatch(chord, **_):
+            self.assertEqual(chord, "record-player")
+            self.at_dispatch = self.files()
+            self.index_at_dispatch = ((self.card / INDEX).read_bytes()
+                                      if (self.card / INDEX).exists() else None)
+            raise InterruptedError("interrupted at Record")
+
+        self.ctx.play.side_effect = observe_at_dispatch
+        with (patch.object(record_take, "training"), patch.object(record_take, "contact_setup"),
+              patch.object(record_take, "controls", return_value={"attack": "a"}),
+              patch.object(record_take, "set_popup_role", return_value=None),
+              patch.object(record_take, "menu", return_value={
+                  "recording.capture.role": "", "recording.popup.open": "0",
+                  "recording.popup.role": "player"}),
+              patch.object(record_take, "take", return_value=nullcontext(Mock())),
+              patch.object(record_take.routes, "_fetch_settings", return_value=b"settings"),
+              patch.object(record_take, "save"),
+              self.assertRaisesRegex(InterruptedError, "interrupted at Record")):
+            record_take.record(self.ctx, "player")
+        self.ctx.play.assert_called_once()
+
+    def test_record_keeps_inherited_index_and_reserves_its_companions_before_chord(self):
+        self.put(INDEX, INDEX_BYTES)
+        self.admit()
+        self.record_until_chord()
+        self.assertEqual(self.index_at_dispatch, INDEX_BYTES)
+        self.assertLessEqual(companions(INDEX), self.at_dispatch.keys())
+        self.assertEqual(self.at_dispatch[INDEX]["restore"], "baseline")
+        self.assertEqual(self.at_dispatch[INDEX]["before_sha"], hashlib.sha256(INDEX_BYTES).hexdigest())
+        self.assertNotIn(INDEX, batch.shared_owners(self.ctx))
+
+    def test_record_reserves_missing_index_and_its_companions_before_chord(self):
+        self.admit()
+        self.record_until_chord()
+        self.assertIsNone(self.index_at_dispatch)
+        self.assertLessEqual(companions(INDEX), self.at_dispatch.keys())
+        self.assertEqual(self.at_dispatch[INDEX]["restore"], "baseline")
+        self.assertIsNone(self.at_dispatch[INDEX]["before_sha"])
+
+    def test_aborted_checkout_archives_sidecars_before_removing_them(self):
+        private = "macros/private.json"
+        self.put(private, b"unrelated original")
+        self.put(INDEX, INDEX_BYTES)
+        originals = self.admit()
+        batch.reserve(self.ctx, "record-player", TAKE, originals)
+        outputs = {
+            TAKE[0] + ".tmp": b"interrupted macro",
+            TAKE[1] + ".bak": b"retained track",
+            TAKE[2] + ".tmp": b"interrupted start",
+            INDEX + ".bak": b"retained index",
+        }
+        for path, raw in outputs.items():
+            self.put(path, raw)
+
+        delete = self.disk.delete
+
+        def verify_archive_first(remote):
+            path = remote.removeprefix(fixtures.ROOT + "/")
+            archived = self.data / "terminal-removed" / path
+            self.assertEqual(archived.read_bytes(), outputs[path])
+            delete(remote)
+
+        declared = terminal_footprint(self.data, self.boot)
+        with patch.object(self.disk, "delete", side_effect=verify_archive_first) as remove:
+            fixtures.restore(self.disk, self.data, declared)
+        self.assertEqual({c.args[0] for c in remove.call_args_list},
+                         {fixtures.ROOT + "/" + path for path in outputs})
+        self.assertEqual((self.card / INDEX).read_bytes(), INDEX_BYTES)
+        self.assertEqual((self.card / private).read_bytes(), b"unrelated original")
+        self.assertTrue(all(not (self.card / path).exists() for path in outputs))
+
+    def test_placement_reuses_prior_start_sidecars_without_suffix_chaining(self):
+        start = TAKE[2]
+        originals = self.admit()
+        batch.reserve(self.ctx, "record-player", (start,), originals)
+        self.put(start, b"owned start")
+        batch.readback(self.ctx, (start,))
+        previous = set(self.files())
+        self.assertLessEqual(companions(start), previous)
+
+        record_placement.reserve_transaction_files(self.ctx, start)
+
+        self.assertEqual(set(self.files()), previous)
+        self.assertEqual(self.files()[start]["state"], "created")
+        self.assertEqual({self.files()[path]["state"] for path in companions(start)}, {"reserved"})
+
+    def test_placement_refuses_sidecar_reuse_without_clean_owned_start(self):
+        starts = {case: f"saves/{case}.json" for case in ("unclaimed", "changed", "occupied")}
+        batch.reserve(self.ctx, "record-player", tuple(starts.values()), self.admit())
+        for start in starts.values():
+            self.put(start, b"original start")
+        batch.readback(self.ctx, (starts["changed"], starts["occupied"]))
+        self.put(starts["changed"], b"foreign replacement")
+        self.put(starts["occupied"] + ".tmp", b"foreign sidecar")
+
+        previous = batch.journal(self.ctx).read_bytes()
+        for case, start in starts.items():
+            with self.subTest(case=case):
+                with self.assertRaises(RuntimeError):
+                    record_placement.reserve_transaction_files(self.ctx, start)
+                self.assertEqual(batch.journal(self.ctx).read_bytes(), previous)
+
+
+if __name__ == "__main__":
+    unittest.main()

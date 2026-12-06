@@ -220,14 +220,8 @@ def absent_transaction_files(ctx, start_path):
 
 
 def reserve_transaction_files(ctx, start_path):
-    files = batch.load(ctx)["files"]
     paths = (start_path + ".bak", start_path + ".tmp")
-    existing = [name for name in paths if name in files]
-    if not existing:
-        batch.reserve(ctx, ROW, paths, batch.originals(ctx))
-    elif existing != list(paths) or any(files[name] != {"row": ROW, "state": "reserved", "restore": "remove-owned"}
-                                       for name in paths):
-        raise RuntimeError("Placement transaction paths do not belong to this row")
+    batch.reserve(ctx, ROW, paths, batch.originals(ctx))
 
 
 def picker_menu(io, anchor=None, **expected):
