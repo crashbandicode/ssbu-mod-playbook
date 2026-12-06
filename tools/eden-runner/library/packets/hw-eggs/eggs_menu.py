@@ -3,6 +3,7 @@ import hashlib
 import json
 import time
 
+from physical_bridge import atomic_json
 import routes
 import smoke_common
 import smoke_trace
@@ -112,6 +113,9 @@ def start(ctx, step, *, room=False):
 
 
 def setup(ctx, target="Disc", clock="Free practice"):
+    keys = rules(ctx).get("selections", [])
+    if keys:
+        require_owned_selections(ctx, keys)
     stop(ctx)
     for row, value in (("eggsercise", clock), ("eggsercise_break", "Any attack"),
                        ("eggsercise_speed", "Slow"), ("eggsercise_target", target),
@@ -136,14 +140,35 @@ def options(ctx, mode="Any selected", projectiles="On", feedback=True):
     return snap[PRECISION]
 
 
+def selection_receipt(ctx, keys):
+    boot = smoke_common.editor.state(ctx, "ssbu.ui")["boot"]
+    return {"boot": boot, "selections": keys}
+
+
+def remember_selections(ctx, keys):
+    path = routes.fixture_directory(ctx) / "eggs-owned-selections.json"
+    atomic_json(path, selection_receipt(ctx, keys))
+
+
+def require_owned_selections(ctx, keys):
+    path = routes.fixture_directory(ctx) / "eggs-owned-selections.json"
+    prior = json.loads(path.read_bytes()) if path.is_file() else None
+    require(prior == selection_receipt(ctx, keys) and rules(ctx).get("selections", []) == keys,
+            "The focused Eggs selections must match this boot's run-owned keys")
+
+
 def clear(ctx):
-    if rules(ctx).get("selections"):
+    keys = rules(ctx).get("selections", [])
+    if keys:
+        require_owned_selections(ctx, keys)
         select(ctx, *HITBOXES, "btt_review_trace")
         ctx.press("y", 81)
         time.sleep(.32)
+        require_owned_selections(ctx, keys)
         ctx.press("y", 81)
         smoke_trace.close_review(ctx)
         require(not rules(ctx).get("selections"), "Review failed to clear its saved list")
+        remember_selections(ctx, [])
 
 
 def choose_trace(ctx, weapon=False, count=1):
@@ -176,15 +201,19 @@ def choose_trace(ctx, weapon=False, count=1):
     kept = rules(ctx)["selections"]
     actual = [(e["key"]["kind"], e["key"]["slot"], e["key"]["part"]) for e in kept]
     require(actual == [(-78 if weapon else 8, i, 0) for i in range(count)], f"Unexpected trace keys: {kept}")
+    remember_selections(ctx, kept)
     return {"requested_frame": frame, "before_first_red": probe["before_first_red"]["still"],
             "chosen_frame_still": probe["first_active"]["still"], "selections": kept}
 
 
 def remove_second(ctx, prior):
+    require_owned_selections(ctx, prior)
     select(ctx, *HITBOXES, "btt_review_trace")
     for _ in range(2):
         ctx.press("r", 75)
         time.sleep(.60)
+    require_owned_selections(ctx, prior)
     ctx.press("a", 65)
     smoke_trace.close_review(ctx)
     require(rules(ctx)["selections"] == prior[:1], "Review did not remove only the second part")
+    remember_selections(ctx, prior[:1])

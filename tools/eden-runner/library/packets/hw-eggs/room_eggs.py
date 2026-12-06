@@ -20,12 +20,12 @@ LIVE = {"game": "eggs", "phase": "live", "step": "cpu_target"}
 STILL = ("kind", "x", "y", "lr", "dmg", "status", "situation")
 
 
-def baseline_rules(rules):
-    eggs.require(rules.get("selections") == [PIKACHU_JAB],
+def baseline_rules(rules, *, allow_empty=False):
+    eggs.require(rules.get("selections", []) in ([[], [PIKACHU_JAB]] if allow_empty else [[PIKACHU_JAB]]),
                  "Room Eggs requires the retained, single historical Pikachu Jab #0")
     eggs.require(rules.get("options") == {"counters": True, "flash": True, "random": True},
                  "Room Eggs requires the historical counter, flash and assignment options")
-    return rules["selections"]
+    return rules.get("selections", [])
 
 
 def added_mario(selections):
@@ -64,15 +64,31 @@ def select_cell(ctx, label):
     return trace.trace_still(ctx, label)
 
 
-def guest_review(ctx, attack):
+def toggle_guest_jab(ctx, attack, *, adding, before_toggle=None):
     recorded = record_jab(ctx, attack)
-    removed = select_cell(ctx, "guest-retained-pikachu-key-removed")
+    if adding:
+        eggs.require(not selection(ctx), "Guest Jab needs an empty live selection list")
+    else:
+        eggs.require_owned_selections(ctx, [PIKACHU_JAB])
+    label = "guest-created-pikachu-key" if adding else "guest-removed-pikachu-key"
+    if before_toggle is not None:
+        before_toggle()
+    picture = select_cell(ctx, label)
     close_review(ctx)
-    eggs.require(not selection(ctx), "Guest native fresh trace did not remove existing Pikachu Jab")
+    wanted = [PIKACHU_JAB] if adding else []
+    eggs.require(selection(ctx) == wanted, "Guest Jab did not toggle its exact native key")
+    eggs.remember_selections(ctx, wanted)
+    return recorded, picture
+
+
+def guest_review(ctx, attack):
+    recorded, removed = toggle_guest_jab(ctx, attack, adding=False)
     removed_reopen = review(ctx, "guest-unselected-review-reopen")
+    eggs.require(not selection(ctx), "Guest Jab changed before its restoration")
     restored = select_cell(ctx, "guest-retained-pikachu-key-restored")
     close_review(ctx)
     eggs.require(selection(ctx) == [PIKACHU_JAB], "Guest native trace key did not round-trip")
+    eggs.remember_selections(ctx, [PIKACHU_JAB])
     reopened = review(ctx, "guest-restored-review-reopen")
     close_review(ctx)
     return {"recorded": recorded, "removed": removed, "removed_reopen": removed_reopen,
@@ -183,6 +199,39 @@ def controls(ctx, guard, names):
     return {name: console_mapping.qualified_button(receipt, observer.boot, name) for name in names}
 
 
+def restore_visit(ctx, guard, solo, original_keys, initial, attack, attempted, data, cue):
+    ctx.check_stop()
+    guard()
+    eggs.stop(ctx, room=True)
+    current = selection(ctx)
+    if solo:
+        if current != original_keys:
+            eggs.require(attempted and added_mario(current), "Unexpected Solo keys during restoration")
+            cue("Remove only this visit's Mario Jab and retain the original Pikachu key")
+            data["solo_reopened"] = review(ctx, "solo-review-mario-jab-again")
+            eggs.require(selection(ctx) == current, "Solo keys changed before restoration")
+            data["solo_removed"] = select_cell(ctx, "solo-removed-mario-jab")
+            close_review(ctx)
+    elif current != original_keys:
+        eggs.require(current in ([], [PIKACHU_JAB]), "Unexpected guest keys during restoration")
+        if current:
+            # The first known-empty guest selection tick can commit before its close/readback.
+            eggs.require(attempted, "Guest selection lacks a witnessed empty-to-Jab input")
+            eggs.remember_selections(ctx, current)
+        toggle_guest_jab(ctx, attack, adding=bool(original_keys))
+
+    eggs.require(baseline_rules(eggs.rules(ctx), allow_empty=not solo) == original_keys,
+                 "Room selection state differs from admission")
+    data["after_settings"] = eggs.settings(ctx)
+    original_page = initial["file"].get("last_page")
+    if original_page != data["after_settings"]["file"].get("last_page") and original_page in routes.TR_PAGES:
+        routes.tr_menu_in_room(ctx, page=original_page)
+        eggs.close(ctx, room=True)
+        data["after_settings"] = eggs.settings(ctx)
+    eggs.require(data["after_settings"]["sha256"] == initial["sha256"],
+                 "Original room Eggs settings bytes were not restored")
+
+
 def run(ctx, kind, guard, *, solo):
     data = {"role": "host" if solo else "guest", "initial_visit": guard()}
     data["native_scene"] = routes.wait_native(ctx, lambda state: (
@@ -192,7 +241,9 @@ def run(ctx, kind, guard, *, solo):
 
     initial = data["before_settings"] = eggs.settings(ctx)
     menu = initial["file"]["menu"]
-    baseline_rules(menu[eggs.PRECISION])
+    original_keys = baseline_rules(menu[eggs.PRECISION], allow_empty=not solo)
+    if not solo and original_keys:
+        eggs.require_owned_selections(ctx, original_keys)
     eggs.require(all(menu.get(key) == value for key, value in HISTORICAL_MENU.items()),
                  "The historical room Eggs fixture requires Free practice, CPU Pops, Any attack and CPU Show")
     expected_record = [int(index in (7, 9)) for index in range(16)]
@@ -203,36 +254,41 @@ def run(ctx, kind, guard, *, solo):
         bound = data["buttons"] = controls(ctx, None if solo else lambda _: guard(),
                                            ("attack", "jump") if solo else ("attack", "jump", "special"))
         guard()
-        if solo:
-            cue("Record the new local Mario Jab while the original Pikachu key stays retained")
-            data["solo_recorded"] = record_jab(ctx, bound["attack"])
-            data["solo_picked"] = select_cell(ctx, "solo-added-mario-jab")
-            close_review(ctx)
+        attempted = False
+        failure = None
+
+        def before_toggle():
+            nonlocal attempted
+            guard()
+            attempted = True
+
         try:
             if solo:
+                cue("Record the new local Mario Jab while the original Pikachu key stays retained")
+                data["solo_recorded"] = record_jab(ctx, bound["attack"])
+                eggs.require(selection(ctx) == original_keys, "Solo keys changed before the Mario selection")
+                before_toggle()
+                data["solo_picked"] = select_cell(ctx, "solo-added-mario-jab")
+                close_review(ctx)
                 eggs.require(added_mario(selection(ctx)), "Mario Jab was not added independently of Pikachu")
+            elif not original_keys:
+                toggle_guest_jab(ctx, bound["attack"], adding=True, before_toggle=before_toggle)
             trial(ctx, cue, kind, bound, data, solo)
             eggs.stop(ctx, room=True)
             guard()
             if not solo:
                 cue("Record a fresh room-local Pikachu Jab, remove and restore the retained key")
                 data["fresh_review"] = guest_review(ctx, bound["attack"])
+        except BaseException as error:
+            failure = error
+            raise
         finally:
-            eggs.stop(ctx, room=True)
-            if solo and added_mario(selection(ctx)):
-                cue("Remove only this visit's Mario Jab and retain the original Pikachu key")
-                data["solo_reopened"] = review(ctx, "solo-review-mario-jab-again")
-                data["solo_removed"] = select_cell(ctx, "solo-removed-mario-jab")
-                close_review(ctx)
-        baseline_rules(eggs.rules(ctx))
-        data["after_settings"] = eggs.settings(ctx)
-        original_page = initial["file"].get("last_page")
-        if original_page != data["after_settings"]["file"].get("last_page") and original_page in routes.TR_PAGES:
-            routes.tr_menu_in_room(ctx, page=original_page)
-            eggs.close(ctx, room=True)
-            data["after_settings"] = eggs.settings(ctx)
-        eggs.require(data["after_settings"]["sha256"] == initial["sha256"],
-                     "Original room Eggs settings bytes were not restored")
+            try:
+                restore_visit(ctx, guard, solo, original_keys, initial, bound["attack"], attempted, data, cue)
+            except Exception as error:
+                if failure is None:
+                    raise
+                failure.add_note(f"Room Eggs requires terminal checkout: {error}")
         if solo:
             routes.play(ctx, "reset-lra")
             until = time.monotonic() + 6

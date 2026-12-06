@@ -8,9 +8,40 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tr-smoke"), str(HERE.parents[2])]
 import eggs_contact
 import hw_eggs
+import eggs_menu
 
 
 class RandomReset(unittest.TestCase):
+    def test_clear_refuses_inherited_or_changed_keys_before_review_inputs(self):
+        from tempfile import TemporaryDirectory
+        ctx = Mock()
+        keys = [{"number": 0, "key": {"kind": 8, "slot": 0}}]
+        with (TemporaryDirectory() as temp,
+              patch.object(eggs_menu.routes, "fixture_directory", return_value=Path(temp)),
+              patch.object(eggs_menu.smoke_common.editor, "state", return_value={"boot": "current"}),
+              patch.object(eggs_menu, "rules", return_value={"selections": keys}),
+              patch.object(eggs_menu, "select") as open_review):
+            for owner in (None, ("earlier", keys), ("current", [{"number": 1}])):
+                if owner:
+                    from physical_bridge import atomic_json
+                    atomic_json(Path(temp) / "eggs-owned-selections.json", {"boot": owner[0], "selections": owner[1]})
+                with self.subTest(owner=owner), self.assertRaisesRegex(RuntimeError, "owned"):
+                    eggs_menu.clear(ctx)
+            open_review.assert_not_called()
+            ctx.press.assert_not_called()
+
+    def test_setup_refuses_unowned_selections_before_stopping_or_editing(self):
+        ctx = Mock()
+        keys = [{"number": 0}]
+        with (patch.object(eggs_menu, "rules", return_value={"selections": keys}),
+              patch.object(eggs_menu, "require_owned_selections", side_effect=RuntimeError("unowned")) as owned,
+              patch.object(eggs_menu, "stop") as stop, patch.object(eggs_menu, "scalar") as scalar):
+            with self.assertRaisesRegex(RuntimeError, "unowned"):
+                eggs_menu.setup(ctx)
+        owned.assert_called_once_with(ctx, keys)
+        stop.assert_not_called()
+        scalar.assert_not_called()
+
     def test_first_evidence_comes_from_the_spawn_that_scored(self):
         ctx = Mock()
         ctx.shot.side_effect = lambda name: Path(name + ".png")
