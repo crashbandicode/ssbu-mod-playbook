@@ -35,3 +35,18 @@ Console packet specifications use `solo: "first"` or `solo: "big"` and optional 
 
 Add `--solo-eggs` to `--solo big` or to `--solo first --solo-follow-big` for the historical Mario host Eggs exercise during the existing Big Battlefield visit. Supply `--bridge-tree` and, for a different admitted bridge release, `--bridge-pin`.
 Use the admitted private setup from the historical donor, with Lobby Practice On, Big Battlefield Normal, CPU Show, Free practice, CPU Pops, Any attack, the original Pikachu Jab #0 and held ZR + Down Record binding. The row adds a fresh Mario Jab key, compares the unmatched grounded strike and the selected Jab against the same CPU target pose, then restores the original key, settings bytes and actor poses. Review the marked native selector and Wrong/Valid counters in the output. The host exercise does not select a joined player's settings. A console session uses `"solo_eggs": true` in the corresponding solo packet.
+
+## Return-first solo room fixture on Eden
+
+From the repository root, generate a fresh packet directory with the command below. Supply clean TrainingRooms and bridge source checkouts at the listed commits, the matching v0.5.3 release NRO and companion ELF, and your assigned Eden room port. The packet includes its verified 21-plugin lineup pins and both registered item trace recipes.
+
+```text
+python -I -B tools/eden-runner/library/packets/hw-btt/materialize.py packet-out --solo-panel-fixture --instance offline --tree TRAININGROOMS_SOURCE --bridge-tree BRIDGE_SOURCE --release-nro RELEASE_NRO --release-elf RELEASE_ELF --room-port PORT
+```
+
+| Input | Required commit |
+|---|---|
+| TrainingRooms | `a0ce2f68b8650428d9dc1a85772720808716477a` |
+| Test bridge | `45d142daaabc51596fdac8402fca1baed774867b` |
+
+The generated `packet-out/rows.json` runs Training, Entry, Leave, Return, second Entry, Panel, then traced Items. Materialization alone takes no host claim and sends no game input.

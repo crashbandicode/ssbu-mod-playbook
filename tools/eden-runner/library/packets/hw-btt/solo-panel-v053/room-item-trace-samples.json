@@ -1,0 +1,189 @@
+{
+  "points": [
+    {
+      "target": "main+0x15d9a60",
+      "registers": [
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "[x19]+0xc",
+          "type": "u32"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "target": "main+0x15d9a7c",
+      "registers": [
+        "x19",
+        "x22"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x30",
+          "type": "u8"
+        },
+        {
+          "expression": "x19+0x10",
+          "type": "i32"
+        },
+        {
+          "expression": "x19+0x18",
+          "type": "i32"
+        },
+        {
+          "expression": "[x19]+0x20",
+          "type": "i32"
+        },
+        {
+          "expression": "[x19]+0x24",
+          "type": "i32"
+        },
+        {
+          "expression": "[x22+0x550]+0x8",
+          "type": "u8"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "target": "libtraining_rooms.nro+0x276b80",
+      "registers": [
+        "x0",
+        "x8",
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x40",
+          "type": "u32"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "target": "main+0x15d9ea4",
+      "registers": [
+        "x10",
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x10",
+          "type": "i32"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "target": "main+0x15d9ec4",
+      "registers": [
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x10",
+          "type": "i32"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "target": "main+0x15d9a98",
+      "registers": [
+        "x8",
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x8",
+          "type": "u32"
+        },
+        {
+          "expression": "x19+0xc",
+          "type": "i32"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "target": "main+0x1549900",
+      "registers": [
+        "x0",
+        "x30"
+      ],
+      "captures": [
+        {
+          "expression": "x0+0x48",
+          "type": "f32"
+        },
+        {
+          "expression": "x0+0x4c",
+          "type": "f32"
+        },
+        {
+          "expression": "x0+0x54",
+          "type": "u8"
+        },
+        {
+          "expression": "x0+0x5c",
+          "type": "u8"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "target": "libtraining_rooms.nro+0x276b88",
+      "registers": [
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x40",
+          "type": "u32"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "target": "libtraining_rooms.nro+0x268e40",
+      "registers": [
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19",
+          "type": "u32"
+        }
+      ],
+      "max_hits": 2
+    },
+    {
+      "max_hits": 2,
+      "registers": [
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x31",
+          "type": "u8"
+        }
+      ],
+      "target": "main+0x15d9e88"
+    },
+    {
+      "max_hits": 2,
+      "registers": [
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x32",
+          "type": "u8"
+        }
+      ],
+      "target": "main+0x15d9e90"
+    }
+  ]
+}
