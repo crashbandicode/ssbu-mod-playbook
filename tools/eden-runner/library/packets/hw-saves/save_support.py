@@ -13,6 +13,10 @@ from c_predicates import f32, residual
 import routes
 
 
+NUMBERED_PATH = "save_states.json"
+NUMBERED_COMPANIONS = (NUMBERED_PATH + ".tmp", NUMBERED_PATH + ".bak")
+
+
 def observed_file(ctx, name, allow_absent=False, *, expected_boot=None, until=None):
     def cap():
         remaining = 6 if until is None else until - time.monotonic()
@@ -48,29 +52,34 @@ def ledger(ctx, name):
     return json.loads(path.read_bytes()) if path.exists() else {}
 
 
+def admitted_paths(ctx):
+    original = ledger(ctx, "parity-session.json")["file_inventory"]
+    checks = getattr(ctx.runner, "session_checks", None)
+    closed = getattr(checks, "baseline", None)
+    if closed is None and isinstance(getattr(checks, "session", None), (str, Path)):
+        closed = Path(checks.session) / "data"
+    if not isinstance(closed, (str, Path)):
+        return set(original), set()
+    manifest = json.loads((Path(closed) / "baseline.json").read_bytes())
+    if {path: item["sha256"] for path, item in manifest["files"].items()} != original:
+        raise RuntimeError("Save inventory differs from the admitted checkout")
+    return set(original), set(manifest["directories"])
+
+
 def reserve(ctx, name, *, transaction_files=False):
     parts = console_fixtures.components(name)
     if len(parts) != 2 or parts[0] not in ("saves","setups") or not parts[1].endswith(".json"):
         raise ValueError("expected a named save or setup")
-    original = json.loads(session_path(ctx, "parity-session.json").read_bytes())["file_inventory"]
+    original, dirs = admitted_paths(ctx)
     reserved = ledger(ctx,"parity-file-intents.json")
     intent = {"row": Path(ctx.row_dir).name, "was_absent": True}
     paths = (name, name + ".tmp", name + ".bak") if transaction_files else (name,)
     owners = ledger(ctx, "parity-owned-files.json")
     recordings = ledger(ctx, "recording-footprint.json").get("files", {})
     occupied = {path.casefold() for path in (*original, *owners, *recordings)}
-    checks = getattr(ctx.runner, "session_checks", None)
-    closed = getattr(checks, "baseline", None)
-    if closed is None and isinstance(getattr(checks, "session", None), (str, Path)):
-        closed = Path(checks.session) / "data"
-    if isinstance(closed, (str, Path)):
-        manifest = json.loads((Path(closed) / "baseline.json").read_bytes())
-        if {path: item["sha256"] for path, item in manifest["files"].items()} != original:
-            raise RuntimeError("Save inventory differs from the admitted checkout")
-        dirs = manifest["directories"]
-        if parts[0] in occupied or any(path != parts[0] and path.casefold() == parts[0] for path in dirs):
-            raise RuntimeError("Save directory is occupied or has an ambiguous spelling")
-        occupied.update(path.casefold() for path in dirs)
+    if parts[0] in occupied or any(path != parts[0] and path.casefold() == parts[0] for path in dirs):
+        raise RuntimeError("Save directory is occupied or has an ambiguous spelling")
+    occupied.update(path.casefold() for path in dirs)
     blocked = []
     for path in paths:
         conflicts = any(prior.casefold() == path.casefold() and (prior != path or value != intent)
@@ -87,6 +96,36 @@ def reserve(ctx, name, *, transaction_files=False):
     if any(path not in reserved for path in paths):
         reserved.update({path: intent for path in paths})
         atomic_json(session_path(ctx, "parity-file-intents.json"), reserved)
+
+
+def reserve_numbered(ctx, *, boot):
+    """Prove both root transaction paths empty before each numbered Save write."""
+    original, directories = admitted_paths(ctx)
+    occupied = {path.casefold() for path in original | directories}
+    reserved = ledger(ctx, "parity-file-intents.json")
+    for path in NUMBERED_COMPANIONS:
+        if path in occupied:
+            raise RuntimeError("Numbered Save transaction path is inherited: " + path)
+        for prior, intent in reserved.items():
+            if prior.casefold() == path and (prior != path or intent.get("was_absent") is not True
+                                           or not intent.get("row") or intent.get("boot") != boot):
+                raise RuntimeError("Numbered Save transaction path has a conflicting intent: " + path)
+
+    until = time.monotonic() + 12
+    directory = routes.fixture_directory(ctx)
+    collisions = []
+    for path in NUMBERED_COMPANIONS:
+        raw = observed_file(ctx, path, allow_absent=True, expected_boot=boot, until=until)
+        if raw is not None:
+            console_fixtures.protect_collision(directory, path, hashlib.sha256(raw).hexdigest())
+            collisions.append(path)
+    if collisions:
+        raise RuntimeError("Numbered Save transaction path is occupied: " + ", ".join(collisions))
+    if any(path not in reserved for path in NUMBERED_COMPANIONS):
+        intent = {"row": Path(ctx.row_dir).name, "was_absent": True, "boot": boot}
+        for path in NUMBERED_COMPANIONS:
+            reserved.setdefault(path, intent)
+        atomic_json(directory / "parity-file-intents.json", reserved)
 
 
 def claim(ctx, name, raw):

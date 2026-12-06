@@ -15,7 +15,7 @@ import native
 import routes
 from cloud import confirm_numbered_write, numbered_save, numbered_target, saves
 from predicates import coherent, contact, require
-from save_support import claim, ledger, near_pose, observed_file, reserve
+from save_support import claim, ledger, near_pose, observed_file, reserve, reserve_numbered
 
 NAME = "hw69"
 FILE = f"setups/{NAME}.json"
@@ -250,6 +250,7 @@ def restore_saved(ctx, read, reset, saved, bound, raw, doc, inventory, set_value
     proof["restore_selected"] = screen(ctx, "restore_here", related=("restore_selected",))
     cue("hw69: Restore here")
     target = numbered_target(ctx)
+    reserve_numbered(ctx, boot=target[0])
     require(binding(ctx) == bound and observed_file(ctx, FILE) == raw,
             "the Setup or Load binding changed before Restore here")
     current = native.menu(ctx)

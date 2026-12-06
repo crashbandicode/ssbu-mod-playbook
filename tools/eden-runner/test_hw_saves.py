@@ -12,11 +12,133 @@ from unittest.mock import Mock, patch
 PACKETS = Path(__file__).resolve().parent / "library/packets"
 sys.path[:0] = [str(PACKETS/p) for p in ("hw-saves","hw-cpu-vis","tr-smoke")]
 import cloud
+import console_fixtures
 import console_rows
+from eden_checkout import ProfileFiles
 import named_setup
 from runner import StepContext
 import save_controls as controls
 import save_support
+
+
+class NumberedSaveTransactions(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.live = self.root / "profile"
+        self.live.mkdir()
+        self.boot_directory = self.root / "boot"
+        self.boot_directory.mkdir()
+        self.baseline = self.root / "data"
+        self.disk = ProfileFiles(self.live)
+        self.intents = self.boot_directory / "parity-file-intents.json"
+        self.ctx = SimpleNamespace(row_dir=self.root / "first",
+            runner=SimpleNamespace(out=self.root / "out",
+                session_checks=SimpleNamespace(directory=self.boot_directory, baseline=self.baseline)))
+
+    def checkout(self):
+        primary = self.live / cloud.NUMBERED_PATH
+        primary.write_bytes(b"original numbered table")
+        (self.live / "unrelated.tmp").write_bytes(b"unrelated original")
+        manifest = console_fixtures.checkout(self.disk, self.baseline)
+        session = {"file_inventory": {path: item["sha256"] for path, item in manifest["files"].items()}}
+        (self.boot_directory / "parity-session.json").write_text(json.dumps(session))
+        return manifest
+
+    def observe(self, ctx, name, *, allow_absent, expected_boot, until):
+        self.assertIs(ctx, self.ctx)
+        self.assertTrue(allow_absent)
+        self.assertEqual(expected_boot, "first-boot")
+        path = self.live / name
+        return path.read_bytes() if path.exists() else None
+
+    def test_inherited_alias_file_blocks_before_any_live_read(self):
+        inherited = self.live / "Save_States.json.TMP"
+        inherited.write_bytes(b"original temporary bytes")
+        original = self.checkout()
+        with (patch.object(save_support, "observed_file") as read,
+              self.assertRaisesRegex(RuntimeError, r"inherited: save_states\.json\.tmp")):
+            save_support.reserve_numbered(self.ctx, boot="first-boot")
+        read.assert_not_called()
+        self.assertFalse(self.intents.exists())
+        self.assertEqual(console_fixtures.inventory(self.disk), original)
+
+    def test_inherited_backup_directory_blocks_before_any_live_read(self):
+        companion = self.live / "save_states.json.bak"
+        companion.mkdir()
+        original = self.checkout()
+        with (patch.object(save_support, "observed_file") as read,
+              self.assertRaisesRegex(RuntimeError, r"inherited: save_states\.json\.bak")):
+            save_support.reserve_numbered(self.ctx, boot="first-boot")
+        read.assert_not_called()
+        self.assertFalse(self.intents.exists())
+        self.assertEqual(console_fixtures.inventory(self.disk), original)
+
+    def test_fresh_checks_reuse_intents_in_one_boot_and_protect_a_late_companion(self):
+        self.checkout()
+        with patch.object(save_support, "observed_file", side_effect=self.observe) as read:
+            save_support.reserve_numbered(self.ctx, boot="first-boot")
+            first = self.intents.read_bytes()
+            self.ctx.row_dir = self.root / "second"
+            save_support.reserve_numbered(self.ctx, boot="first-boot")
+            self.assertEqual(self.intents.read_bytes(), first)
+            with self.assertRaisesRegex(RuntimeError, "conflicting intent"):
+                save_support.reserve_numbered(self.ctx, boot="other-boot")
+            late = self.live / "save_states.json.bak"
+            late.write_bytes(b"")
+            with self.assertRaisesRegex(RuntimeError, r"occupied: save_states\.json\.bak"):
+                save_support.reserve_numbered(self.ctx, boot="first-boot")
+            self.assertEqual([call.args[1] for call in read.call_args_list],
+                             list(save_support.NUMBERED_COMPANIONS) * 3)
+        self.assertEqual(self.intents.read_bytes(), first)
+        collisions = console_fixtures.terminal_collisions(self.boot_directory)
+        self.assertEqual(collisions, {late.name: [hashlib.sha256(b"").hexdigest()]})
+        footprint = console_rows.terminal_footprint(self.baseline, self.boot_directory)
+        before = console_fixtures.inventory(self.disk)
+        with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision"):
+            console_fixtures.restore(self.disk, self.baseline, footprint, collisions=collisions)
+        self.assertEqual(console_fixtures.inventory(self.disk), before)
+        self.assertFalse((self.baseline / "terminal-removed").exists())
+
+    def test_cloud_refuses_a_numbered_companion_created_during_preparation(self):
+        self.checkout()
+        late = self.live / "save_states.json.tmp"
+        with (patch.object(cloud, "reserve"), patch.object(cloud, "index", return_value={}),
+              patch.object(cloud, "numbered_target", return_value=("first-boot", 0, None)),
+              patch.object(save_support, "observed_file", side_effect=self.observe),
+              patch.object(cloud, "chord") as chord,
+              self.assertRaisesRegex(RuntimeError, r"occupied: save_states\.json\.tmp")):
+            with cloud.numbered_save(self.ctx, {}, None, prepare=lambda: late.write_bytes(b"foreign")):
+                self.fail("Unexpected Save")
+        chord.assert_not_called()
+        self.assertFalse(self.intents.exists())
+        self.assertEqual(late.read_bytes(), b"foreign")
+
+    def test_aborted_numbered_save_archives_final_companions_and_restores_primary(self):
+        original = self.checkout()
+        with patch.object(save_support, "observed_file", side_effect=self.observe):
+            save_support.reserve_numbered(self.ctx, boot="first-boot")
+        output = {"save_states.json.tmp": b"unflushed new numbered table",
+                  "save_states.json.bak": b"old numbered table from rename"}
+        (self.live / cloud.NUMBERED_PATH).write_bytes(b"partly published")
+        for name, data in output.items():
+            (self.live / name).write_bytes(data)
+        observer = Mock(boot="first-boot")
+        console_rows.reconcile_file_intents(self.baseline, self.boot_directory, observer)
+        observer.file_digest.assert_not_called()
+        self.assertEqual(console_fixtures.inventory(self.disk)["files"].keys() - original["files"].keys(),
+                         output.keys())
+        footprint = console_rows.terminal_footprint(self.baseline, self.boot_directory)
+        self.assertEqual(footprint, output.keys())
+        console_fixtures.restore(self.disk, self.baseline, footprint)
+        self.assertEqual(console_fixtures.inventory(self.disk), original)
+        for name, data in output.items():
+            self.assertEqual((self.baseline / "terminal-removed" / name).read_bytes(), data)
+        journal = json.loads((self.baseline / "restore.json").read_bytes())
+        order = [(entry["operation"], entry["path"]) for entry in journal]
+        for name in output:
+            self.assertLess(order.index(("archived", name)), order.index(("removing", name)))
 
 
 class StockSaves(unittest.TestCase):
@@ -372,7 +494,7 @@ class StockSaves(unittest.TestCase):
         with TemporaryDirectory() as base:
             root = Path(base)
             (root / "parity-session.json").write_text('{"file_inventory":{}}')
-            ctx = Mock(instance={}, runner=SimpleNamespace(out=root / "out"))
+            ctx = Mock(instance={}, row_dir=root / "out/save-row", runner=SimpleNamespace(out=root / "out"))
             table = {role: [{"fighter_kind": -1} for _ in range(5)] for role in cloud.NUMBERED_ROLES}
             named = {}
             records = {}
@@ -388,7 +510,7 @@ class StockSaves(unittest.TestCase):
             def observed(_, path, **_options):
                 if path == cloud.NUMBERED_PATH:
                     return raw_table() if present else None
-                return named[path]
+                return named.get(path)
 
             def send(_, direction, *, before_direction):
                 nonlocal created, present
@@ -412,6 +534,7 @@ class StockSaves(unittest.TestCase):
             with (patch.object(cloud, "index", side_effect=lambda _, **_options: dict(active)),
                   patch.object(cloud, "reserve"), patch.object(cloud, "binding", side_effect=unbind),
                   patch.object(cloud, "observed_file", side_effect=observed),
+                  patch.object(save_support, "observed_file", side_effect=observed),
                   patch.object(cloud.console_fixtures, "protect_collision", create=True) as protect,
                   patch.object(cloud, "claim", side_effect=lambda _ctx, _path, raw: hashlib.sha256(raw).hexdigest()),
                   patch.object(cloud.native, "menu", side_effect=lambda _: SimpleNamespace(block={"boot": boot})),
@@ -574,6 +697,7 @@ class StockSaves(unittest.TestCase):
                 (named_setup, "saves", {"return_value": records}),
                 (cloud, "index", {"side_effect": read_index}),
                 (cloud, "reserve", {"side_effect": reserve}),
+                (cloud, "reserve_numbered", {}),
                 (cloud, "numbered_target", {"return_value": ("boot-1", 0, None)}),
                 (cloud.time, "monotonic", {"side_effect": lambda: clock[0]}),
                 (cloud.time, "sleep", {"side_effect": lambda delay: clock.__setitem__(0, clock[0] + delay)}),

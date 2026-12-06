@@ -225,6 +225,7 @@ class ColdSaves:
         pair = position(ctx)
         if [int(pair[seat]["kind"]) for seat in (0, 1)] != [8, 2]:
             raise RuntimeError("Cold BTT Save fighter roles changed before its capture")
+        self.io.reserve_numbered(ctx, boot=self.boot)
         if self.bound() is not None:
             raise RuntimeError("Cold BTT Save would overwrite a bound file")
         ctx.check_stop()

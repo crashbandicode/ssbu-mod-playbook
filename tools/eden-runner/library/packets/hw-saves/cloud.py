@@ -17,7 +17,7 @@ import native
 import routes
 from physical_bridge import atomic_json
 from predicates import require
-from save_support import claim, ledger, near_pose, observed_file, reserve, session_path
+from save_support import NUMBERED_PATH, claim, ledger, near_pose, observed_file, reserve, reserve_numbered, session_path
 
 
 def index(ctx, *, expected_boot=None, until=None):
@@ -159,7 +159,6 @@ def restore_numbered_binding(ctx, records, original, scratch, boot, save_attempt
     require(index(ctx, expected_boot=boot).get("bound_save") == original, "original Save binding did not return")
 
 
-NUMBERED_PATH = "save_states.json"
 NUMBERED_RECEIPT = "parity-numbered-save.json"
 NUMBERED_ROLES = ("player", "cpu")
 
@@ -187,7 +186,7 @@ def numbered_target(ctx, *, chords=False):
             if settings.get(key) != [int(i in buttons) for i in range(16)]:
                 raise RuntimeError(f"Unexpected native chord binding for {key}")
     slot = bits.index(1)
-    raw = observed_file(ctx, NUMBERED_PATH, allow_absent=True)
+    raw = observed_file(ctx, NUMBERED_PATH, allow_absent=True, expected_boot=boot)
     digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
     admitted = ledger(ctx, "parity-session.json")["file_inventory"].get(NUMBERED_PATH)
     receipt = ledger(ctx, NUMBERED_RECEIPT)
@@ -212,7 +211,7 @@ def confirm_numbered_write(ctx, target, expected):
     deadline = time.monotonic() + 8
     while True:
         ctx.check_stop()
-        raw = observed_file(ctx, NUMBERED_PATH, allow_absent=True)
+        raw = observed_file(ctx, NUMBERED_PATH, allow_absent=True, expected_boot=boot)
         if raw is not None:
             slots = numbered_slots(raw)
             if all(slots[role][slot] == expected[role] for role in NUMBERED_ROLES):
@@ -284,8 +283,8 @@ def numbered_save(ctx, records, original, *, before_unbind=None, prepare=None, a
         if original is not None or prepare is not None:
             reserve(ctx, path, transaction_files=True)
         require(numbered_target(ctx, chords=True) == target, "Numbered Save target changed before dispatch")
-        require(native.menu(ctx).block["boot"] == boot, "Training boot changed before numbered Save")
-        require(index(ctx).get("bound_save") is None, "a numbered Save is still bound")
+        reserve_numbered(ctx, boot=boot)
+        require(index(ctx, expected_boot=boot).get("bound_save") is None, "a numbered Save is still bound")
         ctx.check_stop()
         chord(ctx, "down", before_direction=arm_save)
         if after_chord is not None:

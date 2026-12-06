@@ -174,6 +174,23 @@ class NamedSetupTests(unittest.TestCase):
         self.assertEqual(legacy_cpu, {**doc["cpu"], "state": "NoAction", "saved_stage": 0,
                                      "steve_state": None, "held_item": None, "mii": None})
 
+    def test_restore_here_withholds_restore_a_for_a_numbered_companion(self):
+        ctx = Mock()
+        raw = json.dumps(self.setup_json()).encode()
+        with (patch.object(subject, "displaced"), patch.object(subject, "menu_row"),
+              patch.object(subject, "pad") as pad, patch.object(subject, "find_setup"),
+              patch.object(subject, "screen"), patch.object(subject.native, "state"),
+              patch.object(subject.native, "menu"),
+              patch.object(subject, "numbered_target", return_value=("boot", 0, None)),
+              patch.object(subject, "reserve_numbered", side_effect=RuntimeError("save_states.json.bak")) as reserve,
+              patch.object(subject.routes, "tr_close") as close,
+              self.assertRaisesRegex(RuntimeError, r"save_states\.json\.bak")):
+            subject.restore_saved(ctx, Mock(), Mock(), self.poses, "save-1", raw, self.setup_json(),
+                                  {}, Mock(), {"samples": {}}, Mock())
+        reserve.assert_called_once_with(ctx, boot="boot")
+        self.assertEqual([call.args[-1] for call in pad.call_args_list], ["a", "a"])
+        close.assert_not_called()
+
     def test_bound_save_is_used_without_creating_or_changing_any_binding(self):
         ctx, set_value = Mock(), Mock()
         with (patch.object(subject, "saves") as read, patch.object(subject, "numbered_save") as allocate):

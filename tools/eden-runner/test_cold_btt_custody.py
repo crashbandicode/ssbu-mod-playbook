@@ -66,6 +66,7 @@ class ColdBttCustody(unittest.TestCase):
         self.flow.io.claim.return_value = digest
         ordered = Mock()
         ordered.attach_mock(self.flow.io.reserve, "reserve")
+        ordered.attach_mock(self.flow.io.reserve_numbered, "reserve_numbered")
         ordered.attach_mock(self.flow.io.near_pose, "pose")
         ordered.attach_mock(self.flow.io.claim, "claim")
         ordered.attach_mock(self.flow.cloud.chord, "chord")
@@ -75,7 +76,8 @@ class ColdBttCustody(unittest.TestCase):
               patch.object(cold_btt, "position", return_value=positions)):
             result = self.flow.capture("save-1", target)
         self.assertEqual(ordered.mock_calls, [
-            call.reserve(self.ctx, path, transaction_files=True), call.chord(self.ctx, "down"),
+            call.reserve(self.ctx, path, transaction_files=True),
+            call.reserve_numbered(self.ctx, boot="current"), call.chord(self.ctx, "down"),
             call.pose(positions[0], data["player"]), call.pose(positions[1], data["cpu"]),
             call.confirm(self.ctx, target, data), call.claim(self.ctx, path, raw),
         ])
@@ -115,6 +117,17 @@ class ColdBttCustody(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "may still change"):
             self.flow.restore()
         self.flow.cloud.binding.assert_not_called()
+
+    def test_late_numbered_companion_withholds_the_cold_save_chord(self):
+        target = ("current", 2, None)
+        self.flow.io.reserve_numbered.side_effect = RuntimeError("occupied: save_states.json.tmp")
+        with (patch.object(cold_btt, "numbered_target", return_value=target),
+              patch.object(cold_btt, "position", return_value={0: {"kind": 8}, 1: {"kind": 2}})):
+            with self.assertRaisesRegex(RuntimeError, r"occupied: save_states\.json\.tmp"):
+                self.flow.capture("save-1", target)
+        self.flow.io.reserve_numbered.assert_called_once_with(self.ctx, boot="current")
+        self.flow.cloud.chord.assert_not_called()
+        self.assertIsNone(self.flow.pending)
 
     def test_restore_requires_owned_current_save_and_original_native_title(self):
         flow = self.flow

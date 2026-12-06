@@ -103,12 +103,23 @@ def native_owned(directory):
 
 def reconcile_file_intents(baseline, directory, observer):
     """Recover a game-created output after input dispatch lost its final row receipt."""
-    for name, intent in read(Path(directory) / "parity-file-intents.json", {}).items():
+    intents = read(Path(directory) / "parity-file-intents.json", {})
+    if not intents:
+        return
+    manifest = read(Path(baseline) / "baseline.json")
+    original = manifest["files"]
+    occupied = {path.casefold() for path in (*original, *manifest["directories"])}
+    for name, intent in intents.items():
         if intent.get("was_absent") is not True or not intent.get("row"):
             raise RuntimeError("incomplete file intent: " + name)
+        if name in files.ROOT_TRANSACTIONS:
+            if name in occupied or intent.get("boot") != observer.boot:
+                raise RuntimeError("unqualified root transaction intent: " + name)
+            # Final transaction bytes are archived from the stopped checkout.
+            continue
         parts = files.components(name)
         if (len(parts) != 2 or parts[0] not in files.OWNED_DIRS or
-                name in read(Path(baseline) / "baseline.json")["files"]):
+                name in original):
             raise RuntimeError("file intent does not name a disposable output: " + name)
         digest = observer.file_digest(name, allow_absent=True)
         if digest is None:

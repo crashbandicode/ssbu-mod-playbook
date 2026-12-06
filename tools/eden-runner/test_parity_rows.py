@@ -483,7 +483,7 @@ class ParityRows(unittest.TestCase):
                    target: iter((named, named))}
         save_support = SimpleNamespace(observed_file=lambda ctx, name, **kw: next(replies[name]),
                                        reserve=Mock(), claim=Mock(return_value=course_io.digest(named)),
-                                       ledger=Mock(return_value={}))
+                                       ledger=Mock(return_value={}), reserve_numbered=Mock())
         def wait(ctx,cursor,until,read,label):
             if label=="TR Save completion":
                 return read("[TrainingRooms] state saved slot=1 entry=1 (file queued)")
@@ -495,13 +495,16 @@ class ParityRows(unittest.TestCase):
         with patch.dict(sys.modules, {"save_support": save_support}), \
              patch.object(smoke_common.course_io, "session", return_value={"save_inventory": {}, "file_inventory": {}}), \
              patch.object(smoke_common.routes, "_current_settings", return_value={"menu": self.fixture_chords()}), \
-             patch.object(smoke_common, "native_owner"), \
+             patch.object(smoke_common, "native_owner", return_value={"boot": "boot"}), \
              patch.object(smoke_common.routes,"native_state",return_value={"stage":0,"scene":{"class":"training"}}), \
              patch.object(smoke_common.routes,"_switch_hw",return_value=Mock(fighters_now=Mock(side_effect=[dict(enumerate(pair)) for pair in (bodies,moved,bodies)]))), \
              patch.object(smoke_common.routes,"instance_path",return_value=self.ctx.row_dir/"bridge.log"), \
              patch.object(smoke_common.routes,"_wait_bridge_lines",wait), \
              patch.object(smoke_common.routes,"play") as play:
-            play.side_effect = lambda ctx, macro: save_support.reserve.assert_called_once_with(ctx, target, transaction_files=True)
+            def verify_reservations(ctx, macro):
+                save_support.reserve.assert_called_once_with(ctx, target, transaction_files=True)
+                save_support.reserve_numbered.assert_called_once_with(ctx, boot="boot")
+            play.side_effect = verify_reservations
             receipt = smoke_common.fixture_warp(self.ctx)
         self.assertEqual([c.args[1] for c in play.call_args_list],["tr-save","tr-load"])
         self.assertEqual(receipt["loaded"],bodies)
@@ -522,12 +525,13 @@ class ParityRows(unittest.TestCase):
                                   ({"recording-index.json": b'{"bound_save":"inherited"}'}, "existing named binding")):
             with self.subTest(explanation=explanation):
                 support = SimpleNamespace(observed_file=lambda ctx, name, **kw: data.get(name),
-                                          reserve=Mock(), claim=Mock(), ledger=Mock())
+                                          reserve=Mock(), claim=Mock(), ledger=Mock(), reserve_numbered=Mock())
                 with patch.dict(sys.modules, {"save_support": support}), \
                      patch.object(smoke_common.routes, "_current_settings", return_value={"menu": self.fixture_chords()}), \
                      patch.object(smoke_common.routes, "native_state", return_value={"stage": 0, "scene": {"class": "training"}}), \
                      patch.object(smoke_common.routes, "_switch_hw", return_value=Mock(fighters_now=Mock(return_value={0: {}, 1: {}}))), \
                      patch.object(smoke_common.routes, "instance_path", return_value=self.ctx.row_dir / "bridge.log"), \
+                     patch.object(smoke_common, "native_owner", return_value={"boot": "boot"}), \
                      patch.object(smoke_common.routes, "play") as play:
                     with self.assertRaisesRegex(RuntimeError, explanation):
                         smoke_common.fixture_warp(self.ctx)
@@ -538,14 +542,15 @@ class ParityRows(unittest.TestCase):
         bindings = iter((None, b'{"bound_save":"foreign"}'))
         support = SimpleNamespace(
             observed_file=lambda _, path, **kw: next(bindings) if path == "recording-index.json" else None,
-            reserve=Mock(), claim=Mock(), ledger=Mock(return_value={}))
+            reserve=Mock(), claim=Mock(), ledger=Mock(return_value={}), reserve_numbered=Mock())
         with patch.dict(sys.modules, {"save_support": support}), \
                 patch.object(course_io, "session", return_value={"file_inventory": {}, "save_inventory": {}}), \
                 patch.object(smoke_common.routes, "_current_settings", return_value={"menu":self.fixture_chords()}), \
                 patch.object(smoke_common.routes, "native_state", return_value={"stage":0, "scene":{"class":"training"}}), \
                 patch.object(smoke_common.routes, "instance_path", return_value=self.ctx.row_dir/"bridge.log"), \
                 patch.object(smoke_common.routes, "_switch_hw", return_value=Mock(fighters_now=Mock(return_value={0:{},1:{}}))), \
-                patch.object(smoke_common, "native_owner"), patch.object(smoke_common.routes, "play") as play:
+                patch.object(smoke_common, "native_owner", return_value={"boot": "boot"}), \
+                patch.object(smoke_common.routes, "play") as play:
             with self.assertRaisesRegex(RuntimeError, "changed before dispatch"):
                 smoke_common.fixture_warp(self.ctx)
         support.reserve.assert_called_once_with(self.ctx, "saves/save-1.json", transaction_files=True)
@@ -577,6 +582,20 @@ class ParityRows(unittest.TestCase):
             support.reserve(self.ctx, target, transaction_files=True)
         entries = json.loads(intent.read_bytes())
         self.assertEqual(set(entries), {target, target + ".tmp", target + ".bak"})
+        with patch.object(support, "observed_file", return_value=None) as read:
+            support.reserve_numbered(self.ctx, boot="boot")
+        entries = json.loads(intent.read_bytes())
+        self.assertEqual(set(entries), {target, target + ".tmp", target + ".bak",
+                                        "save_states.json.tmp", "save_states.json.bak"})
+        self.assertTrue(all(call.kwargs["expected_boot"] == "boot" for call in read.call_args_list))
+        late = "save_states.json.bak"
+        with (patch.object(support, "observed_file", side_effect=lambda _, path, **kw:
+                           b"late backup" if path == late else None),
+              self.assertRaisesRegex(RuntimeError, "transaction path is occupied")):
+            support.reserve_numbered(self.ctx, boot="boot")
+        self.assertEqual(json.loads(intent.read_bytes()), entries)
+        self.assertEqual(support.console_fixtures.terminal_collisions(admitted),
+                         {late: [course_io.digest(b"late backup")]})
         self.assertTrue(all(item == {"was_absent": True, "row": self.ctx.row_dir.name} for item in entries.values()))
         self.assertFalse((admitted.parent / intent.name).exists())
 

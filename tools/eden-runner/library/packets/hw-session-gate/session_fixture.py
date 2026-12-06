@@ -7,11 +7,11 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
-from cloud import binding, next_save, saves
+from cloud import binding, confirm_numbered_write, index as save_index, next_save, numbered_target, saves
 from hw_recordings import save, training
 from native import set_option
 from recording_library import section
-from save_support import claim, ledger, observed_file, reserve
+from save_support import claim, ledger, observed_file, reserve, reserve_numbered
 from session_discard import index_state, observe, prepare_before_save, same_f32, settled_pose
 
 FIGHTERS = ("Pikachu", "Link")
@@ -32,19 +32,29 @@ def create_numbered(ctx, old):
     sidecar = path + ".bak"
     if sidecar in ledger(ctx, "parity-session.json")["file_inventory"] or observed_file(ctx, sidecar, allow_absent=True) is not None:
         raise RuntimeError("Creating this Save would share a name with an existing backup: " + sidecar)
-    reserve(ctx, path)
+    reserve(ctx, path, transaction_files=True)
+    target = numbered_target(ctx, chords=True)
+    boot = target[0]
     if old:
         set_binding(ctx, records, old, False)
     if index_state(ctx).get("bound_save"):
         raise RuntimeError("A Save is still bound; the Save chord would overwrite it")
     before = settled_pose(ctx)
+    if old:
+        reserve(ctx, path, transaction_files=True)
+    if numbered_target(ctx, chords=True) != target:
+        raise RuntimeError("The verified numbered Save target changed before dispatch")
+    reserve_numbered(ctx, boot=boot)
+    if save_index(ctx, expected_boot=boot).get("bound_save") is not None:
+        raise RuntimeError("A Save is still bound; the Save chord would overwrite it")
+    ctx.check_stop()
     chord = routes.play(ctx, "tr-save")
     deadline = time.monotonic() + 8
-    while index_state(ctx).get("bound_save") != key:
+    while save_index(ctx, expected_boot=boot, until=deadline).get("bound_save") != key:
         if time.monotonic() >= deadline:
             raise RuntimeError(f"Native Save did not bind the reserved {path}")
         ctx.check_stop()
-    raw = observed_file(ctx, path)
+    raw = observed_file(ctx, path, expected_boot=boot)
     sha = claim(ctx, path, raw)
     stored = json.loads(raw)
     for i, role in enumerate(("player","cpu")):
@@ -52,6 +62,7 @@ def create_numbered(ctx, old):
         if (actor["fighter_kind"] != int(before[i]["kind"]) or actor["situation_kind"] != 0
                 or any(not same_f32(actor[k], before[i][k]) for k in ("x", "y", "lr"))):
             raise RuntimeError(f"The new Save does not contain the observed {role} body")
+    confirm_numbered_write(ctx, target, stored)
     saves(ctx)  # Recheck the original files as well as the newly claimed path.
     return {"id":key,"path":path,"sha256":sha,"accepted":chord,"saved":stored}
 
