@@ -7006,12 +7006,60 @@ class WindowsControllerTests(unittest.TestCase):
                                                                    self.mux, [], self.dir), 0)
                 self.assertEqual('--block-https' in self.decode(relay.call_args.args[0]), enabled)
 
+    def test_explicit_windows_python_for_remote_up_and_recovery_down(self):
+        path = r"C:\Runner Work\O’Neill $tests\Pat's venv\Scripts\python.exe"
+        with mock.patch.object(eden_test, '_complete_pending_prunes'), \
+                mock.patch.object(eden_test, '_down_big_temp'), \
+                mock.patch.object(eden_test, '_relay_run', return_value=0) as relay:
+            for mode in ('up', 'down'):
+                self.assertEqual(eden_test.main(['remote', '--host', 'ally', '--ssh', 'ally-machine',
+                                                  '--label', 'demo', '--windows-python', path, mode]), 0)
+                command, host, args = relay.call_args.args
+                self.assertIn("& 'C:\\Runner Work\\O’’Neill $tests\\Pat''s venv\\Scripts\\python.exe' -u", self.decode(command))
+                self.assertEqual(args.windows_python, path)
+                self.assertEqual(host, 'ally-machine')
+        self.assertEqual(eden_test._remote_kind('xps')['python'], ['/usr/bin/python3', '-I', '-B'])
+
+    def test_prepare_prints_its_windows_python_for_the_next_command(self):
+        path = r"C:\Runner Work\O’Neill $tests\Pat's venv\Scripts\python.exe"
+        self.args.prepare = True
+        self.args.windows_python = path
+        output = io.StringIO()
+        with mock.patch.object(eden_test, 'PLAYBOOK', self.dir), \
+                mock.patch.object(eden_test, '_go_sh', return_value=0), \
+                mock.patch.object(eden_test, '_relay_run', return_value=0) as relay, \
+                mock.patch.object(eden_test._lifecycle_module, 'ssh_master_dead', return_value=False), \
+                redirect_stdout(output):
+            result = eden_test._go_remote_with_mux(self.args, None, 'ally-machine', self.mux, [], self.dir)
+        self.assertEqual(result, 0)
+        quoted = "'C:\\Runner Work\\O’’Neill $tests\\Pat''s venv\\Scripts\\python.exe'"
+        self.assertIn(f"& {quoted} -u", self.decode(relay.call_args.args[0]))
+        self.assertIn(f"--windows-python {quoted} fly", output.getvalue())
+
+    def test_relay_takes_interpreter_from_controller(self):
+        path = r'C:\Recording venv\Scripts\python.exe'
+        self.args.windows_python = path
+        config = {'host': 'ally', 'label': 'demo', 'windows_python': {'path': 'job-helper'}}
+        request = {'id': 'a', 'kind': 'lifecycle', 'mode': 'up', 'config': config,
+                   'windows_python': 'untrusted-request-value'}
+        process = types.SimpleNamespace(stdout=io.StringIO(eden_test.RELAY_PREFIX + json.dumps(request) + '\n'),
+                                        stdin=io.StringIO(), wait=lambda: 0)
+        forward = mock.Mock(return_value={})
+        eden_test._relay_run([], 'ally-machine', self.args, mock.Mock(return_value=process), forward)
+        self.assertEqual(forward.call_args.kwargs['windows_python'], path)
+        self.assertEqual(forward.call_args.args[2], config)
+
+    def test_linux_remote_command_keeps_its_original_arguments(self):
+        argv = ['/usr/bin/python3', '-I', '-B', "O’Neill's packet"]
+        self.assertEqual(eden_test._remote_command('host', self.mux, argv, False),
+                         ['ssh', *self.mux.rider_args, 'host', *argv[:3], "'O’Neill''s packet'"])
+
     def test_windows_remote_command_and_length(self):
         python = r'C:\Program Files\Python312\python.exe'
         command = eden_test._remote_command('host', self.mux, [python, '-u', 'a b', "it's"], True)
         self.assertEqual(command[:2], ['ssh', '-T'])
         self.assertEqual(self.decode(command),
-                         "$env:EDEN_TEST_RELAY='1'; & 'C:\\Program Files\\Python312\\python.exe' -u "
+                         eden_test._lifecycle_module.windows_python_check(python) + "$env:EDEN_TEST_RELAY='1'; & 'C:\\Program Files\\Python312\\python.exe' -u "
                          "'a b' 'it''s'; exit $LASTEXITCODE")
         self.assertIn('-NoLogo -NoProfile -NonInteractive -EncodedCommand', command[-1])
         with self.assertRaisesRegex(SystemExit, r'remote command too long for the Windows host: \d+ characters'):
@@ -7244,9 +7292,12 @@ class WindowsHostTests(unittest.TestCase):
                 mock.patch.object(eden_test, 'time_split', return_value={'setup': 0, 'test': 0}), \
                 mock.patch.object(eden_test, 'card_lineup_report', return_value='lineup'), \
                 mock.patch.object(eden_test, 'nro_lines', return_value=[]):
-            report = eden_test.report_md(self.run)
-        self.assertIn('eden_test.py remote --host ally --label demo down', report)
-        self.assertIn('eden_test.py remote --host ally --label demo run --rows <id>', report)
+            python = r"C:\Runner Work\Pat's venv\Scripts\python.exe"
+            with mock.patch.object(eden_test.host_os, 'WINDOWS', True), mock.patch.object(sys, 'executable', python):
+                report = eden_test.report_md(self.run)
+        command = r"eden_test.py remote --host ally --label demo --windows-python 'C:\Runner Work\Pat''s venv\Scripts\python.exe'"
+        self.assertIn(command + ' down', report)
+        self.assertIn(command + ' run --rows <id>', report)
 
     def test_relay_requires_opt_in_and_checks_reply_id(self):
         with mock.patch.dict(os.environ, {}, clear=True):
