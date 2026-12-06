@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 LIB = HERE.parent
 sys.path[:0] = [str(HERE), str(LIB / "hw-recordings"), str(LIB / "hw-saves"),
                 str(LIB / "hw-cpu-vis"), str(LIB / "tr-smoke"), str(HERE.parents[2])]
+import cloud
 import session_fixture as fixture
 import recording_batch
 import save_support
@@ -75,7 +76,7 @@ class SessionGatePacketTests(unittest.TestCase):
             actors = {"player": {"fighter_kind": 8}, "cpu": {"fighter_kind": 2}}
             created = {"id": "save-2", "path": "saves/save-2.json", "sha256": "2"*64, "saved": actors}
             expected = {"boot": "boot-1", "bound": {**{k: created[k] for k in ("id","path","sha256")}, **actors}}
-            with patch.object(fixture, "training"), patch.object(fixture, "options"), \
+            with patch.object(fixture, "training"), patch.object(fixture, "saves", return_value={"save-1": {}}), patch.object(fixture, "options"), \
                     patch.object(fixture.routes, "_fetch_settings", return_value=json.dumps({"menu": fixture.SAVE_OPTIONS}).encode()), \
                     patch.object(fixture, "index_state", return_value={"bound_save":"save-1"}), \
                     patch.object(fixture, "create_numbered", return_value=created) as create, \
@@ -84,6 +85,49 @@ class SessionGatePacketTests(unittest.TestCase):
             create.assert_called_once_with(ctx, "save-1")
             self.assertEqual(json.loads((Path(directory)/"ko-native-save.json").read_bytes()), expected)
             self.assertEqual(json.loads((Path(directory)/"prepared-save.json").read_bytes())["bound_save"], "save-1")
+
+    def test_duplicate_inactive_saves_do_not_receive_a_binding_press(self):
+        records = {key: {"name": "Duplicate"} for key in ("old", "other", "scratch")}
+        index = {"bound_save": "scratch"}
+        page = SimpleNamespace(values={"list":"recording/page/8/0","list.count":"3","list.index":"0"})
+        opened = SimpleNamespace(values={"list":"recording/file","list.count":"5","list.index":"0","list.value":"Off"})
+        with patch.object(fixture, "section"), patch.object(cloud, "index", return_value=index), patch.object(
+                cloud.routes, "tr_open"), patch.object(cloud.native, "menu", return_value=page), patch.object(
+                cloud.native, "tap_menu", return_value=opened) as pad, patch.object(cloud.routes, "tr_close"):
+            with self.assertRaisesRegex(RuntimeError, "identify"):
+                fixture.set_binding(Mock(), records, "old", True)
+            self.assertFalse(any(call.args[-1] == "main-menu-right" for call in pad.call_args_list))
+
+    def test_native_bind_on_and_only_inactive_save_identify_the_open_file(self):
+        for enable in (False, True):
+            with self.subTest(enable=enable):
+                index = {"bound_save": "scratch" if enable else "old"}
+                records = {"old": {}, "scratch": {}}
+                page = SimpleNamespace(values={"list":"recording/page/8/0","list.count":"2","list.index":"0"})
+                opened = SimpleNamespace(values={"list":"recording/file","list.count":"5","list.index":"0",
+                                                  "list.value":"Off" if enable else "On"})
+                def tap(ctx, menu, action):
+                    if action == "tap-a1":
+                        return opened
+                    self.assertEqual(action, "main-menu-right" if enable else "main-menu-left")
+                    index["bound_save"] = "old" if enable else None
+                records["old"]["name"], records["scratch"]["name"] = "A", "Z"
+                with patch.object(fixture, "section"), patch.object(cloud, "index", return_value=index), patch.object(
+                        cloud.routes, "tr_open"), patch.object(cloud.native, "menu", return_value=page), patch.object(
+                        cloud.native, "tap_menu", side_effect=tap), patch.object(cloud.routes, "tr_close"):
+                    fixture.set_binding(Mock(), records, "old", enable)
+                    self.assertEqual(index["bound_save"], "old" if enable else None)
+
+    def test_ambiguous_original_refuses_before_any_setting_or_save_mutation(self):
+        with patch.object(fixture, "training"), patch.object(fixture.routes, "_fetch_settings",
+                return_value=json.dumps({"menu": fixture.SAVE_OPTIONS}).encode()), patch.object(
+                fixture, "saves", return_value={"old": {}, "other": {}}), patch.object(fixture, "index_state",
+                return_value={"bound_save": "old"}), patch.object(fixture, "options") as options, patch.object(
+                fixture, "create_numbered") as create, patch.object(fixture, "save"):
+            with self.assertRaisesRegex(RuntimeError, "identify"):
+                fixture.prepare(Mock())
+            options.assert_not_called()
+            create.assert_not_called()
 
     def test_restore_refuses_foreign_binding_before_any_pad(self):
         ctx = Mock()

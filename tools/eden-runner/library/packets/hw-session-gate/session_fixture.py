@@ -22,7 +22,7 @@ MIRROR = ("None", "Alternate", "Random")
 
 def set_binding(ctx, records, key, enabled):
     section(ctx, 8, 0)
-    binding(ctx, records, key, enabled)
+    binding(ctx, records, key, enabled, prove_open=True)
 
 
 def create_numbered(ctx, old):
@@ -73,6 +73,9 @@ def prepare(ctx):
     raw = routes._fetch_settings(ctx)
     settings = json.loads(raw)["menu"]
     old = index_state(ctx).get("bound_save")
+    # After creating the bound scratch Save, all original Saves will show Bind Off.
+    if old and set(saves(ctx)) != {old}:
+        raise RuntimeError("Cannot identify the original Save for later rebinding")
     originals = {"options":{k:settings[k] for k in SAVE_OPTIONS}, "bound_save":old,
                  "settings_before_sha256":hashlib.sha256(raw).hexdigest()}
     # Persist original values before the first setting change. Terminal checkout retains the byte-exact originals.
