@@ -830,7 +830,9 @@ class PhysicalAdapterTests(unittest.TestCase):
         import native
         with TemporaryDirectory() as directory:
             run = Path(directory)
-            ctx = SimpleNamespace(instance={"hardware": True, "socket": "switch://owned", "bridge_log": str(run / "bridge.log")})
+            runner = SimpleNamespace(out=run / "exports" / "out", session_checks=SimpleNamespace(directory=run))
+            ctx = SimpleNamespace(runner=runner, instance={"hardware": True, "socket": "switch://owned",
+                                                           "bridge_log": str(run / "transport" / "bridge.log")})
             (run / "journal.json").write_text(json.dumps({"physical_identity": {"boot": "current"}}))
             path = run / "control-mapping.json"
             receipt = {"boot": "current", "bindings": {"attack": "x"}, "buttons": {"x": {"action": "attack"}}}
