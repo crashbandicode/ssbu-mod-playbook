@@ -207,7 +207,7 @@ class BttPacket(unittest.TestCase):
             gamecube = current["values"] | {"notice.body": "\ue20b 1/4 \ue20c"}
             self.assertTrue(accept(current | {"values": gamecube})[0])
             self.assertFalse(accept(current | {"values": gamecube | {"notice.body": "x1.5"}})[0])
-            return current, """"
+            return current, ""
         ctx.runner._state_block.side_effect = checked
         self.assertIs(room_controls.speed_notice(ctx, owner, ("1/4",), {"rev": 2}), current)
 
