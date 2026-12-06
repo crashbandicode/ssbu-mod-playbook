@@ -308,6 +308,16 @@ class BridgeOnTests(unittest.TestCase):
                                                      'instance': 'offline', 'run_token': 'a' * 32}))
         return run
 
+    def test_claimed_guest_is_checked_before_any_bridge_input(self):
+        owner = {'profile': self.instance['profile']}
+        with (patch.object(routes.host_os, 'capture_owner', return_value=owner),
+              patch.object(routes.host_os, 'live_capture_guest', side_effect=RuntimeError('inactive guest')),
+              patch.object(routes, '_bridge_on_cold_enable') as enable):
+            with self.assertRaisesRegex(RuntimeError, 'inactive guest'):
+                routes.bridge_on(self.ctx)
+        enable.assert_not_called()
+        self.assertFalse((self.row.parent / 'bridge-run').exists())
+
     def test_bridge_on_uses_real_witness_and_detached_capture(self):
         receipt = self.invoke(port=6979)
         self.assertEqual([call[0] for call in self.calls].count('trace.arm'), 1)
