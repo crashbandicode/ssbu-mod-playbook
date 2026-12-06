@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
 import routes
 from hw_recordings import file_bytes, menu, save, take, training
-from recording_library import at, section
+from recording_library import at, page_order, section
 
 
 PAGE = "recording/page/9/1"
@@ -42,16 +42,16 @@ def focus_combo(ctx, identifier):
                 records[filename.stem] = combo["name"]
     index_bytes = file_bytes(ctx, "recording-index.json", missing=True)
     hot_ids = [] if index_bytes is None else json.loads(index_bytes)["hot"]["combo"]
-    hot = list(dict.fromkeys(key for key in hot_ids if key in records))
-    rest = sorted((key for key in records if key not in hot), key=records.__getitem__)
-    # Native sort preserves catalog order within tied cold names. The bridge exports no file ID on this page.
-    if identifier in rest and sum(records[k] == records[identifier] for k in rest) != 1:
+    order = page_order(records, hot_ids)
+    # The visible combo row has no file ID; two cold rows with the same label offer no independent witness.
+    if identifier not in hot_ids and any(key != identifier and key not in hot_ids and name == records[identifier]
+                                         for key, name in records.items()):
         raise RuntimeError("The native order of this combo's duplicate cold name is ambiguous")
     page = section(ctx, 9, 1)
     # + Save last combo… and DRILLS > surround the actual combo files.
     if int(page["list.count"]) != len(records) + 2:
         raise RuntimeError("Native combo list differs from the admitted catalog")
-    return at(ctx, PAGE, 1 + (hot + rest).index(identifier))
+    return at(ctx, PAGE, 1 + order.index(identifier))
 
 
 def event_token(event):
