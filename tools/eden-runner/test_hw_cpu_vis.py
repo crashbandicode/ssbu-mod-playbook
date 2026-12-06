@@ -850,7 +850,8 @@ class InputDelayTests(unittest.TestCase):
             on = [(28, 32)] * 3 + [(late - 2, late + 2)] * 3
             with (patch.object(rows_timing, "taking", return_value=nullcontext(({"samples": {}}, MagicMock()))),
                   patch.object(rows_timing, "restoring", return_value=nullcontext(MagicMock())),
-                  patch.object(rows_timing, "reset"), patch.object(rows_timing, "dodge_series", side_effect=[fresh, on, fresh])):
+                  patch.object(rows_timing, "reset"), patch.object(rows_timing, "witness_dodge_reset"),
+                  patch.object(rows_timing, "dodge_series", side_effect=[fresh, on, fresh])):
                 if late == 30:
                     with self.assertRaisesRegex(ValueError, "late On dodges"):
                         rows_timing.dodge_staling(None)

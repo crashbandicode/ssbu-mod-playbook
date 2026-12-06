@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 from native import (DISPLAY, P1_CPU, action_positions,
                     normal_speed, observe, reset, restoring, roles, select_train, settings, speed, state, taking, tap_action)
-from predicates import require
+from predicates import coherent, require
 from rows_cpu import mash, quiet_options, YES_NO
 from rows_display import idle
 
@@ -148,13 +148,39 @@ def dodge_series(ctx, proof, mark, label):
     return [(b[0] - a[1], b[1] - a[0]) for a, b in zip(starts, starts[1:])]
 
 
+def witness_dodge_reset(ctx, proof, mark, reset_point):
+    read = partial(action_positions, ctx, roles(ctx))
+    witness = proof["reset_witness"] = {"reset_point": reset_point}
+    before = witness["before"] = idle(ctx, read)
+
+    def at_reset_point(pair):
+        return all((actor["x"], actor["y"]) == (reset_actor["x"], reset_actor["y"])
+                   for actor, reset_actor in zip(pair, reset_point))
+
+    require(at_reset_point(before), "fighters are not at their native reset points before the displacement")
+    mark("Move P1 off the native reset point")
+    ctx.stick(1 if before[0]["x"] < 0 else -1, 0, 250)
+    displaced = witness["displaced"] = idle(ctx, read)
+    require(displaced[0]["x"] != reset_point[0]["x"],
+            "P1 did not move clear of the native reset point")
+    mark("Press L+R+A to return P1 to the native reset point")
+    restored = witness["restored"] = reset(ctx, read)
+    coherent([before, displaced, restored])
+    require(at_reset_point(restored), "L+R+A did not restore both native reset positions")
+
+
 def dodge_staling(ctx):
     with taking(ctx, "dodge-staling-reset", 320) as (proof, mark), restoring(ctx, proof) as adjust:
         quiet_options(adjust)
         for label, pick in (("Off", 1), ("On", 0), ("Off after reset", 1)):
             adjust("mash_state", ())
             adjust("stale_dodges", (pick,), "toggle")
-            reset(ctx, partial(roles, ctx))
+            if label == "Off after reset":
+                witness_dodge_reset(ctx, proof, mark, reset_point)
+            else:
+                start = reset(ctx, partial(roles, ctx))
+                if label == "Off":
+                    reset_point = start
             mash(adjust, (3,), (16,))
             proof["samples"][label] = dodge_series(ctx, proof, mark, label)
         gaps = proof["samples"]
