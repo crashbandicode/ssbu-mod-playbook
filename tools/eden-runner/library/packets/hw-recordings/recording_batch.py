@@ -96,7 +96,10 @@ def reserve(ctx, label, paths, originals):
         if hashlib.sha256(file_bytes(ctx, parent)).hexdigest() != owners[parent]:
             raise RuntimeError("The run-owned recording changed before transaction reservation: " + parent)
 
+    reserved_names = {name.casefold(): name for name in files}
     for path in sorted(footprint):
+        if path.casefold() in reserved_names and reserved_names[path.casefold()] != path:
+            raise RuntimeError("Recording would overlap a differently cased reservation: " + path)
         if path == INDEX:
             continue
         prior = files.get(path)
@@ -110,9 +113,12 @@ def reserve(ctx, label, paths, originals):
     raw = file_bytes(ctx, INDEX, missing=True)
     digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
     prior_index = files.get(INDEX, {})
-    if INDEX in originals and (digest is None or not prior_index and digest != originals[INDEX]):
-        raise RuntimeError("Recording index differs from the original before its first reservation")
-    if INDEX.casefold() in occupied and INDEX not in originals:
+    if not prior_index and digest != originals.get(INDEX):
+        raise RuntimeError("Recording index differs from the baseline before its first reservation")
+    if INDEX in originals and digest is None:
+        raise RuntimeError("The inherited recording index disappeared during the recording session")
+    if any(name.casefold() == INDEX for name in (*owners, *other_intents)) or any(
+            name != INDEX and name.casefold() == INDEX for name in originals):
         raise RuntimeError("Recording index has a conflicting baseline name or external reservation")
     if prior_index and prior_index.get("restore") != "baseline":
         raise RuntimeError("Recording index has a conflicting custody receipt")

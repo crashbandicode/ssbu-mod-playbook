@@ -111,6 +111,32 @@ class RecordingTransactions(unittest.TestCase):
                 self.assertEqual(batch.journal(self.ctx).read_bytes(), original_journal)
         self.assertEqual((self.card / live).read_bytes(), b"foreign native output")
 
+    def test_unreserved_live_root_index_cannot_be_adopted_on_first_use(self):
+        originals = self.admit()
+        self.put(INDEX, INDEX_BYTES)
+        with self.assertRaisesRegex(RuntimeError, "differs from the baseline"):
+            batch.reserve(self.ctx, "first", TAKE, originals)
+        self.assertFalse(batch.journal(self.ctx).exists())
+        self.assertEqual((self.card / INDEX).read_bytes(), INDEX_BYTES)
+
+    def test_competing_intent_and_case_aliases_refuse_before_reservation(self):
+        self.put(INDEX, INDEX_BYTES)
+        originals = self.admit()
+        intent = self.boot / "parity-file-intents.json"
+        for path in (INDEX.upper(), TAKE[0].upper() + ".TMP"):
+            with self.subTest(path=path):
+                intent.write_text(json.dumps({path: {"row": "peer"}}))
+                with self.assertRaisesRegex(RuntimeError, "conflicting|overlap"):
+                    batch.reserve(self.ctx, "record-player", TAKE, originals)
+                self.assertFalse(batch.journal(self.ctx).exists())
+        intent.unlink()
+        alias = TAKE[0].upper() + ".BAK"
+        batch.write(self.ctx, {"files": {alias: {"row": "other", "state": "reserved"}}})
+        saved = batch.journal(self.ctx).read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "differently cased reservation"):
+            batch.reserve(self.ctx, "record-player", TAKE, originals)
+        self.assertEqual(batch.journal(self.ctx).read_bytes(), saved)
+
     def test_successive_rows_can_reuse_clean_root_companions(self):
         self.put(INDEX, INDEX_BYTES)
         originals = self.admit()
