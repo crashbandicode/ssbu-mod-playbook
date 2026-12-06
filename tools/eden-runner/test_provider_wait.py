@@ -64,6 +64,10 @@ class ProviderWaitTests(unittest.TestCase):
         poll = record['final_poll']
         self.assertEqual(record['complete_replies'], 2)
         self.assertEqual(record['last_complete']['rev'], 7)
+        start, end = record['last_complete']['bridge_log_byte_range']
+        complete = self.log.read_bytes()[start:end]
+        self.assertIn(b'[Bridge] req providers result=ok', complete)
+        self.assertIn(b'[Bridge] state end name=tr.menu rev=7', complete)
         self.assertEqual(poll['spool_id'], 'bridge-v2-3.req')
         self.assertEqual(poll['remaining_ns'], 10_000_000)
         self.assertEqual(poll['reads'][-1]['end'], self.log.stat().st_size)

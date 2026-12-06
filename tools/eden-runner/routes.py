@@ -5657,7 +5657,7 @@ def _tr_input(io, before, macro, until, *, opened=True, scene='training', source
     with native_picker_io.ProviderWait(io, 'tr.menu', until, expected, action=macro) as report:
         after = _send_with_retry(io, macro, until, wait)
         if after is None:
-            raise RuntimeError(f'expected {macro} handled ACK; {report.report()}')
+            raise RuntimeError(f'expected {macro} handled ACK; saw input was not handled. {report.report()}')
         return after
 
 

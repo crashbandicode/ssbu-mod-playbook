@@ -86,6 +86,7 @@ class ProviderWait:
         self.action = action
         self.complete = 0
         self.last = None
+        self.last_range = None
         self.poll = None
         self.previous = None
 
@@ -117,6 +118,9 @@ class ProviderWait:
     def received(self, sample):
         self.complete += 1
         self.last = sample
+        if self.poll and self.poll['reads']:
+            reads = self.poll['reads']
+            self.last_range = [reads[0]['start'], reads[-1]['end']]
 
     def capture_events(self, folder, expired_ns):
         # Rotation bounds this scan. The capture may still be appending its last line.
@@ -143,7 +147,9 @@ class ProviderWait:
             values = block.get('values', getattr(self.last, 'values', {}))
             names = ('scene', 'screen', 'focus', 'action', 'ack', 'ack.result', *self.fields)
             names += tuple(self.expected)
-            last = {k: block[k] for k in ('name', 'rev', 'frame', 'wall') if k in block}
+            last = {k: block[k] for k in ('name', 'boot', 'rev', 'frame', 'wall') if k in block}
+            if self.last_range is not None:
+                last['bridge_log_byte_range'] = self.last_range
             last['values'] = {key: self.field_value(key, values.get(key))
                               for key in dict.fromkeys(names)
                               if key in values or key in self.fields or key in self.expected}
