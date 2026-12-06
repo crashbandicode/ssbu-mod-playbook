@@ -332,10 +332,18 @@ class PilotRecordingFootprintTests(TestCase):
             (self.sd / relative).write_bytes(raw)
         declared = terminal_footprint(baseline, self.run)
         self.assertEqual(declared, {*outputs, *self.auxiliaries})
-        console_fixtures.restore(disk, baseline, declared)
+        with self.assertRaisesRegex(RuntimeError, r"unqualified closed recording index files: recording-index\.json\.bak"):
+            console_fixtures.restore(disk, baseline, declared)
         for relative, raw in interrupted.items():
-            self.assertFalse((self.sd / relative).exists())
-            self.assertEqual((baseline / "terminal-removed" / relative).read_bytes(), raw)
+            self.assertEqual((self.sd / relative).read_bytes(), raw)
+            self.assertFalse((baseline / "terminal-removed" / relative).exists())
+
+        # Withdraw the independently seeded index backup before retrying cleanup.
+        (self.sd / "recording-index.json.bak").unlink()
+        console_fixtures.restore(disk, baseline, declared)
+        relative = "saves/macro-1-start.json.tmp"
+        self.assertFalse((self.sd / relative).exists())
+        self.assertEqual((baseline / "terminal-removed" / relative).read_bytes(), interrupted[relative])
 
     def test_each_live_auxiliary_blocks_before_any_reservation(self):
         for path in self.auxiliaries:
