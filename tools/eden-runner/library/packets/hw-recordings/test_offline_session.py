@@ -1,0 +1,112 @@
+"""The negative window needs a real offline loss and win, plus silent practice outputs."""
+from contextlib import ExitStack, nullcontext
+from pathlib import Path
+import tempfile
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import offline_session as row
+
+
+def frame(n, stocks=(1, 1), *, netplay=False, kinds=(0, 60)):
+    return {"scene": {"class":"local_vs", "ldn":"none", "netplay":netplay, "battle":True, "init": True,
+                      "frame":n, "mode":1, "melee":2, "stage":3},
+            "fighters": {i: {"kind":kind, "stock":stocks[i], "dead":int(stocks[i] == 0), "frame":n}
+                         for i, kind in enumerate(kinds)}}
+
+
+class StockTests(unittest.TestCase):
+    def test_both_stock_directions_must_be_witnessed_from_one_each(self):
+        row.prove_ko(frame(5), frame(8,(0,1)), 0)
+        row.prove_ko(frame(10), frame(13,(1,0)), 1)
+        for old, new, who in [(frame(5),frame(8,(0,1)),1), (frame(5),frame(5,(0,1)),0),
+                              (frame(5,(2,1)),frame(8,(1,1)),0),
+                              (frame(5),frame(8,(0,1),netplay=True),0),
+                              (frame(5),frame(8,(0,0)),0),
+                              (frame(5),frame(8,(0,1),kinds=(0,8)),0)]:
+            with self.subTest(old=old,new=new,who=who), self.assertRaises(RuntimeError):
+                row.prove_ko(old,new,who)
+
+    def test_every_menu_record_and_notice_field_is_observed_and_idle(self):
+        row.require_quiet(dict(row.QUIET))
+        for key in row.QUIET:
+            with self.subTest(key=key):
+                missing = dict(row.QUIET)
+                del missing[key]
+                with self.assertRaises(RuntimeError):
+                    row.require_quiet(missing)
+                with self.assertRaises(RuntimeError):
+                    row.require_quiet({**row.QUIET,key:"unexpected"})
+
+    def test_post_ko_positions_must_follow_the_transition_and_differ_from_load(self):
+        expected = [(1.0, 2.0), (3.0, 4.0)]
+        finish = frame(8, (0, 1))
+        bodies = {i: {"frame": "9", "kind": str(kind), "x": str(x), "y": str(y)}
+                  for i, (kind, (x, y)) in enumerate(zip((0, 60), expected))}
+        ctx = Mock()
+        with patch.object(row.routes, "fenced_positions", return_value={"frame": 9, "positions": bodies}):
+            with self.assertRaisesRegex(RuntimeError, "returned"):
+                row.post_ko_landing(ctx, finish, expected)
+            bodies[0]["x"] = "-120"
+            row.post_ko_landing(ctx, finish, expected)
+            for field, value in (("frame", "7"), ("kind", "99")):
+                with self.subTest(field=field), patch.dict(bodies[0], {field: value}):
+                    with self.assertRaisesRegex(RuntimeError, "fresh position"):
+                        row.post_ko_landing(ctx, finish, expected)
+
+    def test_both_bouts_and_custody_share_the_positive_landing(self):
+        baseline = {"index": {"bound_save": "practice"}, "files": {"saves/practice.json": "original"}}
+        proof = {"idle_clock": ["boot", 0, 7], "before": {"bound_save": "practice", "files": baseline["files"]},
+                 "transition": {"line": "state placed entry=1", "restored_poses": [(1, 2), (3, 4)]}}
+        with tempfile.TemporaryDirectory() as work, ExitStack() as scope:
+            ctx = Mock()
+            ctx.runner.out = work
+            log = Path(work) / "diag"
+            log.write_text("same-boot positive placement\n")
+            def replace(target, **options):
+                return scope.enter_context(patch.object(row, target, **options))
+            def route_method(name, **options):
+                return scope.enter_context(patch.object(row.routes, name, **options))
+            route_method("instance_path", return_value=log)
+            route_method("on_switch", return_value=False)
+            route_method("play")
+            route_method("gameplay_button", return_value="x")
+            replace("take_paths", return_value=["saves/practice.json"])
+            replace("index_state", return_value=baseline["index"])
+            armed = replace("armed_library", return_value=baseline)
+            replace("observe", return_value=Mock(values=dict(row.QUIET), clock=("boot", 0, 7)))
+            replace("take", return_value=nullcontext(Mock()))
+            route = replace("LocalSmashRoute").return_value
+            route.enter.side_effect = [frame(10), frame(51)]
+            route.results.side_effect = ["cpu won", "p1 won"]
+            route.restore.return_value = "main"
+            shield = replace("first_guard")
+            attack = replace("fight", side_effect=[frame(25, (0, 1)), frame(67, (1, 0))])
+            fence = replace("post_ko_landing", return_value="native positions")
+            replace("save", side_effect=lambda ctx, name, result: result)
+            result = row.run(ctx, load_proof=proof)
+            self.assertEqual([b["results"] for b in result["bouts"]], ["cpu won", "p1 won"])
+            self.assertEqual([call.args[2] for call in attack.call_args_list], [0, 1])
+            self.assertEqual([call.args[0] for call in route.results.call_args_list], [1, 0])
+            self.assertEqual([c.args[2] for c in fence.call_args_list], [proof["transition"]["restored_poses"]] * 2)
+            self.assertEqual(armed.call_count, 3)
+            shield.assert_called_once()
+            route.restore.assert_called_once()
+            self.assertEqual(result["restored"], "main")
+            proof["before"]["bound_save"] = "other"
+            with self.assertRaisesRegex(RuntimeError, "same bound save"):
+                row.run(ctx, load_proof=proof)
+
+    def test_placement_and_notices_cannot_hide_inside_a_clean_final_sample(self):
+        self.assertEqual(row.effect_lines(["[Bridge] req state name=tr.menu", "[Bridge] req pos result=ok"]), [])
+        for text in ["[TrainingRooms] hub_run cause=SaveStateLoad", "[TrainingRooms] state placed entry=1",
+                     "[TrainingRooms] notice_draw header=\"Recording\"", "[PracticeRecording] screen=recording role=cpu recording=1"]:
+            with self.subTest(text=text):
+                self.assertEqual(row.effect_lines([text]), [text])
+
+
+if __name__ == "__main__":
+    unittest.main()
