@@ -8,8 +8,13 @@ from pathlib import Path
 from hw_recordings import file_bytes
 
 
+def directory(ctx):
+    checks = getattr(ctx.runner, "session_checks", None)
+    return getattr(checks, "directory", Path(ctx.runner.out).parent)
+
+
 def journal(ctx):
-    return Path(ctx.runner.out).parent / "recording-footprint.json"
+    return directory(ctx) / "recording-footprint.json"
 
 
 def load(ctx):
@@ -25,17 +30,32 @@ def write(ctx, data):
 
 
 def shared_owners(ctx):
-    p = Path(ctx.runner.out).parent / "parity-owned-files.json"
+    p = directory(ctx) / "parity-owned-files.json"
     return json.loads(p.read_bytes()) if p.exists() else {}
 
 
 def mark_shared(ctx, paths):
-    p = Path(ctx.runner.out).parent / "parity-owned-files.json"
+    p = directory(ctx) / "parity-owned-files.json"
     entries = shared_owners(ctx)
     entries.update(paths)
     pending = p.with_suffix(".tmp")
     pending.write_text(json.dumps(entries, indent=2) + "\n")
     pending.replace(p)
+
+
+def removed(ctx, row, path, digest):
+    # The reservation remains part of the terminal footprint even after a native deletion.
+    data = load(ctx)
+    entry = data["files"][path]
+    if entry["state"] != "created" or entry["preclose_sha"] != digest:
+        raise RuntimeError(f"Removal differs from the reserved creation: {path}")
+    entry.update(state="removed", removed_by=row)
+    write(ctx, data)
+    owners = shared_owners(ctx)
+    if owners.pop(path) != digest:
+        raise RuntimeError(f"Removal differs from the shared owner: {path}")
+    from physical_bridge import atomic_json
+    atomic_json(directory(ctx) / "parity-owned-files.json", owners)
 
 
 def asset_sizes(files):
@@ -119,5 +139,5 @@ def index_receipt(ctx, label):
     return json.loads(raw)
 
 def originals(ctx):
-    session = Path(ctx.runner.out).parent / "parity-session.json"
+    session = directory(ctx) / "parity-session.json"
     return json.loads(session.read_bytes())["file_inventory"]

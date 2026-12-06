@@ -39,6 +39,41 @@ class RecordingNotices(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "hash"):
                     rows.owned_bytes(None, name)
 
+    def test_wrong_open_file_cannot_authorize_delete(self):
+        ctx = Mock()
+        with patch.object(rows, "menu", return_value={"list.value": "On"}), \
+             patch.object(rows, "index", return_value={"bound_save": "inherited"}), \
+             self.assertRaisesRegex(RuntimeError, "intended save"):
+            rows.bind_open_save(ctx, "own-start")
+        ctx.press.assert_called_once_with("right", 88)
+
+    def test_missing_start_does_not_dispatch_delete_on_wrong_selection_or_backup(self):
+        import tempfile
+        macro = b'{"start_save":"start"}'
+        saved = b'{"name":"My start"}'
+        paths = {"macros/take.json": macro, "saves/start.json": saved}
+        owners = {name: hashlib.sha256(raw).hexdigest() for name, raw in paths.items()}
+        entries = {name: {"state":"created", "row":"first-reminder", "preclose_sha": digest}
+                   for name, digest in owners.items()}
+        for bound, backup, error in (("other", None, "intended save"), ("start", b"prior", "backup")):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as root, ExitStack() as mocks:
+                ctx = Mock(row_dir=Path(root))
+                index = {"active": {"player":"take"}, "bound_save":None, "loop":{"player":1}}
+                ctx.press.side_effect = lambda button, ms: index.update(bound_save=bound) if button == "right" else None
+                for name, result in {"training":None, "index":index, "loop":1, "take":nullcontext(Mock()),
+                                     "open_save":{}, "save_names":{"start":"My start", "other":"Private"},
+                                     "menu":{}, "at":{}, "file_bytes":backup, "restore_binding":None}.items():
+                    mocks.enter_context(patch.object(rows, name, return_value=result))
+                mocks.enter_context(patch.object(rows, "owned_bytes", side_effect=lambda ctx, path: paths[path]))
+                mocks.enter_context(patch.object(rows.routes, "tr_close"))
+                mocks.enter_context(patch.object(rows.batch, "originals", return_value={}))
+                mocks.enter_context(patch.object(rows.batch, "shared_owners", return_value=owners))
+                mocks.enter_context(patch.object(rows.batch, "load", return_value={"roles":{"player":"take"}, "files":entries}))
+                with self.assertRaisesRegex(RuntimeError, error):
+                    rows.missing_start(ctx)
+                ctx.press.assert_called_once_with("right", 88)
+                self.assertEqual((Path(root) / "deleted-start-save.json").read_bytes(), saved)
+
     def test_set_popup_role_returns_role_first_observed_open(self):
         ctx = Mock()
         with patch.object(record_take, "menu", side_effect=[
@@ -54,7 +89,7 @@ class RecordingNotices(unittest.TestCase):
     def check_first_record(self, original_role):
         ctx = Mock()
         raw = {"active": {"player": None, "cpu": None}}
-        index = {"active": {"player": "owned", "cpu": None}, "chord_notice_seen": True}
+        index = {"active": {"player": "owned", "cpu": None}, "chord_notice_seen": True, "loop": {"player": 1}}
         pos = {"positions": {0: {"kind": 8, "x": 4, "y": 0}, 1: {"kind": 2, "x": 40, "y": 0}}}
         frame = dict(buttons=0, lstick_x=0, lstick_y=0, rstick_x=0, rstick_y=0)
         recording = {"start_save": "owned-start", "start": {"fighter_kind": 8}, "frames": [frame]}
@@ -65,7 +100,7 @@ class RecordingNotices(unittest.TestCase):
                       {"notice.body": "", "playback.indicator": ""}])
         with ExitStack() as stack:
             for name, value in {"training": {"recording.popup.role": ""}, "file_bytes": json.dumps(raw).encode(),
-                                "output_ids": ("owned", "owned-start"), "option": "Off", "contact_setup": pos,
+                                "output_ids": ("owned", "owned-start"), "option": "Off", "focus_option": {"list.value": "Off"}, "contact_setup": pos,
                                 "take": nullcontext(Mock()), "pair": pos, "loop": 1}.items():
                 stack.enter_context(patch.object(rows, name, return_value=value))
             select = stack.enter_context(patch.object(rows, "set_popup_role", return_value=original_role))
