@@ -48,12 +48,12 @@ class StockTests(unittest.TestCase):
         bodies = {i: {"frame": "9", "kind": str(kind), "x": str(x), "y": str(y)}
                   for i, (kind, (x, y)) in enumerate(zip((0, 60), expected))}
         ctx = Mock()
-        with patch.object(row.routes, "fenced_positions", return_value={"frame": 9, "positions": bodies}):
+        with patch.object(row, "battle_state", return_value={"scene":{"class":"local_vs"}, "fighters":bodies}):
             with self.assertRaisesRegex(RuntimeError, "returned"):
                 row.post_ko_landing(ctx, finish, expected)
             bodies[0]["x"] = "-120"
             row.post_ko_landing(ctx, finish, expected)
-            for field, value in (("frame", "7"), ("kind", "99")):
+            for field, value in (("frame", "7"), ("frame", "8"), ("kind", "99")):
                 with self.subTest(field=field), patch.dict(bodies[0], {field: value}):
                     with self.assertRaisesRegex(RuntimeError, "fresh position"):
                         row.post_ko_landing(ctx, finish, expected)
@@ -97,6 +97,8 @@ class StockTests(unittest.TestCase):
             self.assertEqual([call.args[2] for call in attack.call_args_list], [0, 1])
             self.assertEqual([call.args[0] for call in route.results.call_args_list], [1, 0])
             self.assertEqual([c.args[2] for c in fence.call_args_list], [proof["transition"]["restored_poses"]] * 2)
+            self.assertEqual([[s["match_frame"] for s in b["match_samples"]] for b in result["bouts"]],
+                             [[10, 25], [51, 67]])
             self.assertEqual(armed.call_count, 3)
             shield.assert_called_once()
             route.restore.assert_called_once()

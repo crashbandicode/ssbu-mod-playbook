@@ -22,6 +22,14 @@ class DiscardTests(unittest.TestCase):
         self.active = Mock(clock=("boot", 17, 1), values={"recording.capture.role": "cpu"})
         self.after = Mock(clock=("boot", 17, 2), values=self.empty)
 
+    def test_release_training_pair_uses_the_current_complete_native_fighters(self):
+        state = {"scene": {"class":"training"}, "fighters": {0:{"frame":20}, 1:{"frame":21}}}
+        with patch.object(row, "battle_state", return_value=state):
+            self.assertEqual(row.pair(Mock()), {"frame":20, "positions":state["fighters"]})
+            state["fighters"].pop(1)
+            with self.assertRaises(RuntimeError):
+                row.pair(Mock())
+
     def test_only_a_discard_in_the_same_boot_succeeds(self):
         row.prove_discard(self.active, self.after, "cpu", self.baseline, self.baseline)
         for clock, state in [(("other", 17, 2), self.empty), (("boot", 19, 2), self.empty), (self.active.clock, self.empty),
@@ -108,11 +116,17 @@ class DiscardTests(unittest.TestCase):
         trace = Mock(return_value={"external":1})
         point = {"id":"1","address":"0x1200","process_id":"2","target":"native-load",
                  "state":"armed","mode":"counters","hits":"4"}
+        order = []
+        def anchor(ctx, boot, pair):
+            order.append("anchor")
+            return {"p1_trace_frame": 41}
         counter = Mock(side_effect=[point, {**point, "hits":"5"}])
         with (patch.object(row, "pair", side_effect=[before,report(12,(0,7)),landed]),
               patch.object(row,"observe",return_value=row.MenuSample({},("one",0,3))),
-              patch.object(row.routes,"play",return_value="real-chord") as play):
-            result = row.accepted_placement(Mock(), saved, boot="one", trace_witness=trace, load_counter=counter)
+              patch.object(row.routes,"play",side_effect=lambda *args: order.append("press") or "real-chord") as play):
+            result = row.accepted_placement(Mock(), saved, boot="one", trace_witness=trace, load_counter=counter, before_chord=anchor)
+        self.assertEqual(order, ["anchor", "press"])
+        self.assertEqual(result["before_chord"], {"p1_trace_frame":41})
         self.assertEqual(result["release_load"]["after"]["hits"] - result["release_load"]["before"]["hits"], 1)
         self.assertEqual(result["before_load"],before)
         self.assertEqual(result["landing"],landed)

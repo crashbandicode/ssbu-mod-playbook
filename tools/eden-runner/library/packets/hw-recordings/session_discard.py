@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
 import release_load
-from hw_recordings import file_bytes, pair, save, take
+from hw_recordings import file_bytes, save, take
 from record_playback import same_f32
 from record_take import output_ids, set_popup_role
 from recording_library import section
@@ -117,6 +117,31 @@ def coordinates(bodies):
     return [(float(bodies[seat]["x"]), float(bodies[seat]["y"])) for seat in (0, 1)]
 
 
+def battle_state(ctx, cap=6):
+    """Read this request's full fighter response and native scene on Eden or the physical bridge."""
+    root = routes.instance_path(ctx, "bridge_log").parent
+    return routes._switch_hw().bridge_state(root, ("scene", "fighters"), cap, complete_fighters=True)
+
+
+def wait_battle(ctx, predicate, cap, every=.08):
+    deadline = time.monotonic() + cap
+    while time.monotonic() < deadline:
+        ctx.check_stop()
+        state = battle_state(ctx, min(6, deadline - time.monotonic()))
+        if predicate(state):
+            return state
+        time.sleep(min(every, max(0, deadline - time.monotonic())))
+    raise RuntimeError("Timed out waiting for the native scene and complete fighters response")
+
+
+def pair(ctx):
+    state = battle_state(ctx)
+    bodies = state["fighters"]
+    if state["scene"]["class"] != "training" or set(bodies) != {0, 1}:
+        raise RuntimeError("Expected two native fighters in Training")
+    return {"frame": min(body["frame"] for body in bodies.values()), "positions": bodies}
+
+
 def fresh_pair(sample, previous):
     return (sample["frame"] > previous["frame"] and all(
         int(sample["positions"][i]["frame"]) > int(previous["positions"][i]["frame"]) for i in (0, 1)))
@@ -169,7 +194,7 @@ def bound_pair(ctx, boot, key, inventory, proof):
     return actors
 
 
-def accepted_placement(ctx, saved, *, boot, trace_witness=None, load_counter=None):
+def accepted_placement(ctx, saved, *, boot, trace_witness=None, load_counter=None, before_chord=None):
     """Observe a manually dispatched Load from two displaced bodies to the saved native poses."""
     screen = {"screen": "training", "input.owner": "native"}
     if observe(ctx, "ssbu.ui", screen).clock[0] != boot:
@@ -183,6 +208,7 @@ def accepted_placement(ctx, saved, *, boot, trace_witness=None, load_counter=Non
             raise RuntimeError(f"Seat {seat} must be its displaced saved fighter before manual Load: {body}")
 
     count = release_load.sample(load_counter(ctx)) if load_counter is not None else None
+    anchor = before_chord(ctx, boot, before) if before_chord is not None else None
     chord = routes.play(ctx, "tr-load")
     samples = [before]
     deadline = time.monotonic() + 10
@@ -200,6 +226,8 @@ def accepted_placement(ctx, saved, *, boot, trace_witness=None, load_counter=Non
             result = {"chord": "tr-load", "sha256": chord, "boot": boot, "before_load": before,
                       "landing": sample, "pose_sequence": samples,
                       "restored_poses": coordinates(sample["positions"])}
+            if before_chord is not None:
+                result["before_chord"] = anchor
             if count is not None:
                 end = release_load.sample(load_counter(ctx))
                 if release_load.delta(count, end) == 0:
@@ -237,7 +265,7 @@ def role_cleanup(ctx, original, boot):
             raise RuntimeError("Could not restore the original popup role in idle Training")
 
 
-def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=None, trace_witness=None, load_counter=None):
+def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=None, trace_witness=None, load_counter=None, before_chord=None):
     if event not in ("reset", "quit", "load"):
         raise ValueError(f"Unknown retirement event {event}")
     role = "cpu"
@@ -312,7 +340,7 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
                 if event == "load":
                     saved = bound_pair(ctx, active.clock[0], index_state(ctx).get("bound_save"), admitted, load_proof)
                     transition = accepted_placement(ctx, saved, boot=active.clock[0], trace_witness=trace_witness,
-                                                    load_counter=load_counter)
+                                                    load_counter=load_counter, before_chord=before_chord)
                     transition["saved_positions"] = bodies
                     transition["p1_displaced"] = p1_away
                 else:
@@ -355,8 +383,8 @@ def quit(ctx, reentry_fighters=("Mario", "Kazuya"), inventory=None):
     return discard(ctx, "quit", reentry_fighters=reentry_fighters, inventory=inventory)
 
 
-def accepted_load(ctx, inventory=None, load_proof=None, trace_witness=None, load_counter=None):
+def accepted_load(ctx, inventory=None, load_proof=None, trace_witness=None, load_counter=None, before_chord=None):
     if load_counter is None and not routes.on_switch(ctx):
         load_counter = release_load.read
     return discard(ctx, "load", inventory=inventory, load_proof=load_proof, trace_witness=trace_witness,
-                   load_counter=load_counter)
+                   load_counter=load_counter, before_chord=before_chord)

@@ -10,6 +10,7 @@ from console_fixtures import session_root
 from ldn_admission import _write_once
 import native_picker
 import routes
+from session_discard import wait_battle
 
 
 RULE_KEYS = ("up", "down", "left", "right", "a", "b", "x")
@@ -376,8 +377,8 @@ class LocalSmashRoute:
         elif kinds != self.pair:
             raise RuntimeError("The two confirmed CSS slots differ from the original match")
         stage = routes.stage_entry("Smashville")["id"]
-        entry = routes.wait_native(self.ctx, lambda s: one_stock(s, stage, kinds), cap=60,
-                                   fresh=("scene","fighters"), every=.08)
+        entry = wait_battle(self.ctx, lambda s: one_stock(s, stage, kinds), cap=60,
+                                   every=.08)
         self.pair = kinds
         self.cue("live-local-one-stock")
         routes._save(self.ctx, "local-smash-entry-" + str(len(self.winners)+1), entry)

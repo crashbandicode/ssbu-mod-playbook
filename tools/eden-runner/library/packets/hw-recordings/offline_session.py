@@ -10,7 +10,7 @@ import routes
 import release_load
 from hw_recordings import file_bytes, save, take
 from local_smash_route import LocalSmashRoute
-from session_discard import index_state, observe, pose_matches, take_paths
+from session_discard import battle_state, index_state, observe, pose_matches, take_paths, wait_battle
 
 QUIET = {"scene": "", "open": "0", "recording.popup.open": "0", "recording.capture.role": "",
          "recording.indicator": "", "playback.indicator": "", "notice.header": "", "notice.body": "",
@@ -63,12 +63,15 @@ def armed_library(ctx, paths):
 
 
 def post_ko_landing(ctx, finish, expected):
-    observation = routes.fenced_positions(ctx, entries=(0, 1), cap=8)
+    state = battle_state(ctx, cap=8)
+    if set(state["fighters"]) != {0, 1} or state["scene"]["class"] != "local_vs":
+        raise RuntimeError("Missing complete local Smash fighter response after KO")
+    observation = {"scene": state["scene"], "positions": state["fighters"]}
     actual = []
     for i in (0, 1):
         body = observation["positions"][i]
         if (int(body["kind"]) != finish["fighters"][i]["kind"]
-                or int(body["frame"]) < finish["fighters"][i]["frame"]):
+                or int(body["frame"]) <= finish["fighters"][i]["frame"]):
             raise RuntimeError(f"Seat {i} lacks a fresh position after the KO")
         actual.append((float(body["x"]), float(body["y"])))
     if pose_matches(actual, expected):
@@ -76,7 +79,7 @@ def post_ko_landing(ctx, finish, expected):
     return observation
 
 
-def fight(ctx, first, loser, attack):
+def fight(ctx, first, loser, attack, on_frame):
     """Approach with the left stick and attack by the qualified local binding."""
     end = time.monotonic() + 110
     state = first
@@ -86,6 +89,7 @@ def fight(ctx, first, loser, attack):
         if any(fighters[i]["stock"] == 0 for i in (0, 1)):
             prove_ko(first, state, loser)
             return state
+        on_frame(state)
         if not any(fighters[i]["dead"] for i in (0, 1)):
             if loser == 0:
                 # Give the CPU its opportunity to score; Results must credit the KO.
@@ -105,8 +109,8 @@ def fight(ctx, first, loser, attack):
                     finally:
                         ctx.call("input.stick", {"stick":"left", "x":0, "y":0, "lease_ms":100})
         previous = state["scene"]["frame"]
-        state = routes.wait_native(ctx, lambda s: live(s) and s["scene"]["frame"] > previous,
-                                   cap=5, fresh=("scene","fighters","pos"), every=.08)
+        state = wait_battle(ctx, lambda s: live(s) and s["scene"]["frame"] > previous,
+                                   cap=5, every=.08)
     raise RuntimeError("The bounded pad bout ended without the required one-stock KO")
 
 
@@ -119,9 +123,9 @@ def first_guard(ctx, start, cue, observer):
         end = time.monotonic() + 8
         while time.monotonic() < end and current["fighters"][0]["dead"] == 0:
             frame = current["scene"]["frame"]
-            current = routes.wait_native(ctx, lambda s: live(s) and s["scene"]["frame"] > frame,
+            current = wait_battle(ctx, lambda s: live(s) and s["scene"]["frame"] > frame,
                                          cap=min(4, max(.1, end-time.monotonic())),
-                                         fresh=("scene", "fighters", "pos"), every=.08)
+                                         every=.08)
             if observer is not None:
                 observer(ctx, 1, current, cue)
     finally:
@@ -164,12 +168,26 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
                 if on_pre_start:
                     on_pre_start(ctx, bout, css, cue)
             initial = route.enter(first=bout == 1, on_pre_start=before_plus, on_ready_timeout=on_ready_timeout)
-            quiet = observe(ctx, "tr.menu", {}, previous)
-            require_quiet(quiet.values)
+            quiet = previous
+            samples = []
+
+            def sample_quiet(state):
+                nonlocal quiet
+                quiet = observe(ctx, "tr.menu", {}, quiet)
+                require_quiet(quiet.values)
+                samples.append({"match_frame":state["scene"]["frame"], "clock":quiet.clock,
+                                "fields":{name:quiet.values[name] for name in QUIET}})
+
+            def guard_sample(ctx, bout, state, cue):
+                sample_quiet(state)
+                if on_guard_sample:
+                    on_guard_sample(ctx, bout, state, cue)
+
+            sample_quiet(initial)
             if on_match_start:
                 on_match_start(ctx, bout, initial, cue)
             if bout == 1:
-                first_guard(ctx, initial, cue, on_guard_sample)
+                first_guard(ctx, initial, cue, guard_sample)
             for segment in ("record-popup", "record-cpu"):
                 ctx.play(segment, among=("record-popup", "record-cpu"))
                 quiet = observe(ctx, "tr.menu", {}, quiet)
@@ -177,8 +195,9 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
             routes.play(ctx, "tr-load")
             quiet = observe(ctx, "tr.menu", {}, quiet)
             require_quiet(quiet.values)
-            finish = fight(ctx, initial, loser, routes.gameplay_button(ctx, "attack"))
+            finish = fight(ctx, initial, loser, routes.gameplay_button(ctx, "attack"), sample_quiet)
             position = post_ko_landing(ctx, finish, landing)
+            sample_quiet(finish)
             cue("p1-lost-stock" if loser == 0 else "cpu-lost-stock", still=True)
         with take(ctx, f"ordinary-smash-results-{bout}", 415) as cue:
             route.cue = cue
@@ -197,7 +216,7 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
                 window = {"before": start_count, "after": end_count}
                 start_count = end_count
             notes.append({"bout": bout, "start": initial, "finish": finish, "post_ko_positions": position, "results": result,
-                          "quiet": previous.values, "boot": previous.clock[0], "release_load_window": window})
+                          "quiet": previous.values, "match_samples": samples, "boot": previous.clock[0], "release_load_window": window})
     with take(ctx, "ordinary-smash-restore", 415) as cue:
         route.cue = cue
         restored = route.restore()
