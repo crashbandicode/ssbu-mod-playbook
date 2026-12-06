@@ -235,11 +235,7 @@
       ],
       "steps": [
         {
-          "run": "session_fixture.py:leave",
-          "check": true
-        },
-        {
-          "run": "offline_session.py:run",
+          "run": "reviewed_offline.py:run",
           "check": true
         },
         {
