@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 
 
 def diagnostic_symbols(nro, elf, expected_hash):
@@ -86,6 +87,12 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
         raise ValueError("Hardware requires the sw instance and shared assertions")
     src = packet.resolve() if packet is not None else Path(__file__).resolve().parent
     plan = json.loads((src/"rows.json").read_bytes())
+    if hardware:
+        runner_dir = str(Path(__file__).resolve().parents[3])
+        if runner_dir not in sys.path:
+            sys.path.insert(0, runner_dir)
+        from parity_admission import require_switch_target
+        require_switch_target(plan)
     optional = {row["id"] for row in plan["rows"] if row.get("variant_of")}
     requested = set(variants)
     if unknown := requested - optional:

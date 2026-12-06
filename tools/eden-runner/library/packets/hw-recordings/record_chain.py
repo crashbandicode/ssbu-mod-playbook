@@ -9,7 +9,7 @@ import routes
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
 from hw_recordings import file_bytes, index, menu, pair, save, take, training
-from record_file import active_row, close_file, enter_macro, focus_macro, macros
+from record_file import active_row, enter_macro, focus_macro, macros
 from record_drills import new_name
 from record_playback import displaced, loop, same_f32
 from recording_library import at, keyboard_cursor, section, type_name
@@ -17,16 +17,15 @@ from recording_library import at, keyboard_cursor, section, type_name
 
 def active(ctx, identifier, target_role="player"):
     lib = macros(ctx)
-    _, role = focus_macro(ctx, identifier, target_role, lib)
-    file_menu = enter_macro(ctx)
-    action = at(ctx, "recording/file", active_row(int(file_menu["list.count"]), lib[identifier].get("kind") == "chain"))
-    if action["list.value"] != "Off" and not action["list.value"].startswith("On"):
-        raise RuntimeError(f"Expected Set active value, saw {action['list.value']}")
-    if index(ctx)["active"][target_role] != identifier:
-        ctx.press("right", 88)
-    if index(ctx)["active"][target_role] != identifier:
-        raise RuntimeError(f"Native file action did not select {identifier}")
-    close_file(ctx, role)
+    with focus_macro(ctx, identifier, target_role, lib):
+        file_menu = enter_macro(ctx)
+        action = at(ctx, "recording/file", active_row(int(file_menu["list.count"]), lib[identifier].get("kind") == "chain"))
+        if action["list.value"] != "Off" and not action["list.value"].startswith("On"):
+            raise RuntimeError(f"Expected Set active value, saw {action['list.value']}")
+        if index(ctx)["active"][target_role] != identifier:
+            ctx.press("right", 88)
+        if index(ctx)["active"][target_role] != identifier:
+            raise RuntimeError(f"Native file action did not select {identifier}")
 
 
 def toggle(ctx, page, label, key, enabled):

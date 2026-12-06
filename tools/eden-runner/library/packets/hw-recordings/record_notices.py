@@ -11,7 +11,7 @@ import recording_batch as batch
 from hw_recordings import file_bytes, index, menu, pair, save, take, training
 from record_playback import displaced, loop, same_f32
 from record_take import output_ids, set_popup_role
-from recording_inputs import contact_setup, option
+from recording_inputs import contact_setup, focus_option, option
 from recording_library import at, section
 
 # TrainingRooms 2bbc02fa, model/rr_runtime.rs and runtime/features/recording_host.rs.
@@ -55,8 +55,10 @@ def first_reminder(ctx):
     key, start = output_ids(ctx, originals)
     macro, track, start_path = f"macros/{key}.json", f"macros/{key}.pos", f"saves/{start}.json"
     # A wholly neutral recording must retain its frames. Restore the operator's crop afterwards.
-    crop = option(ctx, "recording_crop", "Off")
+    crop_state = focus_option(ctx, "recording_crop")
+    crop = crop_state["list.value"].strip(" <>[]")
     try:
+        option(ctx, "recording_crop", "Off", state=crop_state)
         grounded = contact_setup(ctx, ("Pikachu", "Link"))
         original_role = set_popup_role(ctx, "player")
         previous = file_bytes(ctx, "recording-index.json", missing=True)
@@ -67,8 +69,8 @@ def first_reminder(ctx):
         batch.reserve(ctx, "first-reminder", paths, originals)
         with take(ctx, "recording-first-reminder", 65) as cue:
             cue("first-record")
-            ctx.play("record-player")
             try:
+                ctx.play("record-player")
                 shown = menu(ctx, **{"recording.capture.role": "player", "notice.header": "Recording",
                                      "notice.body": REMINDER})
                 cue("reminder-visible", still=True)
@@ -94,21 +96,25 @@ def first_reminder(ctx):
                     or after["active"].get("cpu") != (json.loads(previous) if previous else {}).get("active", {}).get("cpu")):
                 raise RuntimeError("Recording index does not confirm first-use and the isolated player take")
             batch.remember(ctx, "player", key)
-            previous_loop = loop(ctx, "player", 1)
+            previous_loop = after["loop"]["player"]
             try:
+                loop(ctx, "player", 1)
                 cue("repeat-eligible-play")
                 ctx.play("play-player")
-                state = menu(ctx, **{"playback.indicator": "player"})
                 samples = 0
+                saw_player = False
                 end = time.monotonic() + 12  # Existing single-pass observation in record_playback.sample_play.
                 while True:
+                    state = menu(ctx)
                     no_reminder(state)
                     samples += 1
-                    if state["playback.indicator"] == "":
+                    saw_player |= state["playback.indicator"] == "player"
+                    if saw_player and state["playback.indicator"] == "":
                         break
                     if time.monotonic() >= end:
                         raise RuntimeError("The stationary single playback did not end")
-                    state = menu(ctx)
+                if batch.index_receipt(ctx, "repeat-play")["chord_notice_seen"] is not True:
+                    raise RuntimeError("Repeat playback lost the persisted first-use marker")
                 cue("repeat-complete")
             finally:
                 loop(ctx, "player", previous_loop)
@@ -119,14 +125,15 @@ def first_reminder(ctx):
                     "chord_notice_seen": True, "repeat_samples": samples, "repeat_end": state,
                     "output_sha": {p: hashlib.sha256(created[p]).hexdigest() for p in (macro, track, start_path)}})
     finally:
-        if original_role is not None and original_role != "player":
-            set_popup_role(ctx, original_role)
-        if crop != "Off":
+        try:
+            if original_role is not None and original_role != "player":
+                set_popup_role(ctx, original_role)
+        finally:
             option(ctx, "recording_crop", crop)
 
 
 def save_order(files, hot):
-    first = [key for key in hot if key in files]
+    first = list(dict.fromkeys(key for key in hot if key in files))
     return first + sorted((key for key in files if key not in first), key=lambda key: (files[key], key))
 
 
@@ -141,6 +148,41 @@ def save_names(ctx, *, removed=None):
     return names
 
 
+def open_save(ctx, names, identifier):
+    state = section(ctx, 8, 0)
+    ordered = save_order(names, index(ctx)["hot"]["save"])
+    if int(state["list.count"]) != len(ordered):
+        raise RuntimeError("Native Save States count differs from the verified file inventory")
+    at(ctx, "recording/page/8/0", ordered.index(identifier))
+    ctx.press("a", 88)
+    return menu(ctx, **{"list": "recording/file", "list.count": "5", "list.index": "0"})
+
+
+def bind_open_save(ctx, identifier):
+    # On this release the open file exposes its binding, but no filename.
+    # Right is idempotent and leaves this same file open. Its persisted ID identifies the target.
+    ctx.press("right", 88)
+    menu(ctx, **{"list": "recording/file", "list.index": "0", "list.value": "On"})
+    if index(ctx).get("bound_save") != identifier:
+        raise RuntimeError("The open file does not bind the intended save: " + identifier)
+
+
+def restore_binding(ctx, names, original):
+    current = index(ctx).get("bound_save")
+    if current == original:
+        return
+    routes.tr_close(ctx)
+    open_save(ctx, names, original or current)
+    if original:
+        bind_open_save(ctx, original)
+    else:
+        ctx.press("left", 88)
+        menu(ctx, **{"list": "recording/file", "list.index": "0", "list.value": "Off"})
+        if index(ctx).get("bound_save") is not None:
+            raise RuntimeError("Original unbound save selection did not return")
+    routes.tr_close(ctx)
+
+
 def missing_start(ctx):
     training(ctx)
     key = batch.load(ctx)["roles"]["player"]
@@ -153,27 +195,41 @@ def missing_start(ctx):
     original = owned_bytes(ctx, start_path)
     saved = json.loads(original)
     # Retain the native bytes before intentional Delete even if this row subsequently fails.
-    (Path(ctx.row_dir) / "deleted-start-save.json").write_bytes(original)
+    archive = Path(ctx.row_dir) / "deleted-start-save.json"
+    archive.write_bytes(original)
+    if archive.read_bytes() != original:
+        raise RuntimeError("The retained start save differs before native deletion")
     names = save_names(ctx)
-    previous_loop = loop(ctx, "player", 1)
+    receipts = batch.load(ctx)["files"]
+    for name in (path, start_path):
+        entry = receipts.get(name, {})
+        if (entry.get("row"), entry.get("state"), entry.get("preclose_sha")) != (
+                "first-reminder", "created", batch.shared_owners(ctx).get(name)):
+            raise RuntimeError("Expected the first-reminder recording and linked start: " + name)
+    binding = index(ctx).get("bound_save")
+    if binding == start:
+        raise RuntimeError("The start save is actively bound and cannot be restored after deletion")
+    previous_loop = index(ctx)["loop"]["player"]
     try:
+        loop(ctx, "player", 1)
         with take(ctx, "recording-missing-start", 65) as cue:
-            state = section(ctx, 8, 0)
-            ordered = save_order(names, index(ctx)["hot"]["save"])
-            if int(state["list.count"]) != len(ordered):
-                raise RuntimeError("Native Save States count differs from the verified file inventory")
-            at(ctx, "recording/page/8/0", ordered.index(start))
-            ctx.press("a", 88)
-            menu(ctx, **{"list": "recording/file", "list.count": "5"})
+            open_save(ctx, names, start)
+            bind_open_save(ctx, start)
             at(ctx, "recording/file", 4)
-            owned_bytes(ctx, start_path)
+            if owned_bytes(ctx, start_path) != original:
+                raise RuntimeError("Owned start changed after archival")
+            # Store::delete also removes this sidecar. It must be absent before Delete.
+            if start_path + ".bak" in batch.originals(ctx) or file_bytes(ctx, start_path + ".bak", missing=True) is not None:
+                raise RuntimeError("Start save has a backup outside the planned deletion")
             cue("delete-owned-start")
             ctx.press("a", 88)
             routes.tr_close(ctx)
             if file_bytes(ctx, start_path, missing=True) is not None or owned_bytes(ctx, path) != recording:
                 raise RuntimeError("Native Delete did not remove the linked start save while preserving the macro")
+            batch.removed(ctx, "recording-missing-start", start_path, hashlib.sha256(original).hexdigest())
+            del names[start]
             remaining = save_names(ctx, removed=start_path)
-            if remaining != {k: v for k, v in names.items() if k != start}:
+            if remaining != names:
                 raise RuntimeError("A different save changed during native deletion")
             # The pre-existing owned-file hash remains in custody history. At Down, the full
             # inventory must match its original absence; the retained bytes attest the live removal.
@@ -193,6 +249,8 @@ def missing_start(ctx):
         return save(ctx, "missing-start-proof", {"id": key, "saved_start": saved["player"],
                     "before": before, "active": active, "ended": ended, "notice": shown})
     finally:
-        if menu(ctx)["open"] == "1":
+        try:
             routes.tr_close(ctx)
-        loop(ctx, "player", previous_loop)
+            restore_binding(ctx, names, binding)
+        finally:
+            loop(ctx, "player", previous_loop)

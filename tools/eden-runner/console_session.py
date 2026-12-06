@@ -46,6 +46,7 @@ def completed_add(journal, pins):
 def prepare(config_path, out):
     """Bind checked-in packets using local source pins. This opens no rig clients."""
     config = load(config_path)
+    parity_admission.require_switch_session_targets(config, config_path.resolve().parent)
     def path(value):
         return str((config_path.resolve().parent / value).resolve())
     rig = config["rig"]
@@ -210,6 +211,7 @@ EDEN_JOIN_BRIDGE = ("5b2d254ad491c1bcc2a1f906c0d69661b77671e816c3d82b650bf08380f
 def validate(config, *, dry_run=False, session_out=None):
     if config.get("schema") != 1 or not config.get("packets"):
         raise ValueError("session needs schema 1 and a packet order")
+    parity_admission.require_switch_session_targets(config, Path(session_out or "."))
     rig = config["rig"]
     from console_rig import validate_platform
     from console_navigation import dbi_mode, validate_profile
@@ -812,6 +814,8 @@ def eden_phase(mode, run):
     """Reopen a prepared Switch run. Read-only phases never construct a rig."""
     out = Path(run).resolve()
     config = load(out / "session.json")
+    if mode in ("down", "pace"):
+        parity_admission.require_switch_session_targets(config, out)
     if mode == "pace":
         for packet in config["packets"]:
             folder = packet_directory(config, out, packet) / "out"
@@ -857,6 +861,7 @@ def main(argv=None):
     if args.mode in ("restore-from-baseline", "report"):
         out = args.session.resolve()
         config = load(out / "session.json")
+        parity_admission.require_switch_session_targets(config, out)
     else:
         if not args.out:
             cli.error("specify a fresh --out on host storage")

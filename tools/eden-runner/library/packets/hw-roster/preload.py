@@ -61,18 +61,20 @@ def loading_choice(ctx, key, selected):
     if menu[key].index(1) == selected:
         return
     header, collapsed = focus_loading(ctx, key)
-    choices = [label.casefold() for label in CHOICES[key]]
-    current = roster.menu(ctx, row_id=key)
-    index = choices.index(current["list.value"].strip(" <>[]").casefold())
-    while index != selected:
-        step = 1 if index < selected else -1
-        ack = int(current["ack"]) + 1
-        roster.touch(ctx, "right" if step == 1 else "left")
-        current = roster.menu(ctx, row_id=key, ack=ack, **{"ack.result": "handled"})
-        index += step
-        if current["list.value"].strip(" <>[]").casefold() != choices[index]:
-            raise RuntimeError(f"{key} expected {CHOICES[key][index]} on the way to {target}, got {current['list.value']}")
-    close_loading(ctx, header, collapsed)
+    try:
+        choices = [label.casefold() for label in CHOICES[key]]
+        current = roster.menu(ctx, row_id=key)
+        index = choices.index(current["list.value"].strip(" <>[]").casefold())
+        while index != selected:
+            step = 1 if index < selected else -1
+            ack = int(current["ack"]) + 1
+            roster.touch(ctx, "right" if step == 1 else "left")
+            current = roster.menu(ctx, row_id=key, ack=ack, **{"ack.result": "handled"})
+            index += step
+            if current["list.value"].strip(" <>[]").casefold() != choices[index]:
+                raise RuntimeError(f"{key} expected {CHOICES[key][index]} on the way to {target}, got {current['list.value']}")
+    finally:
+        close_loading(ctx, header, collapsed)
     setting = json.loads(roster.settings(ctx))["menu"][key]
     if setting.count(1) != 1 or setting.index(1) != selected:
         raise RuntimeError(f"{key} readback differs: {setting}")
@@ -276,10 +278,13 @@ def capacity_help(ctx):
                 result["focus"] = focused
                 cue("PT / Aegis groups selected under the limited capacity")
                 time.sleep(1)
-                roster.touch(ctx, "b")
-                roster.menu(ctx, row="Swap groups")
             finally:
-                close_loading(ctx, header, collapsed)
+                try:
+                    if roster.menu(ctx).get("list") == "swap_groups":
+                        roster.touch(ctx, "b")
+                        roster.menu(ctx, row="Swap groups")
+                finally:
+                    close_loading(ctx, header, collapsed)
         finally:
             routes.tr_close(ctx)
             loading_choice(ctx, "cycle_preload_ready_fighters", original)

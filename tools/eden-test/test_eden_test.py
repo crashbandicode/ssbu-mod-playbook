@@ -297,6 +297,25 @@ class TargetNroTests(unittest.TestCase):
             self.assertEqual(eden_test.check_run(run, skip_setup_plan=True), [])
 
 
+    def test_release_target_uses_the_staged_file_without_a_source_checkout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            rows = run / 'rows'
+            rows.mkdir()
+            plugin = run / 'download'
+            plugin.write_bytes(b'published binary')
+            digest = eden_test.sha256(plugin)
+            target = {'kind': 'external-release', 'name': 'Example', 'version': 'v1',
+                      'source': 'https://example.org/releases/v1', 'files': {'example.nro': digest}}
+            (rows / 'rows.json').write_text(json.dumps({'target': target, 'rows': []}))
+            pin = {'name': 'example.nro', 'path': str(plugin), 'sha256': digest}
+            (run / 'config.json').write_text(json.dumps({'instances': [{'key': 'a', 'plugins': [pin]}]}))
+            self.assertEqual(eden_test._go_targets(rows), [])
+            self.assertEqual(eden_test.check_run(run, skip_setup_plan=True), [])
+            plugin.write_bytes(b'changed')
+            self.assertTrue(any('example.nro' in error for error in eden_test.check_run(run, skip_setup_plan=True)))
+
+
 class TargetStageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -5121,6 +5140,14 @@ class ReportTests(unittest.TestCase):
 
     def rows_of(self, text):
         return {line.split('|')[1].strip(): line for line in text.splitlines() if line.startswith('| r')}
+
+    def test_report_identifies_a_digest_pinned_release(self):
+        path = self.run / 'rows' / 'rows.json'
+        plan = json.loads(path.read_text())
+        plan['target'] = {'kind': 'external-release', 'name': 'Example', 'version': 'v1',
+                          'source': 'https://example.org/releases/v1', 'files': {'libx.nro': self.pin}}
+        path.write_text(json.dumps(plan))
+        self.assertIn('external release, pinned by digest: Example v1', eden_test.report_md(self.run))
 
     def test_each_row_is_pass_fail_or_not_run_with_reason_and_proof(self):
         text = eden_test.report_md(self.run)

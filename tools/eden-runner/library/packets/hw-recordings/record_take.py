@@ -15,12 +15,13 @@ from recording_inputs import contact_setup, controls, option
 
 
 def output_ids(ctx, originals):
-    known = set(originals) | set(batch.load(ctx)["files"])
+    owners = batch.shared_owners(ctx)
+    known = set(originals) | set(owners) | set(batch.load(ctx)["files"])
     names = set()
     for name in sorted(known):
         if name.startswith("macros/") and name.endswith(".json"):
             raw = file_bytes(ctx, name)
-            wanted = originals.get(name) or batch.shared_owners(ctx)[name]
+            wanted = originals.get(name) or owners[name]
             if hashlib.sha256(raw).hexdigest() != wanted:
                 raise RuntimeError(f"Recording differs from admitted inventory: {name}")
             names.add(json.loads(raw)["name"])
@@ -41,10 +42,21 @@ def output_ids(ctx, originals):
 def set_popup_role(ctx, role):
     ctx.play("record-popup")
     opened = menu(ctx, **{"recording.popup.open": "1"})
-    set_role(ctx, role)
-    ctx.press("b", 100)
-    menu(ctx, **{"recording.popup.open": "0", "recording.popup.role": role})
-    return opened["recording.popup.role"]
+    original = opened["recording.popup.role"]
+    try:
+        set_role(ctx, role)
+        ctx.press("b", 100)
+        menu(ctx, **{"recording.popup.open": "0", "recording.popup.role": role})
+    except Exception:
+        if menu(ctx)["recording.popup.open"] == "0":
+            ctx.play("record-popup")
+        try:
+            set_role(ctx, original)
+        finally:
+            ctx.press("b", 100)
+            menu(ctx, **{"recording.popup.open": "0", "recording.popup.role": original})
+        raise
+    return original
 
 
 def record(ctx, role):
@@ -69,8 +81,8 @@ def record(ctx, role):
         with take(ctx, label, 65) as cue:
             cue("start-position")
             batch.reserve(ctx, label, paths, originals)
-            ctx.play("record-" + role, among=("record-player","record-cpu"))
             try:
+                ctx.play("record-" + role, among=("record-player","record-cpu"))
                 capture = read(ctx, "tr.menu", {"recording.capture.role": role}, cap=2)
                 if role == "player":
                     ctx.stick(.6, 0, ms=135)

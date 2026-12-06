@@ -1,4 +1,5 @@
 """Recording page controls and the active role persisted by the game."""
+from contextlib import contextmanager
 import hashlib
 import json
 import sys
@@ -30,6 +31,7 @@ def active_row(count, is_chain):
     return count - (5 if is_chain else 7)
 
 
+@contextmanager
 def focus_macro(ctx, identifier, role="player", library=None):
     if library is None:
         library = macros(ctx)
@@ -38,10 +40,13 @@ def focus_macro(ctx, identifier, role="player", library=None):
                   key=lambda key: (library[key]["name"], key))
     state = section(ctx, 8, 1)
     original_role = state["recording.page.role"]
-    if original_role != role:
-        ctx.press("zr", 100)
-        menu(ctx, **{"recording.page.role": role})
-    return at(ctx, "recording/page/8/1", 1 + (hot + rest).index(identifier)), original_role
+    try:
+        if original_role != role:
+            ctx.press("zr", 100)
+            menu(ctx, **{"recording.page.role": role})
+        yield at(ctx, "recording/page/8/1", 1 + (hot + rest).index(identifier))
+    finally:
+        close_file(ctx, original_role)
 
 
 def enter_macro(ctx):
@@ -50,12 +55,17 @@ def enter_macro(ctx):
 
 
 def close_file(ctx, original_role):
-    ctx.press("b", 88)
-    state = menu(ctx, **{"list": "recording/page/8/1"})
-    if state["recording.page.role"] != original_role:
-        ctx.press("zr", 100)
-        menu(ctx, **{"recording.page.role": original_role})
-    routes.tr_close(ctx)
+    try:
+        state = menu(ctx)
+        if state["list"] == "recording/file":
+            ctx.press("b", 88)
+            state = menu(ctx, **{"list": "recording/page/8/1"})
+        if state["recording.page.role"] != original_role:
+            section(ctx, 8, 1)
+            ctx.press("zr", 100)
+            menu(ctx, **{"recording.page.role": original_role})
+    finally:
+        routes.tr_close(ctx)
 
 
 def wait_active(ctx, expected):
@@ -69,9 +79,27 @@ def wait_active(ctx, expected):
         ctx.check_stop()
 
 
+def restore_active(ctx, original):
+    current = index(ctx)["active"]
+    if current == original:
+        return
+    library = macros(ctx)
+    for role in ("player", "cpu"):
+        if current[role] == original[role]:
+            continue
+        target = original[role] or current[role]
+        with focus_macro(ctx, target, role, library):
+            file_menu = enter_macro(ctx)
+            is_chain = library[target].get("kind") == "chain"
+            control = at(ctx, "recording/file", active_row(int(file_menu["list.count"]), is_chain))
+            if control["list.value"] not in ("Off", "On · Player 1", "On · CPU"):
+                raise RuntimeError(f"Expected the Set active control for {role}")
+            ctx.press("right" if original[role] else "left", 88)
+            current = wait_active(ctx, {**current, role: original[role]})
+
+
 def file_active(ctx):
     training(ctx)
-    role = None
     identifier = batch.load(ctx)["roles"]["player"]
     original = index(ctx)["active"]
     if original["player"] != identifier:
@@ -85,8 +113,6 @@ def file_active(ctx):
     off = {**original, "player": None}
 
     def open_control():
-        nonlocal role
-        _, role = focus_macro(ctx, identifier)
         file_menu = enter_macro(ctx)
         start = at(ctx, "recording/file", 0)
         if start["list.value"] != start_name + " · On":
@@ -101,26 +127,23 @@ def file_active(ctx):
     results = {}
     try:
         with take(ctx, "recording-file-active", 120) as cue:
-            control = open_control()
-            if control["list.value"] != "On · Player 1":
-                raise RuntimeError("The owned recording did not start active for Player 1")
-            change("left", "Off", off)
-            close_file(ctx, role)
-            control = open_control()
-            if control["list.value"] != "Off":
-                raise RuntimeError("Reopening the inactive macro did not show Set active Off")
-            results["reopened"] = wait_active(ctx, off)
-            cue("inactive-file")
-            results["right"] = change("right", "On · Player 1", original)
-            cue("right-assigns-player")
-            results["left"] = change("left", "Off", off)
-            cue("left-clears-player")
-    finally:
-        current = menu(ctx)
-        if current["open"] == "1" and current["list"] == "recording/file":
-            if index(ctx)["active"] != original and current["list.value"] == "Off":
+            with focus_macro(ctx, identifier):
+                if open_control()["list.value"] != "On · Player 1":
+                    raise RuntimeError("The owned recording did not start active for Player 1")
+                change("left", "Off", off)
+            with focus_macro(ctx, identifier):
+                if open_control()["list.value"] != "Off":
+                    raise RuntimeError("Reopening the inactive macro did not show Set active Off")
+                results["reopened"] = wait_active(ctx, off)
+                cue("inactive-file")
+                results["right"] = change("right", "On · Player 1", original)
+                cue("right-assigns-player")
+                results["left"] = change("left", "Off", off)
+                cue("left-clears-player")
                 change("right", "On · Player 1", original)
-            close_file(ctx, role)
+    finally:
+        # Reopen the relevant control even when a failed step closed the menu.
+        restore_active(ctx, original)
     results["restored"] = batch.index_receipt(ctx, "recording-file-active")["active"]
     if results["restored"] != original:
         raise RuntimeError("Leaving the file did not preserve the admitted role assignments")
