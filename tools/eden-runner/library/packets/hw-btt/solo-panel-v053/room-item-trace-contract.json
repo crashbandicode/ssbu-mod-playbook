@@ -1,0 +1,599 @@
+{
+  "schema": 2,
+  "modules": {
+    "main": "21450c647b8c5940ed5b68218ea128fd3c5d597d000000000000000000000000",
+    "libtraining_rooms.nro": "240577c390680d1a9db31fa057f1832314b439bf6185b434146e9d56f47263f1"
+  },
+  "symbol_offsets": {
+    "libtraining_rooms.nro!spawn_switch": "0x276b58",
+    "libtraining_rooms.nro!drop_lot": "0x268e10"
+  },
+  "suppress_points": [
+    "libtraining_rooms.nro+0x276b88",
+    "libtraining_rooms.nro+0x268e40"
+  ],
+  "readbacks": {
+    "manager_state": {
+      "target": "main+0x15d9a60",
+      "capture": "[x19]+0xc",
+      "type": "u32"
+    },
+    "stock_switch": {
+      "target": "main+0x15d9a7c",
+      "capture": "x19+0x30",
+      "type": "u8"
+    },
+    "placement_enable": {
+      "target": "main+0x15d9e88",
+      "capture": "x19+0x31",
+      "type": "u8"
+    },
+    "placement_ready": {
+      "target": "main+0x15d9e90",
+      "capture": "x19+0x32",
+      "type": "u8"
+    },
+    "placement_timer": {
+      "target": "main+0x15d9ec4",
+      "capture": "x19+0x10",
+      "type": "i32"
+    },
+    "placement_flags": {
+      "target": "main+0x15d9ea4",
+      "register": "x10",
+      "bits": 32
+    },
+    "entered_selection": {
+      "target": "main+0x15d9ed0",
+      "capture": "x19+0x10",
+      "type": "i32"
+    },
+    "earlier_timer": {
+      "target": "main+0x15d9a98",
+      "capture": "x19+0xc",
+      "type": "i32"
+    },
+    "single_selector": {
+      "target": "main+0x15d9a7c",
+      "capture": "[x19]+0x20",
+      "type": "i32"
+    },
+    "single_timer": {
+      "target": "main+0x15d9a7c",
+      "capture": "[x19]+0x24",
+      "type": "i32"
+    },
+    "stock_budget": {
+      "target": "main+0x15d9a7c",
+      "capture": "x19+0x18",
+      "type": "i32"
+    },
+    "tr_waiting": {
+      "target": "libtraining_rooms.nro+0x276b80",
+      "register": "x0",
+      "bits": 32
+    },
+    "tr_published_on": {
+      "target": "libtraining_rooms.nro+0x276b80",
+      "register": "x8",
+      "bits": 32
+    },
+    "tr_before_switch": {
+      "target": "libtraining_rooms.nro+0x276b80",
+      "capture": "x19+0x40",
+      "type": "u32"
+    },
+    "tr_switch_store_original": {
+      "target": "libtraining_rooms.nro+0x276b88",
+      "capture": "x19+0x40",
+      "type": "u32"
+    },
+    "tr_drop_store_original": {
+      "target": "libtraining_rooms.nro+0x268e40",
+      "capture": "x19",
+      "type": "u32"
+    },
+    "timer_mode": {
+      "target": "main+0x1549900",
+      "capture": "x0+0x54",
+      "type": "u8"
+    },
+    "timer_enabled": {
+      "target": "main+0x1549900",
+      "capture": "x0+0x5c",
+      "type": "u8"
+    },
+    "timer_elapsed": {
+      "target": "main+0x1549900",
+      "capture": "x0+0x48",
+      "type": "f32"
+    },
+    "timer_threshold": {
+      "target": "main+0x1549900",
+      "capture": "x0+0x4c",
+      "type": "f32"
+    },
+    "timer_caller": {
+      "target": "main+0x1549930",
+      "register": "x30",
+      "bits": 64
+    },
+    "timer_permission": {
+      "target": "main+0x1549978",
+      "register": "x0",
+      "bits": 32
+    },
+    "timer_generator_byte": {
+      "target": "main+0x1549988",
+      "register": "x8",
+      "bits": 32
+    },
+    "timer_mode_word": {
+      "target": "main+0x15499a4",
+      "register": "x8",
+      "bits": 32
+    },
+    "timer_lottery": {
+      "target": "main+0x15499b4",
+      "register": "x0",
+      "bits": 32
+    },
+    "timer_create_kind": {
+      "target": "main+0x15499c8",
+      "register": "x1",
+      "bits": 32
+    },
+    "factory_outcome": {
+      "target": "main+0x15beafc",
+      "register": "x0",
+      "bits": 32
+    },
+    "factory_caller": {
+      "target": "main+0x15beafc",
+      "capture": "sp+0x98",
+      "type": "u64"
+    },
+    "single_lottery": {
+      "target": "main+0x15d9b2c",
+      "register": "x0",
+      "bits": 32
+    },
+    "budget_lottery": {
+      "target": "main+0x15d9bd4",
+      "register": "x0",
+      "bits": 32
+    },
+    "single_create_pointer": {
+      "target": "main+0x15d9bb0",
+      "register": "x0",
+      "bits": 64
+    },
+    "first_create_pointer": {
+      "target": "main+0x15d9c28",
+      "register": "x0",
+      "bits": 64
+    },
+    "budget_create_pointer": {
+      "target": "main+0x15d9d5c",
+      "register": "x0",
+      "bits": 64
+    }
+  },
+  "predicates": [
+    {
+      "name": "stock manager state denies item update",
+      "kind": "eligibility",
+      "signal": "manager_state",
+      "op": "ne",
+      "value": 1,
+      "before": "main+0x15d9a60",
+      "after": "main+0x15d9a70",
+      "producer": "stock item update"
+    },
+    {
+      "name": "stock per-frame switch is disabled",
+      "kind": "eligibility",
+      "signal": "stock_switch",
+      "op": "eq",
+      "value": 0,
+      "before": "main+0x15d9a7c",
+      "after": "main+0x15d9abc",
+      "producer": "stock item update"
+    },
+    {
+      "name": "stock placement enable byte is zero",
+      "kind": "eligibility",
+      "signal": "placement_enable",
+      "op": "eq",
+      "value": 0,
+      "before": "main+0x15d9e88",
+      "after": "main+0x15d9e90",
+      "producer": "ordinary placement"
+    },
+    {
+      "name": "stock placement ready byte is zero",
+      "kind": "eligibility",
+      "signal": "placement_ready",
+      "op": "eq",
+      "value": 0,
+      "before": "main+0x15d9e90",
+      "after": "main+0x15d9e98",
+      "producer": "ordinary placement"
+    },
+    {
+      "name": "stock placement mode flags deny decrement",
+      "kind": "eligibility",
+      "signal": "placement_flags",
+      "op": "mask-zero",
+      "value": 193,
+      "before": "main+0x15d9e98",
+      "after": "main+0x15d9ec4",
+      "producer": "ordinary placement"
+    },
+    {
+      "name": "stock timed generator permission declined",
+      "kind": "eligibility",
+      "signal": "timer_permission",
+      "op": "mask-zero",
+      "value": 1,
+      "producer": "timed generator",
+      "before": "main+0x1549978"
+    },
+    {
+      "name": "stock timed generator disabled by room byte",
+      "kind": "eligibility",
+      "signal": "timer_generator_byte",
+      "op": "eq",
+      "value": 0,
+      "producer": "timed generator",
+      "before": "main+0x1549988"
+    },
+    {
+      "name": "stock timed generator rejected room mode",
+      "kind": "eligibility",
+      "signal": "timer_mode_word",
+      "op": "ne",
+      "value": 2,
+      "producer": "timed generator",
+      "before": "main+0x15499a4"
+    },
+    {
+      "name": "stock timed lottery declined",
+      "kind": "lottery",
+      "signal": "timer_lottery",
+      "op": "mask-zero",
+      "value": 1,
+      "producer": "timed generator",
+      "before": "main+0x15499b4"
+    },
+    {
+      "name": "stock one-shot lottery declined",
+      "kind": "lottery",
+      "signal": "single_lottery",
+      "op": "mask-zero",
+      "value": 1,
+      "producer": "one-shot generator",
+      "before": "main+0x15d9b2c"
+    },
+    {
+      "name": "stock budget lottery declined",
+      "kind": "lottery",
+      "signal": "budget_lottery",
+      "op": "mask-zero",
+      "value": 1,
+      "producer": "budget generator",
+      "before": "main+0x15d9bd4"
+    },
+    {
+      "name": "stock one-shot creation returned null",
+      "kind": "creation",
+      "signal": "single_create_pointer",
+      "op": "eq",
+      "value": 0,
+      "producer": "one-shot generator",
+      "before": "main+0x15d9bb0"
+    },
+    {
+      "name": "stock first budget creation returned null",
+      "kind": "creation",
+      "signal": "first_create_pointer",
+      "op": "eq",
+      "value": 0,
+      "producer": "first budget generator",
+      "before": "main+0x15d9c28"
+    },
+    {
+      "name": "stock later budget creation returned null",
+      "kind": "creation",
+      "signal": "budget_create_pointer",
+      "op": "eq",
+      "value": 0,
+      "producer": "later budget generator",
+      "before": "main+0x15d9d5c"
+    },
+    {
+      "name": "TrainingRooms zeroed the eligible switch register",
+      "kind": "trainingrooms",
+      "signal": "tr_switch_store_original",
+      "op": "ne",
+      "value": 0,
+      "before": "libtraining_rooms.nro+0x276b88",
+      "producer": "TrainingRooms spawner switch"
+    },
+    {
+      "name": "TrainingRooms zeroed a winning lottery register",
+      "kind": "trainingrooms",
+      "signal": "tr_drop_store_original",
+      "op": "mask-set",
+      "value": 1,
+      "before": "libtraining_rooms.nro+0x268e40",
+      "producer": "TrainingRooms timed lottery"
+    }
+  ],
+  "removal_id": {
+    "target": "main+0x2144720",
+    "register": "x1",
+    "bits": 32
+  },
+  "creation_checks": [
+    {
+      "signal": "single_create_pointer",
+      "op": "ne",
+      "value": 0,
+      "producer": "one-shot generator"
+    },
+    {
+      "signal": "first_create_pointer",
+      "op": "ne",
+      "value": 0,
+      "producer": "first budget generator"
+    },
+    {
+      "signal": "budget_create_pointer",
+      "op": "ne",
+      "value": 0,
+      "producer": "later budget generator"
+    },
+    {
+      "signal": "timer_create_kind",
+      "op": "ne",
+      "value": 0,
+      "producer": "timed generator"
+    }
+  ],
+  "points": [
+    {
+      "target": "main+0x15d99b0",
+      "mode": "counters"
+    },
+    {
+      "target": "libtraining_rooms.nro!spawn_switch",
+      "mode": "counters"
+    },
+    {
+      "target": "libtraining_rooms.nro+0x276b88",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9e88",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9ec4",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9ed0",
+      "registers": [
+        "x19",
+        "x30"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x10",
+          "type": "i32"
+        }
+      ]
+    },
+    {
+      "target": "main+0x15d9b2c",
+      "registers": [
+        "x0",
+        "x19"
+      ]
+    },
+    {
+      "target": "main+0x15d9bb0",
+      "registers": [
+        "x0",
+        "x19"
+      ]
+    },
+    {
+      "target": "main+0x15d9bd4",
+      "registers": [
+        "x0",
+        "x19"
+      ]
+    },
+    {
+      "target": "main+0x15d9c28",
+      "registers": [
+        "x0",
+        "x19"
+      ]
+    },
+    {
+      "target": "main+0x15d9d5c",
+      "registers": [
+        "x0",
+        "x19"
+      ]
+    },
+    {
+      "target": "main+0x1549930",
+      "registers": [
+        "x0",
+        "x30"
+      ]
+    },
+    {
+      "target": "main+0x1549978",
+      "registers": [
+        "x0",
+        "x20"
+      ]
+    },
+    {
+      "target": "main+0x1549988",
+      "registers": [
+        "x8",
+        "x20"
+      ]
+    },
+    {
+      "target": "main+0x15499a4",
+      "registers": [
+        "x8",
+        "x9"
+      ]
+    },
+    {
+      "target": "main+0x15499b4",
+      "registers": [
+        "x0",
+        "x19",
+        "x20"
+      ]
+    },
+    {
+      "target": "libtraining_rooms.nro!drop_lot",
+      "registers": [
+        "x0",
+        "x30"
+      ],
+      "captures": [
+        {
+          "expression": "x0",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "target": "libtraining_rooms.nro+0x268e40",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15499c8",
+      "registers": [
+        "x0",
+        "x1",
+        "x2",
+        "x19"
+      ]
+    },
+    {
+      "target": "main+0x15beafc",
+      "registers": [
+        "x0",
+        "x30"
+      ],
+      "captures": [
+        {
+          "expression": "sp+0x98",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "target": "main+0x1549a88",
+      "registers": [
+        "x19"
+      ],
+      "captures": [
+        {
+          "expression": "x19+0x4c",
+          "type": "f32"
+        },
+        {
+          "expression": "x19+0x54",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "target": "main+0x2144720",
+      "registers": [
+        "x0",
+        "x1",
+        "x30"
+      ]
+    },
+    {
+      "target": "main+0x15d9a60",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9a70",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9a7c",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9a98",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9abc",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9e90",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9e98",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x1549920",
+      "registers": [
+        "x0",
+        "x8",
+        "x30"
+      ],
+      "captures": [
+        {
+          "expression": "x0+0x48",
+          "type": "f32"
+        },
+        {
+          "expression": "x0+0x4c",
+          "type": "f32"
+        },
+        {
+          "expression": "x0+0x54",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "target": "main+0x15da594",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9b00",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x15d9bb8",
+      "mode": "counters"
+    },
+    {
+      "target": "main+0x1549900",
+      "mode": "counters"
+    }
+  ]
+}

@@ -32,6 +32,19 @@ spec.loader.exec_module(packet)
 
 
 class BttPacket(unittest.TestCase):
+    def test_panel_preset_checks_registered_inputs_before_creating_output(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "packet"
+            for override in ({"pins": SOURCE / "card-pins.json"}, {"commit": packet.SOURCE},
+                             {"hardware": True}, {"cold": "set"}, {"solo": "first"}):
+                with self.subTest(override=override), self.assertRaisesRegex(ValueError, "registered release"):
+                    packet.materialize(out, "offline", Path(tmp), solo_panel_fixture=True,
+                                       room_port=50000, **override)
+                self.assertFalse(out.exists())
+            for filename, digest in packet.PANEL_FILES.items():
+                data = (SOURCE / "solo-panel-v053" / filename).read_bytes()
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+
     def test_first_idle_sample_requires_the_boot_of_the_witnessed_room(self):
         owner = {"boot": "first", "room": "host-room"}
         scene = {"identity": owner}
