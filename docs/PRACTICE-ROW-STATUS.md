@@ -1,6 +1,6 @@
 # Practice and roster row status
 
-The original 67 rows include setup and restore. The v0.5.2 additions have their own table below. Results are from TrainingRooms `22126d5dd` except for the combined Eggs reset, verified on v0.5.2 (`8023a6f1`). Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 39 graded passes. Four rows require a console, four hit known product defects and two remain unrepaired. All 67 await the shared Switch session.
+The original 67 rows include setup and restore. The v0.5.2 and v0.5.3 rechecks have separate tables below. Results are from TrainingRooms `22126d5dd` except for the combined Eggs reset, verified on v0.5.2 (`8023a6f1`). Use the row IDs with the packet names below. **PASS (machine)** means the runner can decide the row from its checks. **PASS (graded)** means a reader confirmed the remaining claim in the recording. Eden has 18 machine passes and 39 graded passes. Four rows require a console, four hit known product defects and two remain unrepaired. All 67 await the shared Switch session.
 
 ### Record a visual verdict
 
@@ -14,7 +14,7 @@ python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACK
 
 ## TrainingRooms v0.5.3
 
-The four shared rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). The grades below belong to those flights. The revised checks await their first live run.
+The four timing and tether rows below ran on Eden with the v0.5.3 release file (`a0ce2f68`). The grades below belong to those flights. The revised checks await their first live run.
 
 | Feature and row | Eden | Switch | Attempt, wall time, captured FPS, encoder drops | Observation |
 | --- | --- | --- | --- | --- |
@@ -22,6 +22,32 @@ The four shared rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). The 
 | 94 · `fast-fall-delay-frames` | PASS | Not yet run | First 368.01 s, 51.12 FPS, 12 drops. Confirmation 349.51 s, 52.72 FPS, 0 drops. | Link flashed and dived later after the apex at 10 than at 0. At x1 the apex and flash were 51.59/51.69 s and 108.06/108.29 s. At quarter speed they were 156.24/156.69 s and 200.64–200.67/201.67 s. Guest pace varied from 47.98 to 55.01 FPS at the cues. |
 | 97 · `dodge-staling-reset` | Not repaired after two rounds | Not yet run | First 155.62 s, 50.16 FPS. Repair 147.28 s, 57.83 FPS. Confirmation 150.58 s, 49.98 FPS. Zero encoder drops. | Every Off sample showed Spot Dodge (73 in the repair, 72 in confirmation). No transition was available to time. The On comparison and return to the native reset positions remain unverified. The final Off cue reported 42.98 guest FPS. |
 | 103 · `samus-tether-lifetime` | Not repaired after two rounds | Not yet run | First 195.24 s, 59.45 FPS. Repair 188.55 s, 59.78 FPS. Confirmation 145.66 s, 53.27 FPS. Zero encoder drops. | The earlier film showed the displayed tether disappearing between two captured images. In confirmation the row could not verify the mash trigger setting after closing the menu. It recorded no grab or pull, so removal on the first advanced game pose is unverified. No game-speed cue preceded the setup failure. |
+
+### CPU behaviour on v0.5.3
+
+The seven `hw-cpu-vis` rows ran on Ally on 2026-12-06 with published TrainingRooms v0.5.3 (`a0ce2f68`), published Windows Eden (`c651c88f`) and Bridge `45d142da` (NRO SHA-256 `82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b`). The run used the full lineup of 21 plugins and 599 assets. All seven first attempts cleared the native gates, the independent reader graded six original MP4s and the runner decided Throw. Every recording reported zero encoder drops. The run restored its baseline when it stopped.
+
+| Row | Eden | Switch | Wall time and captured FPS | Observation |
+| --- | --- | --- | --- | --- |
+| `cpu-hitstun-followup` | PASS (graded) | Not yet run | 116.40 s, 59.02 FPS | Pikachu's jab lands at 45.793 s. Link leaves the platform at 45.918 s and extends his leg in Neutral Air at 46.043 s. The native events occur in that order at normal speed. |
+| `cpu-always-dodge` | PASS (graded) | Not yet run | 84.11 s, 59.97 FPS | Link spot dodges in place at 23.537 s, stands upright at 23.912 s and spot dodges again at 24.162 s. Both fighters stay at 0%. The native sample spans 439 frames. |
+| `cpu-close-jump` | PASS (graded) | Not yet run | 78.67 s, 59.98 FPS | Link idles on the far platform at 22.128 s. Pikachu approaches without attacking at 25.606 s. Link jumps separately above the right platform at 26.326 s. Both fighters stay at 0%. |
+| `cpu-sdi` | PASS (graded) | Not yet run | 112.60 s, 60.00 FPS | After ten jab inputs in each arm, the High Out arm gains 15.39 units of separation versus 10.00 with No SDI. Initial gaps were 11.27 and 11.77 units, respectively, and first contact dealt 1.764% in both. The recording shows contact in both arms, with final HUD damage of 4.0% and 8.1%, respectively. The grade covers the observed gap after the input series. |
+| `cpu-throw` | PASS (machine) | Not yet run | 186.94 s, 59.91 FPS | The native catch-to-back-throw interval is 57 frames, within the required 54–72. The film shows the jab, hold and backward launch. The registered still shows the later KO burst. |
+| `cpu-falling-aerial` | PASS (graded) | Not yet run | 134.17 s, 59.99 FPS | Both jabs deal 1.7%. Link performs Neutral Air on the rise at 37.903 s. With Falling enabled he reaches the apex upright at 59.715 s and extends his leg on descent at 59.965 s. Native attack onset moves from 25 frames before the apex to five after. |
+| `cpu-in-drift` | PASS (graded) | Not yet run | 143.37 s, 59.99 FPS | After matched 1.7% jabs, Link's control Forward Air stays to Pikachu's right at 38.700–39.200 s. With In enabled he crosses to Pikachu's left by 63.919 s. The native lateral displacement is 0.00 units in control and 15.03 toward Pikachu with In. |
+
+The SHA-256 of the exact materialized `rows.json` was `93a1e247171b9b4a38c2ef5d438cbe69a22535d4eb69f78a6ba1a3fdf2b6f9f1`. The row receipt identifies the recorded grade or the machine verdict.
+
+| Row | Original MP4 SHA-256 | Final row receipt SHA-256 |
+| --- | --- | --- |
+| `cpu-hitstun-followup` | `8ca59cb4ba40eeeb566dc096084f04997f14debc43c405ac4a0b2792695e13d7` | `e4eac4f81f59503a03eb3f64eb7978adb090c84f0d4bfa62b84ffa375f26003a` |
+| `cpu-always-dodge` | `8d52d236a6322964628a9f1958da2a87874afee38871c6ce5d93e1dd6f6021e6` | `e38fcd394066625597694a832a0f65b2fc8701a2096c44209b4f2d8b71e3859a` |
+| `cpu-close-jump` | `26e6774cc43893a19781eb75b789702b71447c3c3fe112a3e2644310fae5d5f2` | `8f0d10123d781376525924504b25de02603ab125c1a53511c51cda3ebec7a8be` |
+| `cpu-sdi` | `a5ea9f683a19a33483fe2be7a89a09a63a349204d1c0b469ee55a3ae8845b9af` | `01398bd3784834b2eb7d3511593a4fcdacbda667a716838984e920c594ad8998` |
+| `cpu-throw` | `aaf4f4336de0ebfb01aac0d70f741b3dda46571fe7b9d56870c75dae98f36e26` | `79b8806e4e664bb7c16c8dc3347c8851c051f5257a52ed59786b14d02fbbf1dc` |
+| `cpu-falling-aerial` | `0b285ed319400af51a5e17d0a40fce99fde3573d873e8434c338197e06e72101` | `48676c2f4253e6ddbaf6a2199d5e26b833d12addcc9e4770b4fea2beb0cd3539` |
+| `cpu-in-drift` | `92143de7d102ffbb365fea16a92bcc69b697c0fa4b232a10696042770357520b` | `b889f928a387b4333afd40729fa8bdfb49ca5d67631feeb2fd6d706529b09812` |
 
 ## TrainingRooms v0.5.2
 
