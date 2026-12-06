@@ -1,5 +1,5 @@
 """Exercise first-boot index custody and fresh row entry without sending pad input."""
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import hashlib
 import importlib
 import json
@@ -53,17 +53,21 @@ def write(path, doc):
 
 
 class RecordingStartup(unittest.TestCase):
-    def profile(self, *, inherited=None):
+    def profile(self, *, inherited=None, owned=False, original_files=None):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        card = root / "card"
-        card.mkdir()
+        run = root / "run"
+        card = (run / "work/offline/user/sdmc/ultimate/TrainingRooms" if owned else root / "card")
+        card.mkdir(parents=True)
+        for name, contents in (original_files or {}).items():
+            target = card / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(contents)
         if inherited:
             (card / INDEX).write_bytes(inherited)
         disk = ProfileFiles(card)
         data = root / "data"
         snap = fixtures.checkout(disk, data, before_launch=True)
         originals = {name: value["sha256"] for name, value in snap["files"].items()}
-        run = root / "run"
         write(run / "parity-session.json", {"file_inventory": originals})
         out = run / "out"
         log = out / "bridge-run-offline" / "bridge.log"
@@ -73,7 +77,7 @@ class RecordingStartup(unittest.TestCase):
         row.mkdir()
         tool = SimpleNamespace(base=HERE, out=out, boot_directory=run)
         tool.session_checks = RowChecks(data, run, None)
-        ctx = SimpleNamespace(on="offline", runner=tool, row_dir=row, play=Mock(), call=Mock(),
+        ctx = SimpleNamespace(on="offline", runner=tool, row_dir=row, play=Mock(), call=Mock(), press=Mock(),
                               instance={"bridge_log": str(log)})
         return SimpleNamespace(root=root, card=card, disk=disk, data=data,
                                run=run, log=log, ctx=ctx, originals=originals)
@@ -100,7 +104,7 @@ class RecordingStartup(unittest.TestCase):
     def bridge(self, profile, boot=BOOT):
         return patch.multiple(batch, file_bytes=lambda *args, **kw: self.raw(profile, *args, **kw),
                               routes=routes), patch.object(
-            routes, "BridgePickerIO", return_value=SimpleNamespace(read=lambda *_: sample(boot)))
+            routes, "BridgePickerIO", return_value=SimpleNamespace(read=lambda *_: sample(boot), cursor=SimpleNamespace(close=lambda: None)))
 
     def reserve(self, profile, *, boot=BOOT, label="record-player", paths=TAKE):
         files, connection = self.bridge(profile, boot)
@@ -200,13 +204,12 @@ class RecordingStartup(unittest.TestCase):
         self.assertEqual(batch.journal(p.ctx).read_bytes(), first)
         self.collision(p, VIRGIN)
 
-    def eden_profile(self, *, prior_load=False):
-        p = self.profile()
+    def eden_profile(self, *, prior_load=False, original_files=None):
+        p = self.profile(owned=True, original_files=original_files)
         profile = p.run / "work" / "offline"
-        profile.mkdir(parents=True)
         control = p.run / "state/run-offline/control.jsonl"
         instance_path = p.run / "state/instances.json"
-        seat = {**p.ctx.instance, "profile": str(profile), "control_log": str(control)}
+        seat = {**p.ctx.instance, "profile": str(profile), "control_log": str(control), "socket": "test-eden"}
         identity = {"profile": str(profile), "instance": "offline", "owned_pids": [{"pid": 2}],
                     "instances_path": str(instance_path)}
         write(control.parent / "run.json", {**identity, "token": "owned"})
@@ -216,7 +219,7 @@ class RecordingStartup(unittest.TestCase):
         identity["recording_start"] = closed_recording_start(instance_path, "offline", identity)
         write(p.data / "eden.json", identity)
         write(p.run / "state/lifecycle.json", {"phase": "up", "claimed": True, "token": "owned",
-                                                "instances": [{"key": "offline", "profile": str(profile)}]})
+                                                "instances": [{"key": "offline", "profile": str(profile), "socket": seat["socket"]}]})
         write(p.run / "state/fixture-checkout.json", {"session": str(p.root), "instance": "offline",
                                                      "token": "owned"})
         write(p.log.parent / "capture.json", {"pid": 9, "port": 0, "instance": "offline",
@@ -261,3 +264,95 @@ class RecordingStartup(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "differs from the baseline"):
                         self.reserve(p)
                     self.collision(p, VIRGIN)
+
+
+    def entry_hooks(self, stack, module, profile):
+        files, native = self.bridge(profile)
+        stack.enter_context(files)
+        stack.enter_context(native)
+        if hasattr(module, "file_bytes"):
+            stack.enter_context(patch.object(module, "file_bytes", batch.file_bytes))
+        if hasattr(module, "training"):
+            stack.enter_context(patch.object(module, "training"))
+        if hasattr(module, "require_roster"):
+            stack.enter_context(patch.object(module, "require_roster"))
+
+    def test_published_main_catalog_fresh_rows(self):
+        # Empty profile plus real startup witness for each independent row probe.
+        # A documented row dependency must refuse here until its actual preceding row ran.
+        matrix = {
+            "recordings-training": ("title-to-Training boundary", None, None),
+            "recording-hot-five": ("refuses missing six-macro original", ValueError, "six original macro IDs"),
+            "recording-first-reminder": ("reserves first Reminder outputs", None, "first-reminder"),
+            "recording-file-active": ("refuses missing Player receipt", KeyError, "player"),
+            "recording-file-indicators": ("refuses missing Player receipt", KeyError, "player"),
+            "recording-missing-start": ("refuses missing stationary Player receipt", KeyError, "player"),
+            "recording-popup-roles": ("enters popup capture with no recording write", None, None),
+            "recording-player-take": ("reserves Player outputs", None, "record-player"),
+            "recording-player-replay": ("refuses missing Player take", KeyError, "player"),
+            "recording-cpu-take": ("reserves CPU outputs", None, "record-cpu"),
+            "recording-mash-interrupt": ("refuses missing run-owned roles", KeyError, "player"),
+            "recording-joint": ("refuses missing run-owned roles", KeyError, "player"),
+            "recording-chain": ("refuses missing Player/CPU takes", KeyError, "player"),
+            "recording-live-combo": ("reserves named Combo output", None, "recording-live-combo"),
+            "recording-combo-grade": ("refuses missing linked Combo receipt", KeyError, "combo"),
+            "recording-mismatch": ("refuses missing Player mismatch donor", KeyError, "player"),
+            "recording-edit-placement": ("admits the verified index before reset", None, None),
+            "recording-other-fighter": ("refuses missing pinned Mario Combo", RuntimeError, "lacks its run-owned"),
+            "recording-combo-connections": ("refuses missing pinned Kirby Combo", RuntimeError, "lacks its run-owned"),
+            "recording-drill-footer": ("refuses missing pinned Kirby Combo", RuntimeError, "lacks its run-owned"),
+        }
+        rows = json.loads((HERE / "rows.json").read_bytes())["rows"]
+        catalog = json.loads((HERE / "catalog.json").read_bytes())["procedures"]
+        self.assertEqual({row["id"] for row in rows}, matrix.keys())
+        self.assertLessEqual({entry["row"] for entry in catalog}, matrix.keys())
+        for row in rows:
+            name = row["id"]
+            status, error, expected = matrix[name]
+            with self.subTest(row=name), ExitStack() as stack:
+                p = self.profile()
+                self.publish(p)
+                step = row["steps"][0]
+                module_name, action = step["run"].split(":")
+                module = importlib.import_module(module_name.removesuffix(".py"))
+                self.entry_hooks(stack, module, p)
+                if name == "recordings-training":
+                    stack.enter_context(patch.object(routes, "parity_main", side_effect=BoundaryReached))
+                elif name == "recording-popup-roles":
+                    stack.enter_context(patch.object(module, "take", side_effect=BoundaryReached))
+                elif name in ("recording-player-take", "recording-cpu-take"):
+                    stack.enter_context(patch.object(routes, "_fetch_settings", side_effect=BoundaryReached))
+                elif name == "recording-first-reminder":
+                    stack.enter_context(patch.object(module, "training_epoch", side_effect=BoundaryReached))
+                elif name in ("recording-missing-start", "recording-combo-grade"):
+                    stack.enter_context(patch.object(module, "training_epoch", return_value=nullcontext()))
+                    if name == "recording-combo-grade":
+                        stack.enter_context(patch.object(module, "roster_checkout", return_value=nullcontext()))
+                elif name == "recording-live-combo":
+                    stack.enter_context(patch.object(routes, "_fetch_settings", return_value=b'{"menu":{}}'))
+                    stack.enter_context(patch.object(module, "controls", side_effect=BoundaryReached))
+                elif name == "recording-edit-placement":
+                    stack.enter_context(patch.object(routes, "_fetch_settings", return_value=b'{"menu":{}}'))
+                    stack.enter_context(patch.object(module, "take", return_value=nullcontext()))
+                    anchor = SimpleNamespace(values={"place.role": "p1"})
+                    stack.enter_context(patch.object(module, "picker_menu", return_value=anchor))
+                    stack.enter_context(patch.object(module, "reset", side_effect=BoundaryReached))
+                elif name in ("recording-mash-interrupt", "recording-joint"):
+                    stack.enter_context(patch.object(module, "index", return_value=json.loads(VIRGIN)))
+                run = getattr(module, action)
+                if error:
+                    with self.assertRaisesRegex(error, expected):
+                        run(p.ctx, **step.get("args", {}))
+                else:
+                    with self.assertRaises(BoundaryReached):
+                        run(p.ctx, **step.get("args", {}))
+                actual = batch.load(p.ctx)["files"]
+                if expected and error is None:
+                    self.assertEqual({item["row"] for item in actual.values()}, {expected})
+                    self.assertEqual(actual[INDEX]["before_sha"], sha(VIRGIN))
+                else:
+                    self.assertEqual(actual, {})
+                p.ctx.play.assert_not_called()
+                p.ctx.press.assert_not_called()
+                p.ctx.call.assert_not_called()
+                print(f"fresh dry {name}: {status}", flush=True)
