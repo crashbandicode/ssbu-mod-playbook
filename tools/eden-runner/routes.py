@@ -4373,6 +4373,9 @@ def waiting_speed_popup(ctx, direction, steps, opening, selected):
         selected()
 
 
+SPEED_RATE_TOLERANCE = .08
+
+
 def speed_choice(block):
     body = block["values"].get("notice.body", "").strip()
     for left, right in (("\ue07b", "\ue07c"), ("\ue20b", "\ue20c"), ("<", ">")):
@@ -5501,7 +5504,12 @@ def bridge_on(ctx, port=None, cap=60):
             if boundary is None:
                 boundary = lines[start] if start < len(lines) else 'greeting disappeared'
             raise _bridge_on_connection_changed(boundary)
-    return _save(ctx, name, receipt)
+    saved = _save(ctx, name, receipt)
+    from eden_checkout import EdenRowChecks
+    checkout = getattr(ctx.runner, "session_checks", None)
+    if isinstance(checkout, EdenRowChecks):
+        checkout.admit_recording_startup(ctx, receipt)
+    return saved
 
 
 def _apply_settings(ctx, data, cap=30):

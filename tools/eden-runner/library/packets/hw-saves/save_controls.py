@@ -11,39 +11,22 @@ import cloud
 import native
 import routes
 from predicates import require
-from save_support import claim, near_pose, observed_file, reserve
+from save_support import near_pose, reserve_numbered
 
 MIRROR = ("None", "Alternate", "Random")
 DAMAGE = ("Default", "Save State", "Random Value")
+LOAD_EVENT = re.compile(r"^\[TrainingRooms\] save_state loaded .*?\bframe=(\d+)\b")
+DEAD = 181
+REBIRTH = 182
 
 
 @contextmanager
 def disposable(ctx, proof):
     records = cloud.saves(ctx)
     old = cloud.index(ctx).get("bound_save")
-    name = cloud.next_save(records)
-    path = "saves/" + name + ".json"
-    reserve(ctx, path)
-    if old:
-        cloud.binding(ctx, records, old, False)
-    try:
-        cloud.chord(ctx, "down")
-        end = time.monotonic() + 8
-        while cloud.index(ctx).get("bound_save") != name:
-            ctx.check_stop()
-            if time.monotonic() >= end:
-                raise RuntimeError("native Save did not bind the reserved name")
-        raw = observed_file(ctx, path)
-        proof["numbered_save"] = {"path":path, "sha256":claim(ctx, path, raw), "before_binding":old}
-        records[name] = json.loads(raw)
+    with cloud.numbered_save(ctx, records, old) as (name, digest):
+        proof["numbered_save"] = {"path": f"saves/{name}.json", "sha256": digest, "before_binding": old}
         yield name, records
-        require(observed_file(ctx, path) == raw, "disposable Save bytes changed after Load")
-    finally:
-        if name in records and cloud.index(ctx).get("bound_save") == name:
-            cloud.binding(ctx, records, name, False)
-        if old:
-            cloud.binding(ctx, records, old, True)
-        require(cloud.index(ctx).get("bound_save") == old, "original binding did not return")
 
 
 def expected_pair(saved, flip):
@@ -56,20 +39,34 @@ def expected_pair(saved, flip):
     return result
 
 
-def wait_pair(ctx, expected):
+def load_pair(ctx, expected):
     end = time.monotonic() + 8
-    while True:
+    cursor = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
+    try:
+        ctx.check_stop()
+        cloud.chord(ctx, "up")
+        loaded = int(cursor.wait(LOAD_EVENT, max(0, end - time.monotonic()), ctx)[1])
+    finally:
+        cursor.close()
+    last_error = None
+    while time.monotonic() < end:
         ctx.check_stop()
         actual = native.roles(ctx)
+        if time.monotonic() >= end:
+            break
+        if any(actor["frame"] <= loaded for actor in actual):
+            continue
         try:
-            diff = [near_pose(a,b) for a,b in zip(actual, expected)]
-            return {"bodies":actual,"residual":diff}
-        except RuntimeError:
-            if time.monotonic() >= end:
-                raise
+            diff = [near_pose(a, b) for a, b in zip(actual, expected)]
+        except RuntimeError as error:
+            last_error = error
+        else:
+            return {"bodies": actual, "residual": diff, "loaded_frame": loaded}
+    raise RuntimeError(f"no matching native positions after Load at frame {loaded}") from last_error
 
 
 def mirroring(ctx):
+    reserve_numbered(ctx)
     with native.taking(ctx, "numbered-save-mirror", 240) as (proof, cue), native.restoring(ctx, proof) as set_value:
         set_value("save_state_enable", (0,), "toggle", "saves")
         set_value("save_state_mirroring", (0,), "list", "saves", MIRROR)
@@ -85,8 +82,7 @@ def mirroring(ctx):
                 ctx.stick(-.82 if before[0]["x"] > 0 else .82,0,540)
                 away = native.roles(ctx)
                 require(away[0]["x"] != before[0]["x"], "control motion did not move P1")
-                cloud.chord(ctx, "up")
-                proof["samples"][label] = wait_pair(ctx, expected_pair(saved, flip))
+                proof["samples"][label] = load_pair(ctx, expected_pair(saved, flip))
                 cue(label)
         native.reset(ctx, lambda: native.roles(ctx))
     return proof
@@ -137,6 +133,7 @@ def jab(ctx):
 
 
 def damage(ctx):
+    reserve_numbered(ctx)
     with native.taking(ctx, "numbered-save-cpu-damage", 420) as (proof, cue), native.restoring(ctx, proof) as set_value:
         set_value("save_state_enable", (0,), "toggle", "saves")
         set_value("save_state_mirroring", (0,), "list", "saves", MIRROR)
@@ -146,9 +143,11 @@ def damage(ctx):
             saved = records[name]
             proof["additional_jab"] = jab(ctx)
             require(native.roles(ctx)[1]["dmg"] > saved["cpu"]["percent"], "second hit did not distinguish the save")
+            proof["load_frames"] = []
             def load_percent():
-                cloud.chord(ctx, "up")
-                return wait_pair(ctx, expected_pair(saved,False))["bodies"][1]["dmg"]
+                sample = load_pair(ctx, expected_pair(saved, False))
+                proof["load_frames"].append(sample["loaded_frame"])
+                return sample["bodies"][1]["dmg"]
             for i, label in enumerate(DAMAGE[:2]):
                 set_value("save_damage_cpu", (i,), "list", "saves", DAMAGE)
                 expected = 0 if i == 0 else saved["cpu"]["percent"]
@@ -227,13 +226,20 @@ def ko_effect(pairs, saved, bound, loads=()):
     require(low["y"] < 0 and settled["situation"] == 0 and settled["status"] == 0,
             "P1 did not fall below the stage and settle")
     if bound:
-        require(low["situation"] == 2 and len(loads) == 1
-                and low["frame"] < loads[0] <= settled["frame"],
+        require(len(loads) == 1 and loads[0] < settled["frame"],
                 "the fall did not trigger one native load before P1 settled")
-        return {"lowest":low, "loaded_frame":loads[0], "settled":settled,
+        load = loads[0]
+        falling = [body for body in bodies if body["y"] < 0 and body["situation"] == 2
+                   and body["status"] not in (DEAD, REBIRTH) and body["frame"] < load]
+        require(falling, "no airborne fall was seen before the native load")
+        first_fall = min(body["frame"] for body in falling)
+        dead = next((body for body in bodies if body["status"] == DEAD and first_fall < body["frame"] < load), None)
+        require(dead is not None, "no native DEAD transition followed the airborne fall before Load")
+        fall = min((body for body in falling if body["frame"] < dead["frame"]), key=lambda body: body["y"])
+        return {"lowest":low, "fall":fall, "dead":dead, "loaded_frame":load, "settled":settled,
                 "residuals":[near_pose(a,b) for a,b in zip(pairs[-1],expected_pair(saved,False))]}
     require(not loads, "a native load occurred without a bound Save")
-    respawn = next((i for i, a in enumerate(bodies) if i >= lowest and a["status"] in (181,182)), None)
+    respawn = next((i for i, a in enumerate(bodies) if i >= lowest and a["status"] in (DEAD, REBIRTH)), None)
     require(respawn is not None and respawn < len(bodies)-1, "stock KO and respawn were not observed")
     after = bodies[respawn+1:]
     require(all(a["x"] != saved["player"]["x"] for a in after) and after[-1]["x"] == 0,
@@ -256,6 +262,7 @@ def walk_off(ctx):
 
 
 def auto_load(ctx):
+    reserve_numbered(ctx)
     with native.taking(ctx,"ko-with-and-without-bound-save",240) as (proof,cue), native.restoring(ctx,proof) as set_value:
         set_value("save_state_enable",(0,),"toggle","saves")
         set_value("save_state_autoload",(0,),"toggle","saves")
@@ -271,8 +278,7 @@ def auto_load(ctx):
                 cursor = routes.LogCursor(routes.instance_path(ctx, "bridge_log"), hold=False)
                 try:
                     samples = walk_off(ctx)
-                    loads = [int(m[1]) for line in cursor.read()
-                             if (m := re.match(r"\[TrainingRooms\] save_state loaded .*?\bframe=(\d+)\b", line))]
+                    loads = [int(m[1]) for line in cursor.read() if (m := LOAD_EVENT.match(line))]
                 finally:
                     cursor.close()
                 proof["samples"]["bound" if bound else "unbound"] = {

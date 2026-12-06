@@ -193,7 +193,17 @@ def run(ctx, matched=False):
     baseline, result = roster.evidence_start(ctx)
     initial = json.loads(baseline)["menu"]
     names = ["Dark Samus", "Yoshi", "Kirby", "Fox"]
-    with film.take(ctx, "cpu-preload", cap=film.NATIVE_MP4_MAX_SECONDS, stop_after_body=True, sample_game=True) as cue:
+
+    def restore():
+        roster.pick(ctx, 1, "Link")
+        roster.restore_lists(ctx, baseline)
+        for key in ("cycle_preload_ready_fighters", "cycle_preload_sources", "cycle_preload_slots"):
+            loading_choice(ctx, key, initial[key].index(1))
+        roster.swapping(ctx, initial["trio_practice"][0] == 1)
+        roster.evidence_end(ctx, baseline, result)
+
+    with film.take(ctx, "cpu-preload", cap=film.NATIVE_MP4_MAX_SECONDS, stop_after_body=True,
+                   sample_game=True) as cue, roster.restoring(ctx, restore):
         slots(ctx, 0)
         loading_choice(ctx, "cycle_preload_sources", 2)  # Both
         loading_choice(ctx, "cycle_preload_ready_fighters", 6)  # Ready Fighters 8
@@ -244,12 +254,6 @@ def run(ctx, matched=False):
                 time.sleep(3)  # Inter-press interval from EF-FS-02.
             series.append(observations)
         result["series"] = series
-        roster.pick(ctx, 1, "Link")
-        roster.restore_lists(ctx, baseline)
-        for key in ("cycle_preload_ready_fighters", "cycle_preload_sources", "cycle_preload_slots"):
-            loading_choice(ctx, key, initial[key].index(1))
-        roster.swapping(ctx, initial["trio_practice"][0] == 1)
-        roster.evidence_end(ctx, baseline, result)
     if matched:
         result["native_pairs"] = [
             {"kind": warm["expected"], "cohort": warm["cohort"], "ready": warm["ready_before_press"],

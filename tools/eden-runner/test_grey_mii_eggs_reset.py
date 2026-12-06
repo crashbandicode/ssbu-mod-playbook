@@ -18,7 +18,7 @@ class GreyAndReset(unittest.TestCase):
         for path, correct in (([82,83,85,86], True), ([82,83,84,85], False)):
             with self.subTest(path=path), ExitStack() as stack:
                 ctx = Mock()
-                reads = [{"editor.sel": str(n)} for n in path]
+                reads = [{"editor.sel": str(n), "ack": str(i)} for i, n in enumerate(path)]
                 def menu(ctx, **fields):
                     value = reads.pop(0)
                     if "editor.sel" in fields and int(value["editor.sel"]) != fields["editor.sel"]:
@@ -26,7 +26,7 @@ class GreyAndReset(unittest.TestCase):
                     return value
                 stack.enter_context(patch.object(roster, "menu", side_effect=menu))
                 stack.enter_context(patch.object(roster, "touch"))
-                stack.enter_context(patch.object(roster, "cell"))
+                stack.enter_context(patch.object(roster, "cell", return_value=reads.pop(0)))
                 if correct:
                     self.assertEqual(roster.grey_visits(ctx), path)
                 else:
@@ -47,6 +47,7 @@ class GreyAndReset(unittest.TestCase):
                         raise RuntimeError("live scoring condition differs")
                     return current
                 stack.enter_context(patch.object(hw_eggs, "see", side_effect=read))
+                owned = stack.enter_context(patch.object(hw_eggs, "require_owned_round"))
                 stack.enter_context(patch.object(hw_eggs, "settle", return_value={"frame": 220}))
                 stack.enter_context(patch.object(routes, "fenced_positions", side_effect=[{"frame": 100}, {"frame": 190}]))
                 play = stack.enter_context(patch.object(routes, "play"))
@@ -57,6 +58,7 @@ class GreyAndReset(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         hw_eggs.live_disc_reset(ctx, Mock())
                 play.assert_called_once_with(ctx, "reset-lra")
+                owned.assert_called_once_with(ctx, data)
 
     def test_original_reset_segment_identity(self):
         path, sha, _ = routes.macro_file("reset-lra")
@@ -85,11 +87,13 @@ class GreyAndReset(unittest.TestCase):
                 stub(hw_eggs.common.film, "fullscreen")
                 stub(hw_eggs.common.film, "take", return_value=nullcontext(Mock()))
                 for name in ("setup","choose_trace","options"): stub(hw_eggs, name)
+                owned = stub(hw_eggs, "require_owned_selections")
                 scorer=stub(hw_eggs,"disc")
                 reset=stub(hw_eggs,"live_disc_reset")
                 stop=stub(hw_eggs,"stop")
                 stub(hw_eggs.common,"save",side_effect=lambda ctx,name,data:data)
                 proof=hw_eggs.reset(ctx)
+                owned.assert_called_once_with(ctx, hw_eggs.rules.return_value["selections"])
                 self.assertEqual(scorer.call_count, int(independent))
                 reset.assert_called_once()
                 stop.assert_called_once_with(ctx)
