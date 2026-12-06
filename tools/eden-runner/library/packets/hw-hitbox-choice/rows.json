@@ -189,6 +189,10 @@
         {
           "path": "events.log",
           "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
         }
       ]
     },
@@ -299,6 +303,10 @@
         },
         {
           "path": "events.log",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
           "restore": "baseline"
         }
       ]

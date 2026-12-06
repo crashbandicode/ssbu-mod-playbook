@@ -15,6 +15,7 @@ import routes
 REMINDER = ("Record, Play on Player 1, Play on CPU, and the recording pop-up "
             "replace Input Record and Input Playback.")
 
+
 def save(ctx, name, value):
     return routes._save(ctx, name, value)
 
@@ -102,23 +103,98 @@ def set_popup_tab(ctx, group, role):
     raise RuntimeError(f"R did not reach Recording pop-up tab {group} for {role}")
 
 
-def popup(ctx):
-    initial = training(ctx)
-    with take(ctx, "recording-popup-roles", 45) as cue:
+@contextlib.contextmanager
+def recording_popup(ctx, observe, *, restore_role=True):
+    from recording_inputs import restore_on_exit
+
+    before = observe()
+    if before["open"] != "0":
+        raise RuntimeError("Recording popup requires the native Training surface")
+    original = before["recording.popup.role"]
+
+    def focused():
+        state = observe(popup=True)
+        if (state["open"] != "0" or state["recording.popup.open"] != "1"
+                or not state["list"].startswith("recording/popup/")):
+            raise RuntimeError("Recording popup is not on its native library surface")
+        return state
+
+    def close():
+        state = observe(popup=True)
+        if state["recording.popup.open"] == "1":
+            focused()
+            if restore_role and original in ("player", "cpu"):
+                set_role(ctx, original)
+                focused()
+            ctx.press("b", 88)
+            state = observe()
+        if state["open"] != "0" or state["recording.popup.open"] != "0":
+            raise RuntimeError("Recording popup did not close on native Training")
+        if restore_role and original in ("player", "cpu") and state["recording.popup.role"] != original:
+            raise RuntimeError("Recording popup did not restore its original role")
+
+    with restore_on_exit(close, "Recording popup"):
         ctx.play("record-popup")
-        first = menu(ctx, **{"recording.popup.open":"1"})
-        role = first["recording.popup.role"]
-        if initial["recording.popup.role"] and initial["recording.popup.role"] != role:
+        opened = menu(ctx, **{"recording.popup.open": "1"})
+        if opened["recording.popup.role"] not in ("player", "cpu"):
+            raise RuntimeError("Recording popup showed an unknown native role")
+        if original and opened["recording.popup.role"] != original:
             raise RuntimeError("Opening the popup changed its selected role")
-        opposite = {"player":"cpu","cpu":"player"}[role]
-        cue("initial-role")
-        try:
+        original = opened["recording.popup.role"]
+        focused()
+        yield opened
+
+
+@contextlib.contextmanager
+def temporary_record_role(ctx, role, observe, *, keep=False):
+    from recording_inputs import restore_on_exit
+
+    original = None
+    done = False
+
+    def restore():
+        if original is None or (keep and done):
+            return
+        current = observe()["recording.popup.role"]
+        if current == original:
+            return
+        if current != role:
+            raise RuntimeError("Unknown role during recording popup checkout")
+        with recording_popup(ctx, observe, restore_role=False):
+            set_role(ctx, original)
+        if observe()["recording.popup.role"] != original:
+            raise RuntimeError("Recording popup changed its role on close")
+
+    with restore_on_exit(restore, "Recording popup role"):
+        with recording_popup(ctx, observe, restore_role=False) as opened:
+            original = opened["recording.popup.role"]
+            set_role(ctx, role)
+        if observe()["recording.popup.role"] != role:
+            raise RuntimeError("Recording popup changed its role on close")
+        yield original
+        done = True
+
+
+def set_popup_role(ctx, role):
+    """Select once and return the verified previous role for a caller's checkout."""
+    from recording_inputs import training_epoch
+
+    with training_epoch(ctx) as observe, temporary_record_role(ctx, role, observe, keep=True) as original:
+        return original
+
+
+def popup(ctx):
+    from recording_inputs import training_epoch
+
+    training(ctx)
+    with take(ctx, "recording-popup-roles", 45) as cue, training_epoch(ctx) as observe:
+        with recording_popup(ctx, observe) as first:
+            role = first["recording.popup.role"]
+            opposite = {"player":"cpu","cpu":"player"}[role]
+            cue("initial-role")
             other = set_role(ctx, opposite)
             cue("other-role", still=True)
-        finally:
-            set_role(ctx, role)
-            ctx.press("b", 88)
-            restored = menu(ctx, open="0", **{"recording.popup.open": "0", "recording.popup.role": role})
+        restored = observe()
         cue("restored-closed")
     save(ctx, "popup-settings-footprint", {"path":"settings.json","restore":"baseline",
               "preclose_sha":hashlib.sha256(routes._fetch_settings(ctx)).hexdigest()})

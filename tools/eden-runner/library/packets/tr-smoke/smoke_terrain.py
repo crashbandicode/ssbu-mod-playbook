@@ -11,6 +11,7 @@ import routes
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import course_io
 import editor_hooks as editor
+from layout_load import ordered_course_index, select_owned_course
 import menu_steps as menu
 import smoke_common as common
 import smoke_one_frame as one_frame
@@ -170,46 +171,13 @@ def paths(ctx):
     return data
 
 
-def ordered_course_index(target, docs, *, stage=0):
-    candidates = [{"used": doc["used"], "name": doc["name"], "path": path}
-                  for path,doc in docs.items() if doc["stage"] == stage]
-    by_use = sorted(candidates, key=lambda row: (-row["used"], row["path"]))
-    ordered = by_use[:5] + sorted(by_use[5:], key=lambda row: (row["name"], row["path"]))
-    return next(i for i,row in enumerate(ordered) if row["path"] == target), ordered
-
-
 def load_saved_course(ctx, saved, data, cue):
-    target = saved["path"]
-    owned = course_io.ledger(ctx).get(target)
-    if owned is None:
-        raise RuntimeError("Expected a run-owned native course")
-    raw = course_io.file_bytes(ctx, target)
-    current = json.loads(raw)
-    if course_io.digest(raw) != owned:
-        raise RuntimeError("Run-owned course differs from its last accepted checksum")
-    original = saved["layout"]
-    if (current["used"] < original["used"]
-            or current != {**original, "used": current["used"]}
-            or (current["used"] == original["used"] and owned != saved["sha256"])):
-        raise RuntimeError("Native course changed beyond an accepted Load recency update")
-    data["course_before_load"] = {"layout": current, "sha256": owned}
-    index, candidates = ordered_course_index(target, course_io.inventory(ctx))
-    data["layouts_before"] = candidates
-    data["expected_native_layout_name"] = saved["layout"]["name"]
-    common.choose(ctx, "btt_layouts")
-    data["layout_list"] = common.menu_state(ctx, open=1, editor="Layouts")
-    # Layouts is a native auxiliary panel, so tr.menu reports its owner
-    # but does not publish its file cursor. The selected name is visible,
-    # and the post-Load stamp identifies the exact file that was chosen.
-    for _ in range(index):
-        routes.play(ctx, "main-menu-down")
-        common.menu_state(ctx, open=1, editor="Layouts")
-    data["named_layout_still"] = common.still(ctx, "native-selected-saved-moving-course")
-    routes.play(ctx, "tap-a1")
-    data["load_action_still"] = common.still(ctx, "native-load-action")
-    cue("Load the same two-path native saved file")
-    routes.play(ctx, "tap-a1")
-    data["loaded"] = course_io.accept_used(ctx, target, current)
+    def observe_layouts():
+        return editor.state(ctx, "tr.menu", {"open": 1, "editor": "Layouts", "scene": "training", "keyboard": 0})
+
+    select_owned_course(ctx, saved, data, cue, stage=0, scene="training",
+                        open_layouts=lambda: common.choose(ctx, "btt_layouts"),
+                        observe_layouts=observe_layouts, tap=lambda key: ctx.press(key, 88))
     for _ in range(3):
         if common.menu_state(ctx).get("editor") != "Layouts":
             break

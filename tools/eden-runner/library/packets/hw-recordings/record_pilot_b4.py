@@ -20,7 +20,6 @@ import pilot_picture_b4
 import routes
 
 import recording_batch as batch
-from record_placement import index_doc, validate_index
 from hw_recordings import file_bytes, menu, pair, read, save, set_role, take, training
 from record_take import output_ids, set_popup_role
 from recording_inputs import temporary_option
@@ -424,7 +423,7 @@ def _capture_assets(ctx, boot, before, key, start, paths, chord_frames, fighters
                 or not all(math.isfinite(body[coord]) for body in (player, cpu) for coord in ("x", "y"))):
             raise RuntimeError("Pilot recording, position track and linked Save do not agree")
         checked["activity"] = _mapped_activity(macro["frames"], chord_frames)
-        checked["index"] = validate_index(payloads[RECORDING_INDEX], before, recording=(key, start))
+        checked["index"] = batch.recorded_index(ctx, before, payloads[RECORDING_INDEX], "player", key, start)
 
     if _training_boot(ctx) != boot:
         raise RuntimeError("Run changed boot during CPU Pilot recording")
@@ -450,7 +449,7 @@ def capture(ctx):
     profile, token, boot = _admit(ctx)
     originals = batch.originals(ctx)
     first_index = file_bytes(ctx, "recording-index.json", missing=True)
-    before = index_doc(first_index)
+    before = batch.index_doc(first_index)
     key, start = output_ids(ctx, originals)
     paths = _asset_paths(key, start)
     chord = Path(ctx.runner.base) / "segments/record-player.edenmacro.json"

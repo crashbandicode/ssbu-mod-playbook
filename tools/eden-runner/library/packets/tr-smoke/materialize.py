@@ -116,7 +116,7 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
     if include_gamecube:
         rows = plan["rows"]
         index = next(i for i, row in enumerate(rows) if row["id"] == "c-one-frame-snap") + 1
-        prior = rows[index - 1]
+        prior = {key: value for key, value in rows[index - 1].items() if key != "footprint"}
         rows.insert(index, {**prior, "id": "c-gamecube", "start": prior["end"], "end": "gamecube-observed",
                             "steps": [{"run": "smoke_snap.py:gamecube", "check": True}]})
         rows[index + 1]["start"] = "gamecube-observed"

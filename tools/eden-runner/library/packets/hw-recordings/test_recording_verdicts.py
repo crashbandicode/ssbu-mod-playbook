@@ -15,6 +15,7 @@ import record_cpu as cpu
 import record_playback as playback
 import record_file
 import record_chain
+import recording_inputs
 
 
 def body(status=0, situation=0, damage=0, x=0):
@@ -50,7 +51,8 @@ class RecordingVerdicts(unittest.TestCase):
     def test_popup_restores_the_actual_initial_role(self):
         self.film(hw)
         self.replace(hw.routes, "_fetch_settings", return_value=b"{}")
-        state = {"open": "0", "recording.popup.open": "0", "recording.popup.role": "player"}
+        state = {"open": "0", "recording.popup.open": "0", "recording.popup.role": "player",
+                 "list": "recording/popup/8/1"}
         self.ctx.play.side_effect = lambda *a: state.update({"recording.popup.open": "1"})
         def press(key, ms):
             if key == "zr":
@@ -63,6 +65,8 @@ class RecordingVerdicts(unittest.TestCase):
                 raise RuntimeError("wrong popup or role")
             return state.copy()
         self.replace(hw, "menu", side_effect=menu)
+        self.replace(recording_inputs, "training_epoch",
+                     side_effect=lambda ctx: contextlib.nullcontext(lambda **kw: state.copy()))
         self.replace(hw, "training", side_effect=lambda ctx: state.copy())
         original = self.ctx.press.side_effect
         self.ctx.press.side_effect = lambda key, ms: None if key == "zr" else original(key, ms)
@@ -74,11 +78,13 @@ class RecordingVerdicts(unittest.TestCase):
 
     def test_replay_rejects_damage_reset_across_second_pass(self):
         self.film(playback)
+        self.replace(playback, "require_roster")
+        self.replace(playback, "temporary_loop", side_effect=lambda *a: contextlib.nullcontext())
         self.replace(playback.batch, "load", return_value={"roles": {"player": "p"}})
         self.replace(playback.batch, "write")
         self.replace(playback.batch, "index_receipt")
-        self.replace(playback, "index", return_value={"active": {"player": "p"}})
-        self.replace(playback, "file_bytes", side_effect=lambda ctx, path: b'{"start_save":"start"}' if path.startswith("macros/") else b'{"cpu":{"percent":0}}')
+        self.replace(playback, "index", return_value={"active": {"player": "p"}, "loop": {"player": 1}})
+        self.replace(playback, "load_owned_macro", return_value=({"start_save": "start"}, {"cpu": {"percent": 0}}))
         self.replace(playback, "loop", return_value=1)
         def trace(damages):
             return {"samples": [{"positions": {1: body(damage=n)}} for n in damages]}
@@ -89,10 +95,58 @@ class RecordingVerdicts(unittest.TestCase):
         sample.side_effect = [trace([3]), trace([0]), trace([0, 3, 3, 5])]
         self.exercise("recording-player-replay", playback.replay)
 
+    def test_replay_refuses_tampered_take_or_start_before_controller_actions(self):
+        from hashlib import sha256
+
+        self.replace(playback, "training")
+        self.replace(playback, "index", return_value={"active": {"player": "p"}})
+        self.replace(playback.batch, "load", return_value={"roles": {"player": "p"}})
+        macro, start = "macros/p.json", "saves/start.json"
+        retained = {macro: b'{"start_save":"start"}', start: b'{"cpu":{"percent":0}}'}
+        files = retained.copy()
+        self.replace(playback.batch, "file_bytes", side_effect=lambda ctx, path: files[path])
+        self.replace(playback.batch, "originals", return_value={})
+        self.replace(playback.batch, "shared_owners",
+                     return_value={path: sha256(raw).hexdigest() for path, raw in retained.items()})
+        loop = self.replace(playback, "loop", side_effect=AssertionError("Controller action before byte verification"))
+        for path in (macro, start):
+            with self.subTest(path=path):
+                files.update(retained)
+                files[path] += b" "  # Same valid JSON and same logical ID, different file bytes.
+                with self.assertRaisesRegex(RuntimeError, "Owned file hash changed"):
+                    playback.replay(self.ctx)
+        loop.assert_not_called()
+        self.ctx.play.assert_not_called()
+        self.ctx.press.assert_not_called()
+
+    def test_replay_restores_the_saved_loop_when_setup_input_loses_its_ack(self):
+        self.film(playback)
+        self.replace(playback, "require_roster")
+        self.replace(playback, "training_epoch", side_effect=lambda ctx: contextlib.nullcontext(lambda **kw: {}))
+        self.replace(playback.batch, "load", return_value={"roles": {"player": "p"}})
+        self.replace(playback.batch, "index_receipt")
+        self.replace(playback, "load_owned_macro", return_value=({}, {}))
+        counts = {"player": 2}
+        self.replace(playback, "index", return_value={"active": {"player": "p"}, "loop": counts})
+
+        def change(ctx, role, count):
+            counts[role] = count
+            if count == 1:
+                raise RuntimeError("Lost Loop acknowledgement")
+
+        setter = self.replace(playback, "loop", side_effect=change)
+        with self.assertRaisesRegex(RuntimeError, "Lost Loop acknowledgement"):
+            self.exercise("recording-player-replay", playback.replay)
+        self.assertEqual(counts, {"player": 2})
+        self.assertEqual([call.args[1:] for call in setter.call_args_list], [("player", 1), ("player", 2)])
+
     def test_interruption_requires_airborne_jump_after_impact(self):
         self.film(cpu)
-        for key in ("role_ids", "option", "checkboxes", "menu"):
-            self.replace(cpu, key, return_value={})
+        self.replace(cpu, "role_ids", return_value={"cpu": "c"})
+        for key in ("require_roster", "load_owned_macro", "menu"):
+            self.replace(cpu, key)
+        for key in ("temporary_option", "temporary_checkboxes"):
+            self.replace(cpu, key, side_effect=lambda *a: contextlib.nullcontext())
         self.replace(cpu, "controls", return_value={"attack": "x"})
         self.replace(cpu.routes, "_fetch_settings", return_value=b'{"menu":{"mash_triggers":[1],"mash_state":[0,1]}}')
         self.replace(cpu.batch, "index_receipt")
@@ -110,15 +164,16 @@ class RecordingVerdicts(unittest.TestCase):
 
     def test_joint_requires_both_native_jabs_and_positive_damage(self):
         self.film(cpu)
-        for module, name in ((record_chain, "active"), (record_chain, "toggle"), (record_file, "restore_active"),
-                             (cpu.batch, "index_receipt"),
-                             (cpu, "loop"), (cpu, "option"), (cpu, "flags"), (cpu, "checkboxes"),
+        for module, name in ((record_chain, "temporary_active"), (record_chain, "temporary_toggle"),
+                             (cpu, "temporary_loop"), (cpu, "temporary_option"), (cpu, "temporary_checkboxes")):
+            self.replace(module, name, side_effect=lambda *a: contextlib.nullcontext())
+        for module, name in ((cpu, "require_roster"), (cpu.batch, "index_receipt"), (cpu, "flags"),
                              (cpu, "menu"), (cpu, "displaced")):
             self.replace(module, name, return_value={})
         self.replace(cpu, "role_ids", return_value={"player": "p", "cpu": "c"})
-        self.replace(cpu, "file_bytes", side_effect=lambda ctx, path:
-                     b'{"start_save":"start","frames":[{"lstick_x":1}]}' if path.startswith("macros/") else
-                     b'{"player":{"x":0,"y":0},"cpu":{"x":0,"percent":0}}')
+        self.replace(cpu, "load_owned_macro",
+                     return_value=({"start_save": "start", "frames": [{"lstick_x": 1}]},
+                                   {"player": {"x": 0, "y": 0}, "cpu": {"x": 0, "percent": 0}}))
         self.replace(cpu, "pair", side_effect=[{"positions": {0: body(), 1: body(s, x=1)}} for s in (1,39,1,39)])
         joint = self.replace(cpu, "observe_both")
         for second in (0, 39):

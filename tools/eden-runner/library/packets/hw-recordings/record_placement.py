@@ -10,6 +10,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
+from recording_batch import index_doc, selection_uses
 from hw_recordings import file_bytes, index, menu, pair, save, set_role, take, training
 from record_file import macros, restore_active as restore_roles
 from record_notices import owned_bytes
@@ -68,68 +69,19 @@ def interior(saved, initial):
             and player["situation_kind"] == cpu["situation_kind"] == 0)
 
 
-def index_doc(raw):
-    """Apply the pinned native index's defaults before comparing a transition."""
-    def unique(items):
-        doc = dict(items)
-        if len(doc) != len(items):
-            raise RuntimeError("Recording index contains duplicate fields")
-        return doc
-
-    doc = json.loads(raw, object_pairs_hook=unique) if raw is not None else {}
-    if not isinstance(doc, dict) or type(doc.get("schema_version", 1)) is not int or doc.get("schema_version", 1) != 1:
-        raise RuntimeError("Placement requires a native recording index")
-    kinds = ("macro", "save", "sequence", "combo")
-    normalized = {
-        "schema_version": 1, "migrated": False, "bound_save": None, "drill": None, "migration": None,
-        "chord_notice_seen": False, "slots": [None] * 5, **doc,
-    }
-    for field, defaults in (
-            ("active", {"player": None, "cpu": None}), ("loop", {"player": 1, "cpu": 1}),
-            ("hot", {kind: [] for kind in kinds}), ("last_used", {kind: {} for kind in kinds})):
-        if not isinstance(doc.get(field, {}), dict):
-            raise RuntimeError(f"Invalid recording index {field}")
-        normalized[field] = {**defaults, **doc.get(field, {})}
-    return normalized
-
-
 def admitted_index(ctx):
-    raw = file_bytes(ctx, batch.INDEX, missing=True)
-    current = hashlib.sha256(raw).hexdigest() if raw is not None else None
     recorded = batch.load(ctx)["files"].get(batch.INDEX, {})
-    expected = recorded["preclose_sha"] if "preclose_sha" in recorded else batch.originals(ctx).get(batch.INDEX)
-    if current != expected:
-        batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
-        raise RuntimeError("Placement index differs from its last verified bytes")
+    raw, _, _, _, refusals = batch.admitted_index(ctx, batch.originals(ctx), recorded, read=file_bytes)
+    if refusals:
+        raise RuntimeError("Placement index differs from its last verified bytes: " + "; ".join(refusals))
     return raw, index_doc(raw)
 
 
-def apply_index_uses(expected, actual, updates):
-    """Verify the exact native uses and the resulting hot lists on one clock."""
-    stamp = None
-    for (kind, identifier), offset in updates.items():
-        observed = actual["last_used"].get(kind, {}).get(identifier)
-        if (type(observed) is not int or not offset <= observed < 2**64
-                or (stamp is not None and observed != min(stamp + offset, 2**64 - 1))):
-            raise RuntimeError("Placement index has unexpected native use timestamps")
-        stamp = observed - offset if stamp is None else stamp
-        expected["last_used"][kind][identifier] = observed
-    for kind in {kind for kind, _ in updates}:
-        uses = expected["last_used"][kind]
-        expected["hot"][kind] = sorted(uses, key=lambda item: (-uses[item], item))[:5]
-
-
-def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False, restore=None, label=ROW):
+def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False, restore=None):
     raw = file_bytes(ctx, batch.INDEX, missing=True)
     if raw is None:
+        batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
         raise RuntimeError("No recording index after the native placement action")
-    validate_index(raw, before, recording=recording, loop_count=loop_count, notice=notice, restore=restore)
-    return batch.index_receipt(ctx, label, expected=raw)
-
-
-def validate_index(raw, before, *, recording=None, loop_count=None, notice=False, restore=None):
-    """Check the whole native transition without publishing a custody receipt."""
-    current = index_doc(raw)
     expected = deepcopy(before)
     updates = {}
     if notice or recording is not None:
@@ -142,17 +94,10 @@ def validate_index(raw, before, *, recording=None, loop_count=None, notice=False
         expected["loop"]["player"] = loop_count
     if restore is not None and restore != expected["active"]:
         expected["active"] = restore
-        drill = expected["drill"]
-        # Set active republishes the already verified bindings with one timestamp.
-        selection = (("macro", restore["player"], 0), ("macro", restore["cpu"], 1),
-                     ("save", expected["bound_save"], 2))
-        updates = {(kind, identifier): offset for kind, identifier, offset in selection if identifier is not None}
-        if drill is not None:
-            updates[drill["kind"], drill["id"]] = 3
-    apply_index_uses(expected, current, updates)
-    if json.dumps(current, sort_keys=True) != json.dumps(expected, sort_keys=True):
-        raise RuntimeError("Recording index changed outside the qualified placement action")
-    return current
+        updates = selection_uses(expected, expected["bound_save"])
+    batch.verify_index_transition(ctx, raw, expected, "Recording index changed outside the qualified placement action",
+                                  uses=updates)
+    batch.index_receipt(ctx, ROW, expected=raw)
 
 
 def restore_active(ctx, key, original, *, io, anchor, start=None):

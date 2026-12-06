@@ -1,5 +1,4 @@
 """Measure player delay, CPU timing and the lifetime of a connected tether."""
-from contextlib import contextmanager
 from functools import partial
 from statistics import median
 import time
@@ -10,29 +9,11 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import routes
-from native import (DISPLAY, P1_CPU, action_positions,
-                    normal_speed, observe, reset, restoring, roles, select_train, settings, speed, state, taking, tap_action)
+from native import (DISPLAY, action_positions,
+                    normal_speed, observe, recorded_quarter as quarter, reset, restoring, roles, settings, state, taking, tap_action, training_fixture)
 from predicates import coherent, require
 from rows_cpu import mash, quiet_options, YES_NO
 from rows_display import idle
-
-
-@contextmanager
-def quarter(ctx):
-    armed = False
-    def remember_normal():
-        nonlocal armed
-        armed = True
-    try:
-        speed(ctx, "left", .25, on_open=remember_normal)
-        yield
-    finally:
-        if armed:
-            try:
-                normal_speed(ctx, restore=True)
-            except (RuntimeError, ValueError, OSError):
-                # The previous press may have landed. Reopen and read its actual speed.
-                normal_speed(ctx, restore=True)
 
 
 def game_count(ctx):
@@ -200,12 +181,7 @@ def dodge_staling(ctx):
 def tether(ctx):
     pair = ("Samus", "Mario")
     read = partial(roles, ctx, "Training", pair)
-    _, cpu = roles(ctx)
-    original = settings(ctx)
-    baseline_cpu = routes._roster_value({"menu": original}, "cpu_character", cpu["kind"])
-    require(sum(baseline_cpu) == 1, "the roster route cannot restore inherited CPU form or weights")
-    try:
-        select_train(ctx, "Training", pair)
+    with training_fixture(ctx, "Training", pair):
         with taking(ctx, "samus-tether-lifetime", 180) as (proof, mark), restoring(ctx, proof) as adjust:
             quiet_options(adjust)
             adjust("hitbox_vis", (1,), "checklist", DISPLAY)
@@ -228,12 +204,4 @@ def tether(ctx):
                             for a, b in samples[pull:]),
                         "Mario did not move toward Samus in capture")
                 proof["samples"]["grab_then_pull"] = samples
-    finally:
-        # An interrupted selection can still be on CSS without any position samples.
-        routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=210)
-        roles(ctx)
-        if settings(ctx)["cpu_character"] != baseline_cpu:
-            routes.set_cpu(ctx, "Link")
-        require(settings(ctx)["cpu_character"] == baseline_cpu, "CPU selection did not return to its saved baseline")
-        roles(ctx)
     return proof

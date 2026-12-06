@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "library/packets/hw-cpu-vis"))
+import native
 import rows_display
 
 
@@ -24,7 +25,23 @@ class DisplayRowsTests(unittest.TestCase):
                     menu[row] = target
                     return {"row": row, "after": target}
 
-                def toggle_strip(_ctx, target):
+                io, anchor = Mock(), object()
+                recovery = []
+
+                def restore_strip(_ctx, target, observed_io, observed_anchor, *, qualify_only=False):
+                    self.assertIs(observed_io, io)
+                    self.assertIs(observed_anchor, anchor)
+                    self.assertEqual(target, original_strip)
+                    recovery.append(qualify_only)
+                    if qualify_only:
+                        self.assertEqual(menu["input_display_strip"], target)
+                    else:
+                        menu["input_display_strip"] = target
+                    return target
+
+                def toggle_strip(_ctx, target, observed_io, observed_anchor):
+                    self.assertIs(observed_io, io)
+                    self.assertIs(observed_anchor, anchor)
                     self.assertEqual(menu["spacing_grader"], [0, 1])
                     self.assertNotEqual(menu["input_display_strip"], target)
                     menu["input_display_strip"] = target
@@ -35,13 +52,18 @@ class DisplayRowsTests(unittest.TestCase):
                       patch("native.set_option", side_effect=set_option),
                       patch.object(rows_display, "settings", return_value=menu),
                       patch.object(rows_display, "taking", return_value=nullcontext((proof, Mock()))),
+                      patch.object(rows_display.routes, "BridgePickerIO", return_value=io),
+                      patch.object(rows_display.routes, "_tr_current", return_value=anchor),
+                      patch.object(rows_display, "restore_strip", side_effect=restore_strip),
                       patch.object(rows_display, "toggle_strip", side_effect=toggle_strip),
                       patch.object(rows_display, "tap_action"), patch.object(rows_display, "roles"),
                       patch.object(rows_display.time, "sleep")):
                     rows_display.input_display(ctx)
 
                 self.assertEqual(edges, [[1, 0], [0, 1]] if original_strip == [0, 1]
-                                 else [[0, 1], [1, 0], [0, 1], [1, 0]])
+                                 else [[0, 1], [1, 0], [0, 1]])
+                self.assertEqual(recovery, [True, False])
+                io.cursor.close.assert_called_once()
                 self.assertEqual(menu["spacing_grader"], [1, 0])
                 self.assertEqual(menu["input_display_strip"], original_strip)
 
@@ -120,10 +142,13 @@ class DisplayRowsTests(unittest.TestCase):
         def observe(_ctx, samples, read, _seconds):
             samples.append(read())
 
-        def speed(_ctx, _direction, _target, *, on_open=None):
+        def speed(_ctx, direction, target, *, on_observed=None, boot=None):
             self.assertFalse(active)
-            if on_open is not None:
-                on_open()
+            if direction == "left":
+                self.assertEqual(target, .25)
+                on_observed({"boot": "shield-boot"})
+            else:
+                self.assertEqual((direction, target, boot), ("right", 1, "shield-boot"))
             return {}
 
         with (patch.object(rows_display, "taking", return_value=nullcontext((proof, Mock()))),
@@ -135,7 +160,7 @@ class DisplayRowsTests(unittest.TestCase):
               patch.object(rows_display, "held", side_effect=holding),
               patch.object(rows_display, "action_positions", side_effect=position),
               patch.object(rows_display, "observe", side_effect=observe),
-              patch.object(rows_display, "speed", side_effect=speed),
+              patch.object(native, "speed", side_effect=speed),
               patch.object(rows_display, "fighter_action", return_value=123),
               patch.object(rows_display.time, "sleep")):
             rows_display.hit_grab(ctx)

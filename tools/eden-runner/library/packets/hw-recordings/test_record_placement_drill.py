@@ -222,8 +222,9 @@ class PlacementDrill(unittest.TestCase):
             counts = {"player": 2}
             stub("training", return_value=selected)
             stub("index", return_value={"loop": counts})
-            stub("admitted_index", return_value=(None, {"loop": counts}))
-            stub("confirm_index")
+            stub("admitted_index", side_effect=lambda _: (
+                None, place.index_doc(json.dumps({"loop": counts}).encode())))
+            confirm_index = stub("confirm_index")
             stub("picker_menu", side_effect=lambda *_, **__: Mock(values={
                 **selected, "recording.popup.open": "0"
             }))
@@ -250,6 +251,8 @@ class PlacementDrill(unittest.TestCase):
                              [(ctx, "mine", "saves/start.json", 1), (ctx, "mine", "saves/start.json", -1)])
             self.assertEqual(loops.call_args.args, (ctx, "player", 2))
             self.assertEqual(role.call_args.args, (ctx, "cpu"))
+            confirmed = place.index_doc(b'{"loop":{"player":2}}')
+            confirm_index.assert_called_once_with(ctx, confirmed, loop_count=1)
 
     def test_saved_delta_does_not_excuse_a_cpu_or_other_field_change(self):
         original = {"player": {"x": -47, "y": 24.119}, "cpu": {"x": 40, "y": 24.129}, "name": "A"}

@@ -22,7 +22,7 @@ class OptionCheckout(unittest.TestCase):
         def snapshot(*_):
             return SimpleNamespace(block={"boot":boot[0]}, connection=1, values=dict(live))
 
-        def setter(_, action, value, *, state):
+        def setter(_, action, value, *, state, observe):
             self.assertEqual(state["list.value"], live["list.value"])
             attempts.append(value)
             live["list.value"] = f"[{value}]"
