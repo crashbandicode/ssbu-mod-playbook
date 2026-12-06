@@ -57,8 +57,14 @@ def materialize(out, instance, tree, bridge_tree, pins, hardware=False, *, commi
     smash_segments(src, out, plan)
     for name in ("cloud.py", "save_support.py"):
         shutil.copyfile(src.with_name("hw-saves") / name, out / name)
+    roster = src.with_name("hw-roster")
+    roster_segments = json.loads((roster / "rows.json").read_bytes())["segments"]
+    for name in ("cycle-player-88", "cycle-cpu-88", "cycle-cpu-100"):
+        segment = roster_segments[name]
+        shutil.copyfile(roster / segment["file"], out / segment["file"])
+        plan["segments"][name] = segment
     for name in ("roster.py", "preload.py"):
-        shutil.copyfile(src.with_name("hw-roster") / name, out / name)
+        shutil.copyfile(roster / name, out / name)
     for name in ("c_predicates.py", "course_io.py", "editor_hooks.py", "record-binding.json"):
         shutil.copyfile(src.with_name("tr-smoke") / name, out / name)
     (out / "card-pins.json").write_text(json.dumps(lineup, indent=2) + "\n", encoding="utf-8")
