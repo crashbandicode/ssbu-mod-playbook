@@ -1,4 +1,5 @@
 """Grade Recording notices with one stationary, pad-created Pikachu take on either backend."""
+from contextlib import ExitStack
 import hashlib
 import json
 import time
@@ -8,10 +9,11 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
+from recording_batch import owned_bytes
 from hw_recordings import REMINDER, file_bytes, index, menu, pair, save, take, training
-from record_playback import displaced, loop, same_f32
-from record_take import output_ids, set_popup_role
-from recording_inputs import contact_setup, focus_option, option
+from record_playback import displaced, loop, same_f32, temporary_loop
+from record_take import AXES, capture_role, output_ids, temporary_record_role, verify_track
+from recording_inputs import contact_setup, require_roster, temporary_option, training_epoch
 from recording_library import at, page_order, section
 
 # TrainingRooms 2bbc02fa, model/rr_runtime.rs and runtime/features/recording_host.rs.
@@ -37,18 +39,15 @@ def same_place(before, after):
 
 def first_reminder(ctx):
     training(ctx)
-    original_role = None
+    require_roster(ctx, "Pikachu", "Link")
     require_unseen(file_bytes(ctx, "recording-index.json", missing=True))
     originals = batch.originals(ctx)
     key, start = output_ids(ctx, originals)
     macro, track, start_path = f"macros/{key}.json", f"macros/{key}.pos", f"saves/{start}.json"
     # A wholly neutral recording must retain its frames. Restore the operator's crop afterwards.
-    crop_state = focus_option(ctx, "recording_crop")
-    crop = crop_state["list.value"].strip(" <>[]")
-    try:
-        option(ctx, "recording_crop", "Off", state=crop_state)
+    with training_epoch(ctx) as observe, temporary_option(ctx, "recording_crop", "Off"), ExitStack() as setup:
         grounded = contact_setup(ctx, ("Pikachu", "Link"))
-        original_role = set_popup_role(ctx, "player")
+        original_role = setup.enter_context(temporary_record_role(ctx, "player", observe))
         previous = file_bytes(ctx, "recording-index.json", missing=True)
         require_unseen(previous)
         paths = [macro, track, start_path]
@@ -57,36 +56,30 @@ def first_reminder(ctx):
         batch.reserve(ctx, "first-reminder", paths, originals)
         with take(ctx, "recording-first-reminder", 65) as cue:
             cue("first-record")
-            try:
-                ctx.play("record-player")
-                shown = menu(ctx, **{"recording.capture.role": "player", "notice.header": "Recording",
-                                     "notice.body": REMINDER})
+            require_unseen(file_bytes(ctx, "recording-index.json", missing=True))
+            with capture_role(ctx, "player", observe, **{"notice.header": "Recording", "notice.body": REMINDER}) as shown:
                 cue("reminder-visible", still=True)
                 # The native notice expires after 240 game frames. Leave the actor stationary.
                 menu(ctx, **{"recording.capture.role": "player", "notice.body": ""})
-            finally:
-                if menu(ctx)["recording.capture.role"] == "player":
-                    ctx.play("record-player")
-            menu(ctx, **{"recording.capture.role": ""})
-            created = batch.readback(ctx, paths)
-            recording = json.loads(created[macro])
-            saved = json.loads(created[start_path])
-            recorded_position = pair(ctx)
-            same_place(grounded, recorded_position)
-            frames = recording["frames"]
-            if (not frames or not created[track] or recording["start_save"] != start
-                    or recording["start"]["fighter_kind"] != int(grounded["positions"][0]["kind"])
-                    or any(frame["buttons"] not in (0, 0x8000) or any(frame[axis] for axis in
-                           ("lstick_x", "lstick_y", "rstick_x", "rstick_y")) for frame in frames)):
-                raise RuntimeError("Saved take does not contain the linked, stationary player recording")
-            after = batch.index_receipt(ctx, "first-reminder")
-            if (after["chord_notice_seen"] is not True or after["active"]["player"] != key
-                    or after["active"].get("cpu") != (json.loads(previous) if previous else {}).get("active", {}).get("cpu")):
-                raise RuntimeError("Recording index does not confirm first-use and the isolated player take")
+            same_place(grounded, pair(ctx))
+
+            def validate(payloads):
+                recording = json.loads(payloads[macro])
+                frames = recording["frames"]
+                if (not json.loads(payloads[start_path])["name"] or recording["start_save"] != start
+                        or recording["start"]["fighter_kind"] != int(grounded["positions"][0]["kind"])
+                        or any(frame["buttons"] not in (0, 0x8000) or any(frame[axis] for axis in AXES) for frame in frames)):
+                    raise RuntimeError("Saved take does not contain the linked, stationary player recording")
+                verify_track(key, frames, payloads[track])
+                after = batch.index_receipt(ctx, "first-reminder")
+                before = (json.loads(previous) if previous else {}).get("active", {})
+                if (after["chord_notice_seen"] is not True or after["active"]["player"] != key
+                        or after["active"].get("cpu") != before.get("cpu")):
+                    raise RuntimeError("Recording index does not confirm first-use and the isolated player take")
+
+            created = batch.readback(ctx, paths, validate=validate)
             batch.remember(ctx, "player", key)
-            previous_loop = after["loop"]["player"]
-            try:
-                loop(ctx, "player", 1)
+            with temporary_loop(ctx, "player", 1):
                 cue("repeat-eligible-play")
                 ctx.play("play-player")
                 samples = 0
@@ -104,20 +97,14 @@ def first_reminder(ctx):
                 if batch.index_receipt(ctx, "repeat-play")["chord_notice_seen"] is not True:
                     raise RuntimeError("Repeat playback lost the persisted first-use marker")
                 cue("repeat-complete")
-            finally:
-                loop(ctx, "player", previous_loop)
+        recording = json.loads(created[macro])
+        saved = json.loads(created[start_path])
         return save(ctx, "first-reminder-proof", {"role": "player", "id": key, "start_save": start,
-                    "start_name": saved["name"], "frames": len(frames), "first_notice": shown,
+                    "start_name": saved["name"], "frames": len(recording["frames"]), "first_notice": shown,
                     "original_popup_role": original_role,
                     "index_before_sha": hashlib.sha256(previous).hexdigest() if previous is not None else None,
                     "chord_notice_seen": True, "repeat_samples": samples, "repeat_end": state,
                     "output_sha": {p: hashlib.sha256(created[p]).hexdigest() for p in (macro, track, start_path)}})
-    finally:
-        try:
-            if original_role is not None and original_role != "player":
-                set_popup_role(ctx, original_role)
-        finally:
-            option(ctx, "recording_crop", crop)
 
 
 def save_order(files, hot):

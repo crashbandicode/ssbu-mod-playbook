@@ -15,6 +15,7 @@ RUNNER = HERE.parents[2]
 sys.path[:0] = [str(HERE), str(HERE.parent / "hw-roster"), str(HERE.parent / "tr-smoke"), str(RUNNER)]
 import hw_recordings as hw
 import recording_batch as batch
+import recording_inputs as inputs
 import record_take
 import routes
 from PIL import Image
@@ -46,18 +47,25 @@ class RecordingRows(unittest.TestCase):
         checkout(disk, data)
         self.ctx.runner.session_checks = RowChecks(data, rig, None)
         (rig / "parity-session.json").write_text('{"file_inventory":{}}')
-        paths = ["macros/macro-1.json", "macros/macro-1.pos", "saves/macro-1-start.json"]
+        paths = ["macros/macro-1.json", "macros/macro-1.pos", "saves/macro-1-start.json",
+                 "macros/chain-1.json", "combos/combo-1.json", "sequences/sequence-1.json"]
         with patch.object(batch, "file_bytes", return_value=None):
             batch.reserve(self.ctx, "first-reminder", paths, batch.originals(self.ctx))
         self.assertFalse((packet / "recording-footprint.json").exists())
         # Interrupt after the first game write, before readback or the row's after() callback.
-        (sd / "saves").mkdir()
-        (sd / paths[-1]).write_bytes(b"partial")
+        interrupted = ["macros/macro-1.json.tmp", "macros/macro-1.pos.bak", "saves/macro-1-start.json.tmp",
+                       "macros/chain-1.json.bak", "combos/combo-1.json.tmp", "sequences/sequence-1.json.bak"]
+        for relative in interrupted:
+            asset = sd / relative
+            asset.parent.mkdir(exist_ok=True)
+            asset.write_bytes(relative.encode())
         (sd / "settings.json").write_bytes(b"changed")
         declared = terminal_footprint(data, rig)
-        self.assertEqual(declared, set(paths))
+        primaries = {*paths, "recording-index.json"}
+        self.assertEqual(declared, primaries | {p + ext for p in primaries for ext in (".tmp", ".bak")})
         restore(disk, data, declared)
-        self.assertEqual((data / "terminal-removed" / paths[-1]).read_bytes(), b"partial")
+        for relative in interrupted:
+            self.assertEqual((data / "terminal-removed" / relative).read_bytes(), relative.encode())
         self.assertEqual((sd / "settings.json").read_bytes(), b"original")
         self.assertFalse((sd / "saves").exists())
 
@@ -128,6 +136,37 @@ class RecordingRows(unittest.TestCase):
             batch.reserve(self.ctx,"r",["macros/macro-1.json"],{})
         read.assert_not_called()
 
+    def test_reserved_native_sibling_refuses_inherited_or_late_bytes_without_claiming_files(self):
+        path = "macros/new.pos"
+        companion = path + ".tmp"
+        original = {companion: "prior"}
+        with patch.object(batch, "file_bytes") as read, self.assertRaisesRegex(RuntimeError, "overlap"):
+            batch.reserve(self.ctx, "record-player", [path], original)
+        read.assert_not_called()
+        with patch.object(batch, "file_bytes", side_effect=lambda ctx, name, missing: b"prior" if name == companion else None):
+            with self.assertRaisesRegex(RuntimeError, "exists before pad action"):
+                batch.reserve(self.ctx, "record-player", [path], {})
+        self.assertFalse(batch.journal(self.ctx).exists())
+        self.assertEqual(batch.shared_owners(self.ctx), {})
+
+    def test_invalid_last_capture_file_does_not_claim_any_output(self):
+        paths = ("macros/new.json", "macros/new.pos", "saves/new-start.json")
+        with patch.object(batch, "file_bytes", return_value=None):
+            batch.reserve(self.ctx, "record-player", paths, {})
+        saved = batch.load(self.ctx)
+
+        def validate(payloads):
+            self.assertEqual(tuple(payloads), paths)
+            self.assertEqual(payloads[paths[-1]], b"changed")
+            raise RuntimeError("unexpected linked save bytes")
+
+        with patch.object(batch, "file_bytes", side_effect=[b"macro", b"track", b"changed"]):
+            with self.assertRaisesRegex(RuntimeError, "unexpected linked save bytes"):
+                batch.readback(self.ctx, paths, validate=validate)
+        self.assertEqual(batch.load(self.ctx), saved)
+        self.assertEqual(batch.shared_owners(self.ctx), {})
+        self.assertFalse((self.row / "recording-counts.json").exists())
+
     def test_reservation_and_readback_preserve_shared_peer_and_root_index_ownership(self):
         peer = "layouts/existing-course.json"
         batch.mark_shared(self.ctx,{peer:"c"*64})
@@ -146,7 +185,7 @@ class RecordingRows(unittest.TestCase):
         self.assertEqual(mark["restore"],"baseline")
         self.assertEqual(mark["preclose_sha"],hashlib.sha256(b"recording-index.json").hexdigest())
         counts=json.loads((self.row/"recording-counts.json").read_bytes())
-        self.assertEqual((counts["logical_assets"],counts["asset_bearing_paths"],counts["total_footprint_paths"]),(1,2,5))
+        self.assertEqual((counts["logical_assets"],counts["asset_bearing_paths"],counts["total_footprint_paths"]),(1,2,13))
         self.assertEqual(set(counts["row_created_paths"]),set(names))
 
     def test_name_allocation_uses_file_names_and_retained_collision_suffixes(self):
@@ -199,13 +238,15 @@ class RecordingRows(unittest.TestCase):
             read(found.replace(digest, "1" * 64))
         with self.assertRaises(RuntimeError):
             read(missing.replace("514", "516"))
-        for unrelated in ("macros/a.json.tmp", "saves/../a.json.tmp", "saves/a.tmp"):
+        for unrelated in ("macros/a.pos.tmp.bak", "saves/../a.json.tmp", "saves/a.tmp"):
             with self.subTest(unrelated=unrelated), self.assertRaises(ValueError):
                 hw.file_bytes(self.ctx, unrelated, missing=True)
 
     def test_failed_contact_setup_leaves_no_output_reservation(self):
         closed = {"recording.popup.role": "player", "recording.popup.open": "0"}
         with patch.object(record_take, "training", return_value=closed), \
+             patch.object(record_take, "require_roster"), \
+             patch.object(record_take, "training_epoch", return_value=contextlib.nullcontext()), \
              patch.object(record_take, "file_bytes", return_value=None), \
              patch.object(record_take, "menu", return_value=closed), \
              patch.object(routes, "_fetch_settings", return_value=b"{}"), \
@@ -220,10 +261,11 @@ class RecordingRows(unittest.TestCase):
         import record_chain
         ctx = SimpleNamespace(press=lambda button, ms: self.assertEqual((button, ms), ("a", 88)))
         data = [b'{"menu":{"fighter_prompt":[1]}}', b'{"menu":{"fighter_prompt":[0]}}']
+        observe = lambda: {"open": "1", "page": "recording", "row_id": "fighter_prompt"}
         with patch.object(routes, "_fetch_settings", side_effect=data), \
-             patch("recording_inputs.focus_option") as focus, patch.object(routes, "tr_goto") as generic, \
-             patch.object(record_chain, "menu"), patch.object(routes, "tr_close"):
-            self.assertTrue(record_chain.toggle(ctx, "recording", "Ask before switching fighter", "fighter_prompt", False))
+             patch.object(record_chain, "focus_option") as focus, patch.object(routes, "tr_goto") as generic, \
+             patch.object(record_chain, "settings_edit", return_value=contextlib.nullcontext(lambda: None)):
+            record_chain.toggle(ctx, "recording", "Ask before switching fighter", "fighter_prompt", False, observe=observe)
         focus.assert_called_once_with(ctx, "fighter_prompt")
         generic.assert_not_called()
 
@@ -251,7 +293,8 @@ class RecordingRows(unittest.TestCase):
         self.assertEqual(shots, ["popup-other-role"])
 
     def test_failed_role_observation_still_restores_initial_role_and_closes_popup(self):
-        live = {"recording.popup.role":"player", "recording.popup.open":"0","open":"0"}
+        live = {"recording.popup.role":"player", "recording.popup.open":"0","open":"0",
+                "list": "recording/popup/8/1"}
         self.ctx.play = lambda name:live.update({"recording.popup.open":"1"})
         def press(button, ms):
             if button == "zr":
@@ -264,7 +307,9 @@ class RecordingRows(unittest.TestCase):
                 raise RuntimeError("Native reply lost")
             self.assertTrue(all(live[k] == v for k,v in expected.items()))
             return dict(live)
-        with patch.object(hw,"training",return_value=dict(live)), patch.object(hw,"menu",side_effect=observe), patch.object(hw,"take",return_value=contextlib.nullcontext(lambda label:None)):
+        with patch.object(hw,"training",return_value=dict(live)), patch.object(hw,"menu",side_effect=observe), \
+             patch.object(inputs, "training_epoch", return_value=contextlib.nullcontext(lambda **kw: dict(live))), \
+             patch.object(hw,"take",return_value=contextlib.nullcontext(lambda label:None)):
             with self.assertRaisesRegex(RuntimeError,"Native reply lost"):
                 hw.popup(self.ctx)
         self.assertEqual(live["recording.popup.role"],"player")

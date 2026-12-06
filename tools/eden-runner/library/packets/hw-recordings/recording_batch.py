@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import routes
+from console_fixtures import RECORDING_INDEX_COMPANIONS
 from hw_recordings import file_bytes
 
 
@@ -54,30 +55,81 @@ def removed(ctx, row, path, digest):
     atomic_json(routes.fixture_directory(ctx) / "parity-owned-files.json", owners)
 
 
+INDEX = "recording-index.json"
+
+
+def recording_content(path):
+    return path.startswith(("macros/", "combos/", "sequences/")) and path.endswith((".json", ".pos"))
+
+
 def asset_sizes(files):
     totals = {}
     for path, item in files.items():
-        if path.startswith(("macros/", "combos/", "sequences/")):
+        if recording_content(path):
             key = path.rsplit(".", 1)[0]
             totals[key] = totals.get(key, 0) + item.get("bytes", 0)
     return totals
 
 
 def reserve(ctx, label, paths, originals):
+    """Check each native write target before recording any part of its terminal footprint."""
+    paths = tuple(paths)
+    if not paths or len(paths) != len(set(paths)):
+        raise ValueError("Expected distinct recording output paths")
     batch = load(ctx)
     files = batch["files"]
-    all_paths = set(files) | set(paths)
-    if sum(p.startswith(("macros/", "combos/", "sequences/")) for p in all_paths) > 8:
+    if sum(map(recording_content, set(files) | set(paths))) > 8:
         raise RuntimeError("Eight paths containing recording data are already reserved")
     if any(v.get("bytes", 0) > 256 * 1024 for v in files.values()) or sum(asset_sizes(files).values()) > 2 * 1024**2:
         raise RuntimeError("An earlier recording exceeded the batch limit")
-    if len(set(paths)) != len(paths) or any(p in originals or p in files or p in shared_owners(ctx) for p in paths):
-        raise RuntimeError(f"Recording would overlap an inherited or previously reserved path: {paths}")
-    for path in paths:
+
+    owners = shared_owners(ctx)
+    intent_path = routes.fixture_directory(ctx) / "parity-file-intents.json"
+    other_intents = json.loads(intent_path.read_bytes()) if intent_path.exists() else {}
+    primary = {p for p in paths if not p.endswith((".tmp", ".bak"))} | {INDEX}
+    footprint = set(paths) | primary | {p + ext for p in primary for ext in (".tmp", ".bak")}
+    occupied = {name.casefold() for name in (*originals, *owners, *other_intents)}
+    updates = {p[:-4] for p in footprint if p.endswith((".tmp", ".bak")) and p[:-4] not in primary}
+    for parent in updates:
+        if (parent in originals or parent not in owners
+                or not {parent + ".tmp", parent + ".bak"} <= footprint):
+            raise RuntimeError("Updating transaction files requires both companions of a run-owned recording: " + parent)
+        if hashlib.sha256(file_bytes(ctx, parent)).hexdigest() != owners[parent]:
+            raise RuntimeError("The run-owned recording changed before transaction reservation: " + parent)
+
+    reserved_names = {name.casefold(): name for name in files}
+    for path in sorted(footprint):
+        if path.casefold() in reserved_names and reserved_names[path.casefold()] != path:
+            raise RuntimeError("Recording would overlap a differently cased reservation: " + path)
+        if path == INDEX:
+            continue
+        prior = files.get(path)
+        reusable = path in RECORDING_INDEX_COMPANIONS or path[:-4] in updates or (prior and prior.get("row") == label)
+        if (path.casefold() in occupied
+                or prior is not None and not (reusable and prior.get("state") == "reserved"
+                                              and prior.get("restore") == "remove-owned")):
+            raise RuntimeError("Recording would overlap an inherited or previously reserved path: " + path)
+    # The shared index may already belong to the baseline or have been published
+    # by this boot. Its primary is always restored, never claimed as a new library file.
+    raw = file_bytes(ctx, INDEX, missing=True)
+    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    prior_index = files.get(INDEX, {})
+    if not prior_index and digest != originals.get(INDEX):
+        raise RuntimeError("Recording index differs from the baseline before its first reservation")
+    if INDEX in originals and digest is None:
+        raise RuntimeError("The inherited recording index disappeared during the recording session")
+    if any(name.casefold() == INDEX for name in (*owners, *other_intents)) or any(
+            name != INDEX and name.casefold() == INDEX for name in originals):
+        raise RuntimeError("Recording index has a conflicting baseline name or external reservation")
+    if prior_index and prior_index.get("restore") != "baseline":
+        raise RuntimeError("Recording index has a conflicting custody receipt")
+    for path in sorted(footprint - {INDEX}):
         if file_bytes(ctx, path, missing=True) is not None:
-            raise RuntimeError(f"Planned output exists before pad action: {path}")
-    for path in paths:
-        files[path] = {"row": label, "state": "reserved", "restore": "baseline" if path == "recording-index.json" else "remove-owned"}
+            raise RuntimeError("Planned output exists before pad action: " + path)
+    for path in sorted(footprint):
+        files.setdefault(path, {"row": label, "state": "reserved",
+                                "restore": "baseline" if path == INDEX else "remove-owned"})
+    files[INDEX]["before_sha"] = digest
     write(ctx, batch)
 
 
@@ -124,7 +176,7 @@ def readback(ctx, paths, *, expected=None, validate=None):
     footprint = sorted(set(files) | {"settings.json", "recording-index.json"})
     original_paths = originals(ctx)
     summary = {"logical_assets":len(asset_sizes(files)),
-               "asset_bearing_paths":sum(p.startswith(("macros/","combos/","sequences/")) for p in files),
+               "asset_bearing_paths":sum(map(recording_content, files)),
                "row_created_paths":sorted(p for p,r in files.items() if r["state"] == "created"),
                "all_footprint_paths":footprint, "total_footprint_paths":len(footprint),
                "baseline_original_paths":[p for p in footprint if p in original_paths],

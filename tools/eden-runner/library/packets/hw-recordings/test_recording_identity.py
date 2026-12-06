@@ -260,9 +260,14 @@ class FileIdentity(TestCase):
                 digest = sha256(data).hexdigest()
                 for module, name, fn in (
                     (row, "training", Mock()), (row, "index", lambda ctx: {"drill": {"kind": "combo", "id": "owned"}}),
+                    (row, "require_roster", Mock()), (row, "training_epoch", lambda ctx: nullcontext(Mock())),
+                    (row, "roster_checkout", lambda *args, **kw: nullcontext()),
+                    (row, "controls", lambda ctx: {"attack": "a"}),
                     (row, "section", lambda *args: {"list.count": str(count)}),
-                    (row, "file_bytes", lambda *args: data), (row, "change", Mock()), (row, "option", Mock()),
+                    (row, "file_bytes", lambda *args: data),
+                    (row, "temporary_option", lambda *args: nullcontext()),
                     (row.batch, "load", lambda ctx: {"roles": {"combo": "owned"}}),
+                    (row.batch, "owned_bytes", lambda ctx, path: data),
                     (row.batch, "originals", lambda ctx: {"combos/prior.json": digest}),
                     (row.batch, "shared_owners", lambda ctx: {"combos/owned.json": digest}),
                 ):

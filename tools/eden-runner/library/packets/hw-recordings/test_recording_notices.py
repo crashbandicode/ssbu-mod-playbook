@@ -1,5 +1,5 @@
 """Checks for the two native Recording notices and the disposable start save."""
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "hw-roster"), str(HERE.parent / "tr-smoke"), str(HERE.parents[2])]
 import record_notices as rows
 import record_take
+import hw_recordings
 
 
 class RecordingNotices(unittest.TestCase):
@@ -76,10 +77,16 @@ class RecordingNotices(unittest.TestCase):
 
     def test_set_popup_role_returns_role_first_observed_open(self):
         ctx = Mock()
-        with patch.object(record_take, "menu", side_effect=[
-            {"recording.popup.role": "cpu"}, {"recording.popup.role": "player"}]), \
-                patch.object(record_take, "set_role"):
-            self.assertEqual(record_take.set_popup_role(ctx, "player"), "cpu")
+        state = {"recording.popup.role": "cpu"}
+        def select(ctx, role):
+            state["recording.popup.role"] = role
+        with patch.object(hw_recordings, "recording_popup",
+                          side_effect=lambda *a, **kw: nullcontext(state.copy())), \
+                patch.object(hw_recordings, "set_role", side_effect=select):
+            with record_take.temporary_record_role(ctx, "player", lambda: state.copy()) as original:
+                self.assertEqual(original, "cpu")
+                self.assertEqual(state["recording.popup.role"], "player")
+            self.assertEqual(state["recording.popup.role"], "cpu")
 
     def test_first_record_creates_donor_then_play_checks_repeat(self):
         for original_role in ("cpu", "player"):
@@ -95,27 +102,39 @@ class RecordingNotices(unittest.TestCase):
         recording = {"start_save": "owned-start", "start": {"fighter_kind": 8}, "frames": [frame]}
         outputs = {"macros/owned.json": json.dumps(recording).encode(), "macros/owned.pos": b"track",
                    "saves/owned-start.json": b'{"name":"Start"}'}
-        reads = iter([{"notice.body": rows.REMINDER, "notice.header": "Recording"}, {},
-                      {"recording.capture.role": "player"}, {}, {"notice.body": "", "playback.indicator": "player"},
+        reads = iter([{}, {"notice.body": "", "playback.indicator": "player"},
                       {"notice.body": "", "playback.indicator": ""}])
+        @contextmanager
+        def capture(ctx, role, observe, **expected):
+            self.assertEqual(expected["notice.body"], rows.REMINDER)
+            ctx.play("record-player")
+            yield expected
+            ctx.play("record-player")
+
+        def readback(ctx, paths, *, validate):
+            self.assertEqual(set(paths), set(outputs))
+            validate(outputs)
+            return outputs
+
         with ExitStack() as stack:
             for name, value in {"training": {"recording.popup.role": ""}, "file_bytes": json.dumps(raw).encode(),
-                                "output_ids": ("owned", "owned-start"), "option": "Off", "focus_option": {"list.value": "Off"}, "contact_setup": pos,
-                                "take": nullcontext(Mock()), "pair": pos, "loop": 1}.items():
+                                "output_ids": ("owned", "owned-start"), "require_roster": (8, 2), "contact_setup": pos,
+                                "take": nullcontext(Mock()), "pair": pos, "verify_track": None,
+                                "training_epoch": nullcontext(None), "temporary_option": nullcontext(),
+                                "temporary_record_role": nullcontext(original_role), "temporary_loop": nullcontext()}.items():
                 stack.enter_context(patch.object(rows, name, return_value=value))
-            select = stack.enter_context(patch.object(rows, "set_popup_role", return_value=original_role))
-            menu = stack.enter_context(patch.object(rows, "menu", side_effect=reads))
+            stack.enter_context(patch.object(rows, "capture_role", side_effect=capture))
+            stack.enter_context(patch.object(rows, "menu", side_effect=reads))
             stack.enter_context(patch.object(rows, "save", side_effect=lambda ctx, name, body: body))
-            for name, value in {"originals": {}, "reserve": None, "readback": outputs, "index_receipt": index}.items():
+            for name, value in {"originals": {}, "reserve": None, "index_receipt": index}.items():
                 stack.enter_context(patch.object(rows.batch, name, return_value=value))
+            stack.enter_context(patch.object(rows.batch, "readback", side_effect=readback))
             remember = stack.enter_context(patch.object(rows.batch, "remember"))
             result = rows.first_reminder(ctx)
         self.assertEqual([c.args[0] for c in ctx.play.call_args_list], ["record-player", "record-player", "play-player"])
-        self.assertEqual(menu.call_args_list[0].kwargs["notice.body"], rows.REMINDER)
         self.assertEqual(result["repeat_samples"], 2)
         remember.assert_called_once_with(ctx, "player", "owned")
-        expected_roles = ["player"] if original_role == "player" else ["player", "cpu"]
-        self.assertEqual([c.args[1] for c in select.call_args_list], expected_roles)
+        self.assertEqual(result["original_popup_role"], original_role)
 
     def test_unowned_or_unselected_donor_stops_before_delete(self):
         ctx = Mock()
