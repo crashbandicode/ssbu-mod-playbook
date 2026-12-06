@@ -38,6 +38,10 @@ Both commands run the setup, rows and teardown. For Eden, exit 3 means a row or 
 | 5 | hw-cpu-vis · `strip-held-direction` | Graded PASS | Not yet run | 8.86 s | The 14-frame action and Down marks hold their columns at 2.35 and 3.35 s. Right shifts the action left and appears in the newest columns at 3.64 s. |
 | 74 | hw-cpu-vis · `cpu-level-entry` | Not repaired after two rounds | Not yet run | 66.82 s | The fixture reached level 9 with stock level 3, but stock CPU Behavior returned to Stop on Training re-entry. The row did not establish the entry notice or its once-per-session behavior. |
 | 86 | hw-cpu-vis · `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
+| 27 | hw-recordings · `recording-file-indicators` | Graded PASS | Not yet run | 13.35 s | The library shows its save and macro counts, the linked-start marker and the open macro’s name and controls. |
+| 28 | hw-recordings · `recording-file-active` | Machine PASS | Not yet run | 21.15 s | Left and Right change the open file’s Player 1 assignment. Cleanup restores the original active IDs. |
+| 35 | hw-recordings · `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Both fighters remain at their displaced positions. |
+| 36 | hw-recordings · `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
 | 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help gives Trainer three free fighters and Aegis two. The row reaches PT / Aegis groups and restores the original setting. |
 
 ## Optional rows

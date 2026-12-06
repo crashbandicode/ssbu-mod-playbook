@@ -16,6 +16,10 @@ python3 tools/eden-runner/runner.py record-read PACKET/rows/rows.json --out PACK
 
 | Ledger feature | Row | Eden | Switch | Wall time | What to look for |
 | --- | --- | --- | --- | ---: | --- |
+| 27 | `recording-file-indicators` | Graded PASS | Not yet run | 13.35 s | The library shows its save and macro counts, the linked-start marker and the open macro’s name and controls. |
+| 28 | `recording-file-active` | Machine PASS | Not yet run | 21.15 s | Left and Right change the open file’s Player 1 assignment. Cleanup restores the original active IDs. |
+| 35 | `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Both fighters remain at their displaced positions. |
+| 36 | `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
 | 109 | `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | With two Ready Fighters, the Swap groups help gives Trainer three free fighters and Aegis two (32.888 s). Opening the list puts the cursor on PT / Aegis groups after four Down presses (35.853 s). |
 
 ## Eggs-ercise and Juggler
