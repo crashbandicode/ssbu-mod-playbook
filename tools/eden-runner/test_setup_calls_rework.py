@@ -593,6 +593,10 @@ class SetupReworkTests(unittest.TestCase):
         result = switch_hw.fighters_response(lines)
         self.assertIsNotNone(result)
         self.assertEqual({k: v['kind'] for k, v in result.items()}, {0: 0, 1: 3})
+        full = switch_hw.fighters_response(lines, full=True)
+        self.assertEqual(full[0]['frame'], 21)
+        self.assertTrue({'stock', 'dead', 'situation', 'item'}.issubset(full[0]))
+        self.assertIsNone(switch_hw.fighters_response([old, reply, body0, summary], full=True))
         self.assertIsNone(switch_hw.fighters_response(lines[:-1]))
         self.assertIsNone(switch_hw.fighters_response([old, reply, body0, summary]))
         self.assertIsNone(switch_hw.fighters_response(lines + [reply, body0]))
@@ -614,6 +618,23 @@ class SetupReworkTests(unittest.TestCase):
             fresh = switch_hw.fighters_now(self.root, cap=1)
         self.assertEqual({k: v['kind'] for k, v in fresh.items()}, {0: 0, 1: 3})
         self.assertEqual((self.bridge / switch_hw.FRESH['fighters'][0]).read_bytes(), b'fighters')
+
+        def requested(lines_after_request):
+            clock[0] = 0
+            self.log.write_text(old + '\n')
+            def answer(seconds):
+                if clock[0] == 0:
+                    with self.log.open('a') as stream:
+                        stream.write('\n'.join(lines_after_request) + '\n')
+                clock[0] += seconds
+            with patch.object(switch_hw.time, 'sleep', side_effect=answer), \
+                 patch.object(switch_hw.time, 'monotonic', side_effect=lambda: clock[0]):
+                return switch_hw.bridge_state(self.root, ('fighters',), cap=1, complete_fighters=True)
+
+        self.assertEqual(requested(lines[1:])['fighters'], full)
+        with self.assertRaisesRegex(RuntimeError, 'fighters'):
+            requested([reply, body0, summary])
+
 
     def test_set_player_requests_take_back_at_training_character_select(self):
         import test_native_picker as recorded
