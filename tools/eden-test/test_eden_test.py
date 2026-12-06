@@ -30,6 +30,7 @@ import eden_test  # noqa: E402
 import card_lineup_snapshot  # noqa: E402
 import pending_prune  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'eden-runner'))
+import packet_gate  # noqa: E402
 import test_routes as runner_tests  # noqa: E402
 import test_setup_calls as setup_tests  # noqa: E402
 
@@ -388,6 +389,190 @@ class TargetStageTests(unittest.TestCase):
         self.assertEqual((cache / 'tracked.txt').stat().st_mode, mode)
         self.assertTrue(eden_test.probe_target(self.commit, runs=self.runs))
         self.assertEqual(eden_test.stage_target(self.commit, 'run-01', runs=self.runs)['cache'], 'reused')
+
+    def all_args(self, label, commits, *, tree=None):
+        config = self.root / 'base.json'
+        config.write_text(json.dumps({'instances': [], 'staged_targets': commits}))
+        packet = self.root / 'packet.json'
+        packet.write_text(json.dumps({'target': {
+            'plugin': {'tree': str(tree or self.root / 'foreign-checkout'), 'commit': self.commit,
+                       'nro_sha256': 'a' * 64},
+            'bridge': {'tree': str(self.root / 'foreign-bridge'), 'commit': self.parent},
+        }}))
+        return ['all', '--from', str(config), '--label', label, '--rows', str(packet)]
+
+    def seed_cache(self, commit):
+        pack = eden_test.pack_target(self.repo, commit, self.root / 'packs')
+        eden_test.stage_target(commit, 'original', pack['pack_file'], runs=self.runs)
+        return self.runs / '_eden-test' / 'target-cache' / commit
+
+    def test_all_stages_every_cached_target_for_the_new_label_before_up(self):
+        caches = {commit: self.seed_cache(commit) for commit in (self.commit, self.parent)}
+        label = 'next-label'
+        run = self.runs / label
+        destinations = self.runs / '_eden-test' / 'stage' / label / 'targets'
+
+        def admit(prepared, *_):
+            self.assertEqual(prepared, run)
+            for commit, cache in caches.items():
+                path = destinations / commit / 'tracked.txt'
+                self.assertEqual(path.stat().st_ino, (cache / 'tracked.txt').stat().st_ino)
+                self.assertEqual(path.stat().st_mode & 0o222, 0)
+            errors = []
+            packet = json.loads((run / 'rows' / 'rows.json').read_text())
+            repos, _ = packet_gate._target(packet, run / 'rows', errors)
+            self.assertEqual(errors, [])
+            self.assertEqual(repos['plugin']['tree'], str(destinations / self.commit))
+            self.assertEqual(repos['bridge']['tree'], str(destinations / self.parent))
+
+        with mock.patch.object(eden_test, 'RUNS', self.runs), \
+                mock.patch.object(eden_test, 'cmd_up', side_effect=admit) as up, \
+                mock.patch.object(eden_test, 'cmd_run', return_value=0) as rows, \
+                mock.patch.object(eden_test, 'cmd_down') as down, redirect_stdout(io.StringIO()):
+            self.assertEqual(eden_test.main(self.all_args(label, [self.commit, self.parent, self.commit])), 0)
+        up.assert_called_once_with(run, False, False)
+        rows.assert_called_once_with(run, fixture_session=None)
+        down.assert_called_once_with(run)
+
+    def assert_all_staging_refused(self, label, commits, problem, *, tree=None):
+        run = self.runs / label
+        args = self.all_args(label, commits, tree=tree)
+        with mock.patch.object(eden_test, 'RUNS', self.runs), \
+                mock.patch.object(eden_test, 'cmd_up') as up, \
+                mock.patch.object(eden_test, 'cmd_run') as rows, \
+                mock.patch.object(eden_test, 'cmd_down') as down, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, problem):
+                eden_test.main(args)
+            self.assertRegex((run / 'dry-run.log').read_text(), problem)
+            self.assertTrue((run / 'config.json').is_file())
+            with self.assertRaisesRegex(SystemExit, 'exists; pick a new label'):
+                eden_test.main(args)
+        up.assert_not_called()
+        rows.assert_not_called()
+        down.assert_not_called()
+
+    def test_all_refuses_missing_cache_even_with_a_local_checkout(self):
+        self.assert_all_staging_refused('missing-cache', [self.commit], f'{self.commit} is missing',
+                                        tree=self.repo)
+
+    def test_all_refuses_dirty_cache_and_keeps_it_at_its_cache_path(self):
+        cache = self.seed_cache(self.commit)
+        cache.chmod(cache.stat().st_mode | 0o700)
+        (cache / 'untracked.txt').write_text('changed')
+        self.assert_all_staging_refused('dirty-cache', [self.commit], 'changed after staging')
+        self.assertEqual((cache / 'untracked.txt').read_text(), 'changed')
+
+    def test_all_refuses_cache_at_the_wrong_commit(self):
+        cache = self.seed_cache(self.parent).rename(self.runs / '_eden-test' / 'target-cache' / self.commit)
+        self.assert_all_staging_refused('wrong-cache', [self.commit], f'is at {self.parent}, not {self.commit}')
+        self.assertTrue(cache.is_dir())
+
+    def test_all_refuses_a_symlinked_cache(self):
+        cache = self.seed_cache(self.parent)
+        symlink = cache.with_name(self.commit)
+        symlink.symlink_to(cache, target_is_directory=True)
+        self.assert_all_staging_refused('symlink-cache', [self.commit], 'not a checkout directory')
+        self.assertTrue(symlink.is_symlink())
+
+    def test_all_rejects_an_invalid_stage_label_before_creating_a_run(self):
+        args = self.all_args('../elsewhere', [self.commit])
+        with mock.patch.object(eden_test, 'RUNS', self.runs), mock.patch.object(eden_test, 'cmd_up') as up:
+            with self.assertRaisesRegex(SystemExit, 'invalid target stage label'):
+                eden_test.main(args)
+        up.assert_not_called()
+        self.assertFalse((self.root / 'elsewhere').exists())
+
+    def test_all_validates_run_ownership_with_empty_targets(self):
+        args = self.all_args('../elsewhere', [])
+        with mock.patch.object(eden_test, 'RUNS', self.runs), mock.patch.object(eden_test, 'cmd_up') as up:
+            with self.assertRaisesRegex(SystemExit, 'invalid .*label'):
+                eden_test.main(args)
+        up.assert_not_called()
+        self.assertFalse((self.root / 'elsewhere').exists())
+
+    def test_all_refuses_linked_runs_root_before_writing(self):
+        destination = self.root / 'destination'
+        destination.mkdir()
+        self.runs.symlink_to(destination, target_is_directory=True)
+        with mock.patch.object(eden_test, 'RUNS', self.runs), mock.patch.object(eden_test, 'cmd_up') as up:
+            with self.assertRaisesRegex(SystemExit, 'linked run root'):
+                eden_test.main(self.all_args('root-link', [self.commit]))
+        up.assert_not_called()
+        self.assertEqual(list(destination.iterdir()), [])
+
+    def test_all_rejects_invalid_existing_stage_before_up(self):
+        self.seed_cache(self.commit)
+        destination = self.runs / '_eden-test' / 'stage' / 'invalid-stage' / 'targets' / self.commit
+        destination.parent.mkdir(parents=True)
+        destination.write_text('belongs to an earlier preparation')
+        self.assert_all_staging_refused('invalid-stage', [self.commit], 'not a checkout directory')
+        self.assertEqual(destination.read_text(), 'belongs to an earlier preparation')
+
+    def test_all_missing_second_cache_does_not_publish_partial_set(self):
+        self.seed_cache(self.commit)
+        self.assert_all_staging_refused('partial-set', [self.commit, self.parent], 'is missing')
+        first = self.runs / '_eden-test' / 'stage' / 'partial-set' / 'targets' / self.commit
+        self.assertFalse(first.exists())
+
+    def test_all_requires_a_fully_observable_index(self):
+        cache = self.runs / '_eden-test' / 'target-cache' / self.commit
+        cache.parent.mkdir(parents=True)
+        subprocess.run(['git', 'clone', '-q', '--no-local', str(self.repo), str(cache)], check=True)
+        for flag in ('skip-worktree', 'assume-unchanged'):
+            with self.subTest(flag=flag):
+                update = ['git', '-C', str(cache), 'update-index']
+                subprocess.run([*update, '--' + flag, 'tracked.txt'], check=True)
+                self.assert_all_staging_refused(flag, [self.commit], 'index entries')
+                subprocess.run([*update, '--no-' + flag, 'tracked.txt'], check=True)
+
+    def test_all_refuses_tracked_and_ignored_changes_in_a_cache(self):
+        cache = self.runs / '_eden-test' / 'target-cache' / self.commit
+        cache.parent.mkdir(parents=True)
+        subprocess.run(['git', 'clone', '-q', '--no-local', str(self.repo), str(cache)], check=True)
+        tracked = cache / 'tracked.txt'
+        original = tracked.read_bytes()
+        tracked.write_text('modified')
+        self.assert_all_staging_refused('tracked-dirt', [self.commit], 'changed after staging')
+        self.assertEqual(tracked.read_text(), 'modified')
+        tracked.write_bytes(original)
+        (cache / '.git/info/exclude').write_text('local-only.txt\n')
+        ignored = cache / 'local-only.txt'
+        ignored.write_text('leave in place')
+        self.assert_all_staging_refused('ignored-dirt', [self.commit], 'changed after staging')
+        self.assertEqual(ignored.read_text(), 'leave in place')
+
+    def test_all_missing_second_cache_preserves_prepared_first_stage(self):
+        self.seed_cache(self.commit)
+        first = eden_test.stage_target(self.commit, 'already-staged', runs=self.runs)
+        staged = Path(first['staged'])
+        inode = staged.stat().st_ino
+        self.assert_all_staging_refused('already-staged', [self.commit, self.parent], 'is missing')
+        self.assertEqual(staged.stat().st_ino, inode)
+        self.assertEqual((staged / 'tracked.txt').read_text(), 'new\n')
+
+    def test_all_retains_the_actual_failed_dry_run_log(self):
+        label = 'incomplete-packet'
+        args = self.all_args(label, [])
+        with mock.patch.object(eden_test, 'RUNS', self.runs), \
+                mock.patch.object(eden_test, 'check_run', return_value=[]), \
+                mock.patch.object(eden_test, 'lifecycle') as lifecycle, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, 'dry run failed'):
+                eden_test.main(args)
+            log = self.runs / label / 'dry-run.log'
+            report = log.read_bytes()
+            self.assertTrue(report.strip())
+            with self.assertRaisesRegex(SystemExit, 'pick a new label'):
+                eden_test.main(args)
+            self.assertEqual(log.read_bytes(), report)
+        lifecycle.assert_not_called()
+
+    def test_all_refuses_invalid_staged_target_declarations(self):
+        for label, commits, problem in (
+                ('bad-list', self.commit, 'staged_targets must be a list'),
+                ('bad-commit', [self.commit, '../../elsewhere'], '40 lower-case hex characters')):
+            with self.subTest(label=label):
+                self.assert_all_staging_refused(label, commits, problem)
+        self.assertFalse((self.runs / '_eden-test').exists())
 
     def test_windows_remove_target_files_without_chmod(self):
         root = self.root / 'stage'
