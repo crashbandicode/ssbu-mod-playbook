@@ -48,7 +48,8 @@ def configure_settings(ctx, values):
 def mapped_button(ctx, action):
     from console_mapping import qualified_button
 
-    run = routes.instance_path(ctx, "bridge_log").parent
+    from console_fixtures import session_root
+    run = session_root(ctx.runner)
     journal = json.loads((run / "journal.json").read_bytes())
     measurement = json.loads((run / "control-mapping.json").read_bytes())
     boot = journal["physical_identity"]["boot"]

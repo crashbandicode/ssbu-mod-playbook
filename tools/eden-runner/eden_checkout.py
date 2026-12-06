@@ -130,7 +130,7 @@ class EdenRowChecks:
         if console_rows.read(marker, {}).get("boot") != boot:
             fixtures.startup_files(data, boot, obs.file_digest)
             atomic_json(marker, {"boot": boot})
-        return console_rows.RowChecks(data, Path(self.tool.out).parent, obs)
+        return console_rows.RowChecks(data, fixtures.session_root(self.tool), obs)
 
     def before(self, row, receipt):
         if not row.get("footprint"):
@@ -143,11 +143,11 @@ class EdenRowChecks:
         from console_rows import RowChecks, read
         data = self.session / "data"
         identity = read(data / "eden.json")
-        path = Path(self.tool.out).parent / "state/instances.json"
+        path = fixtures.session_root(self.tool) / "state/instances.json"
         disk, current = closed_profile(path, self.instance)
         if current["profile"] != identity["profile"]:
             raise RuntimeError("launch row belongs to another fixture")
-        hooks = RowChecks(data, Path(self.tool.out).parent, ClosedFiles(disk))
+        hooks = RowChecks(data, fixtures.session_root(self.tool), ClosedFiles(disk))
         hooks.before(row, receipt)
         receipt["closed_fixture_before"] = current
 
@@ -158,7 +158,7 @@ class EdenRowChecks:
             raise RuntimeError("row ended without the bridge needed to certify its fixture effects")
         if self.tool.instances[self.instance].get("bridge_log"):
             check = self.checks()
-            if row.get("footprint") or native_owned(Path(self.tool.out).parent):
+            if row.get("footprint") or native_owned(fixtures.session_root(self.tool)):
                 if "closed_fixture_before" in receipt:
                     from console_rows import footprint, read
                     history = read(check.history_path, {})
@@ -198,6 +198,7 @@ def bind(tool, session, instances_path, instance):
     if marker.exists() and json.loads(marker.read_bytes()) != record:
         raise RuntimeError("fixture session changed within this owned run")
     atomic_json(marker, record)
+    tool.boot_directory = run
     tool.session_checks = EdenRowChecks(tool, session, instance)
 
 

@@ -1479,7 +1479,8 @@ class Runner:
         self._gate_result_default = value
 
     def __init__(self, manifest_path, instances, out, pace_minutes, client_factory=None, on_failure=None,
-                 instances_sha256=None):
+                 instances_sha256=None, boot_directory=None):
+        self.boot_directory = boot_directory
         self.manifest_path = manifest_path
         self.base = manifest_path.parent
         self.plan = expand_library(json.loads(published_path(manifest_path).read_text()))
@@ -4713,8 +4714,15 @@ def main(argv=None):
     instances_bytes = args.instances.read_bytes()
     instances = json.loads(instances_bytes)
     instances_sha256 = hashlib.sha256(instances_bytes).hexdigest()
+    # The lifecycle supplies state/instances.json on Eden. The physical rig owns instances.json in its root.
+    boot_directory = None
+    instance_dir = args.instances.resolve().parent
+    if any(entry.get("hardware") for entry in instances.values()):
+        boot_directory = instance_dir
+    elif instance_dir.name == "state":
+        boot_directory = instance_dir.parent
     if args.mode == 'self-test':
-        result = Runner(manifest, instances, out, args.pace_minutes, instances_sha256=instances_sha256).self_test()
+        result = Runner(manifest, instances, out, args.pace_minutes, instances_sha256=instances_sha256, boot_directory=boot_directory).self_test()
         (out / 'self-test.json').write_text(json.dumps(result, indent=2) + '\n')
         for line in result.get('lines') or []:
             print(line, file=sys.stderr)
@@ -4764,7 +4772,7 @@ def main(argv=None):
             def factory(endpoint):
                 return peer if endpoint == peer.endpoint else local(endpoint)
         tool = Runner(manifest, instances, out, args.pace_minutes, on_failure=args.on_failure,
-                      client_factory=factory, instances_sha256=instances_sha256)
+                      client_factory=factory, instances_sha256=instances_sha256, boot_directory=boot_directory)
         if peer:
             peer.attach(tool)
         if manual_authorization:

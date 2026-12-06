@@ -9,6 +9,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import film
+from console_fixtures import session_root
 import routes
 from predicates import gap, require
 
@@ -61,7 +62,7 @@ def verify_stage(ctx, stage, pair):
 
 def boot_pin(ctx):
     plan = ctx.runner.plan
-    config = json.loads((Path(ctx.runner.out).parent / "config.json").read_bytes())
+    config = json.loads((session_root(ctx.runner) / "config.json").read_bytes())
     require(config["card_lineup"].get("staged"), "full card lineup was not staged")
     plugins = Path(ctx.instance["profile"]) / PLUGIN_DIR
     expected = {"libtraining_rooms.nro": plan["target"]["plugin"]["nro_sha256"],
@@ -80,7 +81,7 @@ def boot_pin(ctx):
 
 
 def verify_lineup(ctx):
-    config = json.loads((Path(ctx.runner.out).parent / "config.json").read_bytes())
+    config = json.loads((session_root(ctx.runner) / "config.json").read_bytes())
     pins = json.loads(Path(__file__).with_name("card-pins.json").read_bytes())["plugins"]
     plugins = Path(ctx.instance["profile"]) / PLUGIN_DIR
     actual = {path.relative_to(plugins).as_posix(): digest(path) for path in sorted(plugins.rglob("*.nro"))}
@@ -90,7 +91,7 @@ def verify_lineup(ctx):
 
 
 def physical_journal(ctx):
-    return json.loads((routes.instance_path(ctx, "bridge_log").parent / "journal.json").read_bytes())
+    return json.loads((session_root(ctx.runner) / "journal.json").read_bytes())
 
 
 def frontend(ctx):
@@ -159,7 +160,7 @@ def action_button(ctx, action):
     from console_mapping import qualified_button
 
     boot = physical_journal(ctx)["physical_identity"]["boot"]
-    path = routes.instance_path(ctx, "bridge_log").parent / "control-mapping.json"
+    path = session_root(ctx.runner) / "control-mapping.json"
     return qualified_button(json.loads(path.read_bytes()), boot, action)
 
 

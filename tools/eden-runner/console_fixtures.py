@@ -6,6 +6,15 @@ from pathlib import Path, PurePosixPath
 
 from physical_bridge import atomic_json
 
+def session_root(runner):
+    """The current boot's ledger directory, independent of packet output and cold-chain storage."""
+    checks = getattr(runner, "session_checks", None)
+    claimed = getattr(checks, "directory", None)
+    if claimed is None:
+        claimed = getattr(runner, "boot_directory", None)
+    return Path(claimed) if claimed is not None else Path(runner.out).parent
+
+
 ROOT = "/ultimate/TrainingRooms"
 OWNED_DIRS = {"layouts", "saves", "macros", "combos", "sequences", "setups", "replay_captures"}
 

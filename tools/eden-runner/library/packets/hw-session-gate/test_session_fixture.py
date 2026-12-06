@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
@@ -12,13 +13,42 @@ LIB = HERE.parent
 sys.path[:0] = [str(HERE), str(LIB / "hw-recordings"), str(LIB / "hw-saves"),
                 str(LIB / "hw-cpu-vis"), str(LIB / "tr-smoke"), str(HERE.parents[2])]
 import session_fixture as fixture
+import recording_batch
+import save_support
 
 
 class SessionGatePacketTests(unittest.TestCase):
+    def test_claimed_boot_owns_reservations_even_with_an_independent_output_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            output = base / "receipt-copy" / "out"
+            output.mkdir(parents=True)
+            trap = output.parent / "parity-file-intents.json"
+            trap.write_text('{"unrelated":"preserve"}')
+            for backend in ("switch", "eden"):
+                boot = base / backend
+                boot.mkdir()
+                (boot / "parity-session.json").write_text('{"file_inventory":{}}')
+                runner = SimpleNamespace(out=output)
+                if backend == "switch":
+                    runner.session_checks = SimpleNamespace(directory=boot)
+                else:
+                    runner.boot_directory = boot
+                    runner.session_checks = SimpleNamespace(session=base / "cold-baseline")
+                ctx = SimpleNamespace(runner=runner, row_dir=output / "new-save")
+                with patch.object(save_support, "observed_file", return_value=None):
+                    save_support.reserve(ctx, "saves/save-1.json")
+                self.assertEqual(recording_batch.journal(ctx).parent, boot)
+                intent = json.loads((boot / "parity-file-intents.json").read_bytes())
+                self.assertEqual(intent, {"saves/save-1.json": {"row":"new-save", "was_absent":True}})
+            self.assertEqual(json.loads(trap.read_bytes()), {"unrelated":"preserve"})
+
     def test_numbered_save_issues_no_chord_if_original_remains_bound(self):
         ctx = Mock()
         records = {"save-1":{"name":"Save 1"}}
-        with patch.object(fixture, "saves", return_value=records), patch.object(fixture, "reserve") as reserve, \
+        with patch.object(fixture, "ledger", return_value={"file_inventory": {}}), \
+                patch.object(fixture, "observed_file", return_value=None), \
+                patch.object(fixture, "saves", return_value=records), patch.object(fixture, "reserve") as reserve, \
                 patch.object(fixture, "set_binding") as change, patch.object(fixture, "index_state",
                     return_value={"bound_save":"save-1"}), patch.object(fixture.routes, "play") as chord:
             with self.assertRaisesRegex(RuntimeError, "still bound"):
@@ -26,6 +56,17 @@ class SessionGatePacketTests(unittest.TestCase):
             reserve.assert_called_once_with(ctx, "saves/save-2.json")
             change.assert_called_once_with(ctx, records, "save-1", False)
             chord.assert_not_called()
+
+    def test_existing_backup_refuses_before_reservation_or_pad(self):
+        for inventory, current in (({"saves/save-1.json.bak": "original"}, None), ({}, b"new")):
+            with self.subTest(inventory=inventory), patch.object(fixture, "saves", return_value={}), \
+                    patch.object(fixture, "ledger", return_value={"file_inventory": inventory}), \
+                    patch.object(fixture, "observed_file", return_value=current), \
+                    patch.object(fixture, "reserve") as reserve, patch.object(fixture.routes, "play") as pad:
+                with self.assertRaisesRegex(RuntimeError, "existing backup"):
+                    fixture.create_numbered(Mock(), None)
+                reserve.assert_not_called()
+                pad.assert_not_called()
 
     def test_prepare_publishes_the_positive_bound_pair_under_the_row_directory(self):
         ctx = Mock()

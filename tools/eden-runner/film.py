@@ -12,6 +12,8 @@ import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from console_fixtures import session_root
+
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -302,7 +304,7 @@ def take(ctx, name, cap, before=0.8, after=1.5, stop_after_body=False, fps=60, o
                          "Choose a host whose Eden has that recorder and runs at pace; never change the recorder.")
     if backend not in (None, 'native'):
         raise ValueError('film: backend must be native')
-    run = Path(ctx.runner.out).parent
+    run = session_root(ctx.runner)
     try:
         journal = json.loads((run / 'state' / f'run-{ctx.on}' / 'run.json').read_text())
         if not journal.get('owned_pids'):

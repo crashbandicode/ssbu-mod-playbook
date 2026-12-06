@@ -11,7 +11,7 @@ from cloud import binding, next_save, saves
 from hw_recordings import save, training
 from native import set_option
 from recording_library import section
-from save_support import claim, observed_file, reserve
+from save_support import claim, ledger, observed_file, reserve
 from session_discard import index_state, observe, same_f32, settled_pose
 
 FIGHTERS = ("Pikachu", "Link")
@@ -29,6 +29,9 @@ def create_numbered(ctx, old):
     records = saves(ctx)  # Every admitted Save is hashed before choosing a new name.
     key = next_save(records)
     path = f"saves/{key}.json"
+    sidecar = path + ".bak"
+    if sidecar in ledger(ctx, "parity-session.json")["file_inventory"] or observed_file(ctx, sidecar, allow_absent=True) is not None:
+        raise RuntimeError("Creating this Save would share a name with an existing backup: " + sidecar)
     reserve(ctx, path)
     if old:
         set_binding(ctx, records, old, False)

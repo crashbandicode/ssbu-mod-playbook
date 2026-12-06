@@ -4,7 +4,7 @@ This opt-in packet expects **TrainingRooms v0.5.4**. Its setup and four test row
 
 ## Materialize and run
 
-Use the candidate source tree, its full commit, the SHA-256 of the matching TrainingRooms NRO, and the actual staged 21-plugin lineup. Choose a new packet directory and an owned private fixture session. On Eden the fixture-session directory must be the parent of the runner output so that admission, rows and terminal restore use the same inventory.
+Use the candidate source tree, its full commit, the SHA-256 of the matching TrainingRooms NRO, and the actual staged 21-plugin lineup. Choose a new packet directory and an owned private fixture session. Both backends use the claimed boot for file reservations and checkout. A separate output directory holds the row receipts and films.
 
 ```sh
 python3 -B tools/eden-runner/library/packets/tr-smoke/materialize.py PACKET --packet tools/eden-runner/library/packets/hw-session-gate --instance offline --tree CANDIDATE_TREE --commit FULL_COMMIT --nro-sha256 NRO_SHA256 --pins CARD_PINS.json
