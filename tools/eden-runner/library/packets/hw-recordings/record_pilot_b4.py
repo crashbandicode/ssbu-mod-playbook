@@ -12,6 +12,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import deluxe_picture
+import film
 import physical_bridge
 import pilot_picture_b4
 import routes
@@ -281,6 +282,7 @@ def _admit(ctx):
             raise RuntimeError(f"Wrong released lineup for CPU Pilot: {name}")
     training(ctx)
     boot = _training_boot(ctx)
+    film.fullscreen(ctx)
     if deluxe_picture.observer(ctx, boot)().page != HIDDEN:
         raise RuntimeError("Deluxe window must start hidden")
     return profile, token, boot
