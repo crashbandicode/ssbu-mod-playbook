@@ -23,6 +23,15 @@ The four shared rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). The 
 | 97 · `dodge-staling-reset` | Not repaired after two rounds | Not yet run | First 155.62 s, 50.16 FPS. Repair 147.28 s, 57.83 FPS. Confirmation 150.58 s, 49.98 FPS. Zero encoder drops. | Every Off sample showed Spot Dodge (73 in the repair, 72 in confirmation). No transition was available to time. The On comparison and return to the native reset positions remain unverified. The final Off cue reported 42.98 guest FPS. |
 | 103 · `samus-tether-lifetime` | Not repaired after two rounds | Not yet run | First 195.24 s, 59.45 FPS. Repair 188.55 s, 59.78 FPS. Confirmation 145.66 s, 53.27 FPS. Zero encoder drops. | The earlier film showed the displayed tether disappearing between two captured images. In confirmation the row could not verify the mash trigger setting after closing the menu. It recorded no grab or pull, so removal on the first advanced game pose is unverified. No game-speed cue preceded the setup failure. |
 
+### Training speed and stopwatch
+
+The speed packet ran on the v0.5.3 release file (`a0ce2f68`). [Training speed packet](../tools/eden-runner/library/packets/hw-training-speed/README.md)
+
+| Feature and row | Eden | Switch | Row wall time, captured FPS, encoder drops | Observation |
+| --- | --- | --- | --- | --- |
+| 81 · `training-speed-rates` | PASS (machine) | Not yet run | 17.28 s, 60.00 FPS, 0 drops | With Pikachu and Link on Battlefield and the speed popup closed, the observed CPU cadence was 63.33 callbacks/s at x1, 39.70 at 2/3 and 30.62 at 1/2. The slowed samples were 62.7% and 48.3% of the measured x1 cadence. The original x1 choice was restored. `training-speed-rates-1080p-capture.mp4` |
+| 83 · `training-speed-stopwatch` | PASS (graded) | Not yet run | 14.37 s, 59.91 FPS, 0 drops | The six registered stills and matching closed-popup film cues show the stopwatch at 2/3 (2.284 s), 1/2 (3.546 s), 1/4 (4.779 s), 1 Frame (Press ZL, 6.012 s) and x1.5 (8.363 s). At x1 (9.579 s), the damage HUD remains visible and the stopwatch is absent. The original x1 choice was restored. `training-speed-stopwatch-1080p-capture.mp4` |
+
 ## TrainingRooms v0.5.2
 
 The #74 result comes from the confirming flight of the revised procedure. Two earlier flights on the old procedure failed, including the 66.82 s attempt. Other times in this table come from the original v0.5.2 runs.
