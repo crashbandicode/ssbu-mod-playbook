@@ -219,6 +219,7 @@ class EmptySavesTests(unittest.TestCase):
     def test_read_only_heading_requires_the_zero_glyph_in_a_bounded_viewport(self):
         left, top, _, _ = library.XPS_GAME_VIEWPORT
         image = Image.new("L", (1920, 1080), 20)
+        image.paste(64, (418, 302, 1514, 303))  # Recording page divider in the windowed original.
         for box, rows in library.EMPTY_SAVES_INK.values():
             for y, bits in enumerate(rows):
                 for x, bit in enumerate(f"{int(bits, 16):0{box[2] - box[0]}b}"):
@@ -247,6 +248,36 @@ class EmptySavesTests(unittest.TestCase):
             image.save(path)
             with self.assertRaisesRegex(RuntimeError, "uniquely qualified"):
                 library.empty_saves_heading(path)
+
+    def test_fullscreen_original_and_false_page_controls(self):
+        # This lossless region includes the original title and count before capture normalization.
+        with Image.open(Path(__file__).parent / "refs" / "empty-saves-fullscreen-detail.png") as detail:
+            frame = Image.new("RGB", (1920, 1080), "#0d0d0d")
+            frame.paste(detail, (530, 210))
+        frame.paste("#3d434e", (80, 151, 1840, 153))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "recording.png"
+            frame.save(path)
+            proof = library.empty_saves_heading(path)
+            self.assertEqual(proof["viewport"], (0, 0, 1920, 1080))
+            self.assertEqual(proof["reference_sha256"],
+                             "5f53518df3fbac70b13ea16f0762ea009443056ca30f792513b91ac98a2f2fb2")
+            for change in ("wrong-count", "blank", "wrong-viewport", "ambiguous-viewport"):
+                with self.subTest(change=change):
+                    negative = frame.copy()
+                    if change == "wrong-count":
+                        negative.paste("#0d0d0d", (711, 217, 729, 241))
+                        negative.paste("white", (718, 220, 721, 237))  # A one in the number cell.
+                    elif change == "blank":
+                        negative.paste("#0d0d0d", (530, 210, 744, 250))
+                    elif change == "wrong-viewport":
+                        # Heading and zero still present. The captured viewport has a different width.
+                        negative.paste("#0d0d0d", (80, 151, 100, 153))
+                    else:
+                        negative.paste("#3d434e", (418, 302, 1514, 303))
+                    negative.save(path)
+                    with self.assertRaisesRegex(RuntimeError, "uniquely qualified"):
+                        library.empty_saves_heading(path)
 
     def test_empty_snapshot_proves_native_transition_still_and_inventory_once(self):
         raw_index = b'{"active":{},"bound_save":null}'

@@ -22,6 +22,8 @@ RECORDING_MENU = {
     "scene": "training", "open": "1", "page": "recording", "depth": "0",
     "editor": "", "keyboard": "0", "recording.popup.open": "0", "ack.result": "handled", **IDLE,
 }
+# On an empty Save column the release exports the generic Recording page (22 menu
+# entries). Neither the specialized Saves list ID nor its file count is available.
 EMPTY_SAVES_PAGE = {
     **RECORDING_MENU, "group": "-1", "cursor": "0", "focus": "recording/-/0/row",
     "list": "page", "list.count": "22", "list.index": "0", "list.value": "",
