@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 PACKET = Path(__file__).resolve().parent
 sys.path[:0] = [str(PACKET), str(PACKET.parents[2])]
@@ -230,6 +230,43 @@ class PlacementCustody(unittest.TestCase):
             self.edit()
         self.assertNotIn("plus", self.rig.buttons)
         self.assertEqual(self.rig.files[START], ORIGINAL)
+
+    def test_both_sidecars_appearing_at_last_preflight_are_protected_before_plus(self):
+        rig = self.rig
+        paths = (START + ".bak", START + ".tmp")
+        reads = 0
+
+        def appear(name):
+            nonlocal reads
+            if name == paths[0]:
+                reads += 1
+                if reads == 3:
+                    rig.files.update({path: path.encode() for path in paths})
+
+        rig.last_read = appear
+        with (patch.object(placement.batch, "protect_pre_dispatch") as protect,
+              self.assertRaisesRegex(RuntimeError, "existing save transaction file")):
+            self.edit()
+        self.assertEqual(protect.call_args_list, [call(rig.ctx, path, path.encode()) for path in paths])
+        self.assertNotIn("plus", rig.buttons)
+
+    def test_sidecar_appearing_after_plus_remains_an_incomplete_reserved_output(self):
+        rig = self.rig
+        path = START + ".tmp"
+
+        def leave_transaction(button, duration):
+            rig.press(button, duration)
+            if button == "plus":
+                rig.files[path] = b"partial native transaction"
+
+        rig.ctx.press = leave_transaction
+        with (patch.object(placement.batch, "protect_pre_dispatch") as protect,
+              self.assertRaisesRegex(RuntimeError, "existing save transaction file")):
+            self.edit()
+        protect.assert_not_called()
+        self.assertEqual(rig.buttons.count("plus"), 1)
+        self.assertEqual(rig.reservations[path]["state"], "reserved")
+        self.assertEqual(rig.files[path], b"partial native transaction")
 
     def test_lost_plus_ack_claims_proven_write_and_preserves_the_preimage(self):
         self.rig.lost_ack = ("plus", "idle")

@@ -5,7 +5,7 @@ import json
 import time
 from pathlib import Path
 
-from console_fixtures import RECORDING_INDEX_COMPANIONS, session_root
+from console_fixtures import RECORDING_INDEX_COMPANIONS, protect_collision, session_root
 from hw_recordings import file_bytes
 
 
@@ -70,6 +70,11 @@ def asset_sizes(files):
     return totals
 
 
+def protect_pre_dispatch(ctx, path, raw):
+    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    protect_collision(journal(ctx).parent, path, digest)
+
+
 def reserve(ctx, label, paths, originals):
     """Check each native write target before recording any part of its terminal footprint."""
     paths = tuple(paths)
@@ -89,12 +94,10 @@ def reserve(ctx, label, paths, originals):
     footprint = set(paths) | primary | {p + ext for p in primary for ext in (".tmp", ".bak")}
     occupied = {name.casefold() for name in (*originals, *owners, *other_intents)}
     updates = {p[:-4] for p in footprint if p.endswith((".tmp", ".bak")) and p[:-4] not in primary}
-    for parent in updates:
+    for parent in sorted(updates):
         if (parent in originals or parent not in owners
                 or not {parent + ".tmp", parent + ".bak"} <= footprint):
             raise RuntimeError("Updating transaction files requires both companions of a run-owned recording: " + parent)
-        if hashlib.sha256(file_bytes(ctx, parent)).hexdigest() != owners[parent]:
-            raise RuntimeError("The run-owned recording changed before transaction reservation: " + parent)
 
     reserved_names = {name.casefold(): name for name in files}
     for path in sorted(footprint):
@@ -108,26 +111,51 @@ def reserve(ctx, label, paths, originals):
                 or prior is not None and not (reusable and prior.get("state") == "reserved"
                                               and prior.get("restore") == "remove-owned")):
             raise RuntimeError("Recording would overlap an inherited or previously reserved path: " + path)
-    # The shared index may already belong to the baseline or have been published
-    # by this boot. Its primary is always restored, never claimed as a new library file.
-    raw = file_bytes(ctx, INDEX, missing=True)
-    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+
     prior_index = files.get(INDEX, {})
-    if not prior_index and digest != originals.get(INDEX):
-        raise RuntimeError("Recording index differs from the baseline before its first reservation")
-    if INDEX in originals and digest is None:
-        raise RuntimeError("The inherited recording index disappeared during the recording session")
-    if any(name.casefold() == INDEX for name in (*owners, *other_intents)) or any(
-            name != INDEX and name.casefold() == INDEX for name in originals):
+    if (any(name.casefold() == INDEX for name in (*owners, *other_intents))
+            or any(name != INDEX and name.casefold() == INDEX for name in originals)):
         raise RuntimeError("Recording index has a conflicting baseline name or external reservation")
     if prior_index and prior_index.get("restore") != "baseline":
         raise RuntimeError("Recording index has a conflicting custody receipt")
+
+    refusals = []
+    for parent in sorted(updates):
+        existing = file_bytes(ctx, parent, missing=True)
+        if existing is None or hashlib.sha256(existing).hexdigest() != owners[parent]:
+            protect_pre_dispatch(ctx, parent, existing)
+            refusals.append("The run-owned recording changed before transaction reservation: " + parent)
     for path in sorted(footprint - {INDEX}):
-        if file_bytes(ctx, path, missing=True) is not None:
-            raise RuntimeError("Planned output exists before pad action: " + path)
+        existing = file_bytes(ctx, path, missing=True)
+        if existing is not None:
+            protect_pre_dispatch(ctx, path, existing)
+            refusals.append("Planned output exists before pad action: " + path)
+
+    # New creations and sidecar-only edits can follow a native Record, selection,
+    # Loop or Play. An already reserved, unissued creation still needs the
+    # index bytes observed at its own early reservation.
+    raw = file_bytes(ctx, INDEX, missing=True)
+    digest = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    outputs = primary - {INDEX}
+    pending = [files[path] for path in outputs if path in files]
+    legacy_early_sha = prior_index.get("before_sha", prior_index.get("preclose_sha", originals.get(INDEX)))
+    if not prior_index and digest != originals.get(INDEX):
+        protect_pre_dispatch(ctx, INDEX, raw)
+        refusals.append("Recording index differs from the baseline before its first reservation")
+    elif any(item.get("index_before_sha", legacy_early_sha) != digest for item in pending):
+        protect_pre_dispatch(ctx, INDEX, raw)
+        refusals.append("Recording index changed before dispatch")
+    elif INDEX in originals and digest is None:
+        protect_pre_dispatch(ctx, INDEX, raw)
+        refusals.append("The inherited recording index disappeared during the recording session")
+
+    if refusals:
+        raise RuntimeError("\n".join(refusals))
     for path in sorted(footprint):
         files.setdefault(path, {"row": label, "state": "reserved",
                                 "restore": "baseline" if path == INDEX else "remove-owned"})
+    for path in outputs:
+        files[path].setdefault("index_before_sha", digest)
     files[INDEX]["before_sha"] = digest
     write(ctx, batch)
 

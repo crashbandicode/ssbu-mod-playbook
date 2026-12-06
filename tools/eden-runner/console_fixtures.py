@@ -241,7 +241,46 @@ def declared_path(name):
     return name
 
 
-def restore(ftp, out, declared=(), *, claimed_saves=None):
+COLLISION_JOURNAL = "pre-dispatch-collisions.json"
+
+
+def _collision_digest(digest):
+    if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        raise ValueError("invalid pre-dispatch collision SHA-256")
+
+
+def terminal_collisions(*boot_directories):
+    """Read exact collision witnesses from the supplied admitted boots."""
+    collisions = {}
+    for directory in boot_directories:
+        journal = Path(directory) / COLLISION_JOURNAL
+        try:
+            data = json.loads(journal.read_bytes())
+        except FileNotFoundError:
+            continue
+        for name, digests in data.items():
+            if not isinstance(digests, list) or not digests:
+                raise ValueError("invalid pre-dispatch collision receipt: " + name)
+            history = collisions.setdefault(declared_path(name), [])
+            for digest in digests:
+                _collision_digest(digest)
+                if digest not in history:
+                    history.append(digest)
+    return collisions
+
+
+def protect_collision(boot_directory, relative, observed_sha):
+    """Record a positively observed pre-write conflict. None denotes verified absence."""
+    relative = declared_path(relative)
+    _collision_digest(observed_sha)
+    collisions = terminal_collisions(boot_directory)
+    history = collisions.setdefault(relative, [])
+    if observed_sha not in history:
+        history.append(observed_sha)
+        atomic_json(Path(boot_directory) / COLLISION_JOURNAL, collisions)
+
+
+def restore(ftp, out, declared=(), *, claimed_saves=None, collisions=None):
     """Return a stopped, exclusively claimed fixture to its pre-title baseline."""
     from tempfile import TemporaryDirectory
 
@@ -261,6 +300,13 @@ def restore(ftp, out, declared=(), *, claimed_saves=None):
     original_dirs, current_dirs = set(baseline["directories"]), set(live["directories"])
     changed = {p for p in original.keys() | current.keys() if original.get(p) != current.get(p)}
     changed_dirs = original_dirs ^ current_dirs
+    protected = sorted(set(collisions or {}) & (changed | changed_dirs))
+    if protected:
+        entries = [{"path": p, "observed_sha256": collisions[p],
+                    "baseline": original.get(p, "directory" if p in original_dirs else None),
+                    "closed": current.get(p, "directory" if p in current_dirs else None)} for p in protected]
+        mark("pre-dispatch-collision", entries=entries)
+        raise RuntimeError("closed TrainingRooms pre-dispatch collision: " + ", ".join(protected))
     foreign = (changed - allowed) | (changed_dirs - parents) | (current.keys() & original_dirs) | (original.keys() & current_dirs)
     if foreign:
         entries = [{"path": p, "baseline": original.get(p, "directory" if p in original_dirs else None),

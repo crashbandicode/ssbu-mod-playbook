@@ -259,5 +259,137 @@ class RecordingTransactions(unittest.TestCase):
                 self.assertEqual(batch.journal(self.ctx).read_bytes(), previous)
 
 
+    def test_terminal_hardware_refuses_late_collisions_until_original_absence_returns(self):
+        from console_session import Console
+
+        rig = self.root / "rig"
+        self.boot = rig / "boot-2"
+        self.boot.mkdir(parents=True)
+        self.ctx.runner.boot_directory = self.boot
+        self.put("settings.json", b"baseline settings")
+        self.put("macros/private.json", b"inherited and untouched")
+        originals = self.admit()
+        batch.reserve(self.ctx, "record-player", TAKE, originals)
+        reserved = batch.journal(self.ctx).read_bytes()
+        sidecar = TAKE[1] + ".bak"
+        self.put(TAKE[0], b"foreign primary")
+        self.put(sidecar, b"foreign sidecar")
+        with self.assertRaisesRegex(RuntimeError, re.escape(TAKE[0])):
+            batch.reserve(self.ctx, "record-player", TAKE, originals)
+        self.assertEqual(batch.journal(self.ctx).read_bytes(), reserved)
+
+        digest = hashlib.sha256(b"foreign sidecar").hexdigest()
+        # Resolving the first conflict does not release the second, even if its bytes change again.
+        (self.card / TAKE[0]).unlink()
+        self.put(sidecar, b"third-party replacement before close")
+        partial = TAKE[2] + ".tmp"
+        self.put(partial, b"own incomplete transaction")
+        self.put("settings.json", b"edited settings")
+        before_close = fixtures.inventory(self.disk)
+        session = Mock(out=self.root, baseline=self.data, history=[])
+        session.sd.return_value = nullcontext(self.disk)
+        with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision.*" + re.escape(sidecar)):
+            Console.restore(session)
+        self.assertEqual(fixtures.inventory(self.disk), before_close)
+        self.assertFalse((self.data / "terminal-removed").exists())
+        self.assertEqual(fixtures.terminal_collisions(rig, self.boot), {
+            TAKE[0]: [hashlib.sha256(b"foreign primary").hexdigest()], sidecar: [digest],
+        })
+        refusal = json.loads((self.data / "restore.json").read_bytes())[-1]
+        self.assertEqual(refusal["entries"][0]["observed_sha256"], [digest])
+
+        (self.card / sidecar).unlink()
+        Console.restore(session)
+        self.assertEqual((self.card / "settings.json").read_bytes(), b"baseline settings")
+        self.assertEqual((self.card / "macros/private.json").read_bytes(), b"inherited and untouched")
+        self.assertEqual((self.data / "terminal-removed" / partial).read_bytes(), b"own incomplete transaction")
+        self.assertFalse((self.data / "terminal-removed" / TAKE[0]).exists())
+        self.assertFalse((self.data / "terminal-removed" / sidecar).exists())
+        self.assertFalse((self.card / partial).exists())
+
+    def test_record_refuses_first_use_index_changed_between_setup_and_dispatch(self):
+        from contextlib import ExitStack
+
+        for index_at_early_check in (None, INDEX_BYTES):
+            with self.subTest(index_at_early_check=index_at_early_check), ExitStack() as stack:
+                (self.boot / "parity-session.json").unlink(missing_ok=True)
+                batch.journal(self.ctx).unlink(missing_ok=True)
+                (self.boot / "pre-dispatch-collisions.json").unlink(missing_ok=True)
+                (self.card / INDEX).unlink(missing_ok=True)
+                originals = {}
+                if index_at_early_check is not None:
+                    self.put(INDEX, index_at_early_check)
+                    originals[INDEX] = hashlib.sha256(index_at_early_check).hexdigest()
+                (self.boot / "parity-session.json").write_text(json.dumps({"file_inventory": originals}))
+
+                foreign = b'{"active":{"player":"foreign","cpu":null}}'
+                def setup(*_):
+                    self.assertEqual(self.files()[INDEX]["before_sha"], originals.get(INDEX))
+                    self.put(INDEX, foreign)
+
+                closed = {"scene": "training", "open": "0", "place.phase": "idle",
+                          "recording.capture.role": "", "recording.popup.open": "0",
+                          "recording.popup.role": "player", "playback.indicator": ""}
+                for name, provider in {
+                    "training": Mock(), "contact_setup": Mock(side_effect=setup),
+                    "controls": Mock(return_value={"attack": "a"}), "menu": Mock(return_value=closed),
+                    "take": Mock(return_value=nullcontext(Mock())), "save": Mock(),
+                    "set_popup_role": Mock(return_value="player"),
+                    "require_roster": Mock(return_value=(8, 2)),
+                    "temporary_record_role": Mock(return_value=nullcontext("player")),
+                }.items():
+                    stack.enter_context(patch.object(record_take, name, provider, create=True))
+                menu = record_take.routes.native_picker.Sample({"boot": "recording-test", "values": closed}, 0)
+                stack.enter_context(patch.object(record_take.routes, "BridgePickerIO"))
+                stack.enter_context(patch.object(record_take.routes, "_tr_current", return_value=menu))
+                stack.enter_context(patch.object(record_take.routes, "_fetch_settings", return_value=b"settings"))
+                with self.assertRaisesRegex(RuntimeError, "Recording index changed before dispatch"):
+                    record_take.record(self.ctx, "player")
+                self.ctx.play.assert_not_called()
+                self.assertEqual((self.card / INDEX).read_bytes(), foreign)
+                self.assertEqual(fixtures.terminal_collisions(self.boot), {INDEX: [hashlib.sha256(foreign).hexdigest()]})
+
+    def test_new_reservation_can_use_the_index_after_a_completed_native_write(self):
+        originals = self.admit()
+        batch.reserve(self.ctx, "record-player", (TAKE[0],), originals)
+        self.put(TAKE[0], b"claimed macro")
+        self.put(INDEX, INDEX_BYTES)
+        batch.readback(self.ctx, (TAKE[0],))
+        batch.index_receipt(self.ctx, "record-player")
+
+        path = "combos/combo-1.json"
+        batch.reserve(self.ctx, "recording-live-combo", (path,), originals)
+        batch.reserve(self.ctx, "recording-live-combo", (path,), originals)
+        self.assertEqual(self.files()[INDEX]["before_sha"], hashlib.sha256(INDEX_BYTES).hexdigest())
+        self.assertEqual(fixtures.terminal_collisions(self.boot), {})
+
+    def test_first_use_index_refuses_replacement_and_witnessed_absence_until_baseline_returns(self):
+        self.put(INDEX, INDEX_BYTES)
+        self.put("settings.json", b"baseline settings")
+        originals = self.admit()
+        for actual in (b"foreign root index", None):
+            if actual is None:
+                (self.card / INDEX).unlink()
+            else:
+                self.put(INDEX, actual)
+            with self.assertRaisesRegex(RuntimeError, "differs from the baseline"):
+                batch.reserve(self.ctx, "first", TAKE, originals)
+        self.assertFalse(batch.journal(self.ctx).exists())
+        self.assertEqual(fixtures.terminal_collisions(self.boot), {
+            INDEX: [hashlib.sha256(b"foreign root index").hexdigest(), None],
+        })
+
+        self.put("settings.json", b"edited settings")
+        collisions = fixtures.terminal_collisions(self.boot)
+        with self.assertRaisesRegex(RuntimeError, "pre-dispatch collision.*recording-index"):
+            fixtures.restore(self.disk, self.data, collisions=collisions)
+        self.assertFalse((self.card / INDEX).exists())
+        self.assertEqual((self.card / "settings.json").read_bytes(), b"edited settings")
+        self.put(INDEX, INDEX_BYTES)
+        fixtures.restore(self.disk, self.data, collisions=collisions)
+        self.assertEqual((self.card / INDEX).read_bytes(), INDEX_BYTES)
+        self.assertEqual((self.card / "settings.json").read_bytes(), b"baseline settings")
+
+
 if __name__ == "__main__":
     unittest.main()

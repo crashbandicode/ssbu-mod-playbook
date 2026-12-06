@@ -207,16 +207,22 @@ def placement_target(ctx, key, start_path, *, picker=False):
     if any(other != key and item.get("start_save") == linked for other, item in macros(ctx).items()):
         raise RuntimeError("Another recording shares this start save")
     check_active_target(ctx, key, linked)
-    absent_transaction_files(ctx, start_path)
+    absent_transaction_files(ctx, start_path, pre_dispatch=True)
     return owned_bytes(ctx, start_path)
 
 
-def absent_transaction_files(ctx, start_path):
+def absent_transaction_files(ctx, start_path, *, pre_dispatch=False):
     originals = batch.originals(ctx)
+    occupied = []
     for suffix in (".bak", ".tmp"):
         sidecar = start_path + suffix
-        if sidecar in originals or file_bytes(ctx, sidecar, missing=True) is not None:
-            raise RuntimeError(f"Placement cannot overwrite the existing save transaction file {sidecar}")
+        existing = None if sidecar in originals else file_bytes(ctx, sidecar, missing=True)
+        if sidecar in originals or existing is not None:
+            if pre_dispatch and existing is not None:
+                batch.protect_pre_dispatch(ctx, sidecar, existing)
+            occupied.append(sidecar)
+    if occupied:
+        raise RuntimeError("Placement cannot overwrite the existing save transaction file " + ", ".join(occupied))
 
 
 def reserve_transaction_files(ctx, start_path):
@@ -348,7 +354,7 @@ def write_picker(ctx, io, anchor, key, start_path, original, direction, steps, s
         "track_sha": hashlib.sha256(track).hexdigest(), "ask": question.block,
         "spot": {field: snap[field] for field in ("place.p1", "place.cpu")},
     })
-    absent_transaction_files(ctx, start_path)
+    absent_transaction_files(ctx, start_path, pre_dispatch=True)
     check_active_target(ctx, key, Path(start_path).stem)
     picker_menu(io, question, **SPOT, **{field: snap[field] for field in ("place.p1", "place.cpu")})
 
