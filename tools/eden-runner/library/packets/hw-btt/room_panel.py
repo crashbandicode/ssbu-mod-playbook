@@ -56,17 +56,33 @@ def picture(path):
     from PIL import Image
 
     with Image.open(path) as source:
-        frame = source.convert("RGB").resize((1280, 720), Image.Resampling.BOX)
+        return source.convert("RGB").resize((1280, 720), Image.Resampling.BOX)
+
+
+def fixed_distances(frame, names):
     distances = {}
-    for name, reference in GLYPHS.items():
-        if name == "player_arrow":
-            continue
+    for name in names:
+        reference = GLYPHS[name]
         pixels = [bit for row in glyph_rows(reference) for bit in row]
         actual = routes._ink(frame.crop(reference["box"]))
         if reference.get("dark") and actual is not None:
             actual = [not bit for bit in actual]
         distances[name] = routes.ink_mismatch(pixels, actual)
-    return frame, distances
+    return distances
+
+
+def caption_distances(path, names):
+    return fixed_distances(picture(path), names)
+
+
+def screen(ctx, label, names, *, visible=True):
+    time.sleep(.24)
+    path = str(ctx.shot(label))
+    distances = caption_distances(path, names)
+    if visible != all(value <= LIMIT for value in distances.values()):
+        raise RuntimeError(f"Unqualified stock panel in {label}: {distances}")
+    return {"still": path, "distance": distances, "limit": LIMIT,
+            "references": {name: GLYPHS[name]["source_sha256"] for name in names}}
 
 
 
@@ -102,7 +118,8 @@ def panel_state(ctx, label):
     import smoke_common as common
 
     still = common.still(ctx, label)
-    frame, distances = picture(still)
+    frame = picture(still)
+    distances = fixed_distances(frame, (name for name in GLYPHS if name != "player_arrow"))
     state = {"visibility": "unknown", "still": str(still), "distances": distances, "limit": LIMIT}
     if distances["leave"] <= LIMIT and distances["move_list"] <= LIMIT:
         try:
