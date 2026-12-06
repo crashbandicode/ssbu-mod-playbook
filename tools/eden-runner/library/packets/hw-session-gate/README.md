@@ -44,7 +44,7 @@ A refusal triggers a bounded same-boot attempt from qualified local Smash menus,
 
 ## First use of Recording
 
-On a fresh profile the first Recording shortcut displays a reminder and writes the recording index. The discard rows show the reminder before measuring the take. They use Play on an unbound seat. If both seats have a selection, or Parry is running with only the CPU seat free, they start a neutral take on the selected popup role and discard it with Quick Reset. The setup film and `discard-first-use.json` retain the notice, its expiry, both inventories and both index digests. The measured trial requires the complete index SHA to stay unchanged. The standalone accepted Load does this setup before the native Save captures either fighter. With the reminder already acknowledged, the row proceeds directly to the trial.
+On a fresh profile the first Recording shortcut displays a reminder and writes the recording index. The discard rows show the reminder before measuring the take. They use Play on an unbound seat. If both seats have a selection, or Parry is running with only the CPU seat free, the current grounded fighters must match a completed native Reset landing from this boot, including both kinds, positions, facing and damage. Without that witness the row stops before Record. It discards the neutral take with Quick Reset and checks both fighters again. The setup film and `discard-first-use.json` retain the notice, its expiry, both inventories and both index digests. The measured trial requires the complete index SHA to stay unchanged. The standalone accepted Load does this setup before the native Save captures either fighter. With the reminder already acknowledged, the row proceeds directly to the trial.
 
 ## Save ownership and checkout
 

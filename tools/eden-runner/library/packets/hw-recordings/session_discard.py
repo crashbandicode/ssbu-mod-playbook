@@ -107,6 +107,30 @@ def same_inventory(first, last):
         raise RuntimeError(f"Recording or save inventory changed: {changed}")
 
 
+def notice_reset_landing(ctx, boot):
+    path = Path(ctx.runner.out) / "recording-discard-reset" / "recording-discard-reset.json"
+    if not path.is_file():
+        raise RuntimeError("First-use Record needs a witnessed reset landing on this boot")
+    proof = json.loads(path.read_bytes())
+    event = proof.get("transition", {})
+    if (proof.get("event") != "reset" or proof.get("active_clock", [None])[0] != boot
+            or event.get("chord") != "quick-reset" or "idle_clock" not in proof
+            or proof["idle_clock"][0] != boot):
+        raise RuntimeError("First-use reset witness is incomplete or from another boot")
+    return event["landing"]["positions"]
+
+
+def confirm_notice_pose(ctx, landing):
+    actual = settled_pose(ctx)
+    for seat in (0, 1):
+        original, current = landing[str(seat)], actual[seat]
+        if (int(original["situation"]) != 0 or int(current["kind"]) != int(original["kind"])
+                or int(current["frame"]) <= int(original["frame"])
+                or any(not same_f32(current[k], original[k]) for k in ("x", "y", "lr", "dmg"))):
+            raise RuntimeError(f"Seat {seat} differs from the witnessed reset landing")
+    return actual
+
+
 def prepare_notice(ctx, ready, io, census):
     """Witness the native first-use change before taking any discard baseline."""
     name = "recording-index.json"
@@ -141,17 +165,25 @@ def prepare_notice(ctx, ready, io, census):
             role = ready.values["recording.popup.role"]
             if role not in ("player", "cpu"):
                 raise RuntimeError("First-use setup lacks the selected recording role")
-            ctx.play("record-cpu")
+            landing = notice_reset_landing(ctx, ready.clock[0])
+            initial = confirm_notice_pose(ctx, landing)
             capturing = {**idle, "recording.capture.role": role}
             try:
+                ctx.play("record-cpu")
                 shown = observe(ctx, "tr.menu", {**capturing, "notice.header": "Recording",
                                 "notice.body": REMINDER}, ready, io=io)
                 cue("native-reminder")
                 observe(ctx, "tr.menu", {**capturing, "notice.body": ""}, shown, cap=30, io=io)
-            except Exception:
-                current = observe(ctx, "tr.menu", {}, io=io)
-                if current.clock[0] == ready.clock[0] and current.values.get("recording.capture.role") == role:
-                    ctx.play("quick-reset")
+            except Exception as primary:
+                # Delivery can succeed even if the pad receipt is lost.
+                try:
+                    current = observe(ctx, "tr.menu", {}, ready, io=io)
+                    if all(current.values.get(key) == value for key, value in capturing.items()):
+                        ctx.play("quick-reset")
+                        observe(ctx, "tr.menu", idle, current, io=io)
+                        confirm_notice_pose(ctx, landing)
+                except Exception as cleanup:
+                    primary.add_note(f"First-use take cleanup could not be verified: {cleanup}")
                 raise
             ctx.play("quick-reset")
         else:
@@ -160,6 +192,10 @@ def prepare_notice(ctx, ready, io, census):
                             ready, io=io)
             cue("native-reminder")
         quiet = observe(ctx, "tr.menu", {**idle, "notice.body": ""}, shown, cap=30, io=io)
+        if chord == "record-cpu":
+            final = confirm_notice_pose(ctx, landing)
+            save(ctx, "first-use-reset-poses", {"boot": ready.clock[0], "landing": landing,
+                                              "before": initial, "after": final})
         cue("idle")
     after = file_bytes(ctx, name)
     after_sha = hashlib.sha256(after).hexdigest()
@@ -185,14 +221,16 @@ def verify_bindings(ctx):
         raise RuntimeError("The active recording chord bindings differ from the packet")
 
 
-def notice_census(ctx, ready):
-    """Hash the physical session's declared library and every possible native take output."""
+def notice_census(ctx, ready, *, take_files=None):
+    """Hash the physical session's declared library and the planned native take outputs."""
     from console_observe import Observations
 
-    paths = set(batch.originals(ctx)) | set(batch.shared_owners(ctx))
-    macro, start = output_ids(ctx, paths)
-    paths.update((f"macros/{macro}.json", f"macros/{macro}.pos", f"saves/{start}.json",
-                  "save_states.json", "recording-index.json"))
+    originals = batch.originals(ctx)
+    paths = set(originals) | set(batch.shared_owners(ctx))
+    if take_files is None:
+        macro, start = output_ids(ctx, originals)
+        take_files = (f"macros/{macro}.json", f"macros/{macro}.pos", f"saves/{start}.json")
+    paths.update((*take_files, "save_states.json", "recording-index.json"))
     bridge = routes.instance_path(ctx, "bridge_log")
     observed = Observations(bridge.parent, ready.clock[0])
     observed.log = bridge
@@ -267,22 +305,22 @@ def empty_saves_count(ctx, label, index, census):
         io.cursor.close()
 
 
-def library_snapshot(ctx, paths, *, inventory=None, label=None):
+def library_snapshot(ctx, paths, *, inventory, label=None):
     raw_index = file_bytes(ctx, "recording-index.json", missing=True)
     index = json.loads(raw_index) if raw_index is not None else {}
+    index_sha = hashlib.sha256(raw_index).hexdigest() if raw_index is not None else None
     files = {}
     for path in paths:
         raw = file_bytes(ctx, path, missing=True)
         files[path] = hashlib.sha256(raw).hexdigest() if raw is not None else None
-    empty = not index.get("bound_save") and not any(
-        path.startswith("saves/") and digest is not None for path, digest in files.items())
-    census = snapshot_inventory(ctx, inventory) if empty and callable(inventory) else None
-    if census is not None and not any(path.startswith("saves/") for path in census):
-        if (raw_index is None or census.get("recording-index.json") != hashlib.sha256(raw_index).hexdigest()
-                or any(census.get(path) != digest for path, digest in files.items())
-                or any(not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
-                       for digest in census.values())):
-            raise RuntimeError("Empty Saves requires the same full file inventory and native index readback")
+    census = dict(inventory(ctx))
+    if (index_sha is None or census.get("recording-index.json") != index_sha
+            or any(census.get(path) != digest for path, digest in files.items())
+            or any(not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                   for digest in census.values())):
+        raise RuntimeError("Recording census requires the same full file inventory and native index readback")
+    empty = not index.get("bound_save") and not any(path.startswith("saves/") for path in census)
+    if empty:
         counts = [0, empty_saves_count(ctx, label, index, census)]
     else:
         saves = section(ctx, 8, 0)
@@ -291,10 +329,10 @@ def library_snapshot(ctx, paths, *, inventory=None, label=None):
         finally:
             routes.tr_close(ctx)
         counts = [int(saves["list.count"]), int(macros["list.count"])]
-    result = {"index_sha256": hashlib.sha256(raw_index).hexdigest() if raw_index is not None else None,
+    result = {"index_sha256": index_sha,
               "active": {role: (index.get("active") or {}).get(role) for role in ("player", "cpu")},
-              "bound_save": index.get("bound_save"), "files": files, "counts": counts}
-    if counts[0] == 0 and census is not None:
+              "bound_save": index.get("bound_save"), "files": files, "counts": counts, "inventory": census}
+    if empty:
         result["empty_inventory"] = census
     return result
 
@@ -306,8 +344,9 @@ def prove_discard(active, after, role, before, final):
         raise RuntimeError("Discard needs a later tr.menu sample in the same boot")
     if any(after.values.get(key) != value for key, value in IDLE.items()):
         raise RuntimeError(f"Capture or playback survived: {after.values}")
+    same_inventory(before["inventory"], final["inventory"])
     if before != final:
-        changed = [key for key in before if before[key] != final.get(key)]
+        changed = sorted(key for key in before.keys() | final.keys() if before.get(key) != final.get(key))
         raise RuntimeError(f"Take retirement changed library data: {changed}")
 
 
@@ -470,15 +509,18 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
     ready_fields = {"scene":"training", "open":"0", "recording.popup.open":"0", **IDLE}
     verify_bindings(ctx)
     io = routes.BridgePickerIO(ctx)
-    original = None
+    before = None
     try:
         first = observe(ctx, "tr.menu", ready_fields, io=io)
-        empty_census = inventory if callable(inventory) else (
-            live_recording_inventory if not routes.on_switch(ctx) and ctx.instance.get("profile") else None)
-        first = prepare_notice(ctx, first, io, empty_census)
+        census = inventory if callable(inventory) else (
+            None if routes.on_switch(ctx) else live_recording_inventory)
+        first = prepare_notice(ctx, first, io, census)
         original = dict(snapshot_inventory(ctx, inventory))
         index = index_state(ctx)
         paths = take_paths(ctx, index, original)
+        if census is None:
+            def census(current):
+                return notice_census(current, first, take_files=paths)
         saved = expected = None
         if event == "load":
             if load_proof is None:
@@ -495,7 +537,7 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
         elif event == "reset":
             ctx.play("quick-reset")
             expected = coordinates(settled_pose(ctx))
-        before = library_snapshot(ctx, paths, inventory=empty_census, label="recording-empty-saves-before")
+        before = library_snapshot(ctx, paths, inventory=census, label="recording-empty-saves-before")
         original_role = set_popup_role(ctx, role)
         label = "recording-discard-" + event
         with role_cleanup(ctx, original_role, first.clock[0]), take(ctx, label, 240 if event == "quit" else 70) as cue:
@@ -517,7 +559,7 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
             cue("take-active")
             active = observe(ctx, "tr.menu", {"scene":"training","recording.capture.role":role}, active, io=io)
             witness = {"event":event, "role":role, "before":before, "active_clock":active.clock,
-                       "active_values":active.values, "start":start, "moved":moved, "inventory_before":original,
+                       "active_values":active.values, "start":start, "moved":moved, "inventory_before":before["inventory"],
                        "cpu_input_samples":[capture_start, capture_moved]}
             save(ctx, label, witness)
             if event == "quit":
@@ -549,23 +591,22 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
             save(ctx, label, {**witness, "transition":transition})
             after = observe(ctx, "tr.menu", ready_fields, active, io=io)
             cue("capture-ended")
-            final = library_snapshot(ctx, paths, inventory=empty_census, label="recording-empty-saves-after")
+            final = library_snapshot(ctx, paths, inventory=census, label="recording-empty-saves-after")
             prove_discard(active, after, role, before, final)
             cue("library-unchanged")
-        final_inventory = snapshot_inventory(ctx, inventory) if callable(inventory) else None
-        if final_inventory is not None:
-            same_inventory(original, final_inventory)
+        final_inventory = snapshot_inventory(ctx, census)
+        same_inventory(before["inventory"], final_inventory)
         return save(ctx, label, {"event":event, "role":role, "restored_popup_role":original_role,
                     "before":before, "after":final, "active_clock":active.clock, "idle_clock":after.clock,
                     "start":start, "moved":moved, "cpu_input_samples":[capture_start, capture_moved],
                     "transition":transition, "load_proof":load_proof,
-                    "inventory_before":original, "inventory_after":final_inventory})
+                    "inventory_before":before["inventory"], "inventory_after":final_inventory})
     except Exception as primary:
-        if original is not None and callable(inventory):
+        if before is not None:
             try:
-                latest = dict(inventory(ctx))
-                save(ctx, "discard-failure-inventory", {"before": original, "after": latest})
-                same_inventory(original, latest)
+                latest = snapshot_inventory(ctx, census)
+                save(ctx, "discard-failure-inventory", {"before": before["inventory"], "after": latest})
+                same_inventory(before["inventory"], latest)
             except Exception as comparison:
                 primary.add_note(f"Inventory readback: {comparison}")
         raise

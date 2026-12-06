@@ -76,11 +76,66 @@ class FirstUseTests(unittest.TestCase):
                         self.assertEqual(values[key], expected[key])
                     return row.MenuSample({**values, **expected}, ("boot", 2, 5))
                 with (patch.object(row, "file_bytes", side_effect=[raw, after]),
+                      patch.object(row, "confirm_notice_pose"), patch.object(row, "notice_reset_landing"),
                       patch.object(row, "observe", side_effect=read), patch.object(row, "save"),
                       patch.object(row, "take", return_value=nullcontext(Mock()))):
                     row.prepare_notice(ctx, row.MenuSample(ready_fields, ("boot", 2, 1)), Mock(), census)
                 self.assertEqual([c.args[0] for c in ctx.play.call_args_list],
                                  ["record-cpu", "quick-reset"] if neutral else ["play-cpu"])
+
+    def test_occupied_seats_refuse_before_input_without_matching_reset_landing(self):
+        raw = b'{"active":{"player":"a","cpu":"b"}}'
+        ready = row.MenuSample({"recording.popup.role": "player", **row.IDLE}, ("boot", 2, 1))
+        body = {"kind": 2, "situation": 0, "frame": 9, "x": 2., "y": 1., "lr": 1., "dmg": 0.}
+        landing = {"0": body, "1": {**body, "kind": 3}}
+        proof = {"event": "reset", "active_clock": ["boot"], "idle_clock": ["boot"],
+                 "transition": {"chord": "quick-reset", "landing": {"positions": landing}}}
+        with TemporaryDirectory() as out:
+            ctx = Mock()
+            ctx.runner.out = out
+            path = Path(out) / "recording-discard-reset" / "recording-discard-reset.json"
+            path.parent.mkdir()
+            census = Mock(return_value={"recording-index.json": hashlib.sha256(raw).hexdigest()})
+            actual = {int(s): {**b, "frame": 11} for s, b in landing.items()}
+            for condition in ("missing", "other-boot", "moved", "swapped"):
+                with self.subTest(condition=condition):
+                    if condition != "missing":
+                        data = {**proof, "active_clock": ["other" if condition == "other-boot" else "boot"]}
+                        path.write_text(json.dumps(data))
+                    bodies = {s: dict(b) for s, b in actual.items()}
+                    if condition == "moved":
+                        bodies[1]["x"] += 1.
+                    if condition == "swapped":
+                        bodies[0]["kind"] = 3
+                    with (patch.object(row, "file_bytes", return_value=raw),
+                          patch.object(row, "settled_pose", return_value=bodies),
+                          patch.object(row, "take", return_value=nullcontext(Mock()))):
+                        with self.assertRaisesRegex(RuntimeError, "witness|landing"):
+                            row.prepare_notice(ctx, ready, Mock(), census)
+                    ctx.play.assert_not_called()
+            self.assertEqual(row.notice_reset_landing(ctx, "boot"), landing)
+            with patch.object(row, "settled_pose", return_value=actual):
+                self.assertEqual(row.confirm_notice_pose(ctx, landing), actual)
+
+    def test_lost_record_receipt_discards_only_a_witnessed_setup_take(self):
+        fields = {"scene": "training", "open": "0", "recording.popup.open": "0",
+                  "recording.popup.role": "player", **row.IDLE}
+        ready = row.MenuSample(fields, ("boot", 2, 1))
+        raw = b'{"active":{"player":"first","cpu":"second"}}'
+        for active, expected in (("player", ["record-cpu", "quick-reset"]),
+                                 ("cpu", ["record-cpu"]), ("", ["record-cpu"])):
+            with self.subTest(active=active):
+                ctx = Mock()
+                current = row.MenuSample({**fields, "recording.capture.role": active}, ("boot", 2, 2))
+                ctx.play.side_effect = [RuntimeError("pad receipt lost"), None]
+                census = Mock(return_value={"recording-index.json": hashlib.sha256(raw).hexdigest()})
+                with (patch.object(row, "file_bytes", return_value=raw),
+                      patch.object(row, "confirm_notice_pose"), patch.object(row, "notice_reset_landing"),
+                      patch.object(row, "observe", side_effect=[current, ready]),
+                      patch.object(row, "take", return_value=nullcontext(Mock()))):
+                    with self.assertRaisesRegex(RuntimeError, "pad receipt lost"):
+                        row.prepare_notice(ctx, ready, Mock(), census)
+                self.assertEqual([call.args[0] for call in ctx.play.call_args_list], expected)
 
     def test_first_chord_saves_native_defaults_in_an_initially_absent_index(self):
         native = b'{"schema_version":1,"migrated":false,"last_used":{"macro":{},"save":{},"sequence":{},"combo":{}},"hot":{"macro":[],"save":[],"sequence":[],"combo":[]},"loop":{"player":1,"cpu":1},"active":{"player":null,"cpu":null},"chord_notice_seen":true}'
@@ -196,8 +251,11 @@ class EmptySavesTests(unittest.TestCase):
 
     def test_occupied_snapshot_keeps_the_specialized_saves_then_macros_navigation(self):
         ctx = Mock()
-        inventory = Mock()
-        with (patch.object(row, "file_bytes", side_effect=[b'{"bound_save":"existing"}', b"save"]),
+        raw_index = b'{"bound_save":"existing"}'
+        census = {"recording-index.json": hashlib.sha256(raw_index).hexdigest(),
+                  "saves/existing.json": hashlib.sha256(b"save").hexdigest()}
+        inventory = Mock(return_value=census)
+        with (patch.object(row, "file_bytes", side_effect=[raw_index, b"save"]),
               patch.object(row, "section", side_effect=[{"list.count": "1"}, {"list.count": "3"}]) as section,
               patch.object(row.routes, "tr_close") as close):
             result = row.library_snapshot(ctx, ["saves/existing.json"], inventory=inventory)
@@ -205,7 +263,8 @@ class EmptySavesTests(unittest.TestCase):
         self.assertEqual(section.call_args_list[0].args, (ctx, 8, 0))
         self.assertEqual(section.call_args_list[1].args, (ctx, 8, 1))
         close.assert_called_once_with(ctx)
-        inventory.assert_not_called()
+        inventory.assert_called_once_with(ctx)
+        self.assertEqual(result["inventory"], census)
         ctx.shot.assert_not_called()
 
     def test_default_census_reads_all_recording_files_only_from_a_claimed_profile(self):
@@ -237,7 +296,7 @@ class DiscardTests(unittest.TestCase):
     def setUp(self):
         self.baseline = {"active": {"player": "untouched", "cpu": None}, "bound_save": "home",
                          "files": {"macros/untouched.json": "abc", "macros/next.json": None},
-                         "counts": [1, 3]}
+                         "counts": [1, 3], "inventory": {"macros/original.json": "e" * 64}}
         self.empty = {"recording.capture.role": "", "playback.indicator": ""}
         self.active = Mock(clock=("boot", 17, 1), values={"recording.capture.role": "cpu"})
         self.after = Mock(clock=("boot", 17, 2), values=self.empty)
@@ -423,10 +482,15 @@ class DiscardTests(unittest.TestCase):
                 mock(row.routes,"quit_training",return_value={"boot":"one","screen":"css.training"})
                 reenter=mock(row.routes,"reach_training")
                 mock(row.routes,"fighter_entry",side_effect=lambda who:{"kind":["Mario","Kazuya"].index(who)})
-                inventory=Mock(return_value={"macros/original.json":"e"*64})
-                result=row.discard(ctx,event,reentry_fighters=("Mario","Kazuya"),inventory=inventory,load_proof={"test":True})
-                self.assertEqual(result["inventory_before"],result["inventory_after"])
-                self.assertEqual(inventory.call_count,2)
+                ctx.instance = {"profile": "/unused-test-profile"}
+                mock(row.batch, "originals", return_value={})
+                census = mock(row, "live_recording_inventory", return_value=self.baseline["inventory"])
+                result = row.discard(ctx, event, reentry_fighters=("Mario", "Kazuya"), load_proof={"test": True})
+                self.assertEqual(result["inventory_before"], result["inventory_after"])
+                self.assertEqual(result["inventory_before"], self.baseline["inventory"])
+                self.assertEqual([entry.kwargs["inventory"] for entry in row.library_snapshot.call_args_list],
+                                 [census, census])
+                census.assert_called_once_with(ctx)
                 self.assertEqual(result["role"],"cpu")
                 self.assertEqual(result["moved"],moved)
                 self.assertEqual(positions.call_count,len(samples))
@@ -437,6 +501,81 @@ class DiscardTests(unittest.TestCase):
                 self.assertEqual([c.args for c in ctx.stick.call_args_list],
                                  ([(-.75,0)] if event == "load" else []) + [(.75,0)])
                 self.assertTrue(all(c.kwargs == {"ms":270} for c in ctx.stick.call_args_list))
+
+
+class OccupiedCensusTests(unittest.TestCase):
+    def test_occupied_snapshot_protects_each_unrelated_declared_asset_and_exact_index(self):
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        records = {
+            "recording-index.json": b'{"bound_save":"home","active":{"player":null,"cpu":null}}',
+            "saves/home.json": b"bound native save",
+            "saves/other.json": b"unrelated save",
+            "combos/other.json": b"unrelated combo",
+            "sequences/other.json": b"unrelated sequence",
+        }
+        active = row.MenuSample({"recording.capture.role": "cpu"}, ("boot", 0, 5))
+        idle = row.MenuSample(row.IDLE, ("boot", 0, 6))
+        selected = ["saves/home.json", "macros/predicted.json"]
+
+        with TemporaryDirectory() as directory:
+            run = Path(directory)
+            claim = run / "state/lifecycle.json"
+            claim.parent.mkdir()
+            claim.write_text('{"claimed":true,"token":"owned","released":false}')
+            profile = run / "work/profile"
+            root = profile / "user/sdmc/ultimate/TrainingRooms"
+            for name, data in records.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_bytes(data)
+            ctx = SimpleNamespace(runner=SimpleNamespace(boot_directory=run), instance={"profile": str(profile)})
+
+            def read(_ctx, name, *, missing):
+                path = root / name
+                return path.read_bytes() if path.exists() else None
+
+            with (patch.object(row, "file_bytes", side_effect=read),
+                  patch.object(row, "section", return_value={"list.count": "2"}),
+                  patch.object(row.routes, "tr_close")):
+                before = row.library_snapshot(ctx, selected, inventory=row.live_recording_inventory)
+                self.assertEqual(before["inventory"], {name: sha(data) for name, data in records.items()})
+                row.prove_discard(active, idle, "cpu", before,
+                                  row.library_snapshot(ctx, selected, inventory=row.live_recording_inventory))
+                for name in ("combos/other.json", "sequences/other.json", "saves/other.json", "recording-index.json"):
+                    with self.subTest(name=name):
+                        # Even a semantically unchanged index must keep its exact bytes.
+                        (root / name).write_bytes(records[name] + b" ")
+                        after = row.library_snapshot(ctx, selected, inventory=row.live_recording_inventory)
+                        self.assertEqual(after["files"], before["files"])
+                        self.assertEqual(after["counts"], before["counts"])
+                        self.assertEqual(after["inventory"][name], sha(records[name] + b" "))
+                        with self.assertRaisesRegex(RuntimeError, name):
+                            row.prove_discard(active, idle, "cpu", before, after)
+                        (root / name).write_bytes(records[name])
+
+    def test_physical_census_uses_declared_digests_and_checks_stable_take_paths(self):
+        active = row.MenuSample({}, ("boot", 0, 5))
+        ctx = Mock()
+        originals = {"macros/original.json": "1" * 64, "combos/inherited.json": "2" * 64}
+        owned = {"sequences/owned.json": "3" * 64}
+        observed = {**originals, **owned, "saves/bound.json": "4" * 64,
+                    "recording-index.json": "5" * 64, "save_states.json": "6" * 64}
+        bridge = Path("/fixture/live/bridge.log")
+        with (patch.object(row.batch, "originals", return_value=originals),
+              patch.object(row.batch, "shared_owners", return_value=owned),
+              patch.object(row, "output_ids", return_value=("macro-1", "save-1")) as predict,
+              patch.object(row.routes, "instance_path", return_value=bridge),
+              patch("console_observe.Observations") as observations):
+            census = observations.return_value
+            census.file_digest.side_effect = lambda name, *, allow_absent: observed.get(name)
+            self.assertEqual(row.notice_census(ctx, active), {k: v for k, v in observed.items() if k != "saves/bound.json"})
+            predict.assert_called_once_with(ctx, originals)
+            self.assertIn((("macros/macro-1.pos",), {"allow_absent": True}), census.file_digest.call_args_list)
+            census.file_digest.reset_mock()
+            result = row.notice_census(ctx, active, take_files=("saves/bound.json", "macros/next.pos"))
+            self.assertEqual(result, observed)
+            self.assertEqual(predict.call_count, 1)
+            self.assertIn((("macros/next.pos",), {"allow_absent": True}), census.file_digest.call_args_list)
+            self.assertEqual(observations.call_args.args, (bridge.parent, "boot"))
 
 
 if __name__ == "__main__":
