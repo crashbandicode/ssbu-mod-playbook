@@ -1,7 +1,10 @@
 """Shared Random/reset evidence must follow the same scoring disc through the reset."""
+import json
 import sys
+from contextlib import nullcontext
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
@@ -42,6 +45,71 @@ class RandomReset(unittest.TestCase):
         stop.assert_not_called()
         scalar.assert_not_called()
 
+
+    def test_registered_trace_does_not_stop_foreign_live_round_with_no_keys(self):
+        plan = json.loads((HERE / "rows.json").read_bytes())
+        row = next(row for row in plan["rows"] if row["id"] == "eggs-trace")
+        self.assertIn("hw_eggs.py:trace", [step.get("run") for step in row["steps"]])
+        ctx = Mock(on="a", runner=SimpleNamespace())
+        with (patch.object(hw_eggs.common, "take", return_value=nullcontext(Mock())),
+              patch.object(eggs_menu, "rules", return_value={"selections": []}),
+              patch.object(eggs_menu, "see", return_value={"game": "eggs", "phase": "live"}),
+              patch.object(eggs_menu.routes, "BridgePickerIO") as native,
+              patch.object(eggs_menu, "require_owned_selections") as keys,
+              patch.object(eggs_menu, "scalar") as scalar):
+            with self.assertRaisesRegex(RuntimeError, "no matching run-owned Start"):
+                hw_eggs.trace(ctx)
+        native.assert_not_called()
+        keys.assert_not_called()
+        scalar.assert_not_called()
+        ctx.press.assert_not_called()
+
+    def test_owned_start_allows_one_finished_stop_and_rejects_changed_ack(self):
+        def sample(ack, game="", *, opened=False):
+            return SimpleNamespace(block={"boot": "one"}, connection=0, values={
+                "ack": str(ack), "ack.result": "handled", "scene": "training", "game": game,
+                "open": str(int(opened)), "action": "start.1", "row": "Start", "row_id": ""})
+
+        idle = {"game": "none", "phase": "idle"}
+        live = {"game": "eggs", "phase": "live", "score": "0", "step": "disc_target"}
+        result = live | {"phase": "result"}
+        game = "Eggs-ercise"
+        for changed in ("never", "before navigation", "before confirmation"):
+            with self.subTest(changed=changed):
+                ctx = Mock(on="a", runner=SimpleNamespace())
+                io = Mock()
+                opened_start = sample(12, opened=True)
+                opened_stop = sample(15, game, opened=True)
+                started = sample(13, game)
+                stopped = sample(16, opened=True)
+
+                def check_ack(_io, _before, _until, condition, _scene):
+                    after = started if io.send.call_count == 1 else stopped
+                    self.assertTrue(condition(after))
+                    return after
+
+                with (patch.object(eggs_menu, "see", side_effect=[idle, live, result, idle]),
+                      patch.object(eggs_menu.routes, "BridgePickerIO", return_value=io),
+                      patch.object(eggs_menu, "round_menu", side_effect=[
+                          sample(10), opened_start, started,
+                          sample(14 if changed == "before navigation" else 13, game),
+                          sample(16, game, opened=True) if changed == "before confirmation" else opened_stop]),
+                      patch.object(eggs_menu, "focus_round", side_effect=[
+                          (opened_start, "tap-a1"), (opened_stop, "tap-a1")]) as focus,
+                      patch.object(eggs_menu.routes, "_try_tr_condition", side_effect=check_ack),
+                      patch.object(eggs_menu, "close") as close):
+                    self.assertEqual(eggs_menu.start(ctx, "disc_target"), live)
+                    if changed == "never":
+                        eggs_menu.stop(ctx)
+                        close.assert_called_once_with(ctx, room=False)
+                    else:
+                        error = "no longer matches" if changed == "before navigation" else "changed before confirmation"
+                        with self.assertRaisesRegex(RuntimeError, error):
+                            eggs_menu.stop(ctx)
+                        close.assert_not_called()
+                self.assertEqual(focus.call_count, 1 if changed == "before navigation" else 2)
+                self.assertEqual(io.send.call_count, 2 if changed == "never" else 1)
+
     def test_first_evidence_comes_from_the_spawn_that_scored(self):
         ctx = Mock()
         ctx.shot.side_effect = lambda name: Path(name + ".png")
@@ -71,6 +139,7 @@ class RandomReset(unittest.TestCase):
             calls.append(("settle", None))
             return {"frame": 401}
         with (patch.object(hw_eggs, "see", side_effect=state),
+              patch.object(hw_eggs, "require_owned_round"),
               patch.object(hw_eggs, "settle", create=True, side_effect=settled),
               patch.object(hw_eggs.routes, "fenced_positions", side_effect=[{"frame": 100}, {"frame": 170}]),
               patch.object(hw_eggs.routes, "play", side_effect=lambda *_: calls.append(("reset", None)))):

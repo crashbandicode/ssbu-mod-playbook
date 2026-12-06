@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editor_hooks
 import routes
 import smoke_common as common
-from eggs_menu import focus, menu, require, see, settings
+from eggs_menu import focus, menu, require, round_identity, round_menu, see, settings, toggle_round
 
 
 def landed(state):
@@ -28,10 +28,39 @@ def juggler(ctx, **wanted):
     return see(ctx, game="juggler", **wanted)
 
 
+JUGGLER = "Juggler"
+START = ("game.7", "start.7")
+
+
+def juggler_rounds(ctx):
+    receipts = getattr(ctx.runner, "juggler_rounds", None)
+    if not isinstance(receipts, dict):
+        receipts = ctx.runner.juggler_rounds = {}
+    return receipts
+
+
+def arm(ctx, path):
+    see(ctx, game="none", phase="idle")
+    receipt = toggle_round(ctx, starting=True, title=JUGGLER, path=path)
+    juggler_rounds(ctx)[ctx.on] = receipt
+
+
+def owned_juggler(ctx):
+    receipt = juggler_rounds(ctx).get(ctx.on)
+    require(receipt is not None, "Active Juggler has no run-owned Start receipt")
+    return receipt
+
+
+def require_owned_wizard(ctx):
+    receipt = owned_juggler(ctx)
+    state = round_menu(routes.BridgePickerIO(ctx), time.monotonic() + 5, "training")
+    require(round_identity(state) == receipt and state.values.get("game") == JUGGLER
+            and state.values.get("open") == "0",
+            "Juggler wizard no longer matches this run's boot and Start ACK")
+
+
 def setup_page(ctx):
-    focus(ctx, "game.7", {"row": "Set up…"})
-    menu(ctx, open=1, row="Set up…")
-    ctx.press("a", 88)
+    arm(ctx, ("game.7", {"row": "Set up…"}))
     return juggler(ctx, phase="wizard", **{"wizard.step": "cpu"})
 
 
@@ -81,10 +110,13 @@ def initial_preview(ctx):
 def cancel_wizard(ctx, current):
     steps = ("cpu", "percent", "player", "preview")
     for step in reversed(steps[:steps.index(current["wizard.step"])]):
+        require_owned_wizard(ctx)
         ctx.press("b", 88)
         juggler(ctx, phase="wizard", **{"wizard.step":step})
+    require_owned_wizard(ctx)
     ctx.press("b", 88)
     see(ctx, game="none", phase="idle")
+    juggler_rounds(ctx).pop(ctx.on, None)
 
 
 def qualify_training(ctx, boot=None):
@@ -99,9 +131,7 @@ def original_preview(ctx, boot):
         setup_page(ctx)
     else:
         # Set up always opens a default draft. Start proves whether this floor already has a kept start.
-        focus(ctx, "game.7", "start.7")
-        menu(ctx, open=1, action="start.7", **{"game.running": 0})
-        ctx.press("a", 88)
+        arm(ctx, START)
         current = juggler(ctx)
         require(current["phase"] == "wizard" and current.get("wizard.step") == "cpu",
                 "Juggler already has a remembered start on this floor")
@@ -138,9 +168,8 @@ def level(ctx, wanted):
 
 
 def stop(ctx):
-    focus(ctx, "game.7", "start.7")
-    menu(ctx, open=1, action="start.7", **{"game.running":1})
-    ctx.press("a", 88)
+    toggle_round(ctx, starting=False, title=JUGGLER, path=START, owned=owned_juggler(ctx))
+    juggler_rounds(ctx).pop(ctx.on, None)
     routes.tr_close(ctx)
     see(ctx, game="none", phase="idle")
 

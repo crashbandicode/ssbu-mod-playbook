@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -57,7 +58,7 @@ class JugglerWitnesses(unittest.TestCase):
     def test_start_refuses_an_unowned_remembered_geometry_before_opening_an_editor(self):
         ctx = Mock()
         ctx.runner.juggler_restored = {"boot": "old-boot", "geometry": hw_juggler.geometry(DEFAULT)}
-        with (patch.object(hw_juggler, "focus"), patch.object(hw_juggler, "menu"),
+        with (patch.object(hw_juggler, "arm") as arm,
               patch.object(hw_juggler, "juggler", return_value={"phase": "ready"}),
               patch.object(hw_juggler, "setup_page") as setup,
               patch.object(hw_juggler, "initial_preview") as read):
@@ -65,16 +66,51 @@ class JugglerWitnesses(unittest.TestCase):
                 hw_juggler.original_preview(ctx, "current-boot")
         setup.assert_not_called()
         read.assert_not_called()
-        ctx.press.assert_called_once_with("a", 88)
+        arm.assert_called_once_with(ctx, hw_juggler.START)
 
     def test_first_use_reads_and_cancels_default_draft(self):
         ctx = Mock()
-        with (patch.object(hw_juggler, "focus"), patch.object(hw_juggler, "menu"),
+        with (patch.object(hw_juggler, "arm") as arm,
               patch.object(hw_juggler, "juggler", return_value={"phase": "wizard", "wizard.step": "cpu"}),
               patch.object(hw_juggler, "initial_preview", return_value=DEFAULT),
               patch.object(hw_juggler, "cancel_wizard") as cancel):
             self.assertEqual(hw_juggler.original_preview(ctx, "boot"), DEFAULT)
         cancel.assert_called_once_with(ctx, DEFAULT)
+        arm.assert_called_once_with(ctx, hw_juggler.START)
+
+    def test_restore_does_not_cancel_or_stop_a_foreign_juggler(self):
+        for phase in ("wizard", "live"):
+            with self.subTest(phase=phase):
+                ctx = Mock(on="a", runner=SimpleNamespace())
+                state = {"game": "juggler", "phase": phase, "wizard.step": "cpu"}
+                with (patch.object(hw_juggler, "qualify_training", return_value="boot"),
+                      patch.object(hw_juggler, "see", return_value=state),
+                      patch.object(hw_juggler.routes, "BridgePickerIO") as native,
+                      patch.object(hw_juggler, "toggle_round") as toggle):
+                    with self.assertRaisesRegex(RuntimeError, "no run-owned Start receipt"):
+                        hw_juggler.restore_row(ctx, "boot", {}, None, {}, False, False)
+                ctx.press.assert_not_called()
+                native.assert_not_called()
+                toggle.assert_not_called()
+
+    def test_owned_juggler_wizard_cleanup_uses_its_exact_start_ack(self):
+        ctx = Mock(on="a", runner=SimpleNamespace(juggler_rounds={"a": ("one", "training", 13)}))
+        current = {"game": "juggler", "phase": "wizard", "wizard.step": "cpu"}
+        for ack in (14, 13):
+            with self.subTest(ack=ack):
+                state = SimpleNamespace(block={"boot": "one"}, values={
+                    "ack": str(ack), "scene": "training", "game": "Juggler", "open": "0"})
+                with (patch.object(hw_juggler.routes, "BridgePickerIO"),
+                      patch.object(hw_juggler, "round_menu", return_value=state),
+                      patch.object(hw_juggler, "see")):
+                    if ack == 14:
+                        with self.assertRaisesRegex(RuntimeError, "no longer matches"):
+                            hw_juggler.cancel_wizard(ctx, current)
+                        ctx.press.assert_not_called()
+                    else:
+                        hw_juggler.cancel_wizard(ctx, current)
+                        ctx.press.assert_called_once_with("b", 88)
+                        self.assertEqual(ctx.runner.juggler_rounds, {})
 
     def test_failed_attempt_still_restores_level_and_geometry_after_commit(self):
         ctx = Mock()

@@ -47,6 +47,7 @@ class GreyAndReset(unittest.TestCase):
                         raise RuntimeError("live scoring condition differs")
                     return current
                 stack.enter_context(patch.object(hw_eggs, "see", side_effect=read))
+                owned = stack.enter_context(patch.object(hw_eggs, "require_owned_round"))
                 stack.enter_context(patch.object(hw_eggs, "settle", return_value={"frame": 220}))
                 stack.enter_context(patch.object(routes, "fenced_positions", side_effect=[{"frame": 100}, {"frame": 190}]))
                 play = stack.enter_context(patch.object(routes, "play"))
@@ -57,6 +58,7 @@ class GreyAndReset(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         hw_eggs.live_disc_reset(ctx, Mock())
                 play.assert_called_once_with(ctx, "reset-lra")
+                owned.assert_called_once_with(ctx, data)
 
     def test_original_reset_segment_identity(self):
         path, sha, _ = routes.macro_file("reset-lra")

@@ -12,7 +12,7 @@ import smoke_trace
 from eggs_contact import cpu, disc, prepare_jolt, settle
 from eggs_menu import (GAME, HITBOXES, PRECISION, PROJECTILES, area, choose_trace, clear,
                        focus, menu, options, remember_selections, remove_second,
-                       require, require_owned_selections, rules, scalar, see, select,
+                       require, require_owned_round, require_owned_selections, rules, scalar, see, select,
                        settings, setup, start, stop)
 
 
@@ -88,6 +88,7 @@ def live_disc_reset(ctx, cue):
     before = see(ctx, **live, score=1)
     positions_before = routes.fenced_positions(ctx)
     cue("live disc with one point before physical L+R+A")
+    require_owned_round(ctx, before)
     routes.play(ctx, "reset-lra")
     after = see(ctx, **live, score=0)
     positions_after = routes.fenced_positions(ctx)

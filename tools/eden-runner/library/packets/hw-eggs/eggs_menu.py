@@ -93,23 +93,128 @@ def close(ctx, *, room=False):
     return routes.tr_menu_in_room(ctx, then="close") if room else routes.tr_close(ctx)
 
 
-def stop(ctx, *, room=False):
-    state = see(ctx)
-    if state["game"] == "eggs":
-        select(ctx, *GAME, "start.1", room=room)
+def round_receipts(ctx):
+    receipts = getattr(ctx.runner, "eggs_rounds", None)
+    if not isinstance(receipts, dict):
+        receipts = ctx.runner.eggs_rounds = {}
+    return receipts
+
+
+def round_menu(io, until, scene):
+    state = routes._tr_current(io, until, scene)
+    require(state.values.get("recording.popup.open") == "0", "Eggs Start/Stop requires an unobstructed menu")
+    return state
+
+
+def round_identity(menu):
+    return (menu.block["boot"], menu.values["scene"], routes.native_picker.number(menu, "ack"))
+
+
+def require_owned_round(ctx, current):
+    receipt = round_receipts(ctx).get(ctx.on)
+    require(receipt is not None, "Active Eggs round has no run-owned Start receipt")
+    menu = round_menu(routes.BridgePickerIO(ctx), time.monotonic() + 5, "training")
+    require((round_identity(menu), current.get("step")) == receipt
+            and menu.values.get("game") == "Eggs-ercise" and menu.values.get("open") == "0",
+            "Active Eggs round no longer matches this run's boot and Start ACK")
+
+
+def focus_round(io, anchor, until, scene, path):
+    if scene == "training":
+        opened, _ = routes._open_menu(io, until, None, after=anchor)
+        back, right, down, enter = "tap-b1", "tap-r1", "main-menu-down", "tap-a1"
+    else:
+        routes._room_menu_owner(anchor)
+        opened = anchor
+        if anchor.values["open"] == "0":
+            opened = routes._send_with_retry(io, "tr-menu-open", until, lambda deadline:
+                routes._try_tr_condition(io, anchor, deadline, lambda s: s.values["open"] == "1", scene))
+            require(opened is not None, "Eggs Start/Stop menu did not open")
+        back, right, down, enter = "room-tap-b", "room-tap-r", "room-tap-down", "room-tap-a"
+
+    # Opening the overlay is a chord, outside the worker's menu-button ACK stream.
+    routes.native_picker.same_epoch(anchor, opened, in_flight=True)
+    require(round_identity(opened) == round_identity(anchor), "Eggs menu ACK changed before navigation")
+    page = "fighters_stages"
+    current = routes._tr_back_to_page(io, opened, until, scene=scene, back=back)
+    for _ in range(len(routes.TR_PAGES)):
+        if current.values.get("page") == page:
+            break
+        require(current.values.get("page") in routes.TR_PAGES, "Eggs Start/Stop menu page is unknown")
+        current = routes._tr_input(io, current, right, until, scene=scene)
+        require(routes._tr_depth(current) == 0, "Eggs Start/Stop page left the native page ring")
+    require(current.values.get("page") == page, "Eggs Start/Stop page was not reached")
+    return routes._navigate_menu(io, current, page, routes._tr_path(list(path)),
+                                 until, scene=scene, down=down, enter=enter), enter
+
+
+def toggle_round(ctx, *, starting, room=False, guard=None, title="Eggs-ercise", path=(*GAME, "start.1"), owned=None):
+    scene = "lobby" if room else "training"
+    io = routes.BridgePickerIO(ctx)
+    until = time.monotonic() + 25
+    if guard is not None:
+        guard()
+    anchor = round_menu(io, until, scene)
+    expected_game = "" if starting else title
+    require(anchor.values.get("game") == expected_game, f"{title} Start/Stop practice changed before navigation")
+    if not starting:
+        require(round_identity(anchor) == owned and anchor.values["open"] == "0",
+                f"Active {title} round no longer matches this run's boot and Start ACK")
+    focused, tap = focus_round(io, anchor, until, scene, path)
+    if guard is not None:
+        guard()
+    before = round_menu(io, until, scene)
+    routes.native_picker.same_epoch(focused, before, in_flight=True)
+    require(round_identity(before) == round_identity(focused)
+            and routes._tr_identity(before) == routes._tr_identity(focused)
+            and before.values.get("open") == "1" and before.values.get("game") == expected_game,
+            f"{title} Start/Stop focus, active game or ACK changed before confirmation")
+    ack = round_identity(before)[-1]
+
+    def acknowledged(after):
+        received = round_identity(after)[-1]
+        if received == ack:
+            return False
+        require(received == ack + 1 and after.values.get("ack.result") == "handled",
+                f"{title} Start/Stop did not have exactly one handled ACK")
+        return after.values.get("open") == ("0" if starting else "1") and after.values.get("game") == (
+            title if starting else "")
+
+    # Start closes and activates the selected game. Stop disarms its round in place.
+    io.send(tap, until=until)
+    after = routes._try_tr_condition(io, before, until, acknowledged, scene)
+    require(after is not None, f"{title} Start/Stop native transition remained unconfirmed")
+    io.finish()
+    return round_identity(after)
+
+
+def stop(ctx, *, room=False, guard=None):
+    current = see(ctx)
+    if current.get("game") == "eggs":
+        # Refuse before opening the menu if this run has no active round receipt.
+        receipt = round_receipts(ctx).get(ctx.on)
+        require(receipt is not None and current.get("step") == receipt[1],
+                "Active Eggs round has no matching run-owned Start receipt")
+        toggle_round(ctx, starting=False, room=room, guard=guard, owned=receipt[0])
+        round_receipts(ctx).pop(ctx.on, None)
         close(ctx, room=room)
-        state = see(ctx)
-        # Starting after Time enters a fresh live round. Stop that round through its native row.
-        if state["game"] == "eggs" and state["phase"] == "live":
-            select(ctx, *GAME, "start.1", room=room)
-            close(ctx, room=room)
+        see(ctx, game="none", phase="idle")
+    else:
+        require((current.get("game"), current.get("phase")) == ("none", "idle"),
+                "Eggs Stop requires idle practice or this run's active Eggs round")
+
+
+def start(ctx, step, *, room=False, guard=None):
     see(ctx, game="none", phase="idle")
-
-
-def start(ctx, step, *, room=False):
-    select(ctx, *GAME, "start.1", room=room)
-    close(ctx, room=room)
-    return see(ctx, game="eggs", phase="live", step=step, score=0)
+    receipt = toggle_round(ctx, starting=True, room=room, guard=guard)
+    state = see(ctx, game="eggs", phase="live", score=0)
+    scene = "lobby" if room else "training"
+    current = round_menu(routes.BridgePickerIO(ctx), time.monotonic() + 5, scene)
+    require(round_identity(current) == receipt and current.values.get("game") == "Eggs-ercise"
+            and current.values.get("open") == "0", "Eggs Start ownership changed before live confirmation")
+    round_receipts(ctx)[ctx.on] = (receipt, state.get("step"))
+    require(state.get("step") == step, f"Eggs Start did not enter {step}")
+    return state
 
 
 def setup(ctx, target="Disc", clock="Free practice"):
