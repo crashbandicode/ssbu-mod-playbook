@@ -6,7 +6,7 @@ These results cover the TrainingRooms v0.5.1 shared procedures, with the combine
 
 ## Results by family
 
-The counts include setup. All 165 Switch entries await their first shared-runner session. “Machine-verdict rows” counts rows whose checks decide the outcome, including rows that failed a check.
+The counts cover the original 165 procedures, including setup. The v0.5.2 additions are listed separately below. All 165 Switch entries await their first shared-runner session. “Machine-verdict rows” counts rows whose checks decide the outcome, including rows that failed a check.
 
 | Packet | Machine-verdict rows | Machine PASS | Graded PASS | Console-only | Known defect | Not repaired | Eden effect not yet run |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -39,6 +39,21 @@ Both commands run the setup, rows and teardown. For Eden, keep a failed dry
 run's directory and log, then use a fresh label after correcting the reported
 input. Exit 3 means a row or tool failed and 4 means a verdict needs review.
 A tool failure can leave later rows unrun. [Exit codes and receipts](../tools/eden-test/README.md#read-the-result)
+
+## TrainingRooms v0.5.2 additions
+
+The #74 result comes from the confirming flight of the revised procedure. Its earlier 66.82 s take did not establish the notice. Other times in this table come from the original v0.5.2 runs.
+
+| Ledger feature | Family and row | Eden | Switch | Wall time | What the row checks |
+| --- | --- | --- | --- | ---: | --- |
+| 5 | hw-cpu-vis · `strip-held-direction` | Graded PASS | Not yet run | 8.86 s | The 14-frame action and Down marks hold their columns at 2.35 and 3.35 s. Right shifts the action left and appears in the newest columns at 3.64 s. |
+| 74 | hw-cpu-vis · `cpu-level-entry` | Graded PASS | Not yet run | 81.85 s | The revised row on v0.5.2 shows stock Lv.3 at 24.929 s and the TrainingRooms Lv.9 notice at 32.137 s. The same mismatch produces no repeat in samples spanning 97 frames. |
+| 86 | hw-cpu-vis · `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
+| 27 | hw-recordings · `recording-file-indicators` | Graded PASS | Not yet run | 13.35 s | The library shows its save and macro counts, the linked-start marker and the open macro’s name and controls. |
+| 28 | hw-recordings · `recording-file-active` | Machine PASS | Not yet run | 21.15 s | Left and Right change the open file’s Player 1 assignment. Cleanup restores the original active IDs. |
+| 35 | hw-recordings · `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Player 1 stays at the displaced position throughout the sampled playback. The CPU stays at its original position. |
+| 36 | hw-recordings · `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
+| 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help says Trainer needs three free fighters and Aegis needs two. The row reaches PT / Aegis groups and restores the original setting. |
 
 ## Optional rows
 

@@ -83,8 +83,9 @@ def focus_option(ctx, action):
             ctx.press("down", 88)
 
 
-def option(ctx, action, value):
-    state = focus_option(ctx, action)
+def option(ctx, action, value, *, state=None):
+    if state is None:
+        state = focus_option(ctx, action)
     original = state["list.value"].strip(" <>[]")
     seen = set()
     while state["list.value"].strip(" <>[]") != value:

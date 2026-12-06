@@ -6,7 +6,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from native import action_positions, approach, observe, reset, restoring, roles, select_train, speed, taking, tap_action
+from native import CPU, P1_CPU, settings, state, action_positions, approach, observe, reset, restoring, roles, select_train, speed, taking, tap_action
 import predicates as p
 import routes
 
@@ -267,4 +267,42 @@ def autonomous_rolls(ctx):
             proof["review_still"] = str(ctx.shot("live-cpu-roll-comparison"))
     finally:
         select_train(ctx)
+    return proof
+
+
+def level_entry_notice(ctx):
+    levels = ("Off", *(str(i) for i in range(1, 10)))
+    with taking(ctx, "cpu-level-entry", 220) as (proof, mark), restoring(ctx, proof) as adjust:
+        adjust("cpu_level", (9,), "list", CPU, levels)
+        routes.tr_close(ctx)
+        routes.quit_training(ctx)
+        try:
+            mark("Read stock Lv.3 on Training CSS before re-entry")
+            routes.pick_fighters(ctx, P1_CPU[0], topology=routes.library_topology("css-training"), take_back=True)
+            # The release judges the notice from the two levels, independently of CPU Behavior.
+            # Check it before the slower CPU roster change can outlast its 240-frame display.
+            routes.enter_training(ctx, cap=120, stage_ids={routes.stage_entry("Battlefield")["id"]},
+                                  fighters={"p1": P1_CPU[0], "cpu": None})
+            notice = {"notice.header": "CPU level", "notice.body": "Lv 9 from TrainingRooms (Training menu: Lv 3)"}
+            proof["entry_notice"] = state(ctx, "tr.menu", notice)
+            mark("Compare both levels in the entry notice")
+            state(ctx, "tr.menu", {"notice.header": ""}, cap=20)
+            adjust("cpu_level", (0,), "list", CPU, levels)
+            adjust("cpu_level", (9,), "list", CPU, levels)
+            routes.tr_close(ctx)
+            mark("Reapply the same mismatch within the same Training session")
+            start = routes.fenced_positions(ctx)["frame"]
+            until = time.monotonic() + 15
+            while time.monotonic() < until:
+                here = state(ctx, "tr.menu", {"open": "0", "scene": "training"})
+                p.require(here["notice.header"] != "CPU level", "CPU level notice repeated in the same session")
+                frame = routes.fenced_positions(ctx)["frame"]
+                if frame - start >= 90:
+                    break
+            else:
+                raise RuntimeError("insufficient native frames after the repeated mismatch")
+            p.require(settings(ctx)["cpu_level"].index(1) == 9, "TrainingRooms changed the selected level")
+            proof["repeat_interval"] = [start, frame]
+        finally:
+            routes.reach_training(ctx, p1=P1_CPU[0], cpu=P1_CPU[1], stage="Battlefield", cap=120)
     return proof
