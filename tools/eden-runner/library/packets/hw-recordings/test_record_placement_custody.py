@@ -300,7 +300,8 @@ class PlacementClaim(unittest.TestCase):
         ctx = Mock()
         good = {MACRO: b"macro", TRACK: b"track", START: ORIGINAL}
         changed = {**good, START: b"substituted save"}
-        with TemporaryDirectory() as directory, patch.object(batch, "directory", return_value=Path(directory)):
+        with TemporaryDirectory() as directory:
+            ctx.runner.session_checks.directory = Path(directory)
             batch.write(ctx, {"files": {path: {"row": placement.ROW, "state": "reserved"} for path in good}})
             batch.mark_shared(ctx, {MACRO: "admitted-hash"})
             journals = (batch.journal(ctx), Path(directory) / "parity-owned-files.json")
