@@ -53,7 +53,7 @@ The four shared rows ran on Eden with the v0.5.3 release file (`a0ce2f68`). The 
 
 ## TrainingRooms v0.5.2 additions
 
-The #74 result comes from the confirming flight of the revised procedure. Two earlier flights on the old procedure failed, including the 66.82 s attempt. Other times in this table come from the original v0.5.2 runs.
+The #74 result comes from the confirming flight of the revised procedure. Two earlier flights on the old procedure failed. The 66.82 s take did not establish the notice. Other times in this table come from the original v0.5.2 runs.
 
 | Ledger feature | Family and row | Eden | Switch | Wall time | What the row checks |
 | --- | --- | --- | --- | ---: | --- |
