@@ -663,7 +663,7 @@ def held_direction_freeze(ctx):
 
 def deluxe_strip_speed(ctx):
     """L+R with each D-pad direction leaves the two TrainingRooms shortcuts alone."""
-    with taking(ctx, "deluxe-strip-speed", 90) as (proof, mark):
+    with taking(ctx, "deluxe-strip-speed", 90) as (proof, mark), restoring(ctx, proof) as adjust:
         screen = state(ctx, "ssbu.ui", {"input.owner": "native", "dialog": "none"})
         if screen["screen"] == "pause":
             state(ctx, "ssbu.ui", {"screen.context": "training", "pause.panel": "base"})
@@ -673,6 +673,8 @@ def deluxe_strip_speed(ctx):
         for chord, direction in (("game_speed", 8), ("input_display_toggle", 9)):
             p.require(baseline[chord] == [int(i in (5, direction)) for i in range(16)],
                       f"unexpected {chord} binding")
+        adjust("input_display_strip", (1,), "list", DISPLAY, INPUT_DISPLAY)
+        strip = settings(ctx)["input_display_strip"]
         routes.tr_close(ctx)
         with held(ctx, "r", "up"):
             speed_popup(ctx, "x1")
@@ -688,7 +690,7 @@ def deluxe_strip_speed(ctx):
                     p.require(menu["notice.header"] != "Game speed", "Deluxe chord opened Game speed")
                     samples.append(menu["notice.header"])
                 proof["samples"][direction] = samples
-            p.require(settings(ctx)["input_display_strip"] == baseline["input_display_strip"],
+            p.require(settings(ctx)["input_display_strip"] == strip,
                       f"L + R + {direction} changed Input display")
             # The same chord closes the Deluxe view it opened.
             with held(ctx, "l", "r", direction):
@@ -696,7 +698,7 @@ def deluxe_strip_speed(ctx):
         with held(ctx, "r", "up"):
             proof["unchanged_speed"] = speed_popup(ctx, "x1")["values"]
         speed_popup(ctx, None)
-        p.require(settings(ctx)["input_display_strip"] == baseline["input_display_strip"],
+        p.require(settings(ctx)["input_display_strip"] == strip,
                   "restoring the Deluxe views changed Input display")
         mark("TrainingRooms still reports the original speed and strip setting")
     return proof

@@ -26,27 +26,27 @@ class FileDisplay(unittest.TestCase):
         baseline = {"saves/prior.json": "old", "macros/prior.json": "old", "macros/prior.pos": "track",
                     "saves/old.json.bak": "backup"}
         marks = Mock()
-        close = Mock()
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         ctx = Mock(row_dir=Path(folder.name))
         capture = {"backend": "native", "capture_status": 0, "source": "original.mp4",
                    "film_probe": {"duration": "3.000", "size": "1024"}}
         (ctx.row_dir / "recording-file-indicators-take.json").write_text(json.dumps(capture))
-        self.addCleanup(close.assert_called_once_with, ctx, "cpu")
         with (patch.object(display, "training", return_value={"recording.page.role": ""}),
               patch.object(display.batch, "load", return_value={"roles":{"player": identifier}}),
               patch.object(display.batch, "originals", return_value=baseline),
               patch.object(display.batch, "shared_owners", return_value=owned),
               patch.object(display, "file_bytes", side_effect=lambda _, path: files[path]),
+              patch.object(display.routes, "tr_close"),
               patch.object(display, "section", return_value={"list.count":save_count}),
-              patch.object(display, "focus_macro", return_value=({"list.count":macro_count}, "cpu")),
-              patch.object(display, "enter_macro", return_value={"list":"recording/file", "list.index":"3"}),
+              patch.object(display, "focus_macro", return_value=contextlib.nullcontext({"list.count":macro_count})),
+              patch.object(display, "macros", return_value={identifier: json.loads(files[macro_path])}),
+              patch.object(display, "open_active_control") as identify,
               patch.object(display, "at", return_value={"list":"recording/file", "list.index":"0", "list.value":start}) as focus,
-              patch.object(display, "close_file", close),
               patch.object(display, "take", return_value=contextlib.nullcontext(marks)),
               patch.object(display, "save", side_effect=lambda _, name, data: data)):
             data = display.file_display(ctx)
+            identify.assert_called_once_with(ctx, identifier, "player", {identifier: json.loads(files[macro_path])})
             focus.assert_called_once_with(ctx, "recording/file", 0)
         return data, marks.call_args_list
 

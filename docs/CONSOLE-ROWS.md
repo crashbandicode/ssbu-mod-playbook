@@ -44,6 +44,8 @@ The CPU and display packet uses release `a0ce2f68`. The four rows share their pa
 
 ## TrainingRooms v0.5.2 additions
 
+These Eden results and times come from the original v0.5.2 runs. The revised row checks await their next live run.
+
 | Ledger feature | Family and row | Eden | Switch | Wall time | What the row checks |
 | --- | --- | --- | --- | ---: | --- |
 | 5 | hw-cpu-vis · `strip-held-direction` | Graded PASS | Not yet run | 8.86 s | The 14-frame action and Down marks hold their columns at 2.35 and 3.35 s. Right shifts the action left and appears in the newest columns at 3.64 s. |
@@ -51,9 +53,9 @@ The CPU and display packet uses release `a0ce2f68`. The four rows share their pa
 | 86 | hw-cpu-vis · `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
 | 27 | hw-recordings · `recording-file-indicators` | Graded PASS | Not yet run | 13.35 s | The library shows its save and macro counts, the linked-start marker and the open macro’s name and controls. |
 | 28 | hw-recordings · `recording-file-active` | Machine PASS | Not yet run | 21.15 s | Left and Right change the open file’s Player 1 assignment. Cleanup restores the original active IDs. |
-| 35 | hw-recordings · `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Both fighters remain at their displaced positions. |
+| 35 | hw-recordings · `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Player 1 stays at the displaced position throughout the sampled playback. The CPU stays at its original position. |
 | 36 | hw-recordings · `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
-| 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help gives Trainer three free fighters and Aegis two. The row reaches PT / Aegis groups and restores the original setting. |
+| 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help says Trainer needs three free fighters and Aegis needs two. The row reaches PT / Aegis groups and restores the original setting. |
 
 ## Optional rows
 

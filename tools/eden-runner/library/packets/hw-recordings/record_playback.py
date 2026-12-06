@@ -21,18 +21,18 @@ def loop(ctx, role, count):
     previous = index(ctx)["loop"][role]
     if previous == count:
         return previous
-    initial_role = menu(ctx)["recording.popup.role"]
     ctx.play("record-popup")
-    popup = set_role(ctx, role)
-    if popup["list"].startswith("recording/popup/9/"):
-        ctx.press("r", 88)
-        popup = menu(ctx, **{"recording.popup.open":"1"})
-    if popup["list"] == "recording/popup/8/0":
-        ctx.press("right", 88)
-    menu(ctx, **{"recording.popup.open": "1", "list": "recording/popup/8/1"})
-    visited = set()
-    current = previous
+    initial_role = menu(ctx, **{"recording.popup.open": "1"})["recording.popup.role"]
     try:
+        popup = set_role(ctx, role)
+        if popup["list"].startswith("recording/popup/9/"):
+            ctx.press("r", 88)
+            popup = menu(ctx, **{"recording.popup.open":"1"})
+        if popup["list"] == "recording/popup/8/0":
+            ctx.press("right", 88)
+        menu(ctx, **{"recording.popup.open": "1", "list": "recording/popup/8/1"})
+        visited = set()
+        current = previous
         while current != count:
             if current in visited:
                 raise RuntimeError(f"Loop did not reach {count} from {previous}")

@@ -91,6 +91,7 @@ def joint(ctx):
     training(ctx)
     selected = role_ids(ctx)
     from record_chain import active, toggle
+    from record_file import restore_active
     p1 = selected["player"]
     macro = json.loads(file_bytes(ctx, f"macros/{p1}.json"))
     start = json.loads(file_bytes(ctx, "saves/" + macro["start_save"] + ".json"))
@@ -144,7 +145,7 @@ def joint(ctx):
                     "cpu_samples":cpu_samples,"both_before":before,"both":both,"both_samples":samples,
                     "simultaneous_native_jab_frames":same_frame})
     finally:
-        active(ctx, selected["cpu"], "cpu")
+        restore_active(ctx, selected)
         checkboxes(ctx, "Mash", "mash_state", old_mash)
         option(ctx, "playback_mash", old_interrupt)
         toggle(ctx,"recording","Ask before switching fighter","fighter_prompt",prompt)

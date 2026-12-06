@@ -41,6 +41,28 @@ def smash(recovery, start=50, move=53, fighter=0, after_damage=67.64):
 class NativeGateTests(unittest.TestCase):
 
 
+    def test_cpu_entry_checks_notice_before_restoring_roster_and_rejects_a_repeat(self):
+        from contextlib import ExitStack, nullcontext
+        import rows_cpu as row
+        events = []
+        def state(ctx, provider, expected, **kwargs):
+            if expected.get("notice.body"):
+                events.append("notice")
+                return expected
+            return {**expected, "notice.header": "CPU level" if "open" in expected else ""}
+        ctx = MagicMock()
+        with ExitStack() as stack:
+            for name in ("tr_close", "quit_training", "pick_fighters", "enter_training", "reach_training"):
+                stack.enter_context(patch.object(row.routes, name, side_effect=lambda *a, _name=name, **kw: events.append(_name)))
+            stack.enter_context(patch.object(row.routes, "fenced_positions", return_value={"frame": 1}))
+            stack.enter_context(patch.object(row, "taking", return_value=nullcontext(({}, MagicMock()))))
+            stack.enter_context(patch.object(row, "restoring", return_value=nullcontext(MagicMock())))
+            stack.enter_context(patch.object(row, "state", side_effect=state))
+            with self.assertRaisesRegex(ValueError, "repeated"):
+                row.level_entry_notice(ctx)
+        self.assertLess(events.index("enter_training"), events.index("notice"))
+        self.assertEqual(events[-1], "reach_training")
+
     def test_quarter_speed_measures_cpu_game_clock_after_native_selection(self):
         from contextlib import nullcontext
         from native import speed
@@ -617,8 +639,8 @@ class NativeGateTests(unittest.TestCase):
                 if item["row"] is not None:
                     self.assertTrue(item["review"])
                     linked = rows[item["row"]]
-                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn", "cpu-level-entry",
-                                                           "input-delay-frames", "dodge-staling-reset"}:
+                    if item["row"] in CPU_MACHINE_ROWS | {"display-taunts", "fighters-respawn",
+                                                          "input-delay-frames", "dodge-staling-reset"}:
                         self.assertNotIn("outcome", linked)
                         self.assertTrue(linked["steps"][0]["effect"])
                     else:

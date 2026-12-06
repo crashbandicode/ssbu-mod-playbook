@@ -991,7 +991,7 @@
       "row": "cpu-level-entry",
       "description": "Enter Training with stock CPU level 3 and TrainingRooms level 9, then repeat the mismatch in the same session.",
       "review": [
-        "The native CPU level notice reports both levels once. Check the second setting change and the following fighter frames in the receipt."
+        "At the CSS cue verify the stock CPU is Lv.3. The native gates require the entry notice to report both levels, then remain absent after the second setting change for 90 fighter frames."
       ],
       "coverage": "full",
       "physical": "not yet run",

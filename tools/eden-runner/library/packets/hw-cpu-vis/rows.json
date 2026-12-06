@@ -1188,11 +1188,12 @@
       "end": "battlefield-training",
       "on_failure": "stop",
       "budget_min": 6,
+      "outcome": "visual",
       "reads": [
         "tr.menu:open",
         "tr.menu:notice.header",
         "tr.menu:notice.body",
-        "ssbu.ui:pause.cpu_behavior"
+        "ssbu.ui:screen"
       ],
       "steps": [
         {
