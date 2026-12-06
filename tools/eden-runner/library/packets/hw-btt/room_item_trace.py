@@ -138,16 +138,22 @@ class RoomItemTrace:
     def __enter__(self):
         try:
             self._arm()
-        except BaseException:
-            self._disarm(self.active)
+        except BaseException as error:
+            self._finish(error)
             raise
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        self._disarm(self.active)
-        if exc_type is None:
-            _require(not self.cleanup, f"Room item trace disarm failed: {self.cleanup}")
+        self._finish(exc)
         return False
+
+    def _finish(self, failure):
+        self._disarm(self.active)
+        if self.cleanup:
+            message = f"Room item trace disarm failed: {self.cleanup}"
+            if failure is not None:
+                message += f" (original failure: {failure})"
+            raise RuntimeError(message) from failure
 
     def _arm(self):
         modules = self.ctx.call("modules.list")["modules"]

@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 
 SOURCE = Path(__file__).resolve().parent / "library" / "packets" / "hw-btt" / "room_item_trace.py"
@@ -306,6 +307,27 @@ class RoomItemTraceTests(unittest.TestCase):
             trace.checkpoint("cleared")
         self.assertEqual(trace.report()["removal_ids"], [49])
         self.assertFalse(trace.report()["issues"])
+
+    def test_disarm_failure_reports_the_cleanup_and_original_error(self):
+        for fail_during_setup in (True, False):
+            with self.subTest(fail_during_setup=fail_during_setup):
+                trace = room_item_trace.RoomItemTrace(self.server, self.points, self.samples)
+                original = "setup failed after arming" if fail_during_setup else "no item observed"
+
+                def arm():
+                    trace.active.add("17")
+                    if fail_during_setup:
+                        raise RuntimeError(original)
+
+                with (patch.object(trace, "_arm", side_effect=arm),
+                      patch.object(self.server, "call", side_effect=OSError("disarm reply lost")) as call,
+                      self.assertRaisesRegex(RuntimeError, "Room item trace disarm failed") as raised):
+                    with trace:
+                        raise RuntimeError(original)
+                self.assertIn(original, str(raised.exception))
+                self.assertIn("disarm reply lost", str(raised.exception))
+                self.assertEqual(str(raised.exception.__cause__), original)
+                call.assert_called_once_with("trace.disarm", {"id": "17"}, job_cap=2)
 
     def test_unqualified_module_never_arms_a_point(self):
         self.server.modules[0]["build_id"] = "c" * 64
