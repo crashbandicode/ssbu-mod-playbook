@@ -12,7 +12,7 @@ from hw_recordings import save, training
 from native import set_option
 from recording_library import section
 from save_support import claim, ledger, observed_file, reserve
-from session_discard import index_state, observe, same_f32, settled_pose
+from session_discard import index_state, observe, prepare_before_save, same_f32, settled_pose
 
 FIGHTERS = ("Pikachu", "Link")
 SAVE_OPTIONS = {"save_state_enable": [1, 0], "save_state_autoload": [1, 0],
@@ -80,6 +80,7 @@ def prepare(ctx):
                  "settings_before_sha256":hashlib.sha256(raw).hexdigest()}
     # Persist original values before the first setting change. Terminal checkout retains the byte-exact originals.
     save(ctx, "original-save-options", originals)
+    prepare_before_save(ctx)
     options(ctx, SAVE_OPTIONS)
     created = create_numbered(ctx, old)
     boot = observe(ctx, "ssbu.ui", {"screen":"training","input.owner":"native"}).clock[0]

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
 import release_load
-from hw_recordings import file_bytes, save, take
+from hw_recordings import REMINDER, file_bytes, save, take
 from record_playback import same_f32
 from record_take import output_ids, set_popup_role
 from recording_library import empty_saves_heading, section
@@ -107,6 +107,116 @@ def same_inventory(first, last):
         raise RuntimeError(f"Recording or save inventory changed: {changed}")
 
 
+def prepare_notice(ctx, ready, io, census):
+    """Witness the native first-use change before taking any discard baseline."""
+    name = "recording-index.json"
+    raw = file_bytes(ctx, name, missing=True)
+    index = json.loads(raw) if raw is not None else None
+    if index is not None and index.get("chord_notice_seen") is True:
+        return ready
+
+    def inventory():
+        return census(ctx) if census is not None else notice_census(ctx, ready)
+
+    prior = inventory()
+    before_sha = hashlib.sha256(raw).hexdigest() if raw is not None else None
+    if prior.get(name) != before_sha:
+        raise RuntimeError("First-use inventory differs from the live recording index")
+
+    active = (index or {}).get("active") or {}
+    idle = {"scene": "training", "open": "0", "recording.popup.open": "0", **IDLE}
+    chord = "play-player"
+    if active.get("player") is not None:
+        chord = "record-cpu"
+        if active.get("cpu") is None:
+            practice = observe(ctx, "tr.practice", {}, io=io)
+            if practice.clock[0] != ready.clock[0] or not practice.values.get("game"):
+                raise RuntimeError("First-use setup lacks the current boot's practice game")
+            if practice.values["game"] != "parry":
+                chord = "play-cpu"
+    with take(ctx, "discard-notice-setup", 75) as cue:
+        cue("before-first-use")
+        if chord == "record-cpu":
+            # The Record binding records the popup's current role. No role switch or stop-and-save.
+            role = ready.values["recording.popup.role"]
+            if role not in ("player", "cpu"):
+                raise RuntimeError("First-use setup lacks the selected recording role")
+            ctx.play("record-cpu")
+            capturing = {**idle, "recording.capture.role": role}
+            try:
+                shown = observe(ctx, "tr.menu", {**capturing, "notice.header": "Recording",
+                                "notice.body": REMINDER}, ready, io=io)
+                cue("native-reminder")
+                observe(ctx, "tr.menu", {**capturing, "notice.body": ""}, shown, cap=30, io=io)
+            except Exception:
+                current = observe(ctx, "tr.menu", {}, io=io)
+                if current.clock[0] == ready.clock[0] and current.values.get("recording.capture.role") == role:
+                    ctx.play("quick-reset")
+                raise
+            ctx.play("quick-reset")
+        else:
+            ctx.play(chord, among=("play-player", "play-cpu"))
+            shown = observe(ctx, "tr.menu", {**idle, "notice.header": "Recording", "notice.body": REMINDER},
+                            ready, io=io)
+            cue("native-reminder")
+        quiet = observe(ctx, "tr.menu", {**idle, "notice.body": ""}, shown, cap=30, io=io)
+        cue("idle")
+    after = file_bytes(ctx, name)
+    after_sha = hashlib.sha256(after).hexdigest()
+    latest = inventory()
+    save(ctx, "discard-first-use", {"before_sha256": before_sha, "after_sha256": after_sha,
+         "chord": chord, "notice": vars(shown), "expired": vars(quiet), "inventory_before": prior, "inventory_after": latest})
+    if index is None:
+        # RecordingIndex::fresh(), serialized by the native first chord in an empty profile.
+        kinds = ("macro", "save", "sequence", "combo")
+        index = {"schema_version": 1, "migrated": False, "last_used": {k: {} for k in kinds},
+                 "hot": {k: [] for k in kinds}, "loop": {"player": 1, "cpu": 1},
+                 "active": {"player": None, "cpu": None}}
+    if json.loads(after) != {**index, "chord_notice_seen": True}:
+        raise RuntimeError("First-use setup changed another native recording-index field")
+    same_inventory({**prior, name: after_sha}, latest)
+    return quiet
+
+
+def verify_bindings(ctx):
+    role_bindings = json.loads((Path(ctx.runner.base) / "recording-bindings.json").read_bytes())["menu"]
+    settings = json.loads(routes._fetch_settings(ctx))["menu"]
+    if any(settings.get(key) != role_bindings[key] for key in ("input_record", "recording_popup", "play_player", "input_playback")):
+        raise RuntimeError("The active recording chord bindings differ from the packet")
+
+
+def notice_census(ctx, ready):
+    """Hash the physical session's declared library and every possible native take output."""
+    from console_observe import Observations
+
+    paths = set(batch.originals(ctx)) | set(batch.shared_owners(ctx))
+    macro, start = output_ids(ctx, paths)
+    paths.update((f"macros/{macro}.json", f"macros/{macro}.pos", f"saves/{start}.json",
+                  "save_states.json", "recording-index.json"))
+    bridge = routes.instance_path(ctx, "bridge_log")
+    observed = Observations(bridge.parent, ready.clock[0])
+    observed.log = bridge
+    result = {}
+    for path in sorted(paths):
+        if path in ("recording-index.json", "save_states.json") or path.startswith(("macros/", "saves/", "combos/", "sequences/")):
+            digest = observed.file_digest(path, allow_absent=True)
+            if digest is not None:
+                result[path] = digest
+    return result
+
+
+def prepare_before_save(ctx):
+    """Do first-use setup before a standalone Load fixture takes its two grounded poses."""
+    verify_bindings(ctx)
+    io = routes.BridgePickerIO(ctx)
+    try:
+        ready = observe(ctx, "tr.menu", {"scene": "training", "open": "0", "recording.popup.open": "0", **IDLE}, io=io)
+        census = live_recording_inventory if not routes.on_switch(ctx) and ctx.instance.get("profile") else None
+        return prepare_notice(ctx, ready, io, census)
+    finally:
+        io.cursor.close()
+
+
 def take_paths(ctx, index, inventory=None):
     original = snapshot_inventory(ctx, inventory)
     if not isinstance(original, dict) or any(not isinstance(name, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
@@ -181,7 +291,8 @@ def library_snapshot(ctx, paths, *, inventory=None, label=None):
         finally:
             routes.tr_close(ctx)
         counts = [int(saves["list.count"]), int(macros["list.count"])]
-    result = {"active": {role: (index.get("active") or {}).get(role) for role in ("player", "cpu")},
+    result = {"index_sha256": hashlib.sha256(raw_index).hexdigest() if raw_index is not None else None,
+              "active": {role: (index.get("active") or {}).get(role) for role in ("player", "cpu")},
               "bound_save": index.get("bound_save"), "files": files, "counts": counts}
     if counts[0] == 0 and census is not None:
         result["empty_inventory"] = census
@@ -357,19 +468,17 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
         raise ValueError(f"Unknown retirement event {event}")
     role = "cpu"
     ready_fields = {"scene":"training", "open":"0", "recording.popup.open":"0", **IDLE}
-    role_bindings = json.loads((Path(ctx.runner.base) / "recording-bindings.json").read_bytes())["menu"]
-    settings = json.loads(routes._fetch_settings(ctx))["menu"]
-    if any(settings.get(key) != role_bindings[key] for key in ("input_record", "recording_popup")):
-        raise RuntimeError("The active Recording or popup chord differs from the packet")
+    verify_bindings(ctx)
     io = routes.BridgePickerIO(ctx)
     original = None
     try:
         first = observe(ctx, "tr.menu", ready_fields, io=io)
+        empty_census = inventory if callable(inventory) else (
+            live_recording_inventory if not routes.on_switch(ctx) and ctx.instance.get("profile") else None)
+        first = prepare_notice(ctx, first, io, empty_census)
         original = dict(snapshot_inventory(ctx, inventory))
         index = index_state(ctx)
         paths = take_paths(ctx, index, original)
-        empty_census = inventory if callable(inventory) else (
-            live_recording_inventory if not routes.on_switch(ctx) and ctx.instance.get("profile") else None)
         saved = expected = None
         if event == "load":
             if load_proof is None:

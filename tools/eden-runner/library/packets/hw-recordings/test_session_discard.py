@@ -17,6 +17,87 @@ import recording_library as library
 import session_discard as row
 
 
+
+class FirstUseTests(unittest.TestCase):
+    def test_before_measuring_discard_the_native_chord_exposes_the_first_use_and_preserves_the_library(self):
+        ctx = Mock()
+        before = {"active": {"player": None, "cpu": "inherited"}, "bound_save": "home"}
+        original = json.dumps(before).encode()
+        ready = row.MenuSample({"scene": "training", **row.IDLE}, ("boot", 2, 1))
+        seen = row.MenuSample({**ready.values, "notice.body": "reminder"}, ("boot", 2, 2))
+        quiet = row.MenuSample({**ready.values, "notice.body": ""}, ("boot", 2, 3))
+        others = {"saves/home.json": "9" * 64}
+        for wrong in (None, "index", "file"):
+            with self.subTest(wrong=wrong):
+                after = {**before, "chord_notice_seen": True}
+                if wrong == "index":
+                    after["bound_save"] = "different"
+                raw = json.dumps(after).encode()
+                latest = {**others, "recording-index.json": hashlib.sha256(raw).hexdigest()}
+                if wrong == "file":
+                    latest["macros/stray.json"] = "a" * 64
+                census = Mock(side_effect=[{**others, "recording-index.json": hashlib.sha256(original).hexdigest()}, latest])
+                with (patch.object(row, "file_bytes", side_effect=[original, raw]),
+                      patch.object(row, "take", return_value=nullcontext(Mock())),
+                      patch.object(row, "observe", side_effect=[seen, quiet]) as observe,
+                      patch.object(row, "save") as receipt):
+                    ctx.reset_mock()
+                    if wrong:
+                        with self.assertRaises(RuntimeError):
+                            row.prepare_notice(ctx, ready, Mock(), census)
+                    else:
+                        row.prepare_notice(ctx, ready, Mock(), census)
+                        self.assertEqual(observe.call_args_list[0].args[2]["notice.body"], row.REMINDER)
+                        self.assertEqual(observe.call_args_list[1].args[2]["notice.body"], "")
+                        self.assertEqual(receipt.call_args.args[2]["inventory_after"], latest)
+                    ctx.play.assert_called_once_with("play-player", among=("play-player", "play-cpu"))
+
+    def test_unseen_bound_player_uses_empty_cpu_or_a_neutral_take_reset(self):
+        ready_fields = {"scene": "training", "open": "0", "recording.popup.open": "0",
+                        "recording.popup.role": "cpu", **row.IDLE}
+        for cpu, game, neutral in ((None, "none", False), (None, "parry", True), ("bound", None, True)):
+            with self.subTest(cpu=cpu, game=game):
+                ctx = Mock()
+                before = {"active": {"player": "user-take", "cpu": cpu}}
+                raw = json.dumps(before).encode()
+                after = json.dumps({**before, "chord_notice_seen": True}).encode()
+                census = Mock(side_effect=[{"recording-index.json": hashlib.sha256(data).hexdigest()}
+                                           for data in (raw, after)])
+                current = dict(ready_fields)
+                def play(chord, **kwargs):
+                    if chord == "record-cpu":
+                        current["recording.capture.role"] = "cpu"
+                    elif chord == "quick-reset":
+                        current.update(row.IDLE)
+                ctx.play.side_effect = play
+                def read(_, provider, expected, *args, **kw):
+                    values = {"game": game} if provider == "tr.practice" else {**current}
+                    for key in expected.keys() - {"notice.header", "notice.body"}:
+                        self.assertEqual(values[key], expected[key])
+                    return row.MenuSample({**values, **expected}, ("boot", 2, 5))
+                with (patch.object(row, "file_bytes", side_effect=[raw, after]),
+                      patch.object(row, "observe", side_effect=read), patch.object(row, "save"),
+                      patch.object(row, "take", return_value=nullcontext(Mock()))):
+                    row.prepare_notice(ctx, row.MenuSample(ready_fields, ("boot", 2, 1)), Mock(), census)
+                self.assertEqual([c.args[0] for c in ctx.play.call_args_list],
+                                 ["record-cpu", "quick-reset"] if neutral else ["play-cpu"])
+
+    def test_first_chord_saves_native_defaults_in_an_initially_absent_index(self):
+        native = b'{"schema_version":1,"migrated":false,"last_used":{"macro":{},"save":{},"sequence":{},"combo":{}},"hot":{"macro":[],"save":[],"sequence":[],"combo":[]},"loop":{"player":1,"cpu":1},"active":{"player":null,"cpu":null},"chord_notice_seen":true}'
+        ctx = Mock()
+        ready = row.MenuSample({}, ("boot", 2, 1))
+        inventory = Mock(side_effect=[{}, {"recording-index.json": hashlib.sha256(native).hexdigest()}])
+        with (patch.object(row, "file_bytes", side_effect=[None, native]), patch.object(row, "save"),
+              patch.object(row, "observe", return_value=ready), patch.object(row, "take", return_value=nullcontext(Mock()))):
+            self.assertIs(row.prepare_notice(ctx, ready, Mock(), inventory), ready)
+        ctx.play.assert_called_once_with("play-player", among=("play-player", "play-cpu"))
+
+    def test_an_acknowledged_profile_performs_no_setup_input(self):
+        ctx = Mock()
+        with patch.object(row, "file_bytes", return_value=b'{"chord_notice_seen":true}'):
+            row.prepare_notice(ctx, Mock(), Mock(), None)
+        ctx.play.assert_not_called()
+
 class EmptySavesTests(unittest.TestCase):
     def test_read_only_heading_requires_the_zero_glyph_in_a_bounded_viewport(self):
         left, top, _, _ = library.XPS_GAME_VIEWPORT
@@ -320,6 +401,7 @@ class DiscardTests(unittest.TestCase):
                 def mock(owner,name,**kwargs):
                     return stack.enter_context(patch.object(owner,name,**kwargs))
                 mock(row,"observe",side_effect=observe)
+                mock(row,"file_bytes",return_value=b'{"chord_notice_seen":true}')
                 mock(row,"index_state",return_value={"bound_save":"home"})
                 mock(row,"take_paths",return_value=[])
                 mock(row,"library_snapshot",return_value=self.baseline)

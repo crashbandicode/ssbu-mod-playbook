@@ -76,13 +76,15 @@ class SessionGatePacketTests(unittest.TestCase):
             actors = {"player": {"fighter_kind": 8}, "cpu": {"fighter_kind": 2}}
             created = {"id": "save-2", "path": "saves/save-2.json", "sha256": "2"*64, "saved": actors}
             expected = {"boot": "boot-1", "bound": {**{k: created[k] for k in ("id","path","sha256")}, **actors}}
-            with patch.object(fixture, "training"), patch.object(fixture, "saves", return_value={"save-1": {}}), patch.object(fixture, "options"), \
+            steps = []
+            with patch.object(fixture, "prepare_before_save", side_effect=lambda _: steps.append("notice")), patch.object(fixture, "training"), patch.object(fixture, "saves", return_value={"save-1": {}}), patch.object(fixture, "options"), \
                     patch.object(fixture.routes, "_fetch_settings", return_value=json.dumps({"menu": fixture.SAVE_OPTIONS}).encode()), \
                     patch.object(fixture, "index_state", return_value={"bound_save":"save-1"}), \
-                    patch.object(fixture, "create_numbered", return_value=created) as create, \
+                    patch.object(fixture, "create_numbered", side_effect=lambda *_: steps.append("save") or created) as create, \
                     patch.object(fixture, "observe", return_value=Mock(clock=("boot-1",1,2))):
                 self.assertEqual(fixture.prepare(ctx), expected)
             create.assert_called_once_with(ctx, "save-1")
+            self.assertEqual(steps, ["notice", "save"])
             self.assertEqual(json.loads((Path(directory)/"ko-native-save.json").read_bytes()), expected)
             self.assertEqual(json.loads((Path(directory)/"prepared-save.json").read_bytes())["bound_save"], "save-1")
 

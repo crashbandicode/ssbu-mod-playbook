@@ -13,7 +13,9 @@
     "segments/record-popup.edenmacro.json",
     "segments/record-cpu.edenmacro.json",
     "segments/quick-reset.edenmacro.json",
-    "segments/record-next-group.edenmacro.json"
+    "segments/record-next-group.edenmacro.json",
+    "segments/play-player.edenmacro.json",
+    "segments/play-cpu.edenmacro.json"
   ],
   "hw-saves": [
     "cloud.py",

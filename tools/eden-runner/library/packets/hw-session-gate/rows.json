@@ -54,6 +54,30 @@
         }
       ],
       "binding": "save_state_save"
+    },
+    "play-player": {
+      "file": "segments/play-player.edenmacro.json",
+      "sha256": "3f19ff57ead191ae9826176f8bcfa1526f979bb62dd27dec726e317fedac35ff",
+      "binding": "play_player",
+      "recipe": [
+        {
+          "buttons": "zr+left",
+          "frames": 6,
+          "gap_frames": 4
+        }
+      ]
+    },
+    "play-cpu": {
+      "file": "segments/play-cpu.edenmacro.json",
+      "sha256": "2c983a81f5e060d5b9e846c980825883b13a329406061d88ed539d53f60abd1d",
+      "binding": "input_playback",
+      "recipe": [
+        {
+          "buttons": "zr+up",
+          "frames": 6,
+          "gap_frames": 4
+        }
+      ]
     }
   },
   "rows": [
