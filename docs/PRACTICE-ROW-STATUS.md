@@ -49,6 +49,15 @@ The SHA-256 of the exact materialized `rows.json` was `93a1e247171b9b4a38c2ef5d4
 | `cpu-falling-aerial` | `0b285ed319400af51a5e17d0a40fce99fde3573d873e8434c338197e06e72101` | `48676c2f4253e6ddbaf6a2199d5e26b833d12addcc9e4770b4fea2beb0cd3539` |
 | `cpu-in-drift` | `92143de7d102ffbb365fea16a92bcc69b697c0fa4b232a10696042770357520b` | `b889f928a387b4333afd40729fa8bdfb49ca5d67631feeb2fd6d706529b09812` |
 
+### Training speed and stopwatch
+
+The speed packet ran on the v0.5.3 release file (`a0ce2f68`). [Training speed packet](../tools/eden-runner/library/packets/hw-training-speed/README.md)
+
+| Feature and row | Eden | Switch | Row wall time, captured FPS, encoder drops | Observation |
+| --- | --- | --- | --- | --- |
+| 81 · `training-speed-rates` | PASS (machine) | Not yet run | 17.28 s, 60.00 FPS, 0 drops | With Pikachu and Link on Battlefield and the speed popup closed, the CPU counter advanced by 152 in 2.473 s at x1 (61.46 callbacks/s), 96 in 2.411 s at 2/3 (39.82/s) and 74 in 2.415 s at 1/2 (30.64/s). The two slowed rates were 64.8% and 49.9% of x1. These intervals use the timestamps on the original counter replies. A low-priority test suite overlapped the measurement. At x1 the game reported 60.04 FPS, within 2.4% of the measured callback cadence. The original x1 choice was restored. `training-speed-rates-1080p-capture.mp4` |
+| 83 · `training-speed-stopwatch` | PASS (graded) | Not yet run | 14.37 s, 59.91 FPS, 0 drops | The six registered stills and matching closed-popup film cues show the stopwatch at 2/3 (2.284 s), 1/2 (3.546 s), 1/4 (4.779 s), 1 Frame (Press ZL, 6.012 s) and x1.5 (8.363 s). At x1 (9.579 s), the damage HUD remains visible and the stopwatch is absent. The original x1 choice was restored. `training-speed-stopwatch-1080p-capture.mp4` |
+
 ## TrainingRooms v0.5.2
 
 The #74 result comes from the confirming flight of the revised procedure. Two earlier flights on the old procedure failed, including the 66.82 s attempt. Other times in this table come from the original v0.5.2 runs.
@@ -117,12 +126,13 @@ Packet `hw-hitbox-choice` · 13 rows
 
 ## Recordings, playback and drills
 
-Packet `hw-recordings` · 11 rows
+Packet `hw-recordings` · 11 rows and one optional hot-list check
 
 | Row | Eden | Switch | Observation |
 | --- | --- | --- | --- |
 | `recordings-training` | PASS (machine) | not yet run | Enter Training for the recording tests. |
 | `recording-popup-roles` | PASS (machine) | not yet run | The popup opened, switched from player to CPU and back, closed and restored the starting role. |
+| `recording-hot-five` (#30, optional) | PASS (graded) | not yet run | On v0.5.3, cold Macro 1 moved to the first row. The native hot list changed from 6, 5, 4, 3, 2 to 1, 6, 5, 4, 3. Y changed Place first from Off to On and kept the same selection and index bytes. The original flight restored the settings at title close. Live restoration in the revised row awaits confirmation. |
 | `recording-player-take` | PASS (graded) | not yet run | The player recording indicator appears. The reopened player tab lists the Pikachu recording and its matching start. `record-player-1080p-capture.mp4` |
 | `recording-player-replay` | PASS (machine) | not yet run | The early stop interrupted loop one and the second completed pass increased damage beyond the first. |
 | `recording-cpu-take` | PASS (graded) | not yet run | The CPU recording tint appears. The CPU tab lists the new Link recording and matching start and the player entry remains. `record-cpu-1080p-capture.mp4` |
@@ -135,7 +145,13 @@ Packet `hw-recordings` · 11 rows
 
 ## Solo room admission and return
 
-The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Waiting was never established. The four dependent rows (`solo-room-speed`, `solo-room-items`, `solo-room-panel` and `solo-room-return`) received no gameplay verdict.
+The first v0.5.3 boot timed out before title. The second reached Training and ran `solo-room-entry`. On return, Training was highlighted in Games & More while the route expected stage select. Those two boots ended before Waiting.
+
+The first follow-up reached top-level Main, Local Wireless and a single-host Waiting room. `solo-room-entry` passed. The old `solo-room-speed` check still required the fighter-manager values from the loading phase after the room had settled. The bridge returned 85 replies in 14.47 seconds, showing the same Waiting host with one member, no join request, and a live practice CPU. The final request timed out. The runner stopped before any speed change.
+
+The settled-room follow-up on Yoga used TrainingRooms v0.5.3 and playbook `66dd777a`. Entry and Speed passed from native reads and reviewed pictures. The six Game speed cues in `solo-room-five-game-speeds-1080p-capture.mp4` show x1, 2/3, 1/2, 1/4, 1 Frame and restored x1 in one Waiting room. Practice CPU callbacks were 60.31, 40.67, 30.42, 15.07, 0 and 61.41 per second. Eden reported median game FPS of 59.97 and 59.99 in the two x1 windows. The native MP4 captured at 60.00 FPS with zero drops, and no compiler was observed during the timed speed windows.
+
+`solo-room-items` enabled Lobby Items and confirmed the saved On setting. All 87 native item-manager samples in the 65-second window were empty. The runner restored Off and stopped before the partner panel, the motion and Leave dependency, and the return to Training. The earlier graded motion and Leave result remains in the console row table.
 
 On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
 

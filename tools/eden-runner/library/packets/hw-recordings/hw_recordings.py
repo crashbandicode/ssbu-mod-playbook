@@ -81,6 +81,27 @@ def set_role(ctx, role):
     return current
 
 
+def popup_tab(state):
+    match = re.fullmatch(r"recording/popup/(8|9)/[01]", state["list"])
+    if not match:
+        raise RuntimeError(f"Expected a plain Recording pop-up list: {state['list']}")
+    return int(match[1])
+
+
+def set_popup_tab(ctx, group, role):
+    required = {"recording.popup.open":"1", "recording.popup.role":role}
+    state = menu(ctx, **required)
+    if popup_tab(state) == group:
+        return state
+    ctx.press("r", 88)
+    end = time.monotonic() + 8
+    while time.monotonic() < end:
+        observed = menu(ctx, **required)
+        if popup_tab(observed) == group:
+            return observed
+    raise RuntimeError(f"R did not reach Recording pop-up tab {group} for {role}")
+
+
 def popup(ctx):
     initial = training(ctx)
     with take(ctx, "recording-popup-roles", 45) as cue:

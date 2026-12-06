@@ -43,6 +43,13 @@ class BlockTests(unittest.TestCase):
         self.assertEqual((b['rev'], b['values']['page'], b['values']['open'], b['values']['ack.result']),
                          (5, 'fighters_stages', '1', 'handled'))
 
+    def test_provider_clock_comes_from_the_begin_line(self):
+        stamped = block(369, ["cpu.1.ai_thinks=380"], name="tr.practice")
+        self.assertNotIn("wall", sg.latest(stamped, "tr.practice"))
+        self.assertEqual(sg.blocks(stamped, "tr.practice", with_clock=True)[-1]["wall"], 20)
+        unstamped = re.sub(r" frame=\d+ wall=\d+", "", stamped)
+        self.assertIsNone(sg.latest(unstamped, "tr.practice").get("wall"))
+
     def test_partial_bad_crc_wrong_count_and_torn_blocks_are_not_blocks(self):
         good = block(5, MENU)
         self.assertIsNone(sg.latest(good.rsplit('\n', 2)[0], 'tr.menu'), 'no end line')
