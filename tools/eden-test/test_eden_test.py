@@ -6864,12 +6864,17 @@ class WindowsControllerTests(unittest.TestCase):
         self.assertEqual(forward.call_args.kwargs['windows_python'], path)
         self.assertEqual(forward.call_args.args[2], config)
 
+    def test_linux_remote_command_keeps_its_original_arguments(self):
+        argv = ['/usr/bin/python3', '-I', '-B', "O’Neill's packet"]
+        self.assertEqual(eden_test._remote_command('host', self.mux, argv, False),
+                         ['ssh', *self.mux.rider_args, 'host', *argv[:3], "'O’Neill''s packet'"])
+
     def test_windows_remote_command_and_length(self):
         python = r'C:\Program Files\Python312\python.exe'
         command = eden_test._remote_command('host', self.mux, [python, '-u', 'a b', "it's"], True)
         self.assertEqual(command[:2], ['ssh', '-T'])
         self.assertEqual(self.decode(command),
-                         "$ErrorActionPreference='Stop'; $env:EDEN_TEST_RELAY='1'; & 'C:\\Program Files\\Python312\\python.exe' -u "
+                         eden_test._lifecycle_module.windows_python_check(python) + "$env:EDEN_TEST_RELAY='1'; & 'C:\\Program Files\\Python312\\python.exe' -u "
                          "'a b' 'it''s'; exit $LASTEXITCODE")
         self.assertIn('-NoLogo -NoProfile -NonInteractive -EncodedCommand', command[-1])
         with self.assertRaisesRegex(SystemExit, r'remote command too long for the Windows host: \d+ characters'):
@@ -7102,9 +7107,12 @@ class WindowsHostTests(unittest.TestCase):
                 mock.patch.object(eden_test, 'time_split', return_value={'setup': 0, 'test': 0}), \
                 mock.patch.object(eden_test, 'card_lineup_report', return_value='lineup'), \
                 mock.patch.object(eden_test, 'nro_lines', return_value=[]):
-            report = eden_test.report_md(self.run)
-        self.assertIn('eden_test.py remote --host ally --label demo down', report)
-        self.assertIn('eden_test.py remote --host ally --label demo run --rows <id>', report)
+            python = r"C:\Runner Work\Pat's venv\Scripts\python.exe"
+            with mock.patch.object(eden_test.host_os, 'WINDOWS', True), mock.patch.object(sys, 'executable', python):
+                report = eden_test.report_md(self.run)
+        command = r"eden_test.py remote --host ally --label demo --windows-python 'C:\Runner Work\Pat''s venv\Scripts\python.exe'"
+        self.assertIn(command + ' down', report)
+        self.assertIn(command + ' run --rows <id>', report)
 
     def test_relay_requires_opt_in_and_checks_reply_id(self):
         with mock.patch.dict(os.environ, {}, clear=True):

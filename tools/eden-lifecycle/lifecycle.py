@@ -4480,6 +4480,15 @@ def windows_runner_python(path=None):
     return path
 
 
+def windows_python_check(path):
+    # Attach a private stdin to the probe. The lifecycle packet belongs to the next process.
+    executable = WindowsHost.quote(path)
+    return ("$ErrorActionPreference='Stop'; "
+            f"$pyCheck = '' | & {executable} -I -B -X utf8 -c 'import sys; print(sys.flags.isolated, sys.flags.dont_write_bytecode, sys.flags.utf8_mode)'; "
+            "if ($LASTEXITCODE -ne 0 -or ($pyCheck -join '?') -cne '1 1 1') { "
+            "throw 'Selected Windows executable did not run isolated Python' }; ")
+
+
 def forward_windows(host, mode, config, execute, popen=subprocess.Popen, ledger_factory=Ledger,
                     watchdog_rounds=None, watchdog_pause=None, keep_state=False, evidence_dir=None, windows_python=None):
     # SSH exec is always non-login/noninteractive (-T, explicit MSI pwsh -NoProfile).
@@ -4506,8 +4515,8 @@ def _forward_windows_once(host, mode, config, execute, popen=subprocess.Popen, l
                  'n={"__name__":"eden_lifecycle_remote","__file__":"lifecycle.py",'
                  '"_FORWARDED_PORTABLE_LOCK_SOURCE":p["portable_lock_source"]}; '
                  'exec(compile(p["source"],"lifecycle.py","exec"),n); n["remote_main"](p)')
-    executable = WindowsHost.quote(windows_runner_python(windows_python))
-    script = ("$ErrorActionPreference='Stop'; & " + executable + " -I -B -X utf8 -c " +
+    path = windows_runner_python(windows_python)
+    script = (windows_python_check(path) + '& ' + WindowsHost.quote(path) + " -I -B -X utf8 -c " +
               "'" + bootstrap.replace("'", "''") + "'; exit $LASTEXITCODE")
     encoded = base64.b64encode(script.encode('utf-16-le')).decode()
     command = ['ssh', '-T', '-x', *mux.rider_args, host,

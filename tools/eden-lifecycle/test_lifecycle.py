@@ -535,7 +535,7 @@ class LifecycleTests(unittest.TestCase):
         import venv
         environment = self.base / 'empty runner venv'
         venv.EnvBuilder(with_pip=False).create(environment)
-        python = environment / 'bin/python'
+        python = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
         hook = self.base / 'picture.py'
         hook.write_text('from PIL import Image\ndef inspect(ctx): return True\n')
         target = self.base / 'target'
@@ -5883,7 +5883,7 @@ class WindowsTests(unittest.TestCase):
         command = popen.call_args.args[0][-1]
         encoded = command.rsplit(' ', 1)[1]
         script = base64.b64decode(encoded).decode('utf-16le')
-        self.assertTrue(script.startswith("$ErrorActionPreference='Stop'; & 'C:\\Runner Work\\O’’Neill $tests\\Pat''s venv\\Scripts\\python.exe' -I -B -X utf8 -c "))
+        self.assertTrue(script.startswith(life.windows_python_check(path) + "& 'C:\\Runner Work\\O’’Neill $tests\\Pat''s venv\\Scripts\\python.exe' -I -B -X utf8 -c "))
         self.assertIn('n["remote_main"](p)', script)
         ledger.assert_not_called()
         self.assertFalse((Path(self.config['state_dir']) / 'lifecycle.json').exists())

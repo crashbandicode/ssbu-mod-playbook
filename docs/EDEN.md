@@ -115,7 +115,7 @@ The same commands, rows and receipts run on the Surface, the Yoga, the XPS
 | Admission beside a compile | allowed when every compiler is niced and memory covers the reserve | refused beside any compiler or a running WSL | [lifecycle README, "Compiles beside an Up"](../tools/eden-lifecycle/README.md#compiles-beside-an-up-2026-11-10) |
 | Lobby rows | supported | not yet: the interface check is Linux-only and the lifecycle adds an inbound Block rule; pass `--no-lobby` | `eden_test.host_interface_problem` |
 
-On Windows, create a runner environment and install Pillow in its own site so isolated packet imports can load it.
+On the Windows executor, use the Python 3.12 launcher to create a virtual environment in a directory you can write. Install Pillow there so isolated packet checks can import it.
 
 ```powershell
 py -3.12 -m venv 'C:\Eden Runner\venv'

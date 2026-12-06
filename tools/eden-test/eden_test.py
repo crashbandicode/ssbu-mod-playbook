@@ -2276,7 +2276,7 @@ def report_md(run):
 
     host, me = config.get('host', '?'), f'/usr/bin/python3 -I -B {Path(__file__).resolve()}'
     if host in WINDOWS_HOSTS:
-        me = f'eden_test.py remote --host {host} --label {config.get("label", run.name)}'
+        me = _windows_followup(host, config.get('label', run.name), sys.executable if host_os.WINDOWS else None)
     if 'down_done' in timing:
         journal_path = run / 'state' / 'lifecycle.json'
         journal = json.loads(journal_path.read_text()) if journal_path.exists() else {}
@@ -2358,11 +2358,18 @@ def _go_suffix(diagnosis):
     return '; ' + _lifecycle_module.ssh_diagnosis_with_receipt(diagnosis) if diagnosis else ''
 
 
-def _pwsh_arg(value):
+def _pwsh_arg(value, *, windows=True):
     value = str(value)
     if re.fullmatch(r'[A-Za-z0-9_./:@!=+-]+', value):
         return value
-    return _lifecycle_module.WindowsHost.quote(value)
+    return _lifecycle_module.WindowsHost.quote(value) if windows else "'" + value.replace("'", "''") + "'"
+
+
+def _windows_followup(host, label, python):
+    command = f'eden_test.py remote --host {host} --label {label}'
+    if python:
+        command += ' --windows-python ' + _pwsh_arg(python)
+    return command
 
 
 def _remote_kind(host_name, windows_python=None):
@@ -2384,9 +2391,10 @@ def _windows_ssh(host, mux, script):
 
 def _remote_command(host, mux, remote, windows):
     if windows:
-        script = "$ErrorActionPreference='Stop'; $env:EDEN_TEST_RELAY='1'; & " + ' '.join(_pwsh_arg(x) for x in remote) + '; exit $LASTEXITCODE'
+        script = (_lifecycle_module.windows_python_check(remote[0]) + "$env:EDEN_TEST_RELAY='1'; & "
+                  + ' '.join(_pwsh_arg(x) for x in remote) + '; exit $LASTEXITCODE')
         return _windows_ssh(host, mux, script)
-    return ['ssh', *mux.rider_args, host, *(_pwsh_arg(x) for x in remote)]
+    return ['ssh', *mux.rider_args, host, *(_pwsh_arg(x, windows=False) for x in remote)]
 
 
 def _python_source_args(kind, source, *arguments):
@@ -2396,7 +2404,7 @@ def _python_source_args(kind, source, *arguments):
 
 def _windows_python_source_script(argv):
     packed = base64.b64encode(gzip.compress(base64.b64decode(argv[-1]), mtime=0)).decode('ascii')
-    return (f"$packed=[IO.MemoryStream]::new([Convert]::FromBase64String('{packed}')); "
+    return (_lifecycle_module.windows_python_check(argv[0]) + f"$packed=[IO.MemoryStream]::new([Convert]::FromBase64String('{packed}')); "
             "$inflate=[IO.Compression.GzipStream]::new($packed,[IO.Compression.CompressionMode]::Decompress); "
             "$buffer=[IO.MemoryStream]::new(); $inflate.CopyTo($buffer); "
             "$source=[Convert]::ToBase64String($buffer.ToArray()); & "
@@ -2965,9 +2973,7 @@ def _go_remote_with_mux(args, lineup, host, mux, targets=None, pack_dir=None):
         diagnosis = _go_diagnosis(mux, 'ssh', _ExitCode(255, getattr(ssh_code, 'stderr', '')), 'remote go')
         raise SystemExit(f'remote go failed (ssh exit {ssh_code}); the remote go may be running; '
                          f'check the host before starting another{_go_suffix(diagnosis)}')
-    followup = f'eden_test.py remote --host {args.host} --label {args.label}'
-    if getattr(args, 'windows_python', None):
-        followup += ' --windows-python ' + _pwsh_arg(args.windows_python)
+    followup = _windows_followup(args.host, args.label, getattr(args, 'windows_python', None))
     if getattr(args, 'prepare', False):
         if not ssh_code:
             print(f'Continue: {followup} fly'
@@ -3266,7 +3272,7 @@ def _windows_collect_script(script):
 def _collect_receipt_command(kind, run, host, mux):
     argv = _python_source_args(kind, _RECEIPT_SCRIPT, run, json.dumps(_RECEIPTS, separators=(',', ':')))
     if kind['windows']:
-        script = '& ' + ' '.join(_pwsh_arg(a) for a in argv) + '; exit $LASTEXITCODE'
+        script = _lifecycle_module.windows_python_check(argv[0]) + '& ' + ' '.join(_pwsh_arg(a) for a in argv) + '; exit $LASTEXITCODE'
         return _windows_ssh(host, mux, _windows_collect_script(script))
     return _remote_command(host, mux, argv, False)
 
