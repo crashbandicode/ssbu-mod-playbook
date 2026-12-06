@@ -1,5 +1,6 @@
 """Move a pad-recorded start, play from the same reset, undo and replay."""
 from contextlib import ExitStack
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
+from recording_batch import index_doc, selection_uses
 from hw_recordings import file_bytes, index, menu, pair, save, set_role, take, training
 from record_file import macros, restore_active as restore_roles
 from record_notices import owned_bytes
@@ -67,6 +69,37 @@ def interior(saved, initial):
             and player["situation_kind"] == cpu["situation_kind"] == 0)
 
 
+def admitted_index(ctx):
+    recorded = batch.load(ctx)["files"].get(batch.INDEX, {})
+    raw, _, _, _, refusals = batch.admitted_index(ctx, batch.originals(ctx), recorded, read=file_bytes)
+    if refusals:
+        raise RuntimeError("Placement index differs from its last verified bytes: " + "; ".join(refusals))
+    return raw, index_doc(raw)
+
+
+def confirm_index(ctx, before, *, recording=None, loop_count=None, notice=False, restore=None):
+    raw = file_bytes(ctx, batch.INDEX, missing=True)
+    if raw is None:
+        batch.protect_pre_dispatch(ctx, batch.INDEX, raw)
+        raise RuntimeError("No recording index after the native placement action")
+    expected = deepcopy(before)
+    updates = {}
+    if notice or recording is not None:
+        expected["chord_notice_seen"] = True
+    if recording is not None:
+        key, start = recording
+        expected["active"]["player"] = key
+        updates = {("save", start): 0, ("macro", key): 2}
+    if loop_count is not None:
+        expected["loop"]["player"] = loop_count
+    if restore is not None and restore != expected["active"]:
+        expected["active"] = restore
+        updates = selection_uses(expected, expected["bound_save"])
+    batch.verify_index_transition(ctx, raw, expected, "Recording index changed outside the qualified placement action",
+                                  uses=updates)
+    batch.index_receipt(ctx, ROW, expected=raw)
+
+
 def restore_active(ctx, key, original, *, io, anchor, start=None):
     raw = file_bytes(ctx, "recording-index.json", missing=True)
     current = {"player": None, "cpu": None} if raw is None else json.loads(raw)["active"]
@@ -96,8 +129,8 @@ def restore_active(ctx, key, original, *, io, anchor, start=None):
 
 
 def stationary(ctx, cleanup, baseline, io, anchor):
-    raw = file_bytes(ctx, "recording-index.json", missing=True)
-    previous = {"player": None, "cpu": None} if raw is None else json.loads(raw)["active"]
+    raw, before = admitted_index(ctx)
+    previous = before["active"]
     old = previous.get("player")
     if old and f"macros/{old}.json" in batch.shared_owners(ctx):
         payload = json.loads(owned_bytes(ctx, f"macros/{old}.json"))
@@ -110,13 +143,13 @@ def stationary(ctx, cleanup, baseline, io, anchor):
     originals = batch.originals(ctx)
     key, start = output_ids(ctx, originals)
     paths = [f"macros/{key}.json", f"macros/{key}.pos", f"saves/{start}.json"]
-    if raw is None:
-        paths.append("recording-index.json")
-    batch.reserve(ctx, ROW, paths, originals)
+    reserved = paths + ([batch.INDEX] if raw is None else [])
+    batch.reserve(ctx, ROW, reserved, originals)
     cleanup.callback(restore_active, ctx, key, previous, io=io, anchor=anchor, start=start)
     # Record on the left platform. The picker will put the disposable baseline seven units left
     # of this stock reset, so even the measured five-unit edit has a distinct playback start.
     baseline = reset(ctx)
+    batch.reserve(ctx, ROW, reserved, originals)
     try:
         ctx.play("record-player")
         menu(ctx, **{"recording.capture.role": "player"})
@@ -141,6 +174,7 @@ def stationary(ctx, cleanup, baseline, io, anchor):
         picker_menu(io, anchor, **CLOSED, **IDLE)
 
     files = batch.readback(ctx, paths, validate=qualify_take)
+    confirm_index(ctx, before, recording=(key, start))
     saved = json.loads(files[paths[2]])
     # The native picker stores the terrain surface; a newly recorded grounded body stores its settled Y.
     # Establish and retain the disposable fixture's canonical surface before the first measured playback.
@@ -166,8 +200,11 @@ def check_saved_move(before, after, dx, *, surface_y=False):
         raise RuntimeError("The native write changed unrelated saved data")
 
 
-def replay(ctx, saved, cue, name):
+def replay(ctx, saved, cue, name, *, key):
     initial = reset(ctx)
+    _, before = admitted_index(ctx)
+    if before["active"]["player"] != key:
+        raise RuntimeError("The active player recording differs from the placement fixture")
     ctx.play("play-player")
     menu(ctx, **{"playback.indicator": "player"})
     observed = pair(ctx)
@@ -180,6 +217,8 @@ def replay(ctx, saved, cue, name):
         raise RuntimeError(f"{name}: playback start was indistinguishable from the reset")
     cue(name, still=True)
     menu(ctx, **{"playback.indicator": ""})
+    if not before["chord_notice_seen"]:
+        confirm_index(ctx, before, notice=True)
     return {"reset": initial, "play": observed}
 
 
@@ -207,27 +246,27 @@ def placement_target(ctx, key, start_path, *, picker=False):
     if any(other != key and item.get("start_save") == linked for other, item in macros(ctx).items()):
         raise RuntimeError("Another recording shares this start save")
     check_active_target(ctx, key, linked)
-    absent_transaction_files(ctx, start_path)
+    absent_transaction_files(ctx, start_path, pre_dispatch=True)
     return owned_bytes(ctx, start_path)
 
 
-def absent_transaction_files(ctx, start_path):
+def absent_transaction_files(ctx, start_path, *, pre_dispatch=False):
     originals = batch.originals(ctx)
+    occupied = []
     for suffix in (".bak", ".tmp"):
         sidecar = start_path + suffix
-        if sidecar in originals or file_bytes(ctx, sidecar, missing=True) is not None:
-            raise RuntimeError(f"Placement cannot overwrite the existing save transaction file {sidecar}")
+        existing = None if sidecar in originals else file_bytes(ctx, sidecar, missing=True)
+        if sidecar in originals or existing is not None:
+            if pre_dispatch and existing is not None:
+                batch.protect_pre_dispatch(ctx, sidecar, existing)
+            occupied.append(sidecar)
+    if occupied:
+        raise RuntimeError("Placement cannot overwrite the existing save transaction file " + ", ".join(occupied))
 
 
 def reserve_transaction_files(ctx, start_path):
-    files = batch.load(ctx)["files"]
     paths = (start_path + ".bak", start_path + ".tmp")
-    existing = [name for name in paths if name in files]
-    if not existing:
-        batch.reserve(ctx, ROW, paths, batch.originals(ctx))
-    elif existing != list(paths) or any(files[name] != {"row": ROW, "state": "reserved", "restore": "remove-owned"}
-                                       for name in paths):
-        raise RuntimeError("Placement transaction paths do not belong to this row")
+    batch.reserve(ctx, ROW, paths, batch.originals(ctx))
 
 
 def picker_menu(io, anchor=None, **expected):
@@ -354,7 +393,7 @@ def write_picker(ctx, io, anchor, key, start_path, original, direction, steps, s
         "track_sha": hashlib.sha256(track).hexdigest(), "ask": question.block,
         "spot": {field: snap[field] for field in ("place.p1", "place.cpu")},
     })
-    absent_transaction_files(ctx, start_path)
+    absent_transaction_files(ctx, start_path, pre_dispatch=True)
     check_active_target(ctx, key, Path(start_path).stem)
     picker_menu(io, question, **SPOT, **{field: snap[field] for field in ("place.p1", "place.cpu")})
 
@@ -426,6 +465,7 @@ def placement(ctx):
         cleanup.callback(io.cursor.close)
         anchor = picker_menu(io, **CLOSED, **IDLE)
         previous = ROLES[anchor.values["place.role"]]
+        _, initial_index = admitted_index(ctx)
         initial = reset(ctx)
         cleanup.callback(restore_popup_role, ctx, previous, io, anchor)
         set_popup_role(ctx, "player")
@@ -435,16 +475,21 @@ def placement(ctx):
         path = f"saves/{start}.json"
         original = owned_bytes(ctx, path)
         macro = owned_bytes(ctx, f"macros/{key}.json")
-        cleanup.callback(restore_loop, ctx, index(ctx)["loop"]["player"], io, anchor)
+        _, before_loop = admitted_index(ctx)
+        prior_loop = before_loop["loop"]["player"]
+        cleanup.callback(restore_loop, ctx, prior_loop, io, anchor)
         picker_menu(io, anchor, **CLOSED, **IDLE)
-        loop(ctx, "player", 1)
-        before = replay(ctx, json.loads(original), cue, "original-play")
+        if loop(ctx, "player", 1) != prior_loop:
+            raise RuntimeError("The player loop changed before its placement action")
+        if prior_loop != 1:
+            confirm_index(ctx, before_loop, loop_count=1)
+        before = replay(ctx, json.loads(original), cue, "original-play", key=key)
         failure = None
         try:
             changed, moved = edit(ctx, key, path, 1)
             altered = json.loads(changed)
             check_saved_move(json.loads(original), altered, 5)
-            after = replay(ctx, altered, cue, "edited-play")
+            after = replay(ctx, altered, cue, "edited-play", key=key)
             check_replay(before, after, 5)
         except Exception as error:
             failure = error
@@ -468,9 +513,14 @@ def placement(ctx):
                 failure.add_note(f"Placement undo handed back for terminal checkout: {error}")
         if restored != original or owned_bytes(ctx, f"macros/{key}.json") != macro:
             raise RuntimeError("Undo did not restore the complete original start save and keep its macro")
-        final = replay(ctx, json.loads(restored), cue, "restored-play")
+        final = replay(ctx, json.loads(restored), cue, "restored-play", key=key)
         check_replay(before, final, 0)
-    batch.index_receipt(ctx, ROW)
+        _, before_cleanup = admitted_index(ctx)
+    if prior_loop != before_cleanup["loop"]["player"] or initial_index["active"] != before_cleanup["active"]:
+        confirm_index(ctx, before_cleanup, loop_count=prior_loop, restore=initial_index["active"])
+    else:
+        raw, _ = admitted_index(ctx)
+        batch.index_receipt(ctx, ROW, expected=raw)
     return save(ctx, "placement-proof", {"macro": key, "start": start, "before": before, "after": after,
                 "restored": final, "right": moved, "left": undone, "original_sha": hashlib.sha256(original).hexdigest(),
                 "edited_sha": hashlib.sha256(changed).hexdigest(), "restored_sha": hashlib.sha256(restored).hexdigest()})

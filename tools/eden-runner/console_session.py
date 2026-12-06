@@ -378,7 +378,7 @@ class Console:
 
     def checkout(self):
         with self.sd() as ftp:
-            fixtures.checkout(ftp, self.baseline)
+            fixtures.checkout(ftp, self.baseline, before_launch=True)
 
     def transaction(self, mode):
         ftp = self.config["ftp"]
@@ -457,10 +457,32 @@ class Console:
             if entries:
                 atomic_json(self.rig.run / filename, entries)
 
-    def startup_files(self):
+    def startup_files(self, *, first_launch=False):
+        from types import SimpleNamespace
         from console_observe import Observations
         boot = load(self.rig.run / "journal.json")["physical_identity"]["boot"]
         obs = Observations(self.rig.run, boot)
+        if (first_launch and self.rig.run == self.out / "rig" and self.done("admitted")
+                and not any(event["stage"].startswith(("packet-", "cold-", "down"))
+                            for event in self.history)
+                and fixtures.recording_baseline_absent(self.baseline)):
+            import routes
+            import state_gate
+            cursor = routes.LogCursor(obs.log, hold=False)
+            connection = 0
+            def native():
+                nonlocal connection
+                block = obs.state("ssbu.ui")
+                lines = cursor.read()
+                if cursor.rotations:
+                    raise RuntimeError("Recording startup capture log rotated")
+                connection += sum(bool(state_gate.BOUNDARY.search(line)) for line in lines)
+                return SimpleNamespace(block=block, connection=connection)
+            try:
+                fixtures.observe_recording_startup(
+                    self.baseline, self.rig.run, obs.log, native(), obs.file_digest, native)
+            finally:
+                cursor.close()
         fixtures.startup_files(self.baseline, boot, obs.file_digest)
         console_rows.verify_owned_logs(self.baseline, obs)
 
@@ -497,10 +519,14 @@ class Console:
             raise RuntimeError("fixture footprint has no owned first boot directory")
         boots = [path for path in first.glob("boot-*")
                  if re.fullmatch(r"boot-[1-9][0-9]*", path.name) and path.is_dir() and path.resolve() == path]
+        boots.sort(key=lambda path: int(path.name.removeprefix("boot-")))
         declared = console_rows.terminal_footprint(self.baseline, first, *boots)
-        claims = console_rows.terminal_save_claims(first, *boots)
+        claims = console_rows.terminal_file_claims(first, *boots)
+        collisions = fixtures.terminal_collisions(first, *boots)
         with self.sd() as ftp:
-            fixtures.restore(ftp, self.baseline, declared, claimed_saves=claims)
+            fixtures.restore(ftp, self.baseline, declared, claimed_files=claims, collisions=collisions,
+                             pending_loads=console_rows.terminal_layout_loads(first, *boots),
+                             recording_index_boots=(first, *boots))
 
     def recover(self):
         if self.done("released"):
@@ -597,7 +623,7 @@ class Console:
         self.rig.config.update(card_receipt=self.out / "installed.json", parity_session=self.admission_config())
         self.stage("launched", self.rig.launch)
         self.stage("admitted", self.rig.admit)
-        self.stage("startup-files", self.startup_files)
+        self.stage("startup-files", lambda: self.startup_files(first_launch=True))
         if self.pins["plugins"].get(parity_ftp.NAME) == EDEN_JOIN_BRIDGE[0]:
             self.stage("bridge-provider-smoke", self.smoke_before_packets)
             first = self.config["packets"][0]

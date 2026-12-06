@@ -25,8 +25,7 @@ def preference(ctx, enabled):
     value = roster.root_row(ctx, key)
     label = "[ON]" if enabled else "[OFF]"
     if value.get("list.value") != label:
-        roster.touch(ctx, "a")
-        roster.menu(ctx, row_id=key, **{"list.value": label})
+        roster.menu_tap(ctx, value, "a", row_id=key, **{"list.value": label})
     routes.tr_close(ctx)
 
 
@@ -35,7 +34,19 @@ def run(ctx, owned):
     initial = json.loads(baseline)["menu"]
     tile = routes.fighter_entry("Ice Climbers")["tile"]
     build = ctx.runner.plan["target"]["plugin"]["commit"][:8]
-    with film.take(ctx, "original-climbers", cap=film.NATIVE_MP4_MAX_SECONDS, stop_after_body=True, sample_game=True) as cue:
+    entered = False
+
+    def restore():
+        preference(ctx, initial.get("solo_popo_original") == [1, 0])
+        if entered:
+            result["restored_css"] = enter(ctx, "Pikachu")
+        roster.restore_lists(ctx, baseline)
+        if not owned:
+            roster.swapping(ctx, initial["trio_practice"][0] == 1)
+        roster.evidence_end(ctx, baseline, result)
+
+    with film.take(ctx, "original-climbers", cap=film.NATIVE_MP4_MAX_SECONDS, stop_after_body=True,
+                   sample_game=True) as cue, roster.restoring(ctx, restore):
         preference(ctx, False)
         if owned:
             for seat in (0, 1):
@@ -44,6 +55,7 @@ def run(ctx, owned):
             roster.set_list(ctx, 0, ["Mr. Game & Watch", "Palutena", "Pikachu", "Kirby"])
             roster.set_list(ctx, 1, ["Pikachu", "Kirby", "Bowser"])
             roster.swapping(ctx, True)
+        entered = True
         result["original"] = enter(ctx, "Ice Climbers")
         result["original_partner"] = roster.partner(ctx, 0, True)
         roster.pick_grid(ctx, 0, tile)
@@ -66,10 +78,4 @@ def run(ctx, owned):
             cue("c04 " + expected)
             observation["still"] = str(ctx.shot("c04-" + expected))
             result["changes"].append(observation)
-        preference(ctx, initial["solo_popo_original"][0] == 1)
-        result["restored_css"] = enter(ctx, "Pikachu")
-        roster.restore_lists(ctx, baseline)
-        if not owned:
-            roster.swapping(ctx, initial["trio_practice"][0] == 1)
-        roster.evidence_end(ctx, baseline, result)
     return routes._save(ctx, "original-climbers", result)

@@ -28,6 +28,7 @@ class RoomEggs(unittest.TestCase):
             with (self.subTest(solo=solo),
                 patch.object(room_eggs.routes, "wait_native", return_value={}),
                 patch.object(room_eggs.eggs, "settings", return_value={"file": {"menu": menu}}),
+                patch.object(room_eggs.eggs, "require_owned_selections"),
                 patch.object(room_eggs.eggs, "see"),
                 patch.object(room_eggs, "positions"),
                 patch.object(room_eggs.common, "take", side_effect=RuntimeError("stop before input")) as take,
@@ -77,8 +78,11 @@ class RoomEggs(unittest.TestCase):
               patch.object(room_eggs, "select_cell", return_value="still") as tap,
               patch.object(room_eggs, "close_review"),
               patch.object(room_eggs, "review", return_value="reopen"),
-              patch.object(room_eggs, "selection", side_effect=[[], [room_eggs.PIKACHU_JAB]])):
+              patch.object(room_eggs.eggs, "require_owned_selections") as check,
+              patch.object(room_eggs.eggs, "remember_selections"),
+              patch.object(room_eggs, "selection", side_effect=[[], [], [room_eggs.PIKACHU_JAB]])):
             receipt = room_eggs.guest_review(ctx, "a")
+        check.assert_called_once_with(ctx, [room_eggs.PIKACHU_JAB])
         self.assertEqual(tap.call_count, 2)
         self.assertEqual(receipt["reopened"], "reopen")
 

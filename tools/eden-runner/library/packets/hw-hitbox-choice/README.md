@@ -1,5 +1,7 @@
 # Hitbox choice on Battlefield
 
+Start the Jab exercise with an empty draft selection list. The row reads the list from its saved native draft before recording. If the draft already contains selections, the row stops and preserves them. Layout Load also needs a qualified image of the unique native title and focused Load action. [Qualify the Load picture](../tr-smoke/README.md)
+
 Configure your controller, capture source and game files using the [console setup and session command](../../../../../docs/CONSOLE-TESTING.md).
 
 Training admission measures the active tag's gameplay bindings using physical 155 ms button holds and fenced fighter callbacks. The row reuses a measured button only on the same boot. The packet records the observed bindings in `control-mapping.json`.
@@ -46,6 +48,6 @@ The standalone fixture tests run with `python3 -I -B test_hitbox_choice.py` from
 
 The session snapshots the TrainingRooms directory before the first physical input. All rows declare settings.json and events.log because menu navigation can persist the last page and the game can emit first-seen events. Training also admits recording-index.json at initialisation. Restore declares that index because loading a course with a bound named save updates the binding. The packet reads the named save and never authors one.
 
-Each native Save reserves a fresh layouts/*.json filename in parity-course-cleanup.json before input, then replaces its pending entry with the SHA-256 of the verified native bytes. Restore loads the run-owned backup of the original draft. That Load increments the backup's used field. No pre-existing layout is selected for Load. The native checkout checks every admitted layout, including its use counter, against the original inventory, and verifies every run-owned hash. The session restores baseline root bytes after closing the title and removes only recorded run-owned paths. If a pre-existing layout changes during the session, preserve it and its original snapshot for the session coordinator's named restore. The session report records the final hash comparison.
+Each native Save reserves the fresh `layouts/*.json` filename in `parity-course-cleanup.json` and its two replacement paths in `parity-file-intents.json` after checking the pre-title inventory and the live bridge. Restore loads the run-owned backup of the original draft, checks its companions again and verifies the resulting increment of its `used` field. The session restores baseline root bytes after closing the title and archives and verifies owned output or interrupted-write files before removing them. If an inherited layout changes during the session, preserve its live bytes and original snapshot for the session coordinator's named restore. See the [shared Layouts procedure](../tr-smoke/README.md#qualify-the-native-layouts-load-focus).
 
 To grade a cue directly from the native movie, use the same `record-read` command with `--film` and `--at`. The shared guide gives the exact arguments and explains how to find the original. [Record a picture verdict](../../../../../docs/CONSOLE-ROWS.md#record-a-picture-verdict)

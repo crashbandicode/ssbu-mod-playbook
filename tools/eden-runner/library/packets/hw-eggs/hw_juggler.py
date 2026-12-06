@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editor_hooks
 import routes
 import smoke_common as common
-from eggs_menu import focus, menu, require, see, settings
+from eggs_menu import focus, menu, require, round_identity, round_menu, see, settings, toggle_round
 
 
 def landed(state):
@@ -28,10 +28,39 @@ def juggler(ctx, **wanted):
     return see(ctx, game="juggler", **wanted)
 
 
+JUGGLER = "Juggler"
+START = ("game.7", "start.7")
+
+
+def juggler_rounds(ctx):
+    receipts = getattr(ctx.runner, "juggler_rounds", None)
+    if not isinstance(receipts, dict):
+        receipts = ctx.runner.juggler_rounds = {}
+    return receipts
+
+
+def arm(ctx, path):
+    see(ctx, game="none", phase="idle")
+    receipt = toggle_round(ctx, starting=True, title=JUGGLER, path=path)
+    juggler_rounds(ctx)[ctx.on] = receipt
+
+
+def owned_juggler(ctx):
+    receipt = juggler_rounds(ctx).get(ctx.on)
+    require(receipt is not None, "Active Juggler has no run-owned Start receipt")
+    return receipt
+
+
+def require_owned_wizard(ctx):
+    receipt = owned_juggler(ctx)
+    state = round_menu(routes.BridgePickerIO(ctx), time.monotonic() + 5, "training")
+    require(round_identity(state) == receipt and state.values.get("game") == JUGGLER
+            and state.values.get("open") == "0",
+            "Juggler wizard no longer matches this run's boot and Start ACK")
+
+
 def setup_page(ctx):
-    focus(ctx, "game.7", {"row": "Set up…"})
-    menu(ctx, open=1, row="Set up…")
-    ctx.press("a", 88)
+    arm(ctx, ("game.7", {"row": "Set up…"}))
     return juggler(ctx, phase="wizard", **{"wizard.step": "cpu"})
 
 
@@ -71,17 +100,48 @@ def geometry(values):
 
 
 def initial_preview(ctx):
-    # The physical card used the remembered Battlefield defaults. Observe these before changing the setup.
+    juggler(ctx, phase="wizard", **{"wizard.step": "cpu"})
     for step in ("percent", "player", "preview"):
         ctx.press("a", 88)
         before = juggler(ctx, phase="wizard", **{"wizard.step":step})
-    ctx.press("x", 88)
-    default = juggler(ctx, phase="wizard", **{"wizard.step":"preview"})
-    require(geometry(default) == geometry(before), "The remembered setup differs from the donor's native defaults")
-    for step in ("player", "percent", "cpu"):
+    return before
+
+
+def cancel_wizard(ctx, current):
+    steps = ("cpu", "percent", "player", "preview")
+    for step in reversed(steps[:steps.index(current["wizard.step"])]):
+        require_owned_wizard(ctx)
         ctx.press("b", 88)
         juggler(ctx, phase="wizard", **{"wizard.step":step})
-    return before
+    require_owned_wizard(ctx)
+    ctx.press("b", 88)
+    see(ctx, game="none", phase="idle")
+    juggler_rounds(ctx).pop(ctx.on, None)
+
+
+def qualify_training(ctx, boot=None):
+    current = editor_hooks.state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no"})["boot"]
+    require(boot is None or current == boot, "Juggler cleanup requires the admitted bridge boot")
+    return current
+
+
+def original_preview(ctx, boot):
+    prior = getattr(ctx.runner, "juggler_restored", None)
+    if isinstance(prior, dict) and prior.get("boot") == boot:
+        setup_page(ctx)
+    else:
+        # Set up always opens a default draft. Start proves whether this floor already has a kept start.
+        arm(ctx, START)
+        current = juggler(ctx)
+        require(current["phase"] == "wizard" and current.get("wizard.step") == "cpu",
+                "Juggler already has a remembered start on this floor")
+        prior = None
+    original = initial_preview(ctx)
+    if prior is not None:
+        require(geometry(original) == prior["geometry"], "Juggler default geometry changed in this boot")
+    require(int(original["wizard.value"]) == 60, "Juggler default preview must start at 60%")
+    cancel_wizard(ctx, original)
+    return original
 
 
 def level(ctx, wanted):
@@ -108,9 +168,8 @@ def level(ctx, wanted):
 
 
 def stop(ctx):
-    focus(ctx, "game.7", "start.7")
-    menu(ctx, open=1, action="start.7", **{"game.running":1})
-    ctx.press("a", 88)
+    toggle_round(ctx, starting=False, title=JUGGLER, path=START, owned=owned_juggler(ctx))
+    juggler_rounds(ctx).pop(ctx.on, None)
     routes.tr_close(ctx)
     see(ctx, game="none", phase="idle")
 
@@ -122,6 +181,41 @@ def reset(ctx):
 def stock_pair(ctx):
     pair = routes.fenced_positions(ctx)["positions"]
     return [[pair[i][k] for k in ("kind","x","y","dmg")] for i in (0,1)]
+
+
+def restore_row(ctx, boot, original, original_pair, data, attempted_level, attempted_geometry):
+    ctx.check_stop()
+    qualify_training(ctx, boot)
+    current = see(ctx)
+    if current["game"] == "juggler":
+        if current["phase"] == "wizard":
+            cancel_wizard(ctx, current)
+        else:
+            stop(ctx)
+    else:
+        require(current["game"] == "none" and current["phase"] == "idle", "Another game owns the session")
+    menu(ctx, keyboard=0)
+    routes.tr_close(ctx)
+    if attempted_level:
+        level(ctx, original["file"]["menu"]["juggle_cpu_level"].index(1) + 1)
+    if attempted_geometry:
+        reset(ctx)
+        require(stock_pair(ctx) == original_pair, "Stock reset did not restore the wizard's original floor")
+        setup_page(ctx)
+        data["restored_preview"] = initial_preview(ctx)
+        if geometry(data["restored_preview"]) != geometry(data["original_geometry"]):
+            cancel_wizard(ctx, data["restored_preview"])
+            raise RuntimeError("The native default draft did not reproduce the original preview")
+        ctx.press("a", 88)
+        juggler(ctx, phase="ready")
+        stop(ctx)
+    reset(ctx)
+    data["pair_after"] = stock_pair(ctx)
+    require(data["pair_after"] == original_pair, "Stock reset did not restore both original poses and damage")
+    data["settings_after"] = settings(ctx)["sha256"]
+    require(data["settings_after"] == original["sha256"], "Original Juggler settings changed")
+    if attempted_geometry:
+        ctx.runner.juggler_restored = {"boot": boot, "geometry": geometry(data["restored_preview"])}
 
 
 def idle_attempt(ctx, data, cue):
@@ -171,7 +265,7 @@ def aerial_attempt(ctx, data, cue, controls):
 
 
 def run(ctx, strike=False):
-    editor_hooks.state(ctx, "ssbu.ui", {"screen":"training"})
+    boot = qualify_training(ctx)
     see(ctx, game="none", phase="idle")
     controls = {k:routes.gameplay_button(ctx, k) for k in ("jump","attack")} if strike else {}
     reset(ctx)
@@ -182,39 +276,42 @@ def run(ctx, strike=False):
             "Original current CPU, 10 attempts and CPU-level mode required")
     data = {"settings_before":original["sha256"], "pair_before":original_pair, "mapped":controls}
     with common.take(ctx, "juggler-airborne-hit" if strike else "juggler-neutral-retry", data, cap=210, sample_game=True) as cue:
-        original_level = level(ctx, 1 if strike else 9)
-        setup_page(ctx)
-        data["original_geometry"] = initial_preview(ctx)
-        cpu_y, player_x = (28,-1) if strike else (65,0)
-        data["preview"] = preview(ctx, cpu_y, player_x)
-        cue("CPU and player positions on the native Preview")
-        ctx.shot("preview")
-        ctx.press("a", 88)
-        data["ready"] = juggler(ctx, phase="ready")
-        pair = routes.fenced_positions(ctx)
-        p, c = (pair["positions"][i] for i in (0,1))
-        require((p["kind"],c["kind"],p["situation"],c["situation"]) == ("8","2","0","2")
-                and float(c["dmg"]) == 60, f"Ready did not launch the admitted pair: {pair}")
-        data["ready_pair"] = pair
-        if strike:
-            aerial_attempt(ctx, data, cue, controls)
-        else:
-            idle_attempt(ctx, data, cue)
-        stop(ctx)
-        if strike:
+        attempted_level = attempted_geometry = False
+        failed = None
+        try:
+            data["original_geometry"] = original_preview(ctx, boot)
+            routes.tr_close(ctx)
+            reset(ctx)
+            require(stock_pair(ctx) == original_pair, "Stock reset did not restore the wizard's original floor")
+            attempted_level = True
+            level(ctx, 1 if strike else 9)
             setup_page(ctx)
-            ctx.press("x", 88)
-            data["restored_preview"] = juggler(ctx, phase="wizard", **{"wizard.step":"preview"})
-            require(geometry(data["restored_preview"]) == geometry(data["original_geometry"]),
-                    "The native wizard reset did not restore the original preview")
+            cpu_y, player_x = (28,-1) if strike else (65,0)
+            data["preview"] = preview(ctx, cpu_y, player_x)
+            cue("CPU and player positions on the native Preview")
+            ctx.shot("preview")
+            attempted_geometry = True
             ctx.press("a", 88)
-            juggler(ctx, phase="ready")
-            stop(ctx)
-        level(ctx, original_level)
-        reset(ctx)
-        data["pair_after"] = stock_pair(ctx)
-        require(data["pair_after"] == original_pair, "Stock reset did not restore both original poses and damage")
-        data["settings_after"] = settings(ctx)["sha256"]
-        require(data["settings_after"] == original["sha256"], "Original Juggler settings changed")
+            data["ready"] = juggler(ctx, phase="ready")
+            pair = routes.fenced_positions(ctx)
+            p, c = (pair["positions"][i] for i in (0,1))
+            require((p["kind"],c["kind"],p["situation"],c["situation"]) == ("8","2","0","2")
+                    and float(c["dmg"]) == 60, f"Ready did not launch the admitted pair: {pair}")
+            data["ready_pair"] = pair
+            if strike:
+                aerial_attempt(ctx, data, cue, controls)
+            else:
+                idle_attempt(ctx, data, cue)
+        except Exception as error:
+            failed = error
+            raise
+        finally:
+            try:
+                restore_row(ctx, boot, original, original_pair, data, attempted_level, attempted_geometry)
+            except Exception as error:
+                data["restore_error"] = repr(error)
+                if failed is None:
+                    raise
+                failed.add_note(f"Juggler in-session restore did not finish: {error}")
         cue("Idle native Training after restoring settings and both fighters")
     return common.save(ctx, "juggler-result", data)

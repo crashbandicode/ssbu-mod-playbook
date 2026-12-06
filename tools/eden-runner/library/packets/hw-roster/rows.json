@@ -5,8 +5,8 @@
   "target": {
     "plugin": {
       "tree": "",
-      "commit": "8023a6f1f58307f1dc595488560a4ba499e93e22",
-      "nro_sha256": "cc5728de0a3d0728fe170f7a29f58aa7184c3a5ea518146a7669e961c431660d"
+      "commit": "a0ce2f68b8650428d9dc1a85772720808716477a",
+      "nro_sha256": "53e4e4746a234ba6407a8feb523229eb0581b6757ce042375b6d9bfdea4d6ba9"
     },
     "settings": "record-binding.json"
   },
@@ -78,12 +78,49 @@
       "on_failure": "stop",
       "budget_min": 15,
       "reads": [],
+      "footprint": [
+        {"path": "settings.json", "restore": "baseline"},
+        {"path": "events.log", "restore": "baseline"}
+      ],
       "steps": [
         {
           "run": "routes:parity_training",
           "check": true
         }
       ]
+    },
+    {
+      "id": "fighters-cycle-warmup",
+      "on": "offline",
+      "role": "test",
+      "start": "roster-training-complete",
+      "end": "roster-training-complete",
+      "on_failure": "stop",
+      "budget_min": 10,
+      "reads": [
+        "tr.menu:open"
+      ],
+      "steps": [
+        {
+          "run": "warmup_b3.py:cycle_warmup",
+          "check": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "cycle_preload.ini",
+          "restore": "baseline"
+        },
+        {
+          "path": "events.log",
+          "restore": "baseline"
+        }
+      ],
+      "outcome": "visual"
     },
     {
       "id": "form-byleth-p1",

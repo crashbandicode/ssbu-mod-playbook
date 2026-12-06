@@ -38,6 +38,7 @@ class FirstUseTests(unittest.TestCase):
                     latest["macros/stray.json"] = "a" * 64
                 census = Mock(side_effect=[{**others, "recording-index.json": hashlib.sha256(original).hexdigest()}, latest])
                 with (patch.object(row, "file_bytes", side_effect=[original, raw]),
+                      patch.object(row.batch, "originals", return_value={row.batch.INDEX: hashlib.sha256(original).hexdigest()}),
                       patch.object(row, "take", return_value=nullcontext(Mock())),
                       patch.object(row, "observe", side_effect=[seen, quiet]) as observe,
                       patch.object(row, "save") as receipt):
@@ -79,6 +80,7 @@ class FirstUseTests(unittest.TestCase):
                         self.assertEqual(values[key], expected[key])
                     return row.MenuSample({**values, **expected}, ("boot", 2, 5))
                 with (patch.object(row, "file_bytes", side_effect=[raw, after]),
+                      patch.object(row.batch, "originals", return_value={row.batch.INDEX: hashlib.sha256(raw).hexdigest()}),
                       patch.object(row, "confirm_notice_pose"), patch.object(row, "notice_reset_landing"),
                       patch.object(row, "observe", side_effect=read), patch.object(row, "save"),
                       patch.object(row, "take", return_value=nullcontext(Mock()))):
@@ -111,6 +113,7 @@ class FirstUseTests(unittest.TestCase):
                     if condition == "swapped":
                         bodies[0]["kind"] = 3
                     with (patch.object(row, "file_bytes", return_value=raw),
+                          patch.object(row.batch, "originals", return_value={row.batch.INDEX: hashlib.sha256(raw).hexdigest()}),
                           patch.object(row, "settled_pose", return_value=bodies),
                           patch.object(row, "take", return_value=nullcontext(Mock()))):
                         with self.assertRaisesRegex(RuntimeError, "witness|landing"):
@@ -134,6 +137,7 @@ class FirstUseTests(unittest.TestCase):
                 ctx.play.side_effect = [None, RuntimeError("pad receipt lost"), None]
                 census = Mock(return_value={"recording-index.json": hashlib.sha256(raw).hexdigest()})
                 with (patch.object(row, "file_bytes", return_value=raw),
+                      patch.object(row.batch, "originals", return_value={row.batch.INDEX: hashlib.sha256(raw).hexdigest()}),
                       patch.object(row, "confirm_notice_pose"), patch.object(row, "notice_reset_landing"),
                       patch.object(row, "observe", side_effect=[opened, opened, ready, current, ready]),
                       patch.object(row, "take", return_value=nullcontext(Mock()))):
@@ -146,9 +150,14 @@ class FirstUseTests(unittest.TestCase):
         ctx = Mock()
         ready = row.MenuSample({}, ("boot", 2, 1))
         inventory = Mock(side_effect=[{}, {"recording-index.json": hashlib.sha256(native).hexdigest()}])
-        with (patch.object(row, "file_bytes", side_effect=[None, native]), patch.object(row, "save"),
+        with (patch.object(row, "file_bytes", side_effect=[None, None, None, native]), patch.object(row, "save"),
+              patch.object(row.batch, "originals", return_value={}),
+              patch.object(row.batch, "load", return_value={"files": {}}),
+              patch.object(row.batch, "admitted_index", return_value=(None, None, None, None, [])),
+              patch.object(row.batch, "index_receipt") as retain,
               patch.object(row, "observe", return_value=ready), patch.object(row, "take", return_value=nullcontext(Mock()))):
             self.assertIs(row.prepare_notice(ctx, ready, Mock(), inventory), ready)
+        self.assertEqual(retain.call_args.kwargs["expected"], native)
         ctx.play.assert_called_once_with("play-player", among=("play-player", "play-cpu"))
 
     def test_first_use_accepts_the_original_native_reset_without_a_previous_recording(self):

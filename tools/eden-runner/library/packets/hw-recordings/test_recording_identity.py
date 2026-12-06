@@ -1,6 +1,7 @@
 """Exercise file actions against a native list independent of the chooser's projection."""
 from contextlib import ExitStack, nullcontext
 from hashlib import sha256
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -78,6 +79,10 @@ class FileIdentity(TestCase):
     def test_cold_mixed_case_delete_leaves_inherited_file_byte_identical(self):
         self.check_delete(["own", "prior"], binding="prior", should_delete=True)
 
+    def test_grouped_missing_start_advances_the_verified_root_only_after_handback(self):
+        self.check_delete(["own", "prior"], binding=None, should_delete=True)
+        self.check_delete(["own", "prior"], binding="prior", should_delete=True, foreign_index=True)
+
     def test_cold_mixed_case_reordered_native_target_refuses_and_restores_binding(self):
         for binding in (None, "prior"):
             with self.subTest(binding=binding):
@@ -92,10 +97,17 @@ class FileIdentity(TestCase):
     def test_new_backup_during_film_cue_survives_and_prevents_delete(self):
         self.check_delete(["own", "prior"], binding=None, should_delete=False, late_backup=True)
 
+    def test_refocus_during_file_read_cannot_spend_an_earlier_binding(self):
+        self.check_delete(["own", "prior"], binding="prior", should_delete=False, late_refocus=True)
+
+    def test_delete_with_lost_ack_restores_the_inherited_binding(self):
+        self.check_delete(["own", "prior"], binding="prior", should_delete=True, lost_ack=True)
+
     def test_save_id_shared_with_a_playback_slot_is_refused(self):
         self.check_delete(["own", "prior"], binding=None, should_delete=False, slot="own")
 
-    def check_delete(self, ids, binding, should_delete, refocus=False, slot=None, late_backup=False):
+    def check_delete(self, ids, binding, should_delete, refocus=False, slot=None, late_backup=False,
+                     late_refocus=False, lost_ack=False, foreign_index=False):
         row = record_notices
         inherited = b'{"name":"apple","player":{}}'
         owned = b'{"name":"Zebra","player":{}}'
@@ -107,33 +119,86 @@ class FileIdentity(TestCase):
         original = {f"saves/{key}.json": hashes.pop(f"saves/{key}.json") for key in ids if key != "own"}
         entries = {p: {"row": "first-reminder", "state": "created", "preclose_sha": digest}
                    for p, digest in hashes.items()}
+        index_path = row.batch.INDEX
+        native_index = {
+            "active": {"player": "take", "cpu": None}, "loop": {"player": 1}, "bound_save": binding,
+            "slots": [slot], "chord_notice_seen": True, "hot": {"macro": [], "save": []},
+            "last_used": {"macro": {}, "save": {}},
+        }
+        prior_index = json.dumps(native_index).encode()
+        entries[index_path] = {"restore": "baseline", "preclose_sha": sha256(prior_index).hexdigest()}
         rig = NativeSaves(ids, files, binding)
+        selection_writes = 0
         position = {"positions": {i: {"x": i, "y": 0} for i in range(2)}}
         receipts = {}
         with TemporaryDirectory() as directory, ExitStack() as stack:
-            ctx = Mock(row_dir=Path(directory), press=rig.press)
+            def press(button, ms):
+                nonlocal selection_writes
+                rig.press(button, ms)
+                if button == "right":
+                    selection_writes += 1
+                    at = selection_writes * 100
+                    native_index["last_used"]["macro"]["take"] = at
+                    native_index["last_used"]["save"][rig.binding] = at + 2
+                    for kind, entries_by_kind in native_index["last_used"].items():
+                        native_index["hot"][kind] = sorted(
+                            entries_by_kind, key=lambda item: (-entries_by_kind[item], item))[:5]
+                native_index["bound_save"] = rig.binding
+                if lost_ack and button == "a" and rig.deleted and rig.file is None:
+                    raise RuntimeError("Lost Delete acknowledgement")
+            ctx = Mock(row_dir=Path(directory), press=press)
+            ctx.runner.session_checks.directory = Path(directory)
+            if foreign_index:
+                ctx.play.side_effect = lambda _: native_index.update(migration={"unexpected": True})
+            sample = row.routes.native_picker.Sample({"boot": "recording-test", "values": {
+                "place.phase": "idle", "recording.popup.open": "0", "recording.capture.role": "",
+                "playback.indicator": "",
+            }}, 0)
+            stack.enter_context(patch.object(row.routes, "BridgePickerIO"))
+            stack.enter_context(patch.object(row.routes, "_tr_current", return_value=sample))
             def cue(label, **kwargs):
                 if refocus and label == "delete-owned-start":
                     rig.file = "prior"
                 if late_backup and label == "delete-owned-start":
                     files["saves/own.json.bak"] = b"retain this backup"
+            def read_file(ctx, path, missing=False):
+                if path == index_path:
+                    return json.dumps(native_index).encode()
+                if late_refocus and path == "saves/own.json.bak":
+                    rig.file = "prior"
+                return files.get(path) if missing else files[path]
             for name, fn in {
                 "training": Mock(), "section": rig.section, "at": rig.at, "menu": rig.menu,
                 "index": lambda ctx: {"hot": {"save": []}, "loop": {"player": 1},
                                       "active": {"player": "take"}, "bound_save": rig.binding, "slots": [slot]},
-                "file_bytes": lambda ctx, path, missing=False: files.get(path) if missing else files[path],
+                "file_bytes": read_file,
                 "take": lambda *args: nullcontext(cue), "loop": Mock(),
                 "pair": lambda ctx: position, "displaced": lambda *args: position,
                 "save": lambda ctx, name, data: receipts.setdefault(name, data),
             }.items():
                 stack.enter_context(patch.object(row, name, fn))
             stack.enter_context(patch.object(row.routes, "tr_close", side_effect=lambda ctx: rig.section(ctx, 8, 0)))
+            stack.enter_context(patch.object(row.batch, "file_bytes", side_effect=read_file))
             stack.enter_context(patch.object(row.batch, "originals", return_value=original))
             stack.enter_context(patch.object(row.batch, "shared_owners", return_value=hashes))
             stack.enter_context(patch.object(row.batch, "load", return_value={"roles": {"player": "take"}, "files": entries}))
             stack.enter_context(patch.object(row.batch, "removed"))
+            write = stack.enter_context(patch.object(row.batch, "write"))
             if should_delete:
-                row.missing_start(ctx)
+                if lost_ack or foreign_index:
+                    message = "Lost Delete acknowledgement" if lost_ack else "qualified missing-start action"
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        row.missing_start(ctx)
+                    write.assert_not_called()
+                    self.assertEqual(entries[index_path]["preclose_sha"], sha256(prior_index).hexdigest())
+                else:
+                    row.missing_start(ctx)
+                    write.assert_called_once()
+                    raw = read_file(ctx, index_path)
+                    receipt = json.loads((Path(directory) / "recording-index-footprint.json").read_bytes())
+                    self.assertEqual(receipt["preclose_sha"], sha256(raw).hexdigest())
+                    self.assertEqual(entries[index_path]["preclose_sha"], sha256(raw).hexdigest())
+                    self.assertNotEqual(raw, prior_index)
                 self.assertEqual(rig.deleted, ["own"])
                 self.assertEqual(receipts["delete-target"]["bound_save"], "own")
                 self.assertNotIn("saves/own.json", files)
@@ -141,7 +206,7 @@ class FileIdentity(TestCase):
                 error = "intended save"
                 if slot:
                     error = "also selected"
-                if refocus:
+                if refocus or late_refocus:
                     error = "Native list.value"
                 if late_backup:
                     error = "backup"
@@ -150,6 +215,9 @@ class FileIdentity(TestCase):
                 self.assertEqual(rig.deleted, [])
                 self.assertNotIn("delete-target", receipts)
                 self.assertEqual(files["saves/own.json"], owned)
+            if late_backup:
+                witness = json.loads((Path(directory) / "pre-dispatch-collisions.json").read_bytes())
+                self.assertEqual(witness, {"saves/own.json.bak": [sha256(b"retain this backup").hexdigest()]})
             self.assertEqual((Path(directory) / "deleted-start-save.json").read_bytes(), owned)
         if late_backup:
             self.assertEqual(files["saves/own.json.bak"], b"retain this backup")
@@ -240,9 +308,14 @@ class FileIdentity(TestCase):
                 digest = sha256(data).hexdigest()
                 for module, name, fn in (
                     (row, "training", Mock()), (row, "index", lambda ctx: {"drill": {"kind": "combo", "id": "owned"}}),
+                    (row, "require_roster", Mock()), (row, "training_epoch", lambda ctx: nullcontext(Mock())),
+                    (row, "roster_checkout", lambda *args, **kw: nullcontext()),
+                    (row, "controls", lambda ctx: {"attack": "a"}),
                     (row, "section", lambda *args: {"list.count": str(count)}),
-                    (row, "file_bytes", lambda *args: data), (row, "change", Mock()), (row, "option", Mock()),
+                    (row, "file_bytes", lambda *args: data),
+                    (row, "temporary_option", lambda *args: nullcontext()),
                     (row.batch, "load", lambda ctx: {"roles": {"combo": "owned"}}),
+                    (row.batch, "owned_bytes", lambda ctx, path: data),
                     (row.batch, "originals", lambda ctx: {"combos/prior.json": digest}),
                     (row.batch, "shared_owners", lambda ctx: {"combos/owned.json": digest}),
                 ):

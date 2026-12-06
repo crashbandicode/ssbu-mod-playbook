@@ -55,6 +55,169 @@ class RosterEvidence(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Expected the settled native roster"):
                     roster.cycle(Mock(), seat, 75)
 
+    def test_setup_declares_settings_and_events_before_the_first_pick(self):
+        import console_rows
+
+        rows = json.loads((HERE / "library/packets/hw-roster/rows.json").read_bytes())["rows"]
+        setup = rows[0]
+        self.assertEqual(setup["id"], "roster-training")
+        self.assertEqual({item["path"]: item["restore"] for item in console_rows.footprint(setup)},
+                         {"settings.json": "baseline", "events.log": "baseline"})
+
+    def test_cpu_edits_stop_before_the_first_cell_when_the_role_tap_is_unconfirmed(self):
+        ctx = Mock()
+        with (patch.object(roster, "open_grid", return_value={"ack": "12"}) as opened,
+              patch.object(roster, "menu", side_effect=RuntimeError("unconfirmed role tap")) as read,
+              patch.object(roster, "touch") as pulse,
+              patch.object(roster, "cell") as cell):
+            with self.assertRaisesRegex(RuntimeError, "unconfirmed role tap"):
+                roster.modify_list(ctx, 1, [("a", "All")])
+        opened.assert_called_once_with(ctx, "player_roster")
+        read.assert_called_once_with(ctx, open=1, page="fighters_stages", depth=1,
+                                     ack=13, **{"ack.result": "handled"})
+        pulse.assert_called_once_with(ctx, "zr")
+        cell.assert_not_called()
+
+    def test_restore_lists_does_not_reset_the_untouched_custom_player_roster(self):
+        catalog = roster.routes.tables()["roster_catalog"]
+
+        def packed(order, forms=None):
+            ranks = {name: i for i, name in enumerate(order, 1)}
+            return [0, *(ranks.get(f["name"], 0) for f in catalog),
+                    *((forms or {}).get(f["name"], 0) for f in catalog)]
+
+        wanted = {"player_roster": packed(["Olimar"], {"Olimar": 2}),
+                  "cpu_roster": packed(["Mario", "Link"])}
+        defaults = {"player_roster": packed(["Mario"]), "cpu_roster": wanted["cpu_roster"]}
+        live = {**wanted, "cpu_roster": packed(["Ness"])}
+
+        def settings(_ctx):
+            return json.dumps({"menu": live, "defaults_menu": defaults}).encode()
+
+        baseline = json.dumps({"menu": wanted, "defaults_menu": defaults}).encode()
+        ctx = Mock(roster_entry=baseline, roster_edits={"cpu_roster": live["cpu_roster"].copy()})
+        with (patch.object(roster, "settings", side_effect=settings),
+              patch.object(roster, "root_row", return_value={"ack": "100"}),
+              patch.object(roster, "menu_tap", side_effect=lambda *_a, **_kw: live.update(defaults)) as reset,
+              patch.object(roster.routes, "tr_close"),
+              patch.object(roster, "modify_list",
+                           side_effect=lambda _ctx, seat, ops: live.update({roster.ROLE_ROSTERS[seat]: packed(
+                               [name for press, name in ops if press == "a" and name != "All"])})) as edit):
+            roster.restore_lists(ctx, baseline)
+        reset.assert_not_called()
+        edit.assert_called_once_with(ctx, 1, [("a", "All"), ("a", "Mario"), ("a", "Link")])
+        self.assertEqual(live, wanted)
+
+    def test_numbered_player_failure_preserves_another_roster_selection(self):
+        catalog = roster.routes.tables()["roster_catalog"]
+        factory = [1] + [0] * (2 * len(catalog))
+
+        def packed(names):
+            if names == ["All"]:
+                return factory.copy()
+            ranks = {name: i for i, name in enumerate(names, 1)}
+            return [0, *(ranks.get(f["name"], 0) for f in catalog), *([0] * len(catalog))]
+
+        for foreign_seat in (0, 1):
+            with self.subTest(foreign_seat=foreign_seat), ExitStack() as stack:
+                ctx = Mock()
+                live = {key: factory.copy() for key in roster.ROLE_ROSTERS}
+                live["trio_practice"] = [0, 1]
+                affected = roster.ROLE_ROSTERS[foreign_seat]
+                foreign = packed(["Yoshi"])
+                writes = []
+
+                def select(_ctx, seat, operations):
+                    writes.append((seat, operations))
+                    choices = [name for button, name in operations if button == "a" and name != "All"]
+                    live[roster.ROLE_ROSTERS[seat]] = packed(choices or ["All"])
+
+                def interrupt(*_):
+                    live[affected] = foreign.copy()
+                    raise RuntimeError("lost cycle reply after another selection")
+
+                stack.enter_context(patch.object(roster, "settings", side_effect=lambda _: json.dumps({"menu": live}).encode()))
+                stack.enter_context(patch.object(roster, "modify_list", side_effect=select))
+                stack.enter_context(patch.object(roster, "cycle", side_effect=interrupt))
+                for name in ("state", "menu", "settled", "pick", "swapping"):
+                    stack.enter_context(patch.object(roster, name))
+                stack.enter_context(patch.object(roster.film, "take", return_value=nullcontext(Mock())))
+                stack.enter_context(patch.object(roster.routes, "tr_close"))
+                reset = stack.enter_context(patch.object(roster, "menu_tap"))
+                with self.assertRaisesRegex(RuntimeError, "lost cycle reply") as error:
+                    roster.player_switch(ctx, numbered=True)
+                reset.assert_not_called()
+                self.assertEqual(live[affected], foreign)
+                self.assertTrue(any("stopped checkout" in note for note in error.exception.__notes__))
+                self.assertEqual([seat for seat, _ in writes], [0] if foreign_seat == 0 else [0, 0])
+                if foreign_seat == 1:
+                    self.assertEqual(live["player_roster"], factory)
+
+    def test_form_rows_restore_after_a_lost_ack_post_selection(self):
+        for row in ("palette", "members"):
+            with self.subTest(row=row), ExitStack() as stack:
+                ctx = Mock()
+                live = [8, 2]
+                baseline = b"admitted settings"
+                result = {}
+                failure = RuntimeError("selection applied, ACK lost")
+                stack.enter_context(patch.object(roster, "evidence_start", return_value=(baseline, result)))
+                stack.enter_context(patch.object(roster.film, "take", return_value=nullcontext(Mock())))
+                stack.enter_context(patch.object(roster.course_io, "file_bytes", return_value=b""))
+                stack.enter_context(patch.object(roster, "state"))
+                stack.enter_context(patch.object(roster, "menu"))
+                stack.enter_context(patch.object(roster.routes, "tr_close"))
+                stack.enter_context(patch.object(roster, "pick_grid"))
+                stack.enter_context(patch.object(roster, "advance_preview"))
+
+                def pick(_ctx, seat, name):
+                    live[seat] = {"Hero": 83, "Pikachu": 8}[name]
+                    if name == "Hero":
+                        raise failure
+
+                def apply(_ctx, _tile):
+                    live[0] = 36
+                    raise failure
+
+                stack.enter_context(patch.object(roster, "pick", side_effect=pick))
+                stack.enter_context(patch.object(roster, "apply", side_effect=apply))
+                end = stack.enter_context(patch.object(roster, "evidence_end"))
+                with self.assertRaises(RuntimeError) as raised:
+                    if row == "palette":
+                        roster.palette(ctx, "Hero", 0, [0, 1, 2, 3])
+                    else:
+                        roster.members(ctx, "PokemonTrainer", [36, 37, 38])
+                self.assertIs(raised.exception, failure)
+                self.assertEqual(live, [8, 2])
+                end.assert_called_once_with(ctx, baseline, result)
+
+    def test_singleton_restores_after_a_failed_cycle_and_keeps_the_failure(self):
+        ctx = Mock()
+        ctx.runner.parity_boots = {ctx.on: "boot"}
+        original = b"fixture"
+        failure = RuntimeError("wrong CPU after chord")
+        with (patch.object(roster, "evidence_start", return_value=(original, {})),
+              patch.object(roster, "parked_cpu", return_value=22),
+              patch.object(roster, "set_list"), patch.object(roster, "cycle", side_effect=failure),
+              patch.object(roster, "state"), patch.object(roster, "menu"),
+              patch.object(roster.routes, "tr_close") as close,
+              patch.object(roster, "pick") as pick, patch.object(roster, "restore_lists") as lists,
+              patch.object(roster, "evidence_end"),
+              patch.object(roster.film, "take", return_value=nullcontext(Mock()))):
+            with self.assertRaises(RuntimeError) as raised:
+                roster.singleton(ctx)
+        self.assertIs(raised.exception, failure)
+        close.assert_called_once_with(ctx)
+        pick.assert_called_once_with(ctx, 1, "Link")
+        lists.assert_called_once_with(ctx, original)
+
+    def test_disabled_control_rejects_a_delayed_fighter_change(self):
+        samples = [{"positions": {0: {"kind": kind}, 1: {"kind": 2}}} for kind in (0, 1)]
+        with (patch.object(roster.routes, "fenced_positions", side_effect=samples),
+              patch.object(roster.time, "sleep")):
+            with self.assertRaisesRegex(RuntimeError, "Disabled Player Swapping changed"):
+                roster.unchanged_roster(Mock(), [0, 2])
+
     def test_root_row_waits_for_handled_navigation_before_detecting_wrap(self):
         import fake_clock
         import test_setup_blocks
@@ -123,8 +286,9 @@ class RosterEvidence(unittest.TestCase):
                     return stack.enter_context(patch.object(obj, name, **kwargs))
 
                 for name in ("set_list", "swapping", "pick", "partner", "partner_pair",
-                             "cycle", "restore_lists", "cell", "close_grid", "evidence_end"):
+                             "cycle", "restore_lists", "close_grid", "evidence_end", "menu"):
                     stub(roster, name)
+                stub(roster, "cell", return_value={"ack": "18"})
                 stub(roster, "settings", side_effect=lambda _ctx: json.dumps({"menu": live}).encode())
                 stub(roster, "evidence_start", return_value=(original, {}))
                 grid = stub(roster, "roster_grid")
@@ -172,7 +336,7 @@ class RosterEvidence(unittest.TestCase):
 
     def test_cycle_solo_requires_the_explicit_toggle_write(self):
         with ExitStack() as stack:
-            for name in ("roster_grid", "cell", "touch", "close_grid"):
+            for name in ("roster_grid", "cell", "menu_tap", "close_grid"):
                 stack.enter_context(patch.object(roster, name))
             stack.enter_context(patch.object(roster.routes, "fighter_entry", return_value={"tile": 15}))
             stack.enter_context(patch.object(roster, "settings", side_effect=[
