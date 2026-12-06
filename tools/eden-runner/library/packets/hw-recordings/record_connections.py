@@ -43,7 +43,10 @@ def focus_combo(ctx, identifier):
     index_bytes = file_bytes(ctx, "recording-index.json", missing=True)
     hot_ids = [] if index_bytes is None else json.loads(index_bytes)["hot"]["combo"]
     hot = list(dict.fromkeys(key for key in hot_ids if key in records))
-    rest = sorted((key for key in records if key not in hot), key=lambda key: (records[key], key))
+    rest = sorted((key for key in records if key not in hot), key=records.__getitem__)
+    # Native sort preserves catalog order within tied cold names. The bridge exports no file ID on this page.
+    if identifier in rest and sum(records[k] == records[identifier] for k in rest) != 1:
+        raise RuntimeError("The native order of this combo's duplicate cold name is ambiguous")
     page = section(ctx, 9, 1)
     # + Save last combo… and DRILLS > surround the actual combo files.
     if int(page["list.count"]) != len(records) + 2:

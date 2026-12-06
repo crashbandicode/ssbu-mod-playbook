@@ -26,6 +26,21 @@ def check_attempt(identifier, kinds, before, hit, drill):
         raise RuntimeError("The two physical jabs did not damage the CPU")
 
 
+def restore_fighter(ctx, original, cpu, trial):
+    current = pair(ctx)["positions"]
+    kinds = tuple(int(current[seat]["kind"]) for seat in (0, 1))
+    if kinds == (original["kind"], cpu["kind"]):
+        return
+    if kinds != (trial["kind"], cpu["kind"]):
+        raise RuntimeError(f"Unexpected fighter pair before drill checkout: {kinds}")
+    change(ctx, 0, original["name"], cpu["kind"])
+
+
+def record_index_if_present(ctx):
+    if file_bytes(ctx, "recording-index.json", missing=True) is not None:
+        batch.index_receipt(ctx, "recording-other-fighter")
+
+
 def other_fighter(ctx, identifier=None, sha256=None):
     # Both paths bind to genuine file bytes, acquired either this session or by its closed-title checkout.
     from record_connections import combo_fixture, focus_combo
@@ -54,15 +69,23 @@ def other_fighter(ctx, identifier=None, sha256=None):
         old_ask = toggle(ctx, "recording", "Ask before switching fighter", "fighter_prompt", True)
         cleanup.callback(toggle, ctx, "recording", "Ask before switching fighter", "fighter_prompt", old_ask)
         if p1["kind"] != luigi["kind"]:
+            cleanup.callback(restore_fighter, ctx, p1, cpu, luigi)
             change(ctx, 0, "Luigi", cpu["kind"])
-            cleanup.callback(change, ctx, 0, p1["name"], cpu["kind"])
         # Set up contact before accepting the drill. A reset afterwards can reset the grade state.
         ready = contact_setup(ctx, ("Luigi", cpu["name"]), face_target=True)
         header(ctx, "before-foreign-drill", False)
-        focus_combo(ctx, identifier)
+        focused = focus_combo(ctx, identifier)
+        menu(ctx, **{"list":"recording/page/9/1", "list.count":focused["list.count"],
+                     "list.index":focused["list.index"], "recording.page.role":focused["recording.page.role"]})
         ctx.press("a", 88)
         at(ctx, "recording/file", 0)
-        menu(ctx, **{"list":"recording/file", "list.value":"This becomes the drill"})
+        menu(ctx, **{"list":"recording/file", "list.index":"0", "list.value":"This becomes the drill"})
+        raw = file_bytes(ctx, "recording-index.json", missing=True)
+        current = json.loads(raw) if raw is not None else {"active":{"player":None, "cpu":None}}
+        if (combo_fixture(ctx, identifier, sha256) != combo or current.get("drill") != selection.get("drill")
+                or current["active"] != selection["active"]):
+            raise RuntimeError("Combo file or admitted selections changed before activating the drill")
+        cleanup.callback(record_index_if_present, ctx)
         ctx.press("a", 88)
         header(ctx, "foreign-drill-prompt", True)
         cue("keep-current-luigi", still=True)
@@ -72,6 +95,8 @@ def other_fighter(ctx, identifier=None, sha256=None):
             routes.tr_close(ctx)
         menu(ctx, open="0")
         drill = index(ctx)["drill"]
+        if drill != {"kind":"combo", "id":identifier} or combo_fixture(ctx, identifier, sha256) != combo:
+            raise RuntimeError("The kept drill differs from the qualified combo before the attack")
         cue("foreign-drill-ready", still=True)
         attack = controls(ctx)["attack"]
         ctx.play("two-jabs-" + attack, among=("two-jabs-a", "two-jabs-x", "two-jabs-y"))
@@ -88,7 +113,7 @@ def other_fighter(ctx, identifier=None, sha256=None):
     restored = pair(ctx)
     if any(int(restored["positions"][seat]["kind"]) != original["kind"] for seat, original in enumerate((p1, cpu))):
         raise RuntimeError("Original fighter roster was not restored")
-    after = batch.index_receipt(ctx, "recording-other-fighter")
+    after = index(ctx)
     if after["active"] != selection["active"] or after["drill"] != drill:
         raise RuntimeError("The grade changed the active recording roles or lost the drill")
     return save(ctx, "foreign-drill-proof", {"id": identifier, "name": combo["name"], "recorded_on": "Mario",

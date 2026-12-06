@@ -10,13 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
 from hw_recordings import file_bytes, index, menu, pair, save, take, training
-from record_chain import active
-from record_file import active_row, close_file, enter_macro, focus_macro, wait_active
+from record_file import macros, restore_active as restore_roles
 from record_notices import owned_bytes
 from record_playback import loop, same_f32
 from record_take import output_ids, set_popup_role
 from recording_inputs import focus_option, option
-from recording_library import at
 
 
 def check_step(before, after, dx):
@@ -62,16 +60,14 @@ def interior(saved, initial):
 
 
 def restore_active(ctx, key, original):
-    if original.get("player"):
-        active(ctx, original["player"])
-    else:
-        _, role = focus_macro(ctx, key)
-        info = enter_macro(ctx)
-        at(ctx, "recording/file", active_row(int(info["list.count"]), False))
-        ctx.press("left", 88)
-        wait_active(ctx, {**original, "player": None})
-        close_file(ctx, role)
-    wait_active(ctx, {**original, "player": original.get("player")})
+    current = index(ctx)["active"]
+    if current == original:
+        return
+    if current != {**original, "player": key}:
+        raise RuntimeError("The recording roles changed outside the placement fixture")
+    # The focus helper uses the native role and catalog. Only this newly recorded macro may be displaced.
+    owned_bytes(ctx, f"macros/{key}.json")
+    restore_roles(ctx, original)
 
 
 def stationary(ctx, cleanup, baseline):
@@ -108,8 +104,8 @@ def stationary(ctx, cleanup, baseline):
         if menu(ctx)["recording.capture.role"] == "player":
             ctx.play("record-player")
     menu(ctx, **{"recording.capture.role": ""})
-    files = batch.readback(ctx, paths)
     cleanup.callback(restore_active, ctx, key, previous)
+    files = batch.readback(ctx, paths)
     macro, saved = (json.loads(files[paths[i]]) for i in (0, 2))
     reset_start = all(same_f32(saved[role]["x"], baseline["positions"][seat]["x"])
                       for seat, role in ((0, "player"), (1, "cpu")))
@@ -118,7 +114,7 @@ def stationary(ctx, cleanup, baseline):
         raise RuntimeError("Native take did not save an active, stationary macro at the reset")
     # The native picker stores the terrain surface; a newly recorded grounded body stores its settled Y.
     # Establish and retain the disposable fixture's canonical surface before the first measured playback.
-    canonical, _ = edit(ctx, paths[2], -1, steps=7)
+    canonical, _ = edit(ctx, key, paths[2], -1, steps=7, surface_y=True)
     surface = json.loads(canonical)
     check_saved_move(saved, surface, -7, surface_y=True)
     if not interior(surface, baseline):
@@ -157,13 +153,56 @@ def replay(ctx, saved, cue, name):
     return {"reset": initial, "play": observed}
 
 
-def edit(ctx, start_path, direction, steps=5):
-    owned_bytes(ctx, start_path)
+def placement_target(ctx, key, start_path):
+    # The native action opens the popup role's active macro, by ID, even from the full menu.
+    if menu(ctx)["recording.popup.role"] != "player" or index(ctx)["active"].get("player") != key:
+        raise RuntimeError("The active player recording or pop-up role differs from the placement fixture")
+    macro = json.loads(owned_bytes(ctx, f"macros/{key}.json"))
+    linked = macro.get("start_save")
+    if not linked or start_path != f"saves/{linked}.json" or not macro.get("start_save_on", True):
+        raise RuntimeError("Active recording does not enable the specified run-owned start")
+    if any(other != key and item.get("start_save") == linked for other, item in macros(ctx).items()):
+        raise RuntimeError("Another recording shares this start save")
+    for suffix in (".bak", ".tmp"):
+        sidecar = start_path + suffix
+        if sidecar in batch.originals(ctx) or file_bytes(ctx, sidecar, missing=True) is not None:
+            raise RuntimeError(f"Placement cannot overwrite the existing save transaction file {sidecar}")
+    return owned_bytes(ctx, start_path)
+
+
+def edit(ctx, key, start_path, direction, steps=5, *, surface_y=False):
+    original = placement_target(ctx, key, start_path)
     focus_option(ctx, "fighter_prompt")
     ctx.press("down", 88)
     menu(ctx, row="Change placement")
     ctx.press("a", 88)
     menu(ctx, **{"place.page": "ask", "place.edit": "p1"})
+    try:
+        return write_picker(ctx, key, start_path, original, direction, steps, surface_y)
+    except Exception as error:
+        try:
+            cancel_picker(ctx)
+        except Exception as cleanup_error:
+            error.add_note(f"Native picker cancellation: {cleanup_error}")
+        raise
+
+
+def cancel_picker(ctx):
+    state = menu(ctx)
+    if state["place.phase"] == "idle":
+        return
+    if state["place.phase"] != "pages" or state["place.edit"] != "p1":
+        raise RuntimeError("The owned P1 placement picker is no longer active")
+    if state["place.page"] == "spot":
+        ctx.press("b", 88)
+        state = menu(ctx, **{"place.page":"where", "place.edit":"p1"})
+    if state["place.page"] not in ("ask", "where"):
+        raise RuntimeError("Unexpected page during placement cancellation")
+    ctx.press("b", 88)
+    menu(ctx, **{"place.phase":"idle"})
+
+
+def write_picker(ctx, key, start_path, original, direction, steps, surface_y):
     ctx.press("a", 88)
     menu(ctx, **{"place.page": "where", "place.edit": "p1"})
     ctx.press("a", 88)
@@ -177,13 +216,25 @@ def edit(ctx, start_path, direction, steps=5):
         check_step(snap, after, direction)
         snap = after
         points.append(snap["place.p1"])
+    if placement_target(ctx, key, start_path) != original:
+        raise RuntimeError("Linked Save changed while the picker was open")
+    # Retain exact pre-write bytes separately from the game profile and terminal ownership journal.
+    archive = Path(ctx.row_dir) / ("placement-before-" + hashlib.sha256(original).hexdigest() + ".json")
+    archive.write_bytes(original)
+    if archive.read_bytes() != original:
+        raise RuntimeError("Placement archive differs from the original Save")
+    saved = json.loads(original)
     ctx.press("plus", 88)
-    menu(ctx, **{"place.phase": "idle", "notice.header": "Change placement"})
-    raw = batch.readback(ctx, [start_path])[start_path]
+    menu(ctx, **{"place.phase": "idle", "notice.header": "Change placement",
+                 "notice.body": f"Saved · {saved['name']} · 1 macro starts here"})
+    raw = file_bytes(ctx, start_path)
     player = json.loads(raw)["player"]
+    check_saved_move(saved, json.loads(raw), direction * steps, surface_y=surface_y)
     _, px, py, *_ = points[-1].split()
     if not same_f32(player["x"], px) or not same_f32(player["y"], py):
         raise RuntimeError("The native save differs from the last P1 picker coordinates")
+    if batch.readback(ctx, [start_path])[start_path] != raw:
+        raise RuntimeError("The qualified Save changed during the custody readback")
     return raw, points
 
 
@@ -204,14 +255,23 @@ def placement(ctx):
         loops = loop(ctx, "player", 1)
         cleanup.callback(loop, ctx, "player", loops)
         before = replay(ctx, json.loads(original), cue, "original-play")
-        changed, moved = edit(ctx, path, 1)
         try:
+            changed, moved = edit(ctx, key, path, 1)
             altered = json.loads(changed)
             check_saved_move(json.loads(original), altered, 5)
             after = replay(ctx, altered, cue, "edited-play")
             check_replay(before, after, 5)
         finally:
-            restored, undone = edit(ctx, path, -1)
+            current = file_bytes(ctx, path)
+            if current == original:
+                restored, undone = original, []
+            else:
+                # Undo only a Write positively witnessed and claimed for this Save. Preserve an
+                # interrupted/unrecognised write and its archived preimage for terminal checkout.
+                if owned_bytes(ctx, path) != current:
+                    raise RuntimeError("Edited Save changed before undo")
+                check_saved_move(json.loads(original), json.loads(current), 5)
+                restored, undone = edit(ctx, key, path, -1)
         if restored != original or owned_bytes(ctx, f"macros/{key}.json") != macro:
             raise RuntimeError("Undo did not restore the complete original start save and keep its macro")
         final = replay(ctx, json.loads(restored), cue, "restored-play")

@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "hw-roster"), str(HERE.parent / "tr-smoke"), str(HERE.parents[2])]
 import record_placement as place
 import record_other_fighter as drill
+import record_connections as combos
 
 
 def positions(x):
@@ -41,6 +42,91 @@ class PlacementDrill(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 place.check_step(first, {**first, field: bad}, 1)
 
+    def test_write_stops_before_plus_when_the_active_role_changes_in_the_picker(self):
+        ctx = Mock()
+        point = {"place.p1":"on -47 24 standard 0", "place.cpu":"on 40 24 standard 0"}
+        moved = {**point, "place.p1":"on -46 24 standard 0"}
+        with patch.object(place, "placement_target", side_effect=[b"before", RuntimeError("different active")]), \
+                patch.object(place, "focus_option"), patch.object(place.time, "sleep"), \
+                patch.object(place, "menu", side_effect=[{}, {}, {}, point, moved, {"place.phase":"idle"}]), \
+                patch.object(place.batch, "readback") as claim:
+            with self.assertRaisesRegex(RuntimeError, "different active"):
+                place.edit(ctx, "mine", "saves/start.json", 1, steps=1)
+            self.assertNotIn("plus", [call.args[0] for call in ctx.press.call_args_list])
+            claim.assert_not_called()
+
+    def test_target_checks_popup_active_macro_link_and_save_backup(self):
+        ctx = Mock()
+        for role, active, link, backup, allowed in (("player", "mine", "start", None, True),
+                ("cpu", "mine", "start", None, False), ("player", "other", "start", None, False),
+                ("player", "mine", "unrelated", None, False), ("player", "mine", "start", b"recovery", False)):
+            docs = {"mine":{"start_save":link}}
+            with self.subTest(role=role,active=active,link=link,backup=backup), \
+                    patch.object(place, "menu", return_value={"recording.popup.role":role}), \
+                    patch.object(place, "index", return_value={"active":{"player":active,"cpu":None}}), \
+                    patch.object(place, "macros", return_value=docs), \
+                    patch.object(place, "owned_bytes", side_effect=lambda c,p: json.dumps(docs["mine"]).encode() if p.startswith("macros") else b"start"), \
+                    patch.object(place.batch,"originals",return_value={}), patch.object(place,"file_bytes",return_value=backup):
+                if allowed:
+                    self.assertEqual(place.placement_target(ctx, "mine", "saves/start.json"), b"start")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        place.placement_target(ctx, "mine", "saves/start.json")
+
+    def test_activation_restore_only_changes_the_scratch_player_slot(self):
+        ctx=Mock()
+        original={"player":None,"cpu":"cpu-recording"}
+        with patch.object(place, "index", side_effect=[{"active":{"player":"mine","cpu":"cpu-recording"}},
+                    {"active":{"player":"other","cpu":"cpu-recording"}}]), \
+                patch.object(place, "owned_bytes", return_value=b"macro"), patch.object(place, "restore_roles") as restore:
+            place.restore_active(ctx,"mine",original)
+            restore.assert_called_once_with(ctx,original)
+            with self.assertRaises(RuntimeError):
+                place.restore_active(ctx,"mine",original)
+            restore.assert_called_once()
+
+    def test_unordered_tied_combo_names_cannot_select_a_drill(self):
+        ctx=Mock()
+        hashes={"combos/a.json":"a"*64,"combos/b.json":"b"*64}
+        with patch.object(combos.batch,"originals",return_value=hashes), patch.object(combos.batch,"shared_owners",return_value={}), \
+                patch.object(combos,"combo_fixture",return_value={"name":"Twin"}), patch.object(combos,"file_bytes",return_value=None), \
+                patch.object(combos,"section") as opened, patch.object(combos,"at") as focus:
+            with self.assertRaisesRegex(RuntimeError,"ambiguous"):
+                combos.focus_combo(ctx,"b")
+            opened.assert_not_called()
+            focus.assert_not_called()
+
+    def test_roster_checkout_keeps_independent_cpu_and_restores_only_actual_luigi(self):
+        ctx = Mock()
+        cpu, p1, luigi = {"kind":2}, {"kind":0, "name":"Mario"}, {"kind":9}
+        def sample(player, other):
+            return {"positions":{0:{"kind":player},1:{"kind":other}}}
+        with patch.object(drill,"change") as change, patch.object(drill,"pair",side_effect=[
+                sample(9,2), sample(0,2), sample(9,4)]):
+            drill.restore_fighter(ctx,p1,cpu,luigi)
+            change.assert_called_once_with(ctx,0,"Mario",2)
+            drill.restore_fighter(ctx,p1,cpu,luigi)
+            with self.assertRaises(RuntimeError):
+                drill.restore_fighter(ctx,p1,cpu,luigi)
+            change.assert_called_once()
+
+    def test_failed_edit_cancels_the_observed_spot_without_writing(self):
+        ctx=Mock()
+        with patch.object(place, "menu", side_effect=[{"place.phase":"pages","place.edit":"p1","place.page":"spot"},
+                    {"place.phase":"pages","place.edit":"p1","place.page":"where"}, {"place.phase":"idle"}]):
+            place.cancel_picker(ctx)
+        self.assertEqual([call.args for call in ctx.press.call_args_list], [("b",88),("b",88)])
+
+    def test_duplicate_cold_names_do_not_hide_explicit_hot_combo_id(self):
+        ctx=Mock()
+        hashes={"combos/a.json":"a"*64,"combos/b.json":"b"*64}
+        with patch.object(combos.batch,"originals",return_value=hashes), patch.object(combos.batch,"shared_owners",return_value={}), \
+                patch.object(combos,"combo_fixture",return_value={"name":"Twin"}), \
+                patch.object(combos,"file_bytes",return_value=b'{"hot":{"combo":["b","b"]}}'), \
+                patch.object(combos,"section",return_value={"list.count":"4"}), patch.object(combos,"at") as focus:
+            combos.focus_combo(ctx,"b")
+            focus.assert_called_once_with(ctx,combos.PAGE,1)
+
     def test_foreign_drill_requires_identified_pair_selected_id_and_actual_contact(self):
         start = positions(0)
         hit = copy.deepcopy(start)
@@ -69,14 +155,15 @@ class PlacementDrill(unittest.TestCase):
             stub("reset", return_value=positions(-40))
             role = stub("set_popup_role", return_value="cpu")
             stub("stationary", return_value=("mine", "start"))
-            stub("owned_bytes", side_effect=[raw, b'macro'])
+            stub("owned_bytes", side_effect=[raw, b'macro',changed])
+            stub("file_bytes", return_value=changed)
             loops = stub("loop", return_value=2)
             stub("replay", side_effect=[before, before])
             edits = stub("edit", side_effect=[(changed, []), (raw, [])])
             with self.assertRaisesRegex(RuntimeError, "expected x"):
                 place.placement(ctx)
             self.assertEqual([call.args for call in edits.call_args_list],
-                             [(ctx, "saves/start.json", 1), (ctx, "saves/start.json", -1)])
+                             [(ctx, "mine", "saves/start.json", 1), (ctx, "mine", "saves/start.json", -1)])
             self.assertEqual(loops.call_args.args, (ctx, "player", 2))
             self.assertEqual(role.call_args.args, (ctx, "cpu"))
 
