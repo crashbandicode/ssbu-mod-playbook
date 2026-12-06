@@ -2,12 +2,12 @@
 import hashlib
 import json
 from pathlib import Path
-import re
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
+import release_load
 from hw_recordings import file_bytes, save, take
 from local_smash_route import LocalSmashRoute
 from session_discard import index_state, observe, pose_matches, take_paths
@@ -15,8 +15,6 @@ from session_discard import index_state, observe, pose_matches, take_paths
 QUIET = {"scene": "", "open": "0", "recording.popup.open": "0", "recording.capture.role": "",
          "recording.indicator": "", "playback.indicator": "", "notice.header": "", "notice.body": "",
          "strip.aims": ""}
-EFFECT = re.compile(r'hub_run cause=SaveStateLoad|state placed entry=|state costume|'
-                    r'notice_draw header="[^"]+|\[PracticeRecording\] screen=(?:recording|playback)\b')
 SAVE_OPTIONS = {"save_state_enable": [1, 0], "save_state_autoload": [1, 0]}
 
 
@@ -24,10 +22,6 @@ def require_quiet(values):
     changed = {k: values.get(k) for k, v in QUIET.items() if k not in values or values[k] != v}
     if changed:
         raise RuntimeError(f"Practice state during ordinary Smash: {changed}")
-
-
-def effect_lines(lines):
-    return [line for line in lines if EFFECT.search(line)]
 
 
 def live(state):
@@ -135,7 +129,7 @@ def first_guard(ctx, start, cue, observer):
     return current
 
 
-def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inventory=None, load_proof=None):
+def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inventory=None, load_proof=None, load_counter=None):
     original = inventory(ctx) if callable(inventory) else inventory
     paths = take_paths(ctx, index_state(ctx), original)
     before = armed_library(ctx, paths)
@@ -149,67 +143,63 @@ def run(ctx, on_match_start=None, on_pre_start=None, on_guard_sample=None, inven
             or proof["before"]["files"].get(bound_file) != before["files"][bound_file]
             or len(landing) != 2 or any(len(seat) != 2 for seat in landing)):
         raise RuntimeError("Ordinary Smash needs this boot's accepted Load on the same bound save")
-    trace = None
-    if not routes.on_switch(ctx):
-        source = routes.instance_path(ctx, "diag_log")
-        if not proof["transition"].get("line") or not source.is_file():
-            raise RuntimeError("Missing the positive diagnostic Load on the candidate boot")
-        trace = routes.LogCursor(source)
+    if load_counter is None and not routes.on_switch(ctx):
+        load_counter = release_load.read
+    start_count = None
+    if load_counter is not None:
+        control = proof["transition"]["release_load"]
+        if release_load.delta(control["before"], control["after"]) == 0:
+            raise RuntimeError("The release monitor has no positive Load witness")
+        start_count = release_load.sample(load_counter(ctx))
+        release_load.delta(control["after"], start_count)
     notes = []
-    diagnostic_start = trace.offset if trace else None
-    try:
-        route = None
-        for bout, loser in ((1, 0), (2, 1)):
-            with take(ctx, f"ordinary-smash-bout-{bout}", 595) as cue:
-                if route is None:
-                    route = LocalSmashRoute(ctx, cue)
-                route.cue = cue
-                def before_plus(css):
-                    if on_pre_start:
-                        on_pre_start(ctx, bout, css, cue)
-                initial = route.enter(first=bout == 1, on_pre_start=before_plus)
-                quiet = observe(ctx, "tr.menu", {}, previous)
-                require_quiet(quiet.values)
-                if on_match_start:
-                    on_match_start(ctx, bout, initial, cue)
-                if bout == 1:
-                    first_guard(ctx, initial, cue, on_guard_sample)
-                for segment in ("record-popup", "record-cpu"):
-                    ctx.play(segment, among=("record-popup", "record-cpu"))
-                    quiet = observe(ctx, "tr.menu", {}, quiet)
-                    require_quiet(quiet.values)
-                routes.play(ctx, "tr-load")
+    route = None
+    for bout, loser in ((1, 0), (2, 1)):
+        with take(ctx, f"ordinary-smash-bout-{bout}", 595) as cue:
+            if route is None:
+                route = LocalSmashRoute(ctx, cue)
+            route.cue = cue
+            def before_plus(css):
+                if on_pre_start:
+                    on_pre_start(ctx, bout, css, cue)
+            initial = route.enter(first=bout == 1, on_pre_start=before_plus)
+            quiet = observe(ctx, "tr.menu", {}, previous)
+            require_quiet(quiet.values)
+            if on_match_start:
+                on_match_start(ctx, bout, initial, cue)
+            if bout == 1:
+                first_guard(ctx, initial, cue, on_guard_sample)
+            for segment in ("record-popup", "record-cpu"):
+                ctx.play(segment, among=("record-popup", "record-cpu"))
                 quiet = observe(ctx, "tr.menu", {}, quiet)
                 require_quiet(quiet.values)
-                finish = fight(ctx, initial, loser, routes.gameplay_button(ctx, "attack"))
-                position = post_ko_landing(ctx, finish, landing)
-                cue("p1-lost-stock" if loser == 0 else "cpu-lost-stock", still=True)
-            with take(ctx, f"ordinary-smash-results-{bout}", 415) as cue:
-                route.cue = cue
-                result = route.results(1 - loser)
-                previous = observe(ctx, "tr.menu", {}, quiet)
-                require_quiet(previous.values)
-                if callable(inventory) and original != inventory(ctx):
-                    raise RuntimeError("Native recording or save inventory changed during ordinary Smash")
-                if before != armed_library(ctx, paths):
-                    raise RuntimeError("Bindings, capture files or the bound save changed across the match")
-                window = None
-                if trace:
-                    lines = trace.read()
-                    effects = effect_lines(lines)
-                    if effects or trace.rotations or trace.unqualified:
-                        raise RuntimeError(f"Practice acted during ordinary Smash, or diagnostic continuity was lost: {effects}")
-                    window = {"start": diagnostic_start, "end": trace.offset, "lines": len(lines),
-                              "accepted_loads": 0, "practice_effects": effects}
-                    diagnostic_start = trace.offset
-                notes.append({"bout": bout, "start": initial, "finish": finish, "post_ko_positions": position, "results": result,
-                              "quiet": previous.values, "boot": previous.clock[0], "diagnostic_window": window})
-        with take(ctx, "ordinary-smash-restore", 415) as cue:
+            routes.play(ctx, "tr-load")
+            quiet = observe(ctx, "tr.menu", {}, quiet)
+            require_quiet(quiet.values)
+            finish = fight(ctx, initial, loser, routes.gameplay_button(ctx, "attack"))
+            position = post_ko_landing(ctx, finish, landing)
+            cue("p1-lost-stock" if loser == 0 else "cpu-lost-stock", still=True)
+        with take(ctx, f"ordinary-smash-results-{bout}", 415) as cue:
             route.cue = cue
-            restored = route.restore()
-    finally:
-        if trace:
-            trace.close()
+            result = route.results(1 - loser)
+            previous = observe(ctx, "tr.menu", {}, quiet)
+            require_quiet(previous.values)
+            if callable(inventory) and original != inventory(ctx):
+                raise RuntimeError("Native recording or save inventory changed during ordinary Smash")
+            if before != armed_library(ctx, paths):
+                raise RuntimeError("Bindings, capture files or the bound save changed across the match")
+            window = None
+            if load_counter is not None:
+                end_count = release_load.sample(load_counter(ctx))
+                if release_load.delta(start_count, end_count):
+                    raise RuntimeError("The release Load point fired during ordinary Smash")
+                window = {"before": start_count, "after": end_count}
+                start_count = end_count
+            notes.append({"bout": bout, "start": initial, "finish": finish, "post_ko_positions": position, "results": result,
+                          "quiet": previous.values, "boot": previous.clock[0], "release_load_window": window})
+    with take(ctx, "ordinary-smash-restore", 415) as cue:
+        route.cue = cue
+        restored = route.restore()
     return save(ctx, "ordinary-smash-session-gate", {"bouts": notes, "restored": restored, "library": before,
-                "diagnostics": "continuous candidate log" if trace else "not exported in the physical session",
+                "release_trace": "same counter as the positive Load" if start_count else "not exported on the physical console",
                 "film_review": "Read the unobstructed native HUD at both stock losses and check for a practice strip or notice."})

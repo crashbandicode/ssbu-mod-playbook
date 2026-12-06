@@ -11,6 +11,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
+import release_load
 from hw_recordings import file_bytes, pair, save, take
 from record_playback import same_f32
 from record_take import output_ids, set_popup_role
@@ -168,7 +169,7 @@ def bound_pair(ctx, boot, key, inventory, proof):
     return actors
 
 
-def accepted_placement(ctx, saved, *, boot, trace_witness=None):
+def accepted_placement(ctx, saved, *, boot, trace_witness=None, load_counter=None):
     """Observe a manually dispatched Load from two displaced bodies to the saved native poses."""
     screen = {"screen": "training", "input.owner": "native"}
     if observe(ctx, "ssbu.ui", screen).clock[0] != boot:
@@ -181,6 +182,7 @@ def accepted_placement(ctx, saved, *, boot, trace_witness=None):
                 same_f32(body[key], actor[key]) for key in ("x", "y")):
             raise RuntimeError(f"Seat {seat} must be its displaced saved fighter before manual Load: {body}")
 
+    count = release_load.sample(load_counter(ctx)) if load_counter is not None else None
     chord = routes.play(ctx, "tr-load")
     samples = [before]
     deadline = time.monotonic() + 10
@@ -198,6 +200,11 @@ def accepted_placement(ctx, saved, *, boot, trace_witness=None):
             result = {"chord": "tr-load", "sha256": chord, "boot": boot, "before_load": before,
                       "landing": sample, "pose_sequence": samples,
                       "restored_poses": coordinates(sample["positions"])}
+            if count is not None:
+                end = release_load.sample(load_counter(ctx))
+                if release_load.delta(count, end) == 0:
+                    raise RuntimeError("The release Load point did not fire during the observed manual Load")
+                result["release_load"] = {"before": count, "after": end}
             if trace_witness is not None:
                 result["trace"] = trace_witness(ctx, boot, before, sample)
             return result
@@ -230,7 +237,7 @@ def role_cleanup(ctx, original, boot):
             raise RuntimeError("Could not restore the original popup role in idle Training")
 
 
-def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=None, trace_witness=None):
+def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=None, trace_witness=None, load_counter=None):
     if event not in ("reset", "quit", "load"):
         raise ValueError(f"Unknown retirement event {event}")
     role = "cpu"
@@ -304,7 +311,8 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
                     raise RuntimeError("No displacement from the destination before the event")
                 if event == "load":
                     saved = bound_pair(ctx, active.clock[0], index_state(ctx).get("bound_save"), admitted, load_proof)
-                    transition = accepted_placement(ctx, saved, boot=active.clock[0], trace_witness=trace_witness)
+                    transition = accepted_placement(ctx, saved, boot=active.clock[0], trace_witness=trace_witness,
+                                                    load_counter=load_counter)
                     transition["saved_positions"] = bodies
                     transition["p1_displaced"] = p1_away
                 else:
@@ -347,5 +355,8 @@ def quit(ctx, reentry_fighters=("Mario", "Kazuya"), inventory=None):
     return discard(ctx, "quit", reentry_fighters=reentry_fighters, inventory=inventory)
 
 
-def accepted_load(ctx, inventory=None, load_proof=None, trace_witness=None):
-    return discard(ctx, "load", inventory=inventory, load_proof=load_proof, trace_witness=trace_witness)
+def accepted_load(ctx, inventory=None, load_proof=None, trace_witness=None, load_counter=None):
+    if load_counter is None and not routes.on_switch(ctx):
+        load_counter = release_load.read
+    return discard(ctx, "load", inventory=inventory, load_proof=load_proof, trace_witness=trace_witness,
+                   load_counter=load_counter)

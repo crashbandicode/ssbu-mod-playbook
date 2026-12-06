@@ -2,6 +2,7 @@
   "hw-recordings": [
     "hw_recordings.py",
     "session_discard.py",
+    "release_load.py",
     "offline_session.py",
     "local_smash_route.py",
     "recording_batch.py",

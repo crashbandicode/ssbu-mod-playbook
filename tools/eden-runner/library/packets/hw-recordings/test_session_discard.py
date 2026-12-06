@@ -106,10 +106,14 @@ class DiscardTests(unittest.TestCase):
         before = report(11,(-5,7))
         landed = report(16,(0,1))
         trace = Mock(return_value={"external":1})
+        point = {"id":"1","address":"0x1200","process_id":"2","target":"native-load",
+                 "state":"armed","mode":"counters","hits":"4"}
+        counter = Mock(side_effect=[point, {**point, "hits":"5"}])
         with (patch.object(row, "pair", side_effect=[before,report(12,(0,7)),landed]),
               patch.object(row,"observe",return_value=row.MenuSample({},("one",0,3))),
               patch.object(row.routes,"play",return_value="real-chord") as play):
-            result = row.accepted_placement(Mock(), saved, boot="one", trace_witness=trace)
+            result = row.accepted_placement(Mock(), saved, boot="one", trace_witness=trace, load_counter=counter)
+        self.assertEqual(result["release_load"]["after"]["hits"] - result["release_load"]["before"]["hits"], 1)
         self.assertEqual(result["before_load"],before)
         self.assertEqual(result["landing"],landed)
         self.assertEqual(result["restored_poses"],[(0.,0.),(1.,0.)])

@@ -60,18 +60,18 @@ class StockTests(unittest.TestCase):
 
     def test_both_bouts_and_custody_share_the_positive_landing(self):
         baseline = {"index": {"bound_save": "practice"}, "files": {"saves/practice.json": "original"}}
+        point = {"target":"libtraining_rooms.nro!on_load_request", "id":"3", "address":"0x1000",
+                 "process_id":"55", "hits":"4", "mode":"counters", "state":"armed"}
+        attested = row.release_load.sample(point)
         proof = {"idle_clock": ["boot", 0, 7], "before": {"bound_save": "practice", "files": baseline["files"]},
-                 "transition": {"line": "state placed entry=1", "restored_poses": [(1, 2), (3, 4)]}}
+                 "transition": {"release_load":{"before":{**attested,"hits":3}, "after":attested}, "restored_poses": [(1, 2), (3, 4)]}}
         with tempfile.TemporaryDirectory() as work, ExitStack() as scope:
             ctx = Mock()
             ctx.runner.out = work
-            log = Path(work) / "diag"
-            log.write_text("same-boot positive placement\n")
             def replace(target, **options):
                 return scope.enter_context(patch.object(row, target, **options))
             def route_method(name, **options):
                 return scope.enter_context(patch.object(row.routes, name, **options))
-            route_method("instance_path", return_value=log)
             route_method("on_switch", return_value=False)
             route_method("play")
             route_method("gameplay_button", return_value="x")
@@ -88,6 +88,7 @@ class StockTests(unittest.TestCase):
             attack = replace("fight", side_effect=[frame(25, (0, 1)), frame(67, (1, 0))])
             fence = replace("post_ko_landing", return_value="native positions")
             replace("save", side_effect=lambda ctx, name, result: result)
+            ctx.call.return_value = {"points":[point], "boot_error":""}
             result = row.run(ctx, load_proof=proof)
             self.assertEqual([b["results"] for b in result["bouts"]], ["cpu won", "p1 won"])
             self.assertEqual([call.args[2] for call in attack.call_args_list], [0, 1])
@@ -103,12 +104,22 @@ class StockTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "same bound save"):
                 row.run(ctx, load_proof=proof)
 
-    def test_placement_and_notices_cannot_hide_inside_a_clean_final_sample(self):
-        self.assertEqual(row.effect_lines(["[Bridge] req state name=tr.menu", "[Bridge] req pos result=ok"]), [])
-        for text in ["[TrainingRooms] hub_run cause=SaveStateLoad", "[TrainingRooms] state placed entry=1",
-                     "[TrainingRooms] notice_draw header=\"Recording\"", "[PracticeRecording] screen=recording role=cpu recording=1"]:
-            with self.subTest(text=text):
-                self.assertEqual(row.effect_lines([text]), [text])
+    def test_release_point_is_unique_live_and_counts_across_the_whole_window(self):
+        point = {"id": "7", "address": "0x1200", "process_id":"3", "target":"libtraining_rooms.nro!on_load_request",
+                 "mode":"counters", "state":"armed", "hits":"2"}
+        ctx = Mock()
+        ctx.call.return_value = {"points": [point], "boot_error": ""}
+        first = row.release_load.sample(row.release_load.read(ctx))
+        self.assertEqual(row.release_load.delta(first, row.release_load.sample({**point,"hits":"5"})), 3)
+        for changes in [{"target":"foreign!on_load_request"}, {"process_id":"42"}, {"hits":"1"}, {"address":"0x34"}]:
+            with self.subTest(changes=changes), self.assertRaises(RuntimeError):
+                row.release_load.delta(first, row.release_load.sample({**point, **changes}))
+        for reply in ({"points":[point,point]}, {"points":[]}, {"points":[point],"boot_error":"no point"}):
+            ctx.call.return_value = reply
+            with self.assertRaises(RuntimeError):
+                row.release_load.read(ctx)
+        with self.assertRaises(RuntimeError):
+            row.release_load.sample({**point, "state":"disarmed"})
 
 
 if __name__ == "__main__":
