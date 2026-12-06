@@ -15,15 +15,25 @@ import release_load
 from hw_recordings import file_bytes, save, take
 from record_playback import same_f32
 from record_take import output_ids, set_popup_role
-from recording_library import section
+from recording_library import empty_saves_heading, section
 
 IDLE = {"recording.capture.role": "", "playback.indicator": ""}
+RECORDING_MENU = {
+    "scene": "training", "open": "1", "page": "recording", "depth": "0",
+    "editor": "", "keyboard": "0", "recording.popup.open": "0", "ack.result": "handled", **IDLE,
+}
+EMPTY_SAVES_PAGE = {
+    **RECORDING_MENU, "group": "-1", "cursor": "0", "focus": "recording/-/0/row",
+    "list": "page", "list.count": "22", "list.index": "0", "list.value": "",
+    "rows.count": "0", "rows.complete": "0", "rows": "",
+}
 
 
 @dataclass
 class MenuSample:
     values: dict
     clock: tuple
+    frame: int | None = None
 
 
 def observe(ctx, provider, expected, previous=None, cap=8, *, io=None):
@@ -36,7 +46,8 @@ def observe(ctx, provider, expected, previous=None, cap=8, *, io=None):
         while time.monotonic() < deadline:
             ctx.check_stop()
             reply = io.read(provider, deadline - time.monotonic())
-            state = MenuSample(reply.values, (reply.block["boot"], reply.connection, reply.block["rev"]))
+            state = MenuSample(reply.values, (reply.block["boot"], reply.connection, reply.block["rev"]),
+                               reply.block.get("frame"))
             if previous:
                 if previous.clock[:2] != state.clock[:2] or state.clock[2] < previous.clock[2]:
                     raise RuntimeError(f"{provider} boot, connection or revision discontinuity")
@@ -62,6 +73,34 @@ def snapshot_inventory(ctx, inventory):
     return batch.originals(ctx) if inventory is None else inventory
 
 
+def live_recording_inventory(ctx):
+    """Read the complete recording tree only from the run's claimed local Eden profile."""
+    from console_fixtures import listing, retrieve
+    from eden_checkout import ProfileFiles
+
+    run = Path(ctx.runner.boot_directory or Path(ctx.runner.out).parent).resolve()
+    profile = Path(ctx.instance["profile"])
+    claim = json.loads((run / "state/lifecycle.json").read_bytes())
+    if (profile.resolve() != profile or not profile.is_relative_to(run / "work")
+            or not claim.get("claimed") or claim.get("released") or not claim.get("token")):
+        raise RuntimeError("Empty Saves requires a claimed private Eden profile")
+    disk = ProfileFiles(profile / "user/sdmc/ultimate/TrainingRooms")
+    files = {}
+
+    def collect(prefix, name, kind, size):
+        path = f"{prefix}/{name}" if prefix else name
+        if kind == "d":
+            for child, (child_kind, child_size) in listing(disk, path).items():
+                collect(path, child, child_kind, child_size)
+        else:
+            files[path] = retrieve(disk, path, size)
+
+    for name, (kind, size) in listing(disk).items():
+        if name in ("macros", "saves", "combos", "sequences", "recording-index.json", "save_states.json"):
+            collect("", name, kind, size)
+    return files
+
+
 def same_inventory(first, last):
     if first != last:
         changed = sorted(path for path in first.keys() | last.keys() if first.get(path) != last.get(path))
@@ -85,20 +124,68 @@ def take_paths(ctx, index, inventory=None):
     return sorted(paths)
 
 
-def library_snapshot(ctx, paths):
-    index = index_state(ctx)
+def empty_saves_count(ctx, label, index, census):
+    """Witness the native empty column without inventing a specialized list."""
+    section(ctx, 8, 1)
+    io = routes.BridgePickerIO(ctx)
+    try:
+        macros = observe(ctx, "tr.menu", {**RECORDING_MENU, "list": "recording/page/8/1"}, io=io)
+        role = macros.values["recording.page.role"]
+        if role not in ("player", "cpu"):
+            raise RuntimeError(f"Unknown native Recording page role: {role}")
+        expected = {**EMPTY_SAVES_PAGE, "recording.page.role": role,
+                    "ack": str(int(macros.values["ack"]) + 1)}
+        ctx.press("left", 88)
+        saves = observe(ctx, "tr.menu", expected, macros, io=io)
+        if saves.clock[2] <= macros.clock[2]:
+            raise RuntimeError("Empty Saves needs a newer native Recording page")
+        shot = Path(ctx.shot(label))
+        still = ctx.runner._still_record(shot)
+        digest = hashlib.sha256(shot.read_bytes()).hexdigest()
+        if (not still or still["status"] not in ("fresh", "same") or still["boot"] != saves.clock[0]
+                or still["sha256"] != digest or saves.frame is None or still["frame"] < saves.frame):
+            raise RuntimeError("Empty Saves needs a fresh still from the observed boot and page")
+        picture = empty_saves_heading(shot)
+        retained = observe(ctx, "tr.menu", expected, saves, io=io)
+        if retained.clock != saves.clock:
+            raise RuntimeError("Native Recording page changed during the Empty Saves still")
+        save(ctx, label, {"macros": vars(macros), "saves": vars(saves), "after_still": vars(retained),
+                          "still": {**still, **picture}, "index": index, "inventory": census})
+        routes.tr_close(ctx)
+        return int(macros.values["list.count"])
+    finally:
+        io.cursor.close()
+
+
+def library_snapshot(ctx, paths, *, inventory=None, label=None):
+    raw_index = file_bytes(ctx, "recording-index.json", missing=True)
+    index = json.loads(raw_index) if raw_index is not None else {}
     files = {}
     for path in paths:
         raw = file_bytes(ctx, path, missing=True)
         files[path] = hashlib.sha256(raw).hexdigest() if raw is not None else None
-    saves = section(ctx, 8, 0)
-    try:
-        macros = section(ctx, 8, 1)
-    finally:
-        routes.tr_close(ctx)
-    return {"active": {role: (index.get("active") or {}).get(role) for role in ("player", "cpu")},
-            "bound_save": index.get("bound_save"), "files": files,
-            "counts": [int(saves["list.count"]), int(macros["list.count"])]}
+    empty = not index.get("bound_save") and not any(
+        path.startswith("saves/") and digest is not None for path, digest in files.items())
+    census = snapshot_inventory(ctx, inventory) if empty and callable(inventory) else None
+    if census is not None and not any(path.startswith("saves/") for path in census):
+        if (raw_index is None or census.get("recording-index.json") != hashlib.sha256(raw_index).hexdigest()
+                or any(census.get(path) != digest for path, digest in files.items())
+                or any(not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                       for digest in census.values())):
+            raise RuntimeError("Empty Saves requires the same full file inventory and native index readback")
+        counts = [0, empty_saves_count(ctx, label, index, census)]
+    else:
+        saves = section(ctx, 8, 0)
+        try:
+            macros = section(ctx, 8, 1)
+        finally:
+            routes.tr_close(ctx)
+        counts = [int(saves["list.count"]), int(macros["list.count"])]
+    result = {"active": {role: (index.get("active") or {}).get(role) for role in ("player", "cpu")},
+              "bound_save": index.get("bound_save"), "files": files, "counts": counts}
+    if counts[0] == 0 and census is not None:
+        result["empty_inventory"] = census
+    return result
 
 
 def prove_discard(active, after, role, before, final):
@@ -281,6 +368,8 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
         original = dict(snapshot_inventory(ctx, inventory))
         index = index_state(ctx)
         paths = take_paths(ctx, index, original)
+        empty_census = inventory if callable(inventory) else (
+            live_recording_inventory if not routes.on_switch(ctx) and ctx.instance.get("profile") else None)
         saved = expected = None
         if event == "load":
             if load_proof is None:
@@ -297,7 +386,7 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
         elif event == "reset":
             ctx.play("quick-reset")
             expected = coordinates(settled_pose(ctx))
-        before = library_snapshot(ctx, paths)
+        before = library_snapshot(ctx, paths, inventory=empty_census, label="recording-empty-saves-before")
         original_role = set_popup_role(ctx, role)
         label = "recording-discard-" + event
         with role_cleanup(ctx, original_role, first.clock[0]), take(ctx, label, 240 if event == "quit" else 70) as cue:
@@ -351,7 +440,7 @@ def discard(ctx, event, *, reentry_fighters=None, inventory=None, load_proof=Non
             save(ctx, label, {**witness, "transition":transition})
             after = observe(ctx, "tr.menu", ready_fields, active, io=io)
             cue("capture-ended")
-            final = library_snapshot(ctx, paths)
+            final = library_snapshot(ctx, paths, inventory=empty_census, label="recording-empty-saves-after")
             prove_discard(active, after, role, before, final)
             cue("library-unchanged")
         final_inventory = snapshot_inventory(ctx, inventory) if callable(inventory) else None

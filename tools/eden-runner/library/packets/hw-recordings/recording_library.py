@@ -8,6 +8,49 @@ import routes
 from hw_recordings import menu, save
 
 
+# Ink from the plugin's SAVE STATES (0) heading in the retained XPS attempt.
+# The count has its own crop so matching the surrounding title cannot conceal it.
+EMPTY_SAVES_SOURCE = "e922f6a579b5a1ee320aade2afc7333d3a8bdb1458a3fa1a23afeefd65ac42ae"
+XPS_GAME_VIEWPORT = (367, 208, 1565, 882)
+EMPTY_SAVES_INK = {
+    "heading": ((335, 135, 432, 152), (
+        "0", "0", "c0000000002000000000030", "1c040801f80f1fc083fcf870", "320e0811f81d1fc1c3fcf8c8",
+        "60090c110018070240608180", "201904310018070260608180", "38118421f81e07022060f8e0",
+        "1c118421f00f07062060f870", "61086210003870420608018", "33f82410000c707f0608008",
+        "320c2410000c70c10608008", "666041c1f81987081860f998", "3e004081f81f00080000f8f8",
+        "180000000006000000000060", "0", "0",
+    )),
+    "zero": ((444, 136, 454, 150), ("0", "30", "78", "4c", "186", "182", "182", "182", "182", "182",
+                                    "186", "cc", "78", "30")),
+}
+
+
+def empty_saves_heading(path):
+    """Apply the existing stock-text criterion to a bounded gameplay picture."""
+    with Image.open(path) as source:
+        image = source.convert("RGB")
+    viewports = []
+    if image.width * 9 == image.height * 16:
+        viewports.append((0, 0, image.width, image.height))
+    if image.size == (1920, 1080):
+        viewports.append(XPS_GAME_VIEWPORT)
+    game_size = (XPS_GAME_VIEWPORT[2] - XPS_GAME_VIEWPORT[0], XPS_GAME_VIEWPORT[3] - XPS_GAME_VIEWPORT[1])
+    matches, comparisons = [], []
+    for viewport in viewports:
+        game = image.crop(viewport).resize(game_size, Image.Resampling.BOX)
+        distances = {}
+        for key, (box, rows) in EMPTY_SAVES_INK.items():
+            width = box[2] - box[0]
+            expected = [bit == "1" for row in rows for bit in f"{int(row, 16):0{width}b}"]
+            distances[key] = routes.ink_mismatch(expected, routes._ink(game.crop(box)))
+        comparisons.append({"viewport": viewport, "distances": distances})
+        if all(distance <= .30 for distance in distances.values()):
+            matches.append(comparisons[-1])
+    if len(matches) != 1:
+        raise RuntimeError(f"Native SAVE STATES (0) heading was not uniquely qualified in {path}: {comparisons}")
+    return {**matches[0], "reference_sha256": EMPTY_SAVES_SOURCE}
+
+
 def require_unique_name(library, identifier):
     name = library[identifier]["name"]
     if sum(file["name"] == name for file in library.values()) != 1:

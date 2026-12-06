@@ -4,13 +4,152 @@ import sys
 import unittest
 from unittest.mock import Mock, patch
 from contextlib import ExitStack, nullcontext
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import hashlib
 import json
 
+from PIL import Image
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import recording_library as library
 import session_discard as row
+
+
+class EmptySavesTests(unittest.TestCase):
+    def test_read_only_heading_requires_the_zero_glyph_in_a_bounded_viewport(self):
+        left, top, _, _ = library.XPS_GAME_VIEWPORT
+        image = Image.new("L", (1920, 1080), 20)
+        for box, rows in library.EMPTY_SAVES_INK.values():
+            for y, bits in enumerate(rows):
+                for x, bit in enumerate(f"{int(bits, 16):0{box[2] - box[0]}b}"):
+                    if bit == "1":
+                        image.putpixel((left + box[0] + x, top + box[1] + y), 230)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "column.png"
+            image.save(path)
+            self.assertEqual(library.empty_saves_heading(path)["viewport"], library.XPS_GAME_VIEWPORT)
+            image.crop((0, 0, 1600, 960)).save(path)
+            with self.assertRaisesRegex(RuntimeError, "uniquely qualified"):
+                library.empty_saves_heading(path)
+            box, _ = library.EMPTY_SAVES_INK["zero"]
+            left, top = left + box[0], top + box[1]
+            width, height = box[2] - box[0], box[3] - box[1]
+            image.paste(20, (left, top, left + width, top + height))
+            image.save(path)
+            with self.assertRaisesRegex(RuntimeError, "uniquely qualified"):
+                library.empty_saves_heading(path)
+            # The native "1" on the same still, from the neighboring Macros repeat caption.
+            one = (0x0, 0xc, 0x3c, 0xc, 0x4, 0x4, 0x4, 0x4, 0x4, 0x4, 0x4, 0x4)
+            for y, bits in enumerate(one, start=1):
+                for x, bit in enumerate(f"{bits:08b}", start=1):
+                    if bit == "1":
+                        image.putpixel((left + x, top + y), 230)
+            image.save(path)
+            with self.assertRaisesRegex(RuntimeError, "uniquely qualified"):
+                library.empty_saves_heading(path)
+
+    def test_empty_snapshot_proves_native_transition_still_and_inventory_once(self):
+        raw_index = b'{"active":{},"bound_save":null}'
+        census = {"recording-index.json": hashlib.sha256(raw_index).hexdigest()}
+        expected_macros = {**row.RECORDING_MENU, "list": "recording/page/8/1", "list.count": "2",
+                           "list.index": "1", "list.value": "Repeat", "ack": "14", "recording.page.role": "player"}
+        expected_saves = {**row.EMPTY_SAVES_PAGE, "ack": "15", "recording.page.role": "player"}
+
+        def reply(fields, rev, frame):
+            return SimpleNamespace(values=fields, block={"boot": "boot", "rev": rev, "frame": frame}, connection=7)
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "complete.png"
+            path.write_bytes(b"captured")
+            for stop in (None, "other-page", "stale-ack", "stale-still", "before-menu", "inventory"):
+                with (self.subTest(stop=stop), patch.object(row, "file_bytes", side_effect=[raw_index, None]),
+                      patch.object(row, "section") as section, patch.object(row.routes, "BridgePickerIO") as bridge,
+                      patch.object(row, "empty_saves_heading", return_value={"viewport": [0, 0, 1280, 720]}) as heading,
+                      patch.object(row.routes, "tr_close") as close, patch.object(row, "save") as save):
+                    ctx = Mock()
+                    ctx.shot.return_value = path
+                    ctx.runner._still_record.return_value = {
+                        "status": "refused" if stop == "stale-still" else "fresh",
+                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "boot": "boot",
+                        "frame": 42865 if stop == "before-menu" else 42885,
+                    }
+                    observed_saves = dict(expected_saves)
+                    if stop == "other-page":
+                        observed_saves["list"] = "recording/page/8/0"
+                    if stop == "stale-ack":
+                        observed_saves["ack"] = "14"
+                    io = bridge.return_value
+                    io.read.side_effect = [
+                        reply(expected_macros, 26, 42856),
+                        reply(observed_saves, 27, 42876),
+                        RuntimeError("no qualified destination") if stop in ("other-page", "stale-ack")
+                        else reply(expected_saves, 27, 42886),
+                    ]
+                    inventory = Mock(return_value={} if stop == "inventory" else census)
+                    if stop:
+                        with self.assertRaisesRegex(RuntimeError, "full file inventory|fresh still|qualified destination"):
+                            row.library_snapshot(ctx, ["saves/unused.json"], inventory=inventory, label="witness")
+                        close.assert_not_called()
+                        heading.assert_not_called()
+                    else:
+                        result = row.library_snapshot(ctx, ["saves/unused.json"], inventory=inventory, label="witness")
+                        self.assertEqual(result["counts"], [0, 2])
+                        self.assertEqual(result["empty_inventory"], census)
+                        heading.assert_called_once_with(path)
+                        close.assert_called_once_with(ctx)
+                        receipt = save.call_args.args[2]
+                        self.assertEqual(receipt["saves"]["values"]["list"], "page")
+                        self.assertEqual(receipt["index"], json.loads(raw_index))
+                        self.assertEqual(receipt["inventory"], census)
+                    if stop in ("other-page", "stale-ack", "inventory"):
+                        ctx.shot.assert_not_called()
+                    if stop == "inventory":
+                        section.assert_not_called()
+                        ctx.press.assert_not_called()
+                    else:
+                        section.assert_called_once_with(ctx, 8, 1)
+                        ctx.press.assert_called_once_with("left", 88)
+                        io.cursor.close.assert_called_once()
+
+    def test_occupied_snapshot_keeps_the_specialized_saves_then_macros_navigation(self):
+        ctx = Mock()
+        inventory = Mock()
+        with (patch.object(row, "file_bytes", side_effect=[b'{"bound_save":"existing"}', b"save"]),
+              patch.object(row, "section", side_effect=[{"list.count": "1"}, {"list.count": "3"}]) as section,
+              patch.object(row.routes, "tr_close") as close):
+            result = row.library_snapshot(ctx, ["saves/existing.json"], inventory=inventory)
+        self.assertEqual(result["counts"], [1, 3])
+        self.assertEqual(section.call_args_list[0].args, (ctx, 8, 0))
+        self.assertEqual(section.call_args_list[1].args, (ctx, 8, 1))
+        close.assert_called_once_with(ctx)
+        inventory.assert_not_called()
+        ctx.shot.assert_not_called()
+
+    def test_default_census_reads_all_recording_files_only_from_a_claimed_profile(self):
+        with TemporaryDirectory() as directory:
+            run = Path(directory)
+            claim = run / "state/lifecycle.json"
+            claim.parent.mkdir()
+            claim.write_text('{"claimed":true,"token":"owned","released":false}')
+            profile = run / "work/profile"
+            root = profile / "user/sdmc/ultimate/TrainingRooms"
+            (root / "macros/nested").mkdir(parents=True)
+            data = {"recording-index.json": b"{}", "save_states.json": b"[]", "macros/nested/other.pos": b"raw"}
+            for name, raw in data.items():
+                (root / name).write_bytes(raw)
+            (root / "settings.json").write_bytes(b"not library data")
+            ctx = SimpleNamespace(runner=SimpleNamespace(boot_directory=run), instance={"profile": str(profile)})
+            self.assertEqual(row.live_recording_inventory(ctx),
+                             {name: hashlib.sha256(raw).hexdigest() for name, raw in data.items()})
+            ctx.instance["profile"] = str(run / "other-profile")
+            with self.assertRaisesRegex(RuntimeError, "claimed private Eden profile"):
+                row.live_recording_inventory(ctx)
+            ctx.instance["profile"] = str(profile)
+            claim.write_text('{"claimed":true,"token":"owned","released":true}')
+            with self.assertRaisesRegex(RuntimeError, "claimed private Eden profile"):
+                row.live_recording_inventory(ctx)
 
 
 class DiscardTests(unittest.TestCase):
