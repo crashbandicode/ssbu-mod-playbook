@@ -104,7 +104,7 @@ To include a variant, pass `--variant ROW-ID` when materializing its family, or 
 | `original-climbers-visible` | variant, not in the default run | `original-climbers-owned` |
 | `eggs-random` | variant, not in the default run | `eggs-reset` shows the initial assignment, the next scored disc and the live reset. |
 
-On TrainingRooms v0.5.3, the optional `recording-hot-five` row (#30) earned a visual PASS on Eden at row commit `6c5510f`. It took 27.65 s. The 16.600 s take recorded 60.0 FPS with zero drops. At 3.250 s Macro 1 was below the hot group. At 5.250 s and 5.843 s it was first. The native index confirmed Macro 2 was evicted. Y changed Place first from Off to On while preserving the selection and index bytes. Terminal checkout restored all 13 original files and removed the newly created settings file. Switch is not yet run.
+On TrainingRooms v0.5.3, the optional `recording-hot-five` row (#30) passed on Eden on the original and reviewed row code. The reviewed confirmation took 34.29 s. The 21.883 s film recorded 1,313 frames at 60.0 FPS with zero drops. At 5.150 s Macro 1 was below the hot group. At 8.467 s and 9.283 s it was first. The native index read 1, 6, 5, 4, 3. Two acknowledged Y presses switched Place first on and back off while keeping the same entry and order. Closed-title checkout restored all 13 original files. Switch is not yet run.
 
 ## Record a picture verdict
 
