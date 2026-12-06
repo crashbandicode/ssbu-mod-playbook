@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import editor_hooks as editor
+from console_fixtures import session_root
 import routes
 import smoke_c_battlefield as terrain
 import smoke_common as common
@@ -16,7 +17,7 @@ import smoke_common as common
 def room_port(ctx):
     value = ctx.runner.plan.get("room_port")
     if value is None:
-        config = json.loads((Path(ctx.runner.out).parent / "config.json").read_bytes())
+        config = json.loads((session_root(ctx.runner) / "config.json").read_bytes())
         value = config.get("room_port")
     if type(value) is not int or not 1 <= value <= 65535:
         raise RuntimeError("Stage the owned Eden UDP port with --room-port or run config room_port")
@@ -27,7 +28,7 @@ def boot_network(ctx):
     if routes.on_switch(ctx):
         return {"backend": "physical", "transport": "admitted native console"}
     port = room_port(ctx)
-    config = json.loads((Path(ctx.runner.out).parent / "config.json").read_bytes())
+    config = json.loads((session_root(ctx.runner) / "config.json").read_bytes())
     interface = config.get("network_interface")
     tools = Path(routes.__file__).resolve().parents[1] / "eden-test"
     if str(tools) not in sys.path:

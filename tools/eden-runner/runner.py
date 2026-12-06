@@ -1479,7 +1479,8 @@ class Runner:
         self._gate_result_default = value
 
     def __init__(self, manifest_path, instances, out, pace_minutes, client_factory=None, on_failure=None,
-                 instances_sha256=None):
+                 instances_sha256=None, boot_directory=None):
+        self.boot_directory = boot_directory
         self.manifest_path = manifest_path
         self.base = manifest_path.parent
         self.plan = expand_library(json.loads(published_path(manifest_path).read_text()))
@@ -1566,6 +1567,9 @@ class Runner:
                 if reuse is not None:
                     blocker['reuse_from'] = reuse
                 blockers.append(blocker)
+            for name in row.get('visual_film_cues', []):
+                blockers.append({'kind': 'visual', 'source': 'row', 'film_cue': name,
+                                 'text': f'film still read pending for {name}'})
             if not blockers:
                 blockers.append({'kind': 'visual', 'source': 'row', 'text': 'visual read pending'})
         blockers.extend({'kind': kind, 'source': spec, 'text': f'hook {spec}: {marker}'}
@@ -3278,7 +3282,7 @@ class Runner:
             raise RuntimeError(f'state: instance {on} has no bridge_log (bring it up with the bridge)')
         return Path(blog)
 
-    def _state_block(self, on, provider, cap, accept, ask_every=1.0):
+    def _state_block(self, on, provider, cap, accept, ask_every=1.0, *, with_clock=False):
         """Ask for fresh `state <provider>` blocks (the switch_hw spool, as for v2 reads) until one read after the
         request satisfies `accept(block)` -> (ok, why); returns (block, why) or raises with the last reason."""
         import state_gate
@@ -3295,7 +3299,7 @@ class Runner:
             with log.open('rb') as f:
                 f.seek(start)
                 text = f.read().decode(errors='replace')
-            for block in reversed(state_gate.blocks(text, provider)):
+            for block in reversed(state_gate.blocks(text, provider, with_clock=with_clock)):
                 ok, why = accept(block)
                 if ok:
                     return block, why
@@ -3460,22 +3464,14 @@ class Runner:
             value = repr(value)
         result = {'run': step['run'], 'on': on, 'value': value}
         capture = value.get('capture') if isinstance(value, dict) else None
-        if (isinstance(capture, dict) and capture.get('backend') == 'native'
-                and capture.get('capture_status') == 0 and isinstance(capture.get('source'), str)):
-            source = Path(capture['source'])
-            probe = capture.get('film_probe')
-            seconds = _film_duration(probe.get('duration')) if isinstance(probe, dict) else None
-            if (seconds is not None and not source.is_symlink() and source.is_file()
-                    and source.resolve().parent == self.row_dir.resolve()
-                    and self.session_attempt_started is not None):
-                try:
-                    stat = source.stat()
-                    if (stat.st_mtime >= self.session_attempt_started
-                            and str(stat.st_size) == str(probe.get('size'))):
-                        result['film'] = {'source': str(source.resolve()), 'backend': 'native',
-                                          'sha256': digest(source), 'duration_s': seconds}
-                except OSError:
-                    pass  # The optional picture remains ungraded if its original could not be registered.
+        if isinstance(capture, dict):
+            if (film := _native_film(capture, self.row_dir, self.session_attempt_started)) is not None:
+                result['film'] = film
+        takes = value.get('visual_film_takes') if isinstance(value, dict) else None
+        row = getattr(self, 'current_row', None) or {}
+        if row.get('visual_film_cues') and isinstance(takes, dict):
+            result['film_cues'] = _register_film_cues(
+                row['visual_film_cues'], takes, self.row_dir, self.session_attempt_started)
         return result
 
     def _step_call(self, on, step):
@@ -4374,6 +4370,74 @@ def _film_duration(value):
     return seconds if math.isfinite(seconds) and seconds > 0 else None
 
 
+def _native_film(capture, row_dir, started):
+    if (capture.get('backend') != 'native' or capture.get('capture_status') != 0
+            or not isinstance(capture.get('source'), str) or started is None):
+        return None
+    source = Path(capture['source'])
+    probe = capture.get('film_probe')
+    seconds = _film_duration(probe.get('duration')) if isinstance(probe, dict) else None
+    if seconds is None or source.is_symlink() or source.resolve().parent != row_dir.resolve():
+        return None
+    try:
+        stat = source.stat()
+        if (source.is_file() and stat.st_mtime >= started and str(stat.st_size) == str(probe.get('size'))):
+            return {'source': str(source.resolve()), 'backend': 'native',
+                    'sha256': digest(source), 'duration_s': seconds}
+    except OSError:
+        pass
+    return None
+
+
+def _register_film_cues(names, takes, row_dir, started):
+    from console_evidence import _number
+
+    registered = {}
+    if started is None:
+        return registered
+    for name in names:
+        take = takes.get(name)
+        if not isinstance(take, str) or not re.fullmatch(r'[a-z0-9_-]+', take):
+            continue
+        sidecar = row_dir / f'{take}-take.json'
+        try:
+            if sidecar.is_symlink() or sidecar.stat().st_mtime < started:
+                continue
+            capture = json.loads(sidecar.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(capture, dict):
+            continue
+        if capture.get('backend') == 'obs':
+            if (capture.get('session_row') != row_dir.name or capture.get('pending_finalization') is not True
+                    or not isinstance(capture.get('source'), str) or not isinstance(capture.get('marks'), list)):
+                continue
+            limits = {}
+            for label in ('take-start', name, 'take-end'):
+                times = [mark.get('rec_ms') for mark in capture['marks']
+                         if isinstance(mark, dict) and mark.get('label') == label]
+                if len(times) == 1 and _number(times[0]):
+                    limits[label] = times[0]
+            if (len(limits) == 3 and limits['take-start'] == capture.get('started_ms')
+                    and limits['take-end'] == capture.get('ended_ms')
+                    and 0 <= limits['take-start'] < limits[name] < limits['take-end']):
+                registered[name] = {'backend': 'obs', 'source': capture['source'], 'take': sidecar.name,
+                                    'interval_ms': [limits['take-start'], limits['take-end']], 'at_ms': limits[name]}
+            continue
+        movie = row_dir / f'{take}-1080p-capture.mp4'
+        if capture.get('source') != str(movie):
+            continue
+        cues = capture.get('cues_after_first_bytes')
+        if not isinstance(cues, list):
+            continue
+        marks = [cue.get('seconds') for cue in cues if isinstance(cue, dict) and cue.get('label') == name]
+        if len(marks) != 1 or type(marks[0]) not in (int, float) or not math.isfinite(marks[0]):
+            continue
+        if (film := _native_film(capture, row_dir, started)) and 0 <= marks[0] < film['duration_s']:
+            registered[name] = {**film, 'at_s': marks[0], 'take': sidecar.name}
+    return registered
+
+
 def _film_source_matches(source, row, basename):
     if not isinstance(source, str) or not source:
         return False
@@ -4422,7 +4486,7 @@ def _obs_film_read(out, row, receipt, media, plan, sha):
     return min(probe['duration_s'], end_s)
 
 
-def _record_film(manifest, plan, out, row, receipt, media, times):
+def _record_film(manifest, plan, out, row, receipt, media, times, *, registered=None):
     from console_evidence import _json_lines, _number
     manifest_sha = digest(manifest)
     if (receipt.get('id') != row or receipt.get('manifest_sha256') != manifest_sha
@@ -4443,10 +4507,10 @@ def _record_film(manifest, plan, out, row, receipt, media, times):
         raise ValueError('the original MP4 must be a file directly inside its own row folder')
     media = media.resolve()
     results = [item for item in receipt.get('results', []) if isinstance(item, dict)]
-    originals = [step.get('film') for step in results]
+    originals = [registered] if registered is not None else [step.get('film') for step in results]
     matching = [item for item in originals if isinstance(item, dict) and item.get('backend') == 'native'
                 and _film_source_matches(item.get('source'), row, media.name)]
-    obs = _film_source_matches(receipt.get('clip'), row, media.name)
+    obs = registered is None and _film_source_matches(receipt.get('clip'), row, media.name)
     if not matching and not obs:
         for step in results:
             value = step.get('value')
@@ -4468,6 +4532,82 @@ def _record_film(manifest, plan, out, row, receipt, media, times):
         raise ValueError('each time must be within the original recorded row film')
     return {'film': media.name, 'film_sha256': sha, 'at_s': times,
             'media_backend': 'obs' if obs else 'native'}
+
+
+def _native_film_cue(all_cues, row, media, times):
+    matches = [(name, item) for name, item in all_cues if item.get('backend') == 'native'
+               and _film_source_matches(item.get('source'), row, media.name)]
+    if len(matches) != 1:
+        raise ValueError('the movie must belong to exactly one registered film cue')
+    name, registered = matches[0]
+    if (sum(item.get('sha256') == registered.get('sha256') for _, item in all_cues) != 1
+            or sum(other == name for other, _ in all_cues) != 1):
+        raise ValueError('each film cue must have its own original movie')
+    if times != [registered.get('at_s')]:
+        raise ValueError('use the single registered time for this pending film cue')
+    return name, registered
+
+
+def _record_film_cue(manifest, plan, out, row, receipt, media, times, blockers):
+    from console_evidence import registered_film_cues, obs_cue_intervals
+    from film import extract_still
+
+    all_cues = registered_film_cues(receipt)
+    if _film_source_matches(receipt.get('clip'), row, media.name):
+        read = _record_film(manifest, plan, out, row, receipt, media, times)
+        names = next(entry['visual_film_cues'] for entry in plan['rows'] if entry.get('id') == row)
+        intervals = obs_cue_intervals(receipt, names)
+        base = receipt['clip_rec_ms_base']
+        matches = [(name, interval) for name, interval in intervals.items()
+                   if times == [(interval['at_ms'] - base) / 1000]]
+        if len(matches) != 1:
+            raise ValueError('use the single registered time for a loss inside its own OBS interval')
+        name, registered = matches[0]
+        read.update(film_interval_ms=registered['interval_ms'], film_mark_ms=registered['at_ms'])
+    else:
+        name, registered = _native_film_cue(all_cues, row, media, times)
+        read = _record_film(manifest, plan, out, row, receipt, media, times, registered=registered)
+    pending = [item for item in blockers if item.get('film_cue') == name]
+    if len(pending) != 1:
+        raise ValueError('use the single registered time for this pending film cue')
+    previous_reads = (receipt.get('visual_reads') or []) + [receipt.get('visual_read')]
+    earlier_stills = set()
+    for earlier in previous_reads:
+        if not isinstance(earlier, dict) or not earlier.get('film_cue'):
+            continue
+        folder = (out / row).resolve()
+        original = folder / earlier['film']
+        still = Path(earlier['still'])
+        try:
+            if (original.parent != folder or still.parent.resolve() != folder or original.is_symlink()
+                    or still.is_symlink() or digest(original) != earlier['film_sha256']
+                    or digest(still) != earlier['still_sha256']):
+                raise ValueError('an earlier film cue has lost its original movie or still')
+        except OSError as error:
+            raise ValueError('an earlier film cue has lost its original movie or still') from error
+        earlier_stills.add(earlier['still_sha256'])
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=f'{name}-', suffix='.png', dir=out / row, delete=False) as f:
+            path = Path(f.name)
+            f.write(extract_still(media, times[0]))
+        previews = {}
+        if issue := judge_queue.image_issue(path, previews=previews):
+            raise ValueError(f'the film still is not usable evidence: {issue}')
+        preview = previews.get(str(path))
+        if preview and all(low == high for low, high in preview.getextrema()):
+            raise ValueError('the film still has no visible picture detail at this cue')
+        if digest(media) != read['film_sha256']:
+            raise ValueError('the original film changed while extracting the still')
+        still_sha = digest(path)
+        if still_sha in earlier_stills:
+            raise ValueError('each film cue must have its own picture')
+        read.update(film_cue=name, take=registered['take'], still=str(path.resolve()), still_sha256=still_sha)
+    except (OSError, ValueError, RuntimeError) as error:
+        if path is not None:
+            path.unlink(missing_ok=True)
+        raise ValueError(str(error)) from error
+    return read, pending
 
 
 def record_read(manifest, out, row_id, reader, verdict, text, still=None, capture=None, *, film=None, at=None):
@@ -4511,10 +4651,17 @@ def record_read(manifest, out, row_id, reader, verdict, text, still=None, captur
         if film is not None:
             if any('capture' in item for item in visual):
                 raise ValueError('this row requires its declared still capture')
-            read.update(_record_film(manifest, plan, out, row_id, receipt, film, list(at)))
-            receipt.update(raw_status=receipt['status'], raw_status_reason=receipt.get('status_reason'))
-            cleared = visual
+            if any('film_cue' in item for item in visual):
+                proof, cleared = _record_film_cue(manifest, plan, out, row_id, receipt, film, list(at), visual)
+                read.update(proof)
+            else:
+                read.update(_record_film(manifest, plan, out, row_id, receipt, film, list(at)))
+                cleared = visual
+            receipt.setdefault('raw_status', receipt['status'])
+            receipt.setdefault('raw_status_reason', receipt.get('status_reason'))
         else:
+            if any('film_cue' in item for item in visual):
+                raise ValueError('this row requires a still from each registered film cue')
             cleared = read_still(receipt, visual)
         previous = receipt.get('visual_read')
         history = list(receipt.get('visual_reads') or [])
@@ -4713,8 +4860,15 @@ def main(argv=None):
     instances_bytes = args.instances.read_bytes()
     instances = json.loads(instances_bytes)
     instances_sha256 = hashlib.sha256(instances_bytes).hexdigest()
+    # The lifecycle supplies state/instances.json on Eden. The physical rig owns instances.json in its root.
+    boot_directory = None
+    instance_dir = args.instances.resolve().parent
+    if any(entry.get("hardware") for entry in instances.values()):
+        boot_directory = instance_dir
+    elif instance_dir.name == "state":
+        boot_directory = instance_dir.parent
     if args.mode == 'self-test':
-        result = Runner(manifest, instances, out, args.pace_minutes, instances_sha256=instances_sha256).self_test()
+        result = Runner(manifest, instances, out, args.pace_minutes, instances_sha256=instances_sha256, boot_directory=boot_directory).self_test()
         (out / 'self-test.json').write_text(json.dumps(result, indent=2) + '\n')
         for line in result.get('lines') or []:
             print(line, file=sys.stderr)
@@ -4764,7 +4918,7 @@ def main(argv=None):
             def factory(endpoint):
                 return peer if endpoint == peer.endpoint else local(endpoint)
         tool = Runner(manifest, instances, out, args.pace_minutes, on_failure=args.on_failure,
-                      client_factory=factory, instances_sha256=instances_sha256)
+                      client_factory=factory, instances_sha256=instances_sha256, boot_directory=boot_directory)
         if peer:
             peer.attach(tool)
         if manual_authorization:

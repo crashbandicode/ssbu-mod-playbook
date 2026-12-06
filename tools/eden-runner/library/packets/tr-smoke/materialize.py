@@ -137,7 +137,7 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
     dependencies = {}
     if dependencies_path.is_file():
         for donor, paths in json.loads(dependencies_path.read_bytes()).items():
-            if not isinstance(paths, list) or donor not in ("tr-smoke", "hw-roster"):
+            if not isinstance(paths, list) or donor not in ("tr-smoke", "hw-roster", "hw-recordings", "hw-saves", "hw-cpu-vis"):
                 raise ValueError("Unknown shared packet dependency")
             library = Path(__file__).resolve().parent.parent / donor
             for rel in paths:
@@ -154,6 +154,9 @@ def materialize(out, instance, tree, commit, nro_sha256, *, hardware=False, eden
         destination = out / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
+    if (out / "smoke_common.py").is_file() and not (out / "save_support.py").exists():
+        save_support = Path(__file__).resolve().parent.with_name("hw-saves") / "save_support.py"
+        shutil.copyfile(save_support, out / save_support.name)
     (out/"card-pins.json").write_text(json.dumps({"plugins":lineup},indent=2)+"\n",encoding="utf-8")
     if eden_diagnostics:
         (out/"native-symbols.json").write_text(json.dumps(symbols,indent=2)+"\n",encoding="utf-8")

@@ -8,15 +8,13 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import routes
 import recording_batch as batch
-from hw_recordings import file_bytes, index, menu, pair, save, take, training
+from hw_recordings import REMINDER, file_bytes, index, menu, pair, save, take, training
 from record_playback import displaced, loop, same_f32
 from record_take import output_ids, set_popup_role
 from recording_inputs import contact_setup, focus_option, option
 from recording_library import at, page_order, section
 
 # TrainingRooms 2bbc02fa, model/rr_runtime.rs and runtime/features/recording_host.rs.
-REMINDER = ("Record, Play on Player 1, Play on CPU, and the recording pop-up "
-            "replace Input Record and Input Playback.")
 MISSING = "No start save. This macro plays from where the fighters are."
 
 
