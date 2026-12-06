@@ -5,12 +5,12 @@ import json
 import time
 from pathlib import Path
 
+import routes
 from hw_recordings import file_bytes
 
 
 def directory(ctx):
-    checks = getattr(ctx.runner, "session_checks", None)
-    return getattr(checks, "directory", Path(ctx.runner.out).parent)
+    return routes.fixture_directory(ctx)
 
 
 def journal(ctx):

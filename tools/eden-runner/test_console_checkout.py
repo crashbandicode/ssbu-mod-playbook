@@ -34,6 +34,20 @@ class SwitchPhaseTests(unittest.TestCase):
         (inputs / "geometry.py").write_text("fixture")
         self.config = {"rig": {}, "packets": [self.spec]}
 
+    def test_switch_fixture_directory_belongs_to_the_admitted_boot(self):
+        from types import SimpleNamespace
+        import routes
+        out = self.run / "packets/one/out"
+        rig = self.run / "rig/boot-2"
+        ctx = SimpleNamespace(instance={"socket": "switch://admitted"}, runner=SimpleNamespace(out=out))
+        with self.assertRaisesRegex(RuntimeError, "checkout"):
+            routes.fixture_directory(ctx)
+        ctx.runner.session_checks = SimpleNamespace(directory=rig)
+        self.assertEqual(routes.fixture_directory(ctx), rig)
+        ctx.instance = {"socket": "/local/eden.sock"}
+        ctx.runner.session_checks = None
+        self.assertEqual(routes.fixture_directory(ctx), out.parent)
+
     def test_new_preserves_the_packet_and_its_relative_hooks(self):
         console_session.stage_rows(self.config, self.run)
         self.assertEqual(Path(self.spec["manifest"]), self.run / "rows/rows.json")

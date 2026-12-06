@@ -14,7 +14,7 @@ def digest(raw):
 
 
 def session(ctx):
-    return json.loads((Path(ctx.runner.out).parent / "parity-session.json").read_bytes())
+    return json.loads((routes.fixture_directory(ctx) / "parity-session.json").read_bytes())
 
 
 def file_bytes(ctx, name, *, missing_ok=False):
@@ -55,7 +55,7 @@ def file_bytes(ctx, name, *, missing_ok=False):
 
 
 def ledger_path(ctx):
-    return Path(ctx.runner.out).parent / "parity-course-cleanup.json"
+    return routes.fixture_directory(ctx) / "parity-course-cleanup.json"
 
 
 def ledger(ctx):

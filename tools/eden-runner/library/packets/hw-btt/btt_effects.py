@@ -31,7 +31,7 @@ def checked_inventory(original, live, claimed):
 
 def private_inventory(ctx):
     """Pin the exact preflight input inventory before the first native input."""
-    base = Path(ctx.runner.out).parent / "parity-session.json"
+    base = routes.fixture_directory(ctx) / "parity-session.json"
     if routes.on_switch(ctx):
         document = json.loads(base.read_bytes())
         if not all(isinstance(document.get(field), dict) for field in ("layout_inventory", "save_inventory")):
