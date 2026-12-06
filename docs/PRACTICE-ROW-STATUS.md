@@ -31,10 +31,10 @@ The #74 result comes from the confirming flight of the revised procedure. Its ea
 
 | Ledger feature | Row | Eden | Switch | Wall time | What to check |
 | --- | --- | --- | --- | ---: | --- |
-| 44 | `recording-combo-connections` | Awaiting v0.5.3 flight | Not yet run | — | Focus the Kirby link. Read its release, diagonal Attack, final release and separate drift. |
-| 46 | `recording-other-fighter` | Awaiting v0.5.3 flight | Not yet run | — | Keep Luigi at the mismatch prompt. Read the named Mario link and the grade earned by Luigi. |
-| 49 | `recording-drill-footer` | Awaiting v0.5.3 flight | Not yet run | — | Move from action help to the Mario file and then the Kirby file. Read Recorded on Kirby and the complete focused link description. |
-| 70 | `recording-edit-placement` | Awaiting v0.5.3 flight | Not yet run | — | Replay a stationary recording at its original and edited starting positions. Undo and verify both the original save bytes and the replay position. |
+| 44 | `recording-combo-connections` | Visual PASS | Not yet run | 16.83 s | The Kirby link showed release, ↑→ A and release. Its ↑→ drift appeared separately. |
+| 46 | `recording-other-fighter` | Stopped during contact setup | Not yet run | 76.63 s | Luigi and Link reached the same platform, 9.0416 units apart. The Mario/Ryu setup requires 8.19296 units. The row stopped before the drill prompt or attack. |
+| 49 | `recording-drill-footer` | Visual PASS | Not yet run | 15.56 s | The footer changed from the Mario jab link to “Recorded on Kirby” and the complete Kirby jab-to-side-tilt link. |
+| 70 | `recording-edit-placement` | Not repaired after two rounds | Not yet run | 43.07 s / 55.18 s | The first run stopped on a closed-menu role read. On the repaired row, one left step moved P1 from (−40, 24.129) to (−41, 24.119). The grounded Y change stopped the row before writing the Save. |
 
 ## Eggs-ercise and Juggler
 
