@@ -540,6 +540,33 @@ class NativeGateTests(unittest.TestCase):
                 predicates.wind_whiffs([start, tilt, settle], bad)
 
 
+    def test_followup_restores_partial_speed_selection_only_after_identifying_x1(self):
+        from contextlib import nullcontext
+        import rows_cpu
+
+        start = sample(10)
+        for identified in (False, True):
+            def fail_speed(ctx, direction, expected, *, on_open=None):
+                if identified and on_open:
+                    on_open()
+                raise RuntimeError("speed popup readback lost")
+
+            with (self.subTest(identified=identified),
+                  patch.object(rows_cpu, "taking", return_value=nullcontext(({}, MagicMock()))),
+                  patch.object(rows_cpu, "restoring", return_value=nullcontext(MagicMock())),
+                  patch.object(rows_cpu.routes, "native_state", return_value={"speed": {"ratio": 1}}),
+                  patch.object(rows_cpu, "jab_trial", return_value=[start]),
+                  patch.object(rows_cpu.p, "jab_air_observations", return_value={"jump_frame": None}),
+                  patch.object(rows_cpu, "reset"), patch.object(rows_cpu, "approach", return_value=start),
+                  patch.object(rows_cpu, "speed", side_effect=fail_speed),
+                  patch("native.normal_speed") as restore):
+                with self.assertRaisesRegex(RuntimeError, "speed popup readback lost"):
+                    rows_cpu.followup(None)
+                if identified:
+                    restore.assert_called_once_with(None, restore=True)
+                else:
+                    restore.assert_not_called()
+
     def test_ordinary_followup_record_keeps_the_unobserved_jump_explicit(self):
         parts = [sample(10), sample(21, 39, 71, damage=1.764),
                  sample(29, 39, 54, y=23, airborne=True, damage=1.764)]
@@ -1058,7 +1085,9 @@ class PhysicalAdapterTests(unittest.TestCase):
         import native
         with TemporaryDirectory() as directory:
             run = Path(directory)
-            ctx = SimpleNamespace(instance={"hardware": True, "socket": "switch://owned", "bridge_log": str(run / "bridge.log")})
+            runner = SimpleNamespace(out=run / "exports" / "out", session_checks=SimpleNamespace(directory=run))
+            ctx = SimpleNamespace(runner=runner, instance={"hardware": True, "socket": "switch://owned",
+                                                           "bridge_log": str(run / "transport" / "bridge.log")})
             (run / "journal.json").write_text(json.dumps({"physical_identity": {"boot": "current"}}))
             path = run / "control-mapping.json"
             receipt = {"boot": "current", "bindings": {"attack": "x"}, "buttons": {"x": {"action": "attack"}}}

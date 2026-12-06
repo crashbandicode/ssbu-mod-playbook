@@ -6,6 +6,7 @@ import re
 import time
 
 import physical_bridge
+from console_fixtures import session_root
 import routes
 
 
@@ -55,7 +56,7 @@ def file_bytes(ctx, name, *, missing_ok=False):
 
 
 def ledger_path(ctx):
-    return Path(ctx.runner.out).parent / "parity-course-cleanup.json"
+    return session_root(ctx.runner) / "parity-course-cleanup.json"
 
 
 def ledger(ctx):

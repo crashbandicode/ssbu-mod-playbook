@@ -5,16 +5,12 @@ import json
 import time
 from pathlib import Path
 
+from console_fixtures import session_root
 from hw_recordings import file_bytes
 
 
-def directory(ctx):
-    checks = getattr(ctx.runner, "session_checks", None)
-    return getattr(checks, "directory", Path(ctx.runner.out).parent)
-
-
 def journal(ctx):
-    return directory(ctx) / "recording-footprint.json"
+    return session_root(ctx.runner) / "recording-footprint.json"
 
 
 def load(ctx):
@@ -30,12 +26,12 @@ def write(ctx, data):
 
 
 def shared_owners(ctx):
-    p = directory(ctx) / "parity-owned-files.json"
+    p = session_root(ctx.runner) / "parity-owned-files.json"
     return json.loads(p.read_bytes()) if p.exists() else {}
 
 
 def mark_shared(ctx, paths):
-    p = directory(ctx) / "parity-owned-files.json"
+    p = session_root(ctx.runner) / "parity-owned-files.json"
     entries = shared_owners(ctx)
     entries.update(paths)
     pending = p.with_suffix(".tmp")
@@ -55,7 +51,7 @@ def removed(ctx, row, path, digest):
     if owners.pop(path) != digest:
         raise RuntimeError(f"Removal differs from the shared owner: {path}")
     from physical_bridge import atomic_json
-    atomic_json(directory(ctx) / "parity-owned-files.json", owners)
+    atomic_json(session_root(ctx.runner) / "parity-owned-files.json", owners)
 
 
 def asset_sizes(files):
@@ -85,8 +81,19 @@ def reserve(ctx, label, paths, originals):
     write(ctx, batch)
 
 
-def readback(ctx, paths):
+def readback(ctx, paths, *, expected=None, validate=None):
     batch = load(ctx)
+    paths = tuple(paths)
+    if expected is not None and expected.keys() != set(paths):
+        raise ValueError("Expected bytes must cover every recording output")
+    defer_claim = expected is not None or validate is not None
+
+    def claim(path, raw):
+        batch["files"][path].update(state="created", bytes=len(raw), preclose_sha=hashlib.sha256(raw).hexdigest())
+        if path != "recording-index.json":
+            mark_shared(ctx, {path: batch["files"][path]["preclose_sha"]})
+        write(ctx, batch)
+
     data = {}
     for path in paths:
         if path not in batch["files"]:
@@ -99,10 +106,17 @@ def readback(ctx, paths):
         if raw is None:
             raise RuntimeError(f"Native action did not create reserved {path}")
         data[path] = raw
-        batch["files"][path].update(state="created", bytes=len(raw), preclose_sha=hashlib.sha256(raw).hexdigest())
-        if path != "recording-index.json":
-            mark_shared(ctx, {path: batch["files"][path]["preclose_sha"]})
-        write(ctx, batch)
+        if not defer_claim:
+            claim(path, raw)
+    if expected is not None:
+        for path, raw in data.items():
+            if raw != expected[path]:
+                raise RuntimeError(f"Recording output changed before custody readback: {path}")
+    if validate is not None:
+        validate(data)
+    if defer_claim:
+        for path, raw in data.items():
+            claim(path, raw)
     files = batch["files"]
     if any(v.get("bytes", 0) > 256 * 1024 for v in files.values()) or sum(asset_sizes(files).values()) > 2 * 1024**2:
         raise RuntimeError("Recording size exceeded the batch limit; output hashes retained for cleanup")
@@ -139,5 +153,5 @@ def index_receipt(ctx, label):
     return json.loads(raw)
 
 def originals(ctx):
-    session = directory(ctx) / "parity-session.json"
+    session = session_root(ctx.runner) / "parity-session.json"
     return json.loads(session.read_bytes())["file_inventory"]

@@ -2083,6 +2083,13 @@ def _effects(plan, errors):
                     or not all(isinstance(name, str) and name.strip() for name in names)
                     or len(set(names)) != len(names)):
                 errors.append(f"G5 row {row.get('id', '?')}: visual_captures needs a visual outcome and distinct capture names")
+        if 'visual_film_cues' in row:
+            names = row['visual_film_cues']
+            if (row.get('outcome') != 'visual' or has_judge or 'visual_captures' in row
+                    or not isinstance(names, list) or len(names) < 2
+                    or not all(isinstance(name, str) and re.fullmatch(r'[a-z0-9_-]+', name) for name in names)
+                    or len(set(names)) != len(names)):
+                errors.append(f"G5 row {row.get('id', '?')}: visual_film_cues needs a manual visual outcome and at least two distinct cue names")
         if 'role' not in row and ('start' not in row or 'end' not in row):
             continue
         if row_role(row) != 'test':

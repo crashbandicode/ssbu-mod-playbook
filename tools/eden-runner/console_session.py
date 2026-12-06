@@ -498,8 +498,9 @@ class Console:
         boots = [path for path in first.glob("boot-*")
                  if re.fullmatch(r"boot-[1-9][0-9]*", path.name) and path.is_dir() and path.resolve() == path]
         declared = console_rows.terminal_footprint(self.baseline, first, *boots)
+        claims = console_rows.terminal_save_claims(first, *boots)
         with self.sd() as ftp:
-            fixtures.restore(ftp, self.baseline, declared)
+            fixtures.restore(ftp, self.baseline, declared, claimed_saves=claims)
 
     def recover(self):
         if self.done("released"):
