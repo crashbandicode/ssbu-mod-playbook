@@ -132,6 +132,30 @@
       "row": "recording-popup-page-save",
       "coverage": "Bind different Save destinations from the popup and Recording page, inspect each green bound row, and Load both pairs.",
       "review": "recording-popup-page-save-take.json identifies the three movie cues: popup before binding, popup green bound Save, Recording page green bound Save. Match each displayed name and green mark to the corresponding persisted ID and actual landing in recording-popup-page-save-proof.json."
+    },
+    {
+      "procedure": "TR-70",
+      "row": "recording-edit-placement",
+      "coverage": "A macro can play from its edited starting position and from its restored original position.",
+      "review": "Compare both actors on three plays, before the edit, five units to the right, and after undoing the edit."
+    },
+    {
+      "procedure": "TR-46",
+      "row": "recording-other-fighter",
+      "coverage": "A fighter can drill a combo recorded on another fighter.",
+      "review": "Keep the combo on a different fighter, perform its attack, and read its grade."
+    },
+    {
+      "procedure": "TR-44",
+      "row": "recording-combo-connections",
+      "coverage": "Connections identifies the direction of an attack and the direction of drift.",
+      "review": "Check the upward-right attack arrow and its separate drift in the original film."
+    },
+    {
+      "procedure": "TR-49",
+      "row": "recording-drill-footer",
+      "coverage": "The drill footer identifies the recorded fighter and shows the entire focused link.",
+      "review": "Compare both focused files and read the complete events and drift for the Kirby link."
     }
   ]
 }
