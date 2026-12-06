@@ -62,9 +62,9 @@ def _option_on_film(ctx, proof, mark, page, row, wanted):
     routes.tr_goto(ctx, page=page, path=[row])
     here = menu(ctx)
     label = "On" if wanted == ON else "Off"
-    require(here.values.get("row_id") == row
-            and here.values.get("list.value", "").strip(" <>") == label,
-            f"{row} did not visibly read {label}")
+    require(routes._fields_match(here, {"open": "1", "page": page, "row_id": row,
+                                       "list.value": f"[{label.upper()}]"}),
+            f"{row} did not visibly read {label}: {here.values}")
     proof[row] = here.values
     mark(f"{here.values.get('row', row)}: {label}")
     time.sleep(.65)
@@ -267,9 +267,15 @@ def stage_rotation(ctx):
         proof["fixture"] = fixture
         with _return_to_battlefield(ctx, proof, "training_stage_rotation", before, FIGHTERS_PAGE):
             routes.tr_goto(ctx, page=FIGHTERS_PAGE, path=["lobby_stages"])
-            grid = routes._tr_input(routes.BridgePickerIO(ctx), menu(ctx), "tap-a1", time.monotonic() + 7)
-            require(grid.values.get("editor") == "StageGrid" and grid.values.get("editor.sel") == "0",
-                    "native Lobby Stages grid failed to open")
+            row = menu(ctx)
+            require(routes._fields_match(row, {"open": "1", "page": FIGHTERS_PAGE, "row_id": "lobby_stages"}),
+                    "Lobby Stages row lost menu focus")
+            depth = routes._tr_depth(row) + 1
+            grid = routes._tr_input(routes.BridgePickerIO(ctx), row, "tap-a1", time.monotonic() + 7,
+                                    source=("editor.sel",))
+            require(routes._fields_match(grid, {"open": "1", "page": FIGHTERS_PAGE, "depth": str(depth),
+                                                "row_id": "", "editor": "", "editor.sel": "0"}),
+                    f"native Lobby Stages grid failed to open at cell 0: {grid.values}")
             proof["stage_grid"] = grid.values
             mark("Lobby Stages: Big Battlefield 1, Battlefield 2")
             time.sleep(.9)

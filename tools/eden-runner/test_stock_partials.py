@@ -1,9 +1,11 @@
 """Focused controls for the native Kirby Copy and stock CSS predicates."""
+from contextlib import nullcontext
 from hashlib import sha256
 import importlib.util
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -94,6 +96,70 @@ class StockPartialsTests(unittest.TestCase):
         for input_values, expected in checks:
             with self.subTest(input_values=input_values), self.assertRaisesRegex((RuntimeError, ValueError), expected):
                 self.css_window(iter([(.1, owner(rev=2)), (1.2, owner(rev=3, **input_values))]))
+
+
+    def test_native_toggle_requires_exact_focused_bracketed_value(self):
+        ctx, mark = MagicMock(), MagicMock()
+        expected = {"open": "1", "page": stock.DISPLAY, "row_id": "taunts", "row": "Taunts"}
+        with (patch.object(stock.routes, "tr_goto"), patch.object(stock.routes, "tr_close") as close,
+              patch.object(stock.time, "sleep"), patch.object(stock, "await_setting") as readback,
+              patch.object(stock, "menu") as menu):
+            for setting, value in ((stock.OFF, "[OFF]"), (stock.ON, "[ON]")):
+                with self.subTest(value=value):
+                    proof = {}
+                    menu.return_value = SimpleNamespace(values=dict(expected, **{"list.value": value}))
+                    readback.return_value = setting
+                    stock._option_on_film(ctx, proof, mark, stock.DISPLAY, "taunts", setting)
+                    self.assertEqual(proof["taunts"], menu.return_value.values)
+                    close.assert_called_with(ctx)
+                    readback.assert_called_with(ctx, "taunts", setting)
+            for invalid in ({"list.value": "Off"}, {"list.value": "[off]"}, {"list.value": "[ON]"},
+                            {"page": stock.FIGHTERS_PAGE}, {"row_id": "defense"}, {"open": "0"}):
+                with self.subTest(invalid=invalid):
+                    close.reset_mock()
+                    mark.reset_mock()
+                    menu.return_value = SimpleNamespace(values=expected | {"list.value": "[OFF]"} | invalid)
+                    with self.assertRaisesRegex(ValueError, "taunts did not visibly read Off"):
+                        stock._option_on_film(ctx, {}, mark, stock.DISPLAY, "taunts", stock.OFF)
+                    close.assert_not_called()
+                    mark.assert_not_called()
+
+    def test_lobby_stages_requires_acknowledged_model_grid_on_its_page(self):
+        ctx, mark = MagicMock(), MagicMock(side_effect=RuntimeError("grid witness recorded"))
+        top_fields = {"open": "1", "page": stock.FIGHTERS_PAGE, "depth": "0",
+                      "row_id": "lobby_stages", "editor": "", "editor.sel": "-1"}
+        top = SimpleNamespace(values=top_fields)
+        observed = top_fields | {"depth": "1", "row_id": "", "editor.sel": "0"}
+        proof = {}
+        with (patch.object(stock, "_check_stage_fixture"), patch.object(stock, "roles"),
+              patch.object(stock, "settings", return_value={"training_stage_rotation": stock.OFF}),
+              patch.object(stock, "taking", side_effect=lambda *args: nullcontext((proof, mark))),
+              patch.object(stock, "_return_to_battlefield", side_effect=lambda *args: nullcontext()),
+              patch.object(stock, "menu", return_value=top) as menu, patch.object(stock.routes, "tr_goto"),
+              patch.object(stock.routes, "BridgePickerIO") as bridge_io,
+              patch.object(stock.routes, "_tr_input") as menu_input):
+            menu_input.return_value = SimpleNamespace(values=observed)
+            with self.assertRaisesRegex(RuntimeError, "grid witness recorded"):
+                stock.stage_rotation(ctx)
+            self.assertEqual(proof["stage_grid"], observed)
+            args, kwargs = menu_input.call_args
+            self.assertEqual(args[:3], (bridge_io.return_value, top, "tap-a1"))
+            self.assertEqual(kwargs, {"source": ("editor.sel",)})
+
+            for invalid in ({"depth": "0"}, {"depth": "2"}, {"editor.sel": "1"}, {"open": "0"},
+                            {"editor": "StageGrid"}, {"row_id": "lobby_stages"}, {"page": stock.DISPLAY}):
+                with self.subTest(invalid=invalid):
+                    mark.reset_mock()
+                    menu_input.return_value = SimpleNamespace(values=observed | invalid)
+                    with self.assertRaisesRegex(ValueError, "native Lobby Stages grid failed to open"):
+                        stock.stage_rotation(ctx)
+                    mark.assert_not_called()
+
+            menu.return_value = SimpleNamespace(values=top_fields | {"row_id": "change_stage"})
+            menu_input.reset_mock()
+            with self.assertRaisesRegex(ValueError, "Lobby Stages row lost menu focus"):
+                stock.stage_rotation(ctx)
+            menu_input.assert_not_called()
 
     def test_first_taunt_frame_in_control_cannot_be_hidden_by_later_idle(self):
         ctx = MagicMock()

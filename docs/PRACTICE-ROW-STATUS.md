@@ -49,6 +49,23 @@ The SHA-256 of the exact materialized `rows.json` was `93a1e247171b9b4a38c2ef5d4
 | `cpu-falling-aerial` | `0b285ed319400af51a5e17d0a40fce99fde3573d873e8434c338197e06e72101` | `48676c2f4253e6ddbaf6a2199d5e26b833d12addcc9e4770b4fea2beb0cd3539` |
 | `cpu-in-drift` | `92143de7d102ffbb365fea16a92bcc69b697c0fa4b232a10696042770357520b` | `b889f928a387b4333afd40729fa8bdfb49ca5d67631feeb2fd6d706529b09812` |
 
+### Stock Training effects on v0.5.3
+
+Published TrainingRooms v0.5.3 (`a0ce2f68`), published Windows Eden (`c651c88f`), Bridge (`45d142da`) and Tile Cursor v0.2.2 (`fdea3384`) ran with all 21 plugins and 599 assets. The flight used playbook `bd78f6da1d02464e690b05281c5af9ce9caaf631` and materialized `rows.json` SHA-256 `25864a3b607fe01103f86af39b67b99395b78226da5697edafab2ddd696f8fab`.
+
+| Feature and row | Eden | Switch | Observation |
+| --- | --- | --- | --- |
+| 108 · `display-taunts-kirby-copy` | Not repaired | Not yet run | The first attempt refused the saved 90-entry native hat order. After correcting that check, the second attempt entered with Kirby and Falco and the focused Taunts row reported `[OFF]`. Its observer stopped before the Copy chord or either Up input. The original Taunts setting and Battlefield Pikachu/Link were restored. |
+| 95 · `stock-training-stage-rotation` | Not repaired | Not yet run | The independent row opened Lobby Stages. The acknowledged native reply stayed on Fighters & Stages, went one level deeper and selected cell 0. Its observer stopped before enabling rotation or choosing Small Battlefield. The Small and Big Battlefield entries remain unverified. |
+
+Both observers now check the native replies above and pass focused regressions. The corrected checks await a live run. Guarded Down verified the original settings bytes. The original films and terminal receipts document the setup and refusals.
+
+| Row | Original MP4 SHA-256 | Terminal row receipt SHA-256 |
+| --- | --- | --- |
+| `display-taunts-kirby-copy` | `c5ca3e7d30d286562bbf146956be7cb58b59cb718ac74859b9a1e231df3c941f` | `fd0191c2027833b4578428c2189358dc857219f18bb112220dd57be7813732c6` |
+| `stock-training-stage-rotation` | `9b2640a0b2a7f09d3e3eb92351aef6c0beb4181fda6b97eac5706c165dfcf95e` | `e4d175407aab5d2392947fcbd157221fc811096bf590fb610cbb0ae8633395a2` |
+
+
 ### Training speed and stopwatch
 
 The speed packet ran on the v0.5.3 release file (`a0ce2f68`). [Training speed packet](../tools/eden-runner/library/packets/hw-training-speed/README.md)

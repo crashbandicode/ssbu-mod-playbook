@@ -51,6 +51,16 @@ The four timing and tether rows below ran on Eden with the v0.5.3 release file (
 | 97 · `dodge-staling-reset` | Not repaired after two rounds | Not yet run | First 155.62 s, 50.16 FPS. Repair 147.28 s, 57.83 FPS. Confirmation 150.58 s, 49.98 FPS. Zero encoder drops. | Every Off sample showed Spot Dodge (73 in the repair, 72 in confirmation). No transition was available to time. The On comparison and return to the native reset positions remain unverified. The final Off cue reported 42.98 guest FPS. |
 | 103 · `samus-tether-lifetime` | Not repaired after two rounds | Not yet run | First 195.24 s, 59.45 FPS. Repair 188.55 s, 59.78 FPS. Confirmation 145.66 s, 53.27 FPS. Zero encoder drops. | The earlier film showed the displayed tether disappearing between two captured images. In confirmation the row could not verify the mash trigger setting after closing the menu. It recorded no grab or pull, so removal on the first advanced game pose is unverified. No game-speed cue preceded the setup failure. |
 
+### Stock Training effects
+
+The v0.5.3 Eden flight used packet `bd78f6da` and the [optional stock Training rows](../tools/eden-runner/library/packets/hw-cpu-vis/README.md#stock-training-partials).
+
+| Feature and row | Eden | Switch | Observation |
+| --- | --- | --- | --- |
+| 108 · `display-taunts-kirby-copy` | Not repaired | Not yet run | Kirby and Falco reached Training. The native Taunts row read `[OFF]` and the observer stopped. Copy acquisition, discard with Up, and the subsequent bare-Kirby Up control remain unverified. |
+| 95 · `stock-training-stage-rotation` | Not repaired | Not yet run | The Lobby Stages grid opened at cell 0 and the observer stopped. The Small Battlefield selection and the same-fighter return into Big Battlefield remain unverified. |
+
+
 ### Training speed and stopwatch
 
 The speed packet ran on the v0.5.3 release file (`a0ce2f68`). [Training speed packet](../tools/eden-runner/library/packets/hw-training-speed/README.md)
