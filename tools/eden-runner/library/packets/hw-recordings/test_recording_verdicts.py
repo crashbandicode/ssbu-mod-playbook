@@ -13,6 +13,7 @@ import runner
 import hw_recordings as hw
 import record_cpu as cpu
 import record_playback as playback
+import record_file
 import record_chain
 
 
@@ -109,7 +110,8 @@ class RecordingVerdicts(unittest.TestCase):
 
     def test_joint_requires_both_native_jabs_and_positive_damage(self):
         self.film(cpu)
-        for module, name in ((record_chain, "active"), (record_chain, "toggle"), (cpu.batch, "index_receipt"),
+        for module, name in ((record_chain, "active"), (record_chain, "toggle"), (record_file, "restore_active"),
+                             (cpu.batch, "index_receipt"),
                              (cpu, "loop"), (cpu, "option"), (cpu, "flags"), (cpu, "checkboxes"),
                              (cpu, "menu"), (cpu, "displaced")):
             self.replace(module, name, return_value={})

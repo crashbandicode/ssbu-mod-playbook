@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import predicates as p
 from native import (DISPLAY, P1_CPU, action_button, action_positions, approach, await_setting, held, menu, observe, play, reset, restoring,
-                    roles, save, select_train, set_option, settings, speed, state, taking, tap, tap_action, tap_menu)
+                    roles, save, select_train, set_option, settings, speed, speed_popup, state, taking, tap, tap_action, tap_menu)
 from rows_cpu import jab_from, jab_trial, quiet_options
 import routes
 
@@ -625,4 +625,80 @@ def strip_action_chips(ctx):
             mark("Green attack chip with an up-right direction")
         finally:
             proof["reset"] = reset(ctx, read)
+    return proof
+
+def held_direction_freeze(ctx):
+    """A single Down mark survives more callbacks than fit on a scrolling strip."""
+    with taking(ctx, "strip-held-direction", 100) as (proof, mark), restoring(ctx, proof) as adjust:
+        adjust("input_display_strip", (1,), "list", DISPLAY, INPUT_DISPLAY)
+        routes.tr_close(ctx)
+        state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no"})
+        tap_action(ctx, "attack", 88)
+        # Wait for the jab to end before counting quiet frames. A partial downward tilt
+        # registers in the stick lane without sending the fighter through a platform.
+        idle(ctx, partial(roles, ctx))
+        hold_ms = 10_000
+        until = time.monotonic() + hold_ms / 1000
+        with aimed(ctx, 0, -.45, lease=hold_ms):
+            mark("Down begins after the attack")
+            # strip.aims describes move directions. The held stick lane itself is visible on film.
+            base = routes.fenced_positions(ctx)
+            start = base["frame"]
+            for offset, label in ((35, "Down after the idle freeze"), (100, "Same columns while Down stays held")):
+                frame = start
+                while frame - start < offset and time.monotonic() < until:
+                    ctx.check_stop()
+                    sample = routes.fenced_positions(ctx)
+                    frame = sample["frame"]
+                p.require(frame - start >= offset and time.monotonic() < until,
+                          "insufficient fighter frames within the stick lease")
+                mark(label)
+                proof["samples"][str(offset)] = sample
+            with aimed(ctx, 1, 0, lease=2500):
+                mark("Right replaces Down; the newest stick column changes")
+                time.sleep(.35)
+                proof["samples"]["right"] = routes.fenced_positions(ctx)
+    return proof
+
+
+def deluxe_strip_speed(ctx):
+    """L+R with each D-pad direction leaves the two TrainingRooms shortcuts alone."""
+    with taking(ctx, "deluxe-strip-speed", 90) as (proof, mark), restoring(ctx, proof) as adjust:
+        screen = state(ctx, "ssbu.ui", {"input.owner": "native", "dialog": "none"})
+        if screen["screen"] == "pause":
+            state(ctx, "ssbu.ui", {"screen.context": "training", "pause.panel": "base"})
+            tap(ctx, "b")
+        state(ctx, "ssbu.ui", {"screen": "training", "pause.open": "no", "input.owner": "native"})
+        baseline = settings(ctx)
+        for chord, direction in (("game_speed", 8), ("input_display_toggle", 9)):
+            p.require(baseline[chord] == [int(i in (5, direction)) for i in range(16)],
+                      f"unexpected {chord} binding")
+        adjust("input_display_strip", (1,), "list", DISPLAY, INPUT_DISPLAY)
+        strip = settings(ctx)["input_display_strip"]
+        routes.tr_close(ctx)
+        with held(ctx, "r", "up"):
+            speed_popup(ctx, "x1")
+        speed_popup(ctx, None)
+        for direction in ("up", "down"):
+            with held(ctx, "l", "r", direction, until=5000):
+                mark(f"Deluxe L + R + {direction}")
+                end = time.monotonic() + 1.55
+                samples = []
+                while time.monotonic() < end:
+                    # A new bridge reply can carry the same menu revision for the entire hold.
+                    menu = state(ctx, "tr.menu", {"scene": "training", "open": "0"})
+                    p.require(menu["notice.header"] != "Game speed", "Deluxe chord opened Game speed")
+                    samples.append(menu["notice.header"])
+                proof["samples"][direction] = samples
+            p.require(settings(ctx)["input_display_strip"] == strip,
+                      f"L + R + {direction} changed Input display")
+            # The same chord closes the Deluxe view it opened.
+            with held(ctx, "l", "r", direction):
+                time.sleep(.15)
+        with held(ctx, "r", "up"):
+            proof["unchanged_speed"] = speed_popup(ctx, "x1")["values"]
+        speed_popup(ctx, None)
+        p.require(settings(ctx)["input_display_strip"] == strip,
+                  "restoring the Deluxe views changed Input display")
+        mark("TrainingRooms still reports the original speed and strip setting")
     return proof

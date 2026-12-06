@@ -6,8 +6,8 @@
   "target": {
     "plugin": {
       "tree": "",
-      "commit": "ceea2a5432b5149a0671c0ad7818e8c949f73f55",
-      "nro_sha256": "6ec21e7ecfe22ffcedef3c0bb9a78050063c7469964ec916cc6e9816096abad6"
+      "commit": "8023a6f1f58307f1dc595488560a4ba499e93e22",
+      "nro_sha256": "cc5728de0a3d0728fe170f7a29f58aa7184c3a5ea518146a7669e961c431660d"
     },
     "bridge_sha256": "82a50521abd3d5178158d5c162234c13c23350b0938c7f44cf083cabbbfcc00b",
     "settings": "bindings.json",
@@ -1151,6 +1151,90 @@
         }
       ],
       "outcome": "visual"
+    },
+    {
+      "id": "strip-held-direction",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [
+        "ssbu.ui:screen",
+        "ssbu.ui:pause.open",
+        "tr.menu:open",
+        "tr.menu:row_id"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:held_direction_freeze",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "cpu-level-entry",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "outcome": "visual",
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body",
+        "ssbu.ui:screen"
+      ],
+      "steps": [
+        {
+          "run": "rows_cpu.py:level_entry_notice",
+          "check": true,
+          "effect": true
+        }
+      ],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
+    },
+    {
+      "id": "deluxe-strip-speed",
+      "on": "offline",
+      "role": "test",
+      "start": "battlefield-training",
+      "end": "battlefield-training",
+      "on_failure": "stop",
+      "budget_min": 6,
+      "reads": [
+        "tr.menu:open",
+        "tr.menu:notice.header",
+        "tr.menu:notice.body"
+      ],
+      "steps": [
+        {
+          "run": "rows_display.py:deluxe_strip_speed",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        }
+      ]
     }
   ]
 }

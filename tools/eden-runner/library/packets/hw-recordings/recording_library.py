@@ -8,6 +8,21 @@ import routes
 from hw_recordings import menu, save
 
 
+def require_unique_name(library, identifier):
+    name = library[identifier]["name"]
+    if sum(file["name"] == name for file in library.values()) != 1:
+        raise RuntimeError(f"Ambiguous recording name {name!r} for {identifier}")
+
+
+def page_order(names, hot, chains=()):
+    """v0.5.2 builds a catalog in rr_runtime, then recording_menu::ordered sorts its cold tail."""
+    catalog = sorted(names, key=lambda key: (key in chains, names[key].lower(), key))
+    recent = list(dict.fromkeys(key for key in hot if key in names))
+    # The visible menu compares the original (case-sensitive) names. Its stable sort
+    # retains catalog order on equal names, including ordinary macros before chains.
+    return recent + sorted((key for key in catalog if key not in recent), key=names.__getitem__)
+
+
 def section(ctx, group, column):
     routes.tr_open(ctx, page="recording")
     target = f"recording/page/{group}/"

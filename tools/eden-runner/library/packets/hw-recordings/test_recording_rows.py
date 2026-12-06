@@ -30,6 +30,57 @@ class RecordingRows(unittest.TestCase):
         self.ctx = SimpleNamespace(row_dir=self.row, runner=SimpleNamespace(out=self.row.parent))
         (self.root/"parity-session.json").write_text(json.dumps({"file_inventory":{}}))
 
+    def test_split_packet_reserves_in_the_claimed_boot_before_any_bridge_witness(self):
+        from console_rows import RowChecks, terminal_footprint
+        from console_fixtures import checkout, restore
+        from eden_checkout import ProfileFiles
+        rig = self.root / "rig"
+        rig.mkdir()
+        packet = self.root / "packets/recordings"
+        self.ctx.runner.out = packet / "out"
+        sd = self.root / "card"
+        sd.mkdir()
+        (sd / "settings.json").write_bytes(b"original")
+        disk = ProfileFiles(sd)
+        data = self.root / "data"
+        checkout(disk, data)
+        self.ctx.runner.session_checks = RowChecks(data, rig, None)
+        (rig / "parity-session.json").write_text('{"file_inventory":{}}')
+        paths = ["macros/macro-1.json", "macros/macro-1.pos", "saves/macro-1-start.json"]
+        with patch.object(batch, "file_bytes", return_value=None):
+            batch.reserve(self.ctx, "first-reminder", paths, batch.originals(self.ctx))
+        self.assertFalse((packet / "recording-footprint.json").exists())
+        # Interrupt after the first game write, before readback or the row's after() callback.
+        (sd / "saves").mkdir()
+        (sd / paths[-1]).write_bytes(b"partial")
+        (sd / "settings.json").write_bytes(b"changed")
+        declared = terminal_footprint(data, rig)
+        self.assertEqual(declared, set(paths))
+        restore(disk, data, declared)
+        self.assertEqual((data / "terminal-removed" / paths[-1]).read_bytes(), b"partial")
+        self.assertEqual((sd / "settings.json").read_bytes(), b"original")
+        self.assertFalse((sd / "saves").exists())
+
+    def test_removed_start_is_absent_from_live_owners_and_kept_in_terminal_scope(self):
+        from console_rows import RowChecks, terminal_footprint
+        path = "saves/macro-1-start.json"
+        digest = hashlib.sha256(b"start").hexdigest()
+        data = self.root / "data"
+        data.mkdir()
+        (data / "baseline.json").write_text('{"files":{}}')
+        (data / "owned.json").write_text(json.dumps({path: {"row": "first-reminder", "sha256": digest}}))
+        batch.write(self.ctx, {"files": {path: {"row": "first-reminder", "state": "created",
+                                              "preclose_sha": digest}}, "roles": {}})
+        batch.mark_shared(self.ctx, {path: digest})
+        batch.removed(self.ctx, "recording-missing-start", path, digest)
+        def absent(name, *, allow_absent):
+            self.assertEqual((name, allow_absent), (path, True))
+        checks = RowChecks(data, self.root, SimpleNamespace(file_digest=absent))
+        checks.after({"id": "recording-missing-start"}, {})
+        self.assertFalse(batch.shared_owners(self.ctx))
+        self.assertEqual(json.loads((data / "owned.json").read_bytes()), {})
+        self.assertEqual(terminal_footprint(data, self.root), {path})
+
     def test_popup_role_restore_succeeds_before_any_recording_index_exists(self):
         from console_rows import RowChecks
 
