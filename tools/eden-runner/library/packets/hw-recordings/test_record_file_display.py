@@ -40,11 +40,13 @@ class FileDisplay(unittest.TestCase):
               patch.object(display.routes, "tr_close"),
               patch.object(display, "section", return_value={"list.count":save_count}),
               patch.object(display, "focus_macro", return_value=contextlib.nullcontext({"list.count":macro_count})),
-              patch.object(display, "enter_macro", return_value={"list":"recording/file", "list.index":"3"}),
+              patch.object(display, "macros", return_value={identifier: json.loads(files[macro_path])}),
+              patch.object(display, "open_active_control") as identify,
               patch.object(display, "at", return_value={"list":"recording/file", "list.index":"0", "list.value":start}) as focus,
               patch.object(display, "take", return_value=contextlib.nullcontext(marks)),
               patch.object(display, "save", side_effect=lambda _, name, data: data)):
             data = display.file_display(ctx)
+            identify.assert_called_once_with(ctx, identifier, "player", {identifier: json.loads(files[macro_path])})
             focus.assert_called_once_with(ctx, "recording/file", 0)
         return data, marks.call_args_list
 

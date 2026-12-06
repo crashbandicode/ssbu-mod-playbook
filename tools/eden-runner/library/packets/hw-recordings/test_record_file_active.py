@@ -23,7 +23,7 @@ class ActiveFile(TestCase):
             actions.append((key, ms))
             assigned["player"] = "owned" if key == "right" else None
         def read_menu(ctx, **fields):
-            return {"open": "1", "list": "recording/file",
+            return {"open": "1", "list": "recording/file", "recording.page.role": "player", "list.index": "3",
                     "list.value": "On · Player 1" if assigned["player"] else "Off"}
         def focused(ctx, page, position):
             return {"list.value": "Start · On"} if position == 0 else read_menu(ctx)
@@ -32,7 +32,8 @@ class ActiveFile(TestCase):
             for name, fn in {
                 "training": lambda ctx: {"recording.page.role": ""},
                 "index": lambda ctx: {"active": dict(assigned)},
-                "file_bytes": lambda ctx, path: macro if path.startswith("macros/") else b'{"name": "Start"}',
+                "macros": lambda ctx: {"owned": {"name": "Owned", "start_save": "start"}},
+                "file_bytes": lambda ctx, path, **kwargs: macro if path.startswith("macros/") else b'{"name": "Start"}',
                 "take": lambda *a: nullcontext(lambda label: None),
                 "focus_macro": focus,
                 "enter_macro": lambda ctx: {"list.count": "10"},
@@ -58,8 +59,8 @@ class ActiveFile(TestCase):
     def test_focus_macro_preserves_the_actual_page_role_before_switching(self):
         ctx = Mock()
         with patch.object(row, "index", return_value={"hot": {"macro": ["owned"]}}), \
-             patch.object(row, "section", return_value={"recording.page.role": "cpu"}), \
-             patch.object(row, "menu"), patch.object(row, "at", return_value={"list.index": "1"}), \
+             patch.object(row, "section", return_value={"recording.page.role": "cpu", "list.count": "3"}), \
+             patch.object(row, "menu", return_value={"list.count": "3"}), patch.object(row, "at", return_value={"list.index": "1"}), \
              patch.object(row, "close_file") as close:
             with row.focus_macro(ctx, "owned", "player", {"owned": {"name": "One"}}) as selection:
                 self.assertEqual(selection["list.index"], "1")
@@ -70,8 +71,8 @@ class ActiveFile(TestCase):
     def test_failed_cursor_move_still_restores_observed_page_role(self):
         ctx = Mock()
         with patch.object(row, "index", return_value={"hot": {"macro": []}}), \
-             patch.object(row, "section", return_value={"recording.page.role": "cpu"}), \
-             patch.object(row, "menu"), patch.object(row, "at", side_effect=RuntimeError("miss")), \
+             patch.object(row, "section", return_value={"recording.page.role": "cpu", "list.count": "3"}), \
+             patch.object(row, "menu", return_value={"list.count": "3"}), patch.object(row, "at", side_effect=RuntimeError("miss")), \
              patch.object(row, "close_file") as close, self.assertRaisesRegex(RuntimeError, "miss"):
             with row.focus_macro(ctx, "owned", library={"owned": {"name": "One"}}):
                 self.fail("cursor did not reach the file")

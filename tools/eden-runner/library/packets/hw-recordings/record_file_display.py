@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recording_batch as batch
 import routes
 from hw_recordings import file_bytes, save, take, training
-from record_file import enter_macro, focus_macro
+from record_file import focus_macro, macros, open_active_control
 from recording_library import at, section
 
 
@@ -28,13 +28,14 @@ def file_display(ctx):
     paths = [PurePosixPath(path) for path in set(batch.originals(ctx)) | set(owners)]
     counts = {folder: sum(path.parent == PurePosixPath(folder) and path.suffix == ".json" for path in paths)
               for folder in ("saves", "macros")}
+    library = macros(ctx)
     with take(ctx, "recording-file-indicators", 90) as cue:
         try:
             saves = section(ctx, 8, 0)
             cue("saves-count", still=True)
-            with focus_macro(ctx, identifier, role="player") as files:
+            with focus_macro(ctx, identifier, "player", library) as files:
                 cue("macros-count-footer", still=True)
-                enter_macro(ctx)
+                open_active_control(ctx, identifier, "player", library)
                 first = at(ctx, "recording/file", 0)
                 cue("file-start-footer", still=True)
         finally:
