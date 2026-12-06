@@ -4,6 +4,8 @@
   ],
   "tr-smoke": [
     "course_io.py",
-    "editor_hooks.py"
+    "editor_hooks.py",
+    "native_settings.py",
+    "menu_steps.py"
   ]
 }

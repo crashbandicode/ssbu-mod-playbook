@@ -837,6 +837,42 @@
         }
       ],
       "outcome": "visual"
+    },
+    {
+      "id": "recording-v054-drill-smoke",
+      "on": "offline",
+      "role": "test",
+      "start": "drill-fighter-choices-restored",
+      "end": "stock-main",
+      "on_failure": "stop",
+      "budget_min": 8,
+      "reads": [],
+      "footprint": [
+        {
+          "path": "settings.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "recording-index.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/kirby-tilt-up-2.json",
+          "restore": "baseline"
+        },
+        {
+          "path": "combos/combo-1.json",
+          "restore": "baseline"
+        }
+      ],
+      "steps": [
+        {
+          "run": "v054_drill_smoke.py:smoke",
+          "check": true
+        }
+      ],
+      "outcome": "visual",
+      "variant_of": "recording-fighter-choices"
     }
   ],
   "setup": [
