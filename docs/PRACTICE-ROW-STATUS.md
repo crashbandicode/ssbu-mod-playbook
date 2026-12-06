@@ -89,7 +89,17 @@ Packet `hw-recordings` · 11 rows
 
 ## Solo room admission and return
 
+On v0.5.3, `solo-first-entry` reached Local Wireless fighter select. The bridge returned unknown for the input owner, dialog, local token and fighter. The recorder shows the stop before Mario was selected. The candidate bridge also withholds the input owner on this screen.
+
+Seven later rows require that selection: `solo-first-hitboxes`, `solo-combo-rename`, `solo-first-leave`, `solo-big-entry`, `solo-room-eggs`, `solo-big-course` and `solo-big-leave`. All eight Eden rows are blocked on the bridge. Their Switch verdicts are unchanged.
+
 For isolated checks, `solo-big-entry` is a variant, not in the default run (represented by `solo-first-entry`), and `solo-big-leave` is a variant, not in the default run (represented by `solo-first-leave`). Both run when a Big Battlefield course needs them. The change-stage chain also checks stage restoration.
+
+## Paired Local Wireless
+
+The Eden status for all six rows is **needs a person at the fighter select (Join rule)**. The released and candidate bridges intentionally leave input ownership and dialog state unknown on Local Wireless stage and fighter select. The candidate adds the native names needed for Join. The earlier candidate attempt stopped before selecting the host fighter, and the new paired flight was deferred to an attended session.
+
+`ldn-peer-host` needs the fighter selection before the host can reach Waiting. `ldn-rooms-list` and `ldn-native-join` require that host. `ldn-joined-course`, `ldn-guest-eggs` and `ldn-already-joined` require a verified native Join.
 
 ## Roster, forms and cycles
 
