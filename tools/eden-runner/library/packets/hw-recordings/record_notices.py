@@ -12,7 +12,7 @@ from hw_recordings import file_bytes, index, menu, pair, save, take, training
 from record_playback import displaced, loop, same_f32
 from record_take import output_ids, set_popup_role
 from recording_inputs import contact_setup, focus_option, option
-from recording_library import at, section
+from recording_library import at, page_order, section
 
 # TrainingRooms 2bbc02fa, model/rr_runtime.rs and runtime/features/recording_host.rs.
 REMINDER = ("Record, Play on Player 1, Play on CPU, and the recording pop-up "
@@ -133,8 +133,7 @@ def first_reminder(ctx):
 
 
 def save_order(files, hot):
-    first = list(dict.fromkeys(key for key in hot if key in files))
-    return first + sorted((key for key in files if key not in first), key=lambda key: (files[key], key))
+    return page_order(files, hot)
 
 
 def save_names(ctx, *, removed=None):
@@ -158,12 +157,16 @@ def open_save(ctx, names, identifier):
     return menu(ctx, **{"list": "recording/file", "list.count": "5", "list.index": "0"})
 
 
-def bind_open_save(ctx, identifier):
+def bind_open_id(ctx):
     # On this release the open file exposes its binding, but no filename.
     # Right is idempotent and leaves this same file open. Its persisted ID identifies the target.
     ctx.press("right", 88)
     menu(ctx, **{"list": "recording/file", "list.index": "0", "list.value": "On"})
-    if index(ctx).get("bound_save") != identifier:
+    return index(ctx).get("bound_save")
+
+
+def bind_open_save(ctx, identifier):
+    if bind_open_id(ctx) != identifier:
         raise RuntimeError("The open file does not bind the intended save: " + identifier)
 
 
@@ -172,15 +175,33 @@ def restore_binding(ctx, names, original):
     if current == original:
         return
     routes.tr_close(ctx)
-    open_save(ctx, names, original or current)
-    if original:
-        bind_open_save(ctx, original)
-    else:
-        ctx.press("left", 88)
-        menu(ctx, **{"list": "recording/file", "list.index": "0", "list.value": "Off"})
-        if index(ctx).get("bound_save") is not None:
-            raise RuntimeError("Original unbound save selection did not return")
-    routes.tr_close(ctx)
+    try:
+        if original is not None:
+            open_save(ctx, names, original)
+            if bind_open_id(ctx) == original:
+                return
+            routes.tr_close(ctx)
+        # The projection can disagree with the native order on this failure path.
+        # Probe Bind only, within the declared index footprint. Never enter Delete.
+        state = section(ctx, 8, 0)
+        for position in range(int(state["list.count"])):
+            at(ctx, "recording/page/8/0", position)
+            ctx.press("a", 88)
+            state = menu(ctx, **{"list": "recording/file", "list.count": "5", "list.index": "0"})
+            if original is not None:
+                if bind_open_id(ctx) == original:
+                    return
+            elif state["list.value"] == "On" and index(ctx).get("bound_save") == current:
+                ctx.press("left", 88)
+                menu(ctx, **{"list": "recording/file", "list.index": "0", "list.value": "Off"})
+                if index(ctx).get("bound_save") is not None:
+                    raise RuntimeError("Original unbound save selection did not return")
+                return
+            ctx.press("b", 88)
+            menu(ctx, **{"list": "recording/page/8/0"})
+        raise RuntimeError("Could not restore the native binding; session checkout must restore the captured index")
+    finally:
+        routes.tr_close(ctx)
 
 
 def missing_start(ctx):
@@ -206,22 +227,33 @@ def missing_start(ctx):
         if (entry.get("row"), entry.get("state"), entry.get("preclose_sha")) != (
                 "first-reminder", "created", batch.shared_owners(ctx).get(name)):
             raise RuntimeError("Expected the first-reminder recording and linked start: " + name)
-    binding = index(ctx).get("bound_save")
+    prior = index(ctx)
+    binding = prior.get("bound_save")
     if binding == start:
         raise RuntimeError("The start save is actively bound and cannot be restored after deletion")
-    previous_loop = index(ctx)["loop"]["player"]
+    # recording_menu::delete_file clears matching IDs from all selections.
+    if (start in prior["active"].values() or start in prior.get("slots", [])
+            or start == (prior.get("drill") or {}).get("id")):
+        raise RuntimeError("The save ID is also selected as a macro, playback slot or drill")
+    previous_loop = prior["loop"]["player"]
     try:
         loop(ctx, "player", 1)
         with take(ctx, "recording-missing-start", 65) as cue:
             open_save(ctx, names, start)
             bind_open_save(ctx, start)
+            cue("delete-owned-start")
+            menu(ctx, **{"open": "1", "list": "recording/file", "list.count": "5", "list.index": "0", "list.value": "On"})
             at(ctx, "recording/file", 4)
+            delete = menu(ctx, **{"open": "1", "list": "recording/file", "list.index": "4", "list.count": "5"})
             if owned_bytes(ctx, start_path) != original:
                 raise RuntimeError("Owned start changed after archival")
             # Store::delete also removes this sidecar. It must be absent before Delete.
             if start_path + ".bak" in batch.originals(ctx) or file_bytes(ctx, start_path + ".bak", missing=True) is not None:
                 raise RuntimeError("Start save has a backup outside the planned deletion")
-            cue("delete-owned-start")
+            if index(ctx).get("bound_save") != start:
+                raise RuntimeError("The witnessed binding changed before Delete")
+            save(ctx, "delete-target", {"macro": key, "bound_save": start, "file": start_path,
+                                       "sha256": hashlib.sha256(original).hexdigest(), "menu": delete})
             ctx.press("a", 88)
             routes.tr_close(ctx)
             if file_bytes(ctx, start_path, missing=True) is not None or owned_bytes(ctx, path) != recording:
