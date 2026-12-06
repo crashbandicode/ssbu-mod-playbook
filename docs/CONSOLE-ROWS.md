@@ -75,6 +75,7 @@ The #74 result comes from the confirming flight of the revised procedure. Two ea
 | 86 | hw-cpu-vis · `deluxe-strip-speed` | Graded PASS | Not yet run | 7.21 s | The strip stays visible on both Deluxe chords, the speed picker stays closed, and Deluxe Player Info appears at 3.50 s. The TrainingRooms speed reads x1 before and after. |
 | 27 | hw-recordings · `recording-file-indicators` | Graded PASS | Not yet run | 13.35 s | The library shows its save and macro counts, the linked-start marker and the open macro’s name and controls. |
 | 28 | hw-recordings · `recording-file-active` | Machine PASS | Not yet run | 21.15 s | Left and Right change the open file’s Player 1 assignment. Cleanup restores the original active IDs. |
+| 31 | hw-recordings · `recording-shared-combo` | Stopped before Drill | Not yet run | 106.3 s | The exact title check refused the focused Kirby file before activation on v0.5.3. Drill and grading remain unverified. |
 | 35 | hw-recordings · `recording-missing-start` | Machine PASS | Not yet run | 22.49 s | Playback reports the missing start save. Player 1 stays at the displaced position throughout the sampled playback. The CPU stays at its original position. |
 | 36 | hw-recordings · `recording-first-reminder` | Machine PASS | Not yet run | 49.62 s | The first Record shows the shortcut reminder. Repeat Play leaves the reminder hidden and the seen flag persists. |
 | 109 | hw-roster · `swap-capacity-help` | Graded PASS | Not yet run | 75.40 s | At the two-fighter limit the help says Trainer needs three free fighters and Aegis needs two. The row reaches PT / Aegis groups and restores the original setting. |
@@ -83,7 +84,9 @@ The #74 result comes from the confirming flight of the revised procedure. Two ea
 
 | Ledger feature | Family and row | Eden | Switch | Wall time | What to check |
 | --- | --- | --- | --- | ---: | --- |
+| 42 | hw-recordings · `recording-shared-combo` | Default On observed | Not yet run | Same take as #31 | A fresh profile opened with Combo helper On. The helper bar during play remains unverified. |
 | 44 | hw-recordings · `recording-combo-connections` | Visual PASS | Not yet run | 16.83 s | The Kirby link showed release, ↑→ A and release. Its ↑→ drift appeared separately. |
+| 45 | hw-recordings · `recording-shared-combo`, `recording-shared-combo-save` | Listed file observed | Not yet run | Same take as #31 | The original film shows “Kirby tilt up 2” and “Recorded on Kirby” at 53.613 s. Playback and saving a new Mario file remain unverified. The dependent save row did not start. |
 | 46 | hw-recordings · `recording-other-fighter` | Not repaired after two rounds | Not yet run | 76.63 s / 98.54 s | Luigi hit Link at 9.867194 units. Drill selected the Mario combo with Ask On. With no intervening input, the file page was still open 872 frames later and B returned to the list. Product finding, fix in progress: the expected question did not appear. The row sampled a single immediate still. It did not reach Keep or the two-jab grade. |
 | 49 | hw-recordings · `recording-drill-footer` | Visual PASS | Not yet run | 15.56 s | The footer changed from the Mario jab link to “Recorded on Kirby” and the complete Kirby jab-to-side-tilt link. |
 | 70 | hw-recordings · `recording-edit-placement` | Not repaired after two rounds | Not yet run | 43.07 s / 55.18 s | The first run stopped on a closed-menu role read. On the repaired row, one left step moved P1 from (−40, 24.129) to (−41, 24.119). The grounded Y change stopped the row before writing the Save. |
