@@ -8,6 +8,7 @@ is plugged into the Surface (`dreamland-surface.lan`) over USB.
 
 | Doc | Read it to |
 | --- | --- |
+| [DIGEST](docs/DIGEST.md) | start here: the rules that always apply, the sections to read for your task, and the steps before done |
 | [WORKFLOW](docs/WORKFLOW.md) | take a plugin from its first commit to the Switch card |
 | [EDEN](docs/EDEN.md) | bring up one isolated Eden instance and drive it |
 | [CONSOLE-TESTING](docs/CONSOLE-TESTING.md) | configure your own rig and run the shared tests on a physical Switch |
@@ -25,10 +26,22 @@ HOOK-SHARING is a 2026-10-31 copy of `/home/intpa/SKYLINE-HOOK-SHARING.md`, with
 
 ## Skill and checklist
 
-`skills/ssbu-mod-playbook/SKILL.md` is a thin skill that orders a full read
-of this playbook, a checklist built from [CHECKLIST](docs/CHECKLIST.md) and
-`tools/check/compliance.py` before completion. One copy serves the four
-agent tools through symlinks:
+`skills/ssbu-mod-playbook/SKILL.md` is a thin skill that orders the read of
+this playbook, a checklist built from [CHECKLIST](docs/CHECKLIST.md) and
+`tools/check/compliance.py` before completion. The read order is:
+
+1. Pull the clone.
+2. Read [DIGEST](docs/DIGEST.md) completely.
+3. Read in full each section it lists for the work at hand.
+4. Open further sections when the work reaches them.
+5. Build the task's checklist from [CHECKLIST](docs/CHECKLIST.md).
+6. Run `tools/check/compliance.py` before saying done.
+7. Record the playbook commit followed in the project's handoff file.
+
+`python3 -I tools/check/digest_check.py .` checks that every pointer in the
+digest names an existing section and that every section is listed.
+
+One copy of the skill serves the four agent tools through symlinks:
 
 ```text
 python3 -I tools/skill/install.py           # ~/.claude, ~/.agents, ~/.cursor, ~/.config/opencode
@@ -48,12 +61,13 @@ symlinks aren't allowed).
 The read is per agent, not per project: a primary that has read this
 playbook does not cover the workers it spawns. Every subagent, teammate or
 worker that creates, changes, tests, validates, releases or installs a
-plugin, or drives Eden to test one, reads this playbook completely first
-(`README.md`, every file in `docs/`, `tools/PROVENANCE.md`), builds its own
-checklist from [CHECKLIST](docs/CHECKLIST.md) and runs
-`tools/check/compliance.py` before it reports READY. The brief that spawns
-it says so explicitly, names the clone path and records the commit the worker
-followed. A worker that cannot read the playbook stops and says so instead of
+plugin, or drives Eden to test one, follows the read order above first: it
+reads [DIGEST](docs/DIGEST.md) completely, then in full each section the
+digest lists for its work, and opens further sections when the work reaches
+them. It builds its own checklist from [CHECKLIST](docs/CHECKLIST.md) and
+runs `tools/check/compliance.py` before it reports READY. The brief that
+spawns it gives that read order explicitly, names the clone path and records
+the commit the worker followed. A worker that cannot read the playbook stops and says so instead of
 working from the brief alone.
 
 ## The short version

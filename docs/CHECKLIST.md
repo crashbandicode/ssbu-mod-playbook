@@ -336,10 +336,12 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
 - **M** The model and effort gate and the per-thread watcher follow the
   routing authority (`/home/intpa/.codex/DELEGATION_ROUTING.md`); they are
   not restated here.
-- **M** Every spawned worker read this playbook itself (`README.md`, all of
-  `docs/`, `tools/PROVENANCE.md`) before changing code, built its own
+- **M** Every spawned worker read this playbook itself before changing code
+  ([DIGEST](DIGEST.md) completely, then in full each section it lists for the
+  work, and further sections when the work reached them), built its own
   checklist and ran `tools/check/compliance.py` before READY; the brief that
-  spawned it said so and recorded the playbook commit it followed.
+  spawned it gave that read order and recorded the playbook commit it
+  followed.
 - **C** (several workers or Eden hosts) one persistent worker per host
   carries follow-ups in its own session. Every brief ends in a done-checklist:
   PASS, FAIL or BLOCKED with a reason. Working routes, chords and fixtures go

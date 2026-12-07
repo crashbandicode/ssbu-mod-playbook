@@ -334,11 +334,16 @@ The rules:
     Kirby/R.O.B. frames showed body and HUD disagreeing at first-ready.)
 12. **Brief workers with a standing goal.** For example: "keep batching the
     open rows until each one is closed or deferred with a reason". A worker
-    keeps working through its batches. It waits for a busy host with polls of
-    60 s or less instead of ending its turn, and posts only at row checkpoints.
-    Restarting an agent that ended its turn costs minutes of re-reading.
-    This includes a run in progress: poll `eden_test.py pace` and the runner
-    log until it finishes. (2026-11-04: an OpenCode worker ended its turn
+    keeps working through its batches. It waits for a busy host instead of
+    ending its turn, and posts only at row checkpoints. Restarting an agent
+    that ended its turn costs minutes of re-reading. To wait for a build, a
+    boot, a slot or a file, make one blocking call that returns when it is
+    done or after at most 9 minutes, then continue or call again. Never loop
+    short sleeps and never poll status in between, because every call
+    re-sends the whole context; call a tool that already blocks once, with a
+    long timeout. This includes a run in progress: wait on it that way, and
+    each time the call returns read `eden_test.py pace` and the runner log,
+    until the run finishes. (2026-11-04: an OpenCode worker ended its turn
     "until the retry completes"; the retry failed a minute later, and the
     worker sat idle for 11 minutes until the primary re-sent it.)
 13. **Reach the starting state with a fixture, and plan it before Up.** A

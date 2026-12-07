@@ -30,10 +30,12 @@ POINTER = f"""{START}
 
 For any work on a Super Smash Bros. Ultimate Skyline plugin (creating,
 changing, testing, validating, releasing or installing one, or driving Eden
-to test one), follow the `{NAME}` skill: pull and read
-`{{repo}}` completely (README.md, every file in docs/,
-tools/PROVENANCE.md) before changing code, work through docs/CHECKLIST.md,
-and run tools/check/compliance.py before declaring the work done.
+to test one), follow the `{NAME}` skill: pull `{{repo}}`,
+read docs/DIGEST.md completely, then read in full each section it lists for
+the work at hand before changing code, and open further sections when the
+work reaches them. Work through docs/CHECKLIST.md, run
+tools/check/compliance.py before declaring the work done, and record the
+playbook commit you followed.
 {END}
 """
 CURSOR_RULE = """---

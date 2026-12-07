@@ -330,8 +330,12 @@ the work itself.
    BLOCKED with the exact reason. A worker ends its turn only when every item
    has one of those, or when the time-box is actually spent. "Time-box" is not
    a reason to stop 50 minutes into 2.5 hours. A worker never ends its turn
-   while a build or a run is in progress; it polls in ≤60 s steps instead.
-   Nothing wakes a worker whose turn has ended.
+   while a build or a run is in progress. To wait for a build, a boot, a slot
+   or a file, it makes one blocking call that returns when it is done or after
+   at most 9 minutes, then continues or calls again. It never loops short
+   sleeps and never polls status in between, because every call re-sends the
+   whole context. A tool that already blocks is called once, with a long
+   timeout. Nothing wakes a worker whose turn has ended.
 4. **Name the existing navigation kit in every Eden brief.** Pointing at
    the playbook in general isn't enough. Name the tile cursor plugin
    ([TILE-CURSOR](TILE-CURSOR.md)), the runner's segment library, the

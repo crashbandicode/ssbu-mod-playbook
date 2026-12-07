@@ -13,7 +13,7 @@ not restate them. It makes sure they are read and proven.
 
 This applies to every agent that touches the plugin, including every
 subagent, teammate or worker you spawn: a parent's read does not cover its
-workers. Put the read order (steps 1–4 below, with the clone path) in every
+workers. Put the read order (steps 1–5 below, with the clone path) in every
 delegated brief, and require the worker's own compliance run before its
 READY.
 
@@ -23,11 +23,12 @@ READY.
    then record the commit you follow
    (`git -C ~/ssbu-mod-playbook rev-parse --short HEAD`) in the project's
    handoff file.
-2. Read, completely: `README.md`, every file in `docs/`, and
-   `tools/PROVENANCE.md`. Do not skim and do not stop at the short version.
-3. Read the scripts under `tools/` that the task will run or copy, before
-   running or copying them.
-4. Build the task's checklist from `docs/CHECKLIST.md`: every **M** item,
+2. Read `docs/DIGEST.md` completely. Its Part A rules always apply.
+3. Read in full each section the digest's Part B lists for the work at
+   hand. Do not skim them.
+4. Open further sections when the work reaches them. Read the scripts under
+   `tools/` that the task will run or copy, before running or copying them.
+5. Build the task's checklist from `docs/CHECKLIST.md`: every **M** item,
    every **C** item whose condition holds, and for each **C** item that does
    not hold the reason it is N/A. Keep it in the handoff file.
 
