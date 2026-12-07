@@ -56,7 +56,8 @@ Read in this order:
 - Fixed buffers, a writer thread on a static stack, files opened from
   stack-built paths (docs/CHECKLIST.md, "Implementation").
 - At boot, write one install line to `sd:/ultimate/<plugin>/events.log` and the Skyline log.
-  Keep per-event diagnostics in `diag`; a logging plugin may ship its product data files
+  The shipped NRO writes nothing per frame; keep per-event diagnostics in `diag`. A logging
+  plugin may ship its product data files, but no per-frame diagnostics
   (docs/CHECKLIST.md, "Hook safety") (docs/WORKFLOW.md, "3. Log what happened").
 - No diag code or strings in the shipped NRO (`diag` feature off; no
   `diag.txt` or `standin` strings) (docs/CHECKLIST.md, "Hook safety").
@@ -87,7 +88,8 @@ Read in this order:
 
 ### Fixes, refusals and design
 
-- Fix the root cause or get operator approval before shipping a workaround. Give the known cause
+- Fix the root cause or get operator approval before shipping a workaround (guard, skip,
+  restriction, tolerance, lint `allow`, feature gate, setting off). Give the known cause
   or uncertainty, why the root is still open, player cost and recommendation; date each approval and
   explain the choice of shared or separate fixes for defects with one cause
   (docs/WORKFLOW.md, "Root cause, or the operator's approval") (docs/CHECKLIST.md, "Implementation").
@@ -158,8 +160,8 @@ Read in this order:
 - Boot every Eden run with the full card lineup and all card mods. `eden_test.py go` verifies the
   newest full stamp by default; only before the first full snapshot exists may the owner explicitly use
   `--plugins-only-interim` (docs/EDEN.md, "Full card lineup on every Eden run").
-- Pin Eden’s resolved release and AppImage hash and identify the build in results
-  (docs/EDEN.md, "What is installed").
+- Pin Eden’s resolved release path and AppImage hash, never `current`, and name the build in
+  results; runs on two builds aren't pooled without saying so (docs/EDEN.md, "What is installed").
 - Every game-state wait gated on a log line or a screenshot check, between macro
   segments too; a fixed sleep only where neither exists, and then rounded up
   (docs/MACROS.md, "Hybrid: one macro per segment, a check between")
@@ -203,7 +205,7 @@ Read in this order:
 ### Test economy
 
 - Missing work blocks a release. A host-tested implementation whose live proof is held up by the harness ships with the gap
-  named in the notes (docs/HARNESS-LESSONS.md, "Test economy (operator rules, 2026-11-29)").
+  named in the notes; it is never parked as an operator decision (docs/HARNESS-LESSONS.md, "Test economy (operator rules, 2026-11-29)").
 - Carry a functional Eden PASS with its run ID only when the diff touches neither the path nor its
   dependencies. Fly new branches or changed code and post a reason for each retained row before claiming
   a slot (docs/HARNESS-LESSONS.md, "Test economy (operator rules, 2026-11-29)").
@@ -241,7 +243,8 @@ Read in this order:
 - For log-derived numbers, cite the command for a committed, host-tested script over the logs.
   For claims that a particular picture or mod asset is shown, compare the frame with decoded expected and stock images (docs/CHECKLIST.md, "Evidence and docs")
   (docs/GIFS.md, "Check before you use it").
-- Film Eden takes with its built-in MP4 recorder. If recording prevents the take, move
+- Film every Eden take with Eden's built-in MP4 recorder, never a desktop recorder, even as a
+  fallback. If recording prevents the take, move
   hosts. If none can perform it, post a question with measurements
   (docs/GIFS.md, "Documentation and tutorial MP4s").
 
@@ -254,7 +257,7 @@ Read in this order:
   operator's explicit order for that action; without it the report says so
   (docs/CHECKLIST.md, "Release and card (C: the operator ordered it)").
 - The user connects and disconnects the Switch; never mount, unmount, eject or remount the card.
-  By default only the operator starts or stops DBI or hekate UMS. Work through what they
+  Only the operator starts or stops DBI or hekate UMS, except under the session grant below. Work through what they
   expose and report when the card can be disconnected (docs/CHECKLIST.md, "Release and card (C: the operator ordered it)").
 - For a physical-console test, the operator decides who opens DBI for that session.
   The built-in pad route requires the operator’s recorded go-ahead bound to that run (docs/CONSOLE-TESTING.md, "DBI permission")
@@ -290,7 +293,7 @@ For the reference row, read the individual section when your work reaches its su
 | Reference, read when your work reaches it | (README.md, "The short version"), (README.md, "Rules that bite"), (docs/GIFS.md, "Historical desktop capture (2026-11-27 to 2026-11-28)"), (docs/GIFS.md, "Native takes flown (2026-11-29)"), (docs/ROUTES.md, "The CPU's coin: not proven"), (docs/ROUTES.md, "Linux host type: `harness-lib-xps-1`"), (docs/ROUTES.md, "The Surface: `harness-lib-surface-1` (2026-11-16, Up 04:33Z, Down 04:43Z)"), (docs/ROUTES.md, "Frame-repeat fix: `tile-frame-surface-2` (2026-11-16)"), (docs/ROUTES.md, "Windows host type: `harness-lib-ally-1` (the Ally, 2026-11-16, Up 03:46Z, Down 04:02Z)"), (docs/ROUTES.md, "CPU = &lt;fighter&gt;"), (docs/ROUTES.md, "Tile Cursor: L3 + B"), (docs/CONSOLE-ROWS.md, "TrainingRooms v0.5.3"), (docs/CONSOLE-ROWS.md, "Training speed and stopwatch"), (docs/CONSOLE-ROWS.md, "TrainingRooms v0.5.2 additions"), (docs/CONSOLE-ROWS.md, "TrainingRooms v0.5.3 recording rows"), (docs/CONSOLE-ROWS.md, "Optional rows"), (docs/CONSOLE-ROWS.md, "Break the Targets and waiting-room practice"), (docs/CONSOLE-ROWS.md, "Saves and game speed"), (docs/CONSOLE-ROWS.md, "CPU behaviour and displays"), (docs/CONSOLE-ROWS.md, "Local Wireless"), (docs/PRACTICE-ROW-STATUS.md, "TrainingRooms v0.5.3"), (docs/PRACTICE-ROW-STATUS.md, "Displays and Grid CPU on v0.5.3"), (docs/PRACTICE-ROW-STATUS.md, "CPU behaviour on v0.5.3"), (docs/PRACTICE-ROW-STATUS.md, "Training speed and stopwatch"), (docs/PRACTICE-ROW-STATUS.md, "TrainingRooms v0.5.2"), (docs/PRACTICE-ROW-STATUS.md, "TrainingRooms v0.5.3 recording rows"), (docs/PRACTICE-ROW-STATUS.md, "Eggs-ercise and Juggler"), (docs/PRACTICE-ROW-STATUS.md, "Hitbox choice and moving targets"), (docs/PRACTICE-ROW-STATUS.md, "Recordings, playback and drills"), (docs/PRACTICE-ROW-STATUS.md, "Solo room admission and return"), (docs/PRACTICE-ROW-STATUS.md, "Paired Local Wireless"), (docs/PRACTICE-ROW-STATUS.md, "Roster, forms and cycles"), (docs/PRACTICE-ROW-STATUS.md, "Candidate session gate"), (tools/PROVENANCE.md, "Tool provenance") |
 
 Read the scripts under `tools/` that the task will run or copy before running
-or copying them. Consult their entries in `tools/PROVENANCE.md` for sources and hashes.
+or copying them. `tools/PROVENANCE.md` gives their sources and hashes.
 
 ## Part C: before you say done
 

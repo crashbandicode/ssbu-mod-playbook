@@ -338,7 +338,7 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   not restated here.
 - **M** Each worker pulled the clone, recorded its commit and read [DIGEST](DIGEST.md)
   completely, then read the sections for its task in full before starting and opened
-  further sections as needed. It built its own checklist and ran `tools/check/compliance.py`
+  further sections when the work reached them. It built its own checklist and ran `tools/check/compliance.py`
   before READY. Its brief named the clone, gave that read order and recorded the commit followed.
 - **C** (several workers or Eden hosts) one persistent worker per host
   carries follow-ups in its own session. Every brief ends in a done-checklist:
