@@ -136,6 +136,27 @@ class RepositoryEvidence(unittest.TestCase):
         self.assertIn('../receipts/HANDOFF.md', evidence)
         self.assertEqual(self.result({'HANDOFF.md': 'Current state'}, 'handoff file present')[0], 'pass')
 
+    def test_tracked_handoff_note_fails_and_ignored_one_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = lambda *args: subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True)
+            run('init', '-q')
+            (root / 'HANDOFF.md').write_text('Current state')
+            (root / 'docs').mkdir()
+            (root / 'docs' / 'handoff-buffers.md').write_text('A design page, not a handoff note')
+            run('add', 'docs/handoff-buffers.md')
+            self.assertEqual(compliance.tracked_handoffs(root), [])
+            self.assertEqual(compliance.handoff_location(root), 'HANDOFF.md')
+            (root / 'eden').mkdir()
+            (root / 'eden' / 'lane-handoff.md').write_text('Next steps')
+            run('add', 'HANDOFF.md', 'eden/lane-handoff.md')
+            self.assertEqual(compliance.tracked_handoffs(root), ['HANDOFF.md', 'eden/lane-handoff.md'])
+            rows = [row for row in rows_for(root, None) if row[0] == 'no handoff note is committed']
+            self.assertEqual([(row[2], row[3]) for row in rows], [('fail', 'HANDOFF.md, eden/lane-handoff.md')])
+
+    def test_checkout_without_git_tracks_no_handoff_note(self):
+        self.assertEqual(self.result({'HANDOFF.md': 'Current state'}, 'no handoff note is committed')[0], 'pass')
+
     def test_missing_handoff_and_generic_mentions_do_not_pass(self):
         for declaration in ('', 'Do not add a handoff file here.', 'External handoff: pending.',
                             'Handoff lives outside the repository.', 'External handoff: docs/HANDOFF.md',

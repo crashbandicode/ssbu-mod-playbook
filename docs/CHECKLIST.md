@@ -302,9 +302,12 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
   old one lives ([WORKFLOW](WORKFLOW.md), "Design changes and recorded
   decisions").
 - **M** The handoff file current at each checkpoint: branch, commit,
-  evidence, live state, next commands; no secrets. Use `HANDOFF.md` in the plugin or declare the
-  external location in `AGENTS.md`, for example `External handoff: ../evidence/HANDOFF.md`.
-  The checker prints the declared location.
+  evidence, live state, next commands; no secrets. A handoff is a working
+  file and is never committed (operator, 2026-12-06). Keep `HANDOFF.md` in
+  the plugin's working tree with `*HANDOFF*.md`, `*handoff.md` and
+  `HANDOFF*.json` in `.gitignore`, or declare an external location in
+  `AGENTS.md`, for example `External handoff: ../evidence/HANDOFF.md`.
+  The checker prints the location and fails when a handoff note is tracked.
 
 ## Release and card (C: the operator ordered it)
 

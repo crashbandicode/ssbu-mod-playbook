@@ -24,6 +24,7 @@ hide a call, and the heuristic cannot prove that a native version query's
 result is the value compared."""
 import argparse
 from datetime import date
+import fnmatch
 from fractions import Fraction
 import hashlib
 from html.parser import HTMLParser
@@ -967,6 +968,16 @@ def supported_version_evidence(repo, sources):
         return 'in model', ', '.join(str(p.relative_to(repo)) for p in references[:3])
     return 'in src/', ', '.join(str(p.relative_to(repo)) for p in sorted(set(matches)))
 
+HANDOFF_NOTES = ('*HANDOFF*.md', '*handoff.md', 'HANDOFF*.json')
+
+
+def tracked_handoffs(repo):
+    """Handoff notes that git tracks. A handoff is a working file and stays out of the repository."""
+    listed = git(repo, 'ls-files') or ''
+    return [path for path in listed.splitlines()
+            if any(fnmatch.fnmatchcase(path.rsplit('/', 1)[-1], pattern) for pattern in HANDOFF_NOTES)]
+
+
 def handoff_location(repo):
     if (repo / 'HANDOFF.md').is_file():
         return 'HANDOFF.md'
@@ -1192,6 +1203,9 @@ def rows_for(repo, nro_path, base=None, traces=(), *, report_dir=None):
                  + ('' if tests_py else '; no test_*.py: N/A only if no numbers are cited')))
     handoff = handoff_location(repo)
     row('handoff file present', 'M', bool(handoff), handoff or 'no HANDOFF.md or external location in AGENTS.md')
+    tracked = tracked_handoffs(repo)
+    row('no handoff note is committed', 'M', not tracked,
+        ', '.join(tracked[:5]) or 'git tracks no handoff note')
 
     remote = git(repo, 'remote', 'get-url', 'origin') or ''
     row('remote is Forgejo, not GitHub', 'M',
