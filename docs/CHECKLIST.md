@@ -138,9 +138,9 @@ runs, not after every run. A single run only writes its short `RESULTS.md`
 
 - **M** Claim written before `Up` and released after `Down`, also after a
   failed run. Evidence: the coordination file's lines.
-- **M** At most two Eden instances on every host (operator 2026-11-04, XPS 2026-11-06; the Ally's second slot is a
-  2026-11-28 proposal and a pair has not run there; the lifecycle enforces it), MemAvailable at least 10 GiB for the first instance and 9 GiB for a second one (operator 2026-11-04), never profile `a`,
-  display `:61` or another agent's runs.
+- **M** The lifecycle enforces at most two Eden instances per host, including the Ally (operator, 2026-12-01).
+  MemAvailable must be at least 10 GiB for the first instance and 9 GiB for a second (operator, 2026-11-04).
+  Never use profile `a`, display `:61` or another agent's runs.
 - **M** The lifecycle boots every XPS Eden at 0.5x (`core.resolution_setup` = 1 before `game.load`; operator 2026-11-06:
   "yes, make half res the XPS default"). Thermald stays on. Timed rows run only on the Yoga, the Ally or the XPS
   (operator 2026-11-10; [WORKFLOW](WORKFLOW.md) rule 8). At load, thermald

@@ -80,7 +80,8 @@ working from the brief alone.
    writes only its install line.
 4. Run the gates: `cargo test`, then clippy with zero warnings, then the
    no-default-features build, then `cargo skyline build --release`.
-5. In Eden, use a profile copy that has only your NRO and the tile cursor.
+5. Boot each Eden profile copy with the full card lineup and all card mods
+   ([full-stamp rule and first-mount exception](docs/EDEN.md#full-card-lineup-on-every-eden-run)).
    Script the route to the screen, gate each wait on a log line or a
    screenshot check rather than a fixed sleep, and check the log. Abort a
    run whose precondition line never comes and retry it under the next
@@ -100,9 +101,9 @@ working from the brief alone.
 - **Eden:**
   - Claim and release in `/tmp/deluxe-surface-1007/OWNER-COORDINATION.md`;
     `solo.ps1` does both.
-  - Wait while anyone else holds a manual claim, run at most two Eden
-    instances on the Surface, Yoga or XPS and one on the Ally, and start
-    only with at least 10 GiB of MemAvailable (9 GiB for a second
+  - Wait while anyone else holds a manual claim. Run at most two Eden instances
+    per host on the Yoga, Ally, XPS and Surface, eight in all (operator, 2026-12-01).
+    Start only with at least 10 GiB of MemAvailable (9 GiB for a second
     instance). Queue the run so it starts
     itself when the host is free ([EDEN](docs/EDEN.md), "Queue runs").
   - Never use profile `a`, display `:61`, or another agent's runs.

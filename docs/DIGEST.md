@@ -146,8 +146,7 @@ Read in this order:
   release after `Down`, also after a failed run; `solo.ps1` does both. Wait
   while anyone else holds a manual claim (README.md, "Rules that bite")
   (docs/CHECKLIST.md, "Eden").
-- Surface, Yoga and XPS allow at most two instances. The README specifies one on the
-  Ally. The checklist describes a proposed second slot and EDEN records a two-guest run.
+- Run at most two Eden instances per host on the Yoga, Ally, XPS and Surface, eight in all.
   Admission requires at least 10 GiB MemAvailable for the first instance and 9 GiB for a second
   (README.md, "Rules that bite") (docs/CHECKLIST.md, "Eden") (docs/EDEN.md, "Hosts are interchangeable (2026-11-27)").
 - Never use profile `a`, display `:61`, or another agent's runs
@@ -156,8 +155,9 @@ Read in this order:
   Keep thermald on and run timed rows only on the Yoga, Ally or XPS (docs/CHECKLIST.md, "Eden").
 - Profiles are hard-linked copies (`gv.py prep`, or `cp -al`); a full copy
   fills the filesystem, and only the copy is changed (docs/CHECKLIST.md, "Eden").
-- `eden_test.py go` verifies the newest full card snapshot by default. Only the documented
-  first-mount interim mode permits a plugins-only stamp (docs/EDEN.md, "Full card lineup on every Eden run").
+- Boot every Eden run with the full card lineup and all card mods. `eden_test.py go` verifies the
+  newest full stamp by default; only before the first full snapshot exists may the owner explicitly use
+  `--plugins-only-interim` (docs/EDEN.md, "Full card lineup on every Eden run").
 - Pin Eden’s resolved release and AppImage hash and identify the build in results
   (docs/EDEN.md, "What is installed").
 - Every game-state wait gated on a log line or a screenshot check, between macro
@@ -254,10 +254,10 @@ Read in this order:
   operator's explicit order for that action; without it the report says so
   (docs/CHECKLIST.md, "Release and card (C: the operator ordered it)").
 - The user connects and disconnects the Switch; never mount, unmount, eject or remount the card.
-  On releases and card installs only the user starts or stops DBI or hekate UMS; work through what they
+  By default only the operator starts or stops DBI or hekate UMS. Work through what they
   expose and report when the card can be disconnected (docs/CHECKLIST.md, "Release and card (C: the operator ordered it)").
-- Physical console tests default to operator-exposed DBI. Only that session’s recorded
-  DBI pad authorization permits the built-in pad route (docs/CONSOLE-TESTING.md, "DBI permission")
+- For a physical-console test, the operator decides who opens DBI for that session.
+  The built-in pad route requires the operator’s recorded go-ahead bound to that run (docs/CONSOLE-TESTING.md, "DBI permission")
   (docs/CHECKLIST.md, "Physical console").
 - On an ordered release, verify every asset by anonymous download and rebuild the tagged
   commit to verify the NRO byte for byte (docs/WORKFLOW.md, "7. Release and install (operator order only)")

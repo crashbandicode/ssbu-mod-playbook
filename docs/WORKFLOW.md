@@ -289,7 +289,9 @@ freed about 106 GB.
 
 Follow [EDEN](EDEN.md):
 
-1. Set up a profile with only the NROs under test, plus the tile cursor.
+1. Boot every Eden run with the full card lineup and all card mods (operator, 2026-11-28).
+   Follow [Full card lineup on every Eden run](EDEN.md#full-card-lineup-on-every-eden-run)
+   for the newest full stamp and the first-mount exception.
 2. Script the route ([MACROS](MACROS.md)) and pick fighters or stages
    exactly ([TILE-CURSOR](TILE-CURSOR.md)).
 3. Read `events.log`, take screenshots and keep the 1080p evidence clip
@@ -363,7 +365,9 @@ the work itself.
    - a worker **quiet for 12 minutes without updating its report**.
 
    Anything else needs no action.
-8. **Hosts take turns.** At most two Eden boots on every host (the lifecycle enforces it). On the Ally the second slot is a proposal measured only for memory admission so far (one Eden leaves 9.4 GiB available and 18.0 GiB committed of a 24.95 GiB commit limit; a second Eden adds about 9.7 GiB of commit, so Windows has to grow the page file); two Edens side by side have not run yet. The ledger admits a second claim only when the open one is the lifecycle's own (`host=<h> lifecycle=<token> Eden lifecycle admitted`, each run with its own profile copy); a manual or foreign claim still blocks (operator 2026-11-04). Compiles may run beside Eden when the host has headroom (operator 2026-11-10: "if there's headroom it should be
+8. **Hosts take turns.** The lifecycle permits at most two Eden instances on each of the four hosts (operator, 2026-12-01).
+   On the Ally, the 2026-11-28 memory check found 9.4 GiB available with one Eden and 18.0 GiB committed
+   of a 24.95 GiB commit limit. A second Eden adds about 9.7 GiB of commit, so Windows has to grow the page file. The ledger admits a second claim only when the open one is the lifecycle's own (`host=<h> lifecycle=<token> Eden lifecycle admitted`, each run with its own profile copy); a manual or foreign claim still blocks (operator 2026-11-04). Compiles may run beside Eden when the host has headroom (operator 2026-11-10: "if there's headroom it should be
    allowed"):
    - **Build at low priority.** On an Eden host, run every cargo call under `nice -n 19` with two jobs
      (`CARGO_BUILD_JOBS=2`), so the emulator keeps the CPU.
