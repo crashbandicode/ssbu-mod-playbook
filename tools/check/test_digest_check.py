@@ -44,8 +44,9 @@ class Parsing(unittest.TestCase):
         self.assertEqual(pointers('(README.md, "A"), (docs/X.md, "B (1)")'),
                          [('README.md', 'A'), ('docs/X.md', 'B (1)')])
 
-    def test_other_paths_are_not_pointers(self):
-        self.assertEqual(pointers('(src/lib.rs, "x") (docs/../secret.md, "y")'), [])
+    def test_invalid_markdown_path_is_seen_for_validation(self):
+        self.assertEqual(pointers('(src/lib.rs, "x") (docs/../secret.md, "y")'),
+                         [('src/lib.rs', 'x'), ('docs/../secret.md', 'y')])
 
 
 class Check(unittest.TestCase):
@@ -58,6 +59,24 @@ class Check(unittest.TestCase):
     def test_missing_digest(self):
         problems, _ = check(playbook(BASE))
         self.assertEqual(problems, ['docs/DIGEST.md is missing'])
+
+    def test_extra_pointer_with_wrong_directory(self):
+        digest = GOOD_DIGEST + '(tool/PROVENANCE.md, "Tool provenance")\n'
+        problems, _ = check(playbook({**BASE, 'docs/DIGEST.md': digest}))
+        self.assertEqual(len(problems), 1)
+        self.assertIn('tool/PROVENANCE.md', problems[0])
+
+    def test_pointer_to_additional_source(self):
+        files = {**BASE, 'skills/playbook/SKILL.md': '# Plugin work\n## Read order\n'}
+        digest = GOOD_DIGEST + '(skills/playbook/SKILL.md, "Read order")\n'
+        problems, _ = check(playbook({**files, 'docs/DIGEST.md': digest}))
+        self.assertEqual(problems, [])
+
+    def test_required_readme_missing_with_all_its_pointers(self):
+        files = {rel: body for rel, body in BASE.items() if rel != 'README.md'}
+        digest = '\n'.join(line for line in GOOD_DIGEST.splitlines() if 'README.md' not in line)
+        problems, _ = check(playbook({**files, 'docs/DIGEST.md': digest}))
+        self.assertEqual(problems, ['README.md is missing'])
 
     def test_missing_file_and_heading(self):
         digest = GOOD_DIGEST + '(docs/NOPE.md, "Up") (docs/EDEN.md, "Down")\n'

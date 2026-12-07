@@ -30,13 +30,12 @@ HOOK-SHARING is a 2026-10-31 copy of `/home/intpa/SKYLINE-HOOK-SHARING.md`, with
 this playbook, a checklist built from [CHECKLIST](docs/CHECKLIST.md) and
 `tools/check/compliance.py` before completion. The read order is:
 
-1. Pull the clone.
+1. Pull the clone and record the playbook commit in the project’s handoff file.
 2. Read [DIGEST](docs/DIGEST.md) completely.
 3. Read in full each section it lists for the work at hand.
 4. Open further sections when the work reaches them.
 5. Build the task's checklist from [CHECKLIST](docs/CHECKLIST.md).
 6. Run `tools/check/compliance.py` before saying done.
-7. Record the playbook commit followed in the project's handoff file.
 
 `python3 -I tools/check/digest_check.py .` checks that every pointer in the
 digest names an existing section and that every section is listed.

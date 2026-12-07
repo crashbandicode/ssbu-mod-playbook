@@ -2,9 +2,8 @@
 
 Usage: python3 -I tools/check/digest_check.py <playbook root>
 
-A pointer is `(<file>, "<Section heading>")` where <file> is README.md,
-docs/<NAME>.md or tools/PROVENANCE.md. Every pointer must name an existing
-file and a heading in it. Every `##` and `###` heading of README.md, of each
+A pointer is `(<file>, "<Section heading>")`, relative to the playbook root.
+Every pointer must name an existing file and a heading in it. Every `##` and `###` heading of README.md, of each
 docs file except DIGEST.md and of tools/PROVENANCE.md must be named by at
 least one pointer; a file with no such heading must be named by at least one
 pointer. DIGEST.md must be at most 30 KB. Exit 0 with a one-line summary, or
@@ -18,7 +17,7 @@ from pathlib import Path
 
 DIGEST = 'docs/DIGEST.md'
 MAX_BYTES = 30 * 1024
-POINTER = re.compile(r'\((README\.md|docs/[A-Za-z0-9._-]+\.md|tools/PROVENANCE\.md), "(.+?)"\)')
+POINTER = re.compile(r'\(([^(),\n]+\.[\w-]+),[ \t]*"([^\n]*?)"\)')
 HEADING = re.compile(r'^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$')
 FENCE = re.compile(r'^[ \t]{0,3}(`{3,}|~{3,})')
 
@@ -54,7 +53,7 @@ def covered_files(root):
     files = [root / 'README.md']
     files += sorted(p for p in (root / 'docs').glob('*.md') if p.name != 'DIGEST.md')
     files.append(root / 'tools' / 'PROVENANCE.md')
-    return [p for p in files if p.is_file()]
+    return files
 
 
 def check(root):
@@ -78,6 +77,9 @@ def check(root):
 
     named = set()
     for rel, heading in found:
+        if Path(rel).is_absolute() or not (root / rel).resolve().is_relative_to(root.resolve()):
+            problems.append(f'pointer outside the playbook: ({rel}, "{heading}")')
+            continue
         known = file_headings(rel)
         if known is None:
             problems.append(f'pointer names a missing file: ({rel}, "{heading}")')
@@ -89,6 +91,9 @@ def check(root):
     required = 0
     for path in covered_files(root):
         rel = path.relative_to(root).as_posix()
+        if not path.is_file():
+            problems.append(f'{rel} is missing')
+            continue
         sections = [text for level, text in file_headings(rel) if level in (2, 3)]
         if not sections:
             required += 1

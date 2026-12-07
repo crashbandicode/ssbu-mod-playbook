@@ -341,9 +341,8 @@ The rules:
     done or after at most 9 minutes, then continue or call again. Never loop
     short sleeps and never poll status in between, because every call
     re-sends the whole context; call a tool that already blocks once, with a
-    long timeout. This includes a run in progress: wait on it that way, and
-    each time the call returns read `eden_test.py pace` and the runner log,
-    until the run finishes. (2026-11-04: an OpenCode worker ended its turn
+    long timeout. For an active run, let the blocking call wait for completion
+    or a row checkpoint. Read the receipt and runner log at the checkpoint. (2026-11-04: an OpenCode worker ended its turn
     "until the retry completes"; the retry failed a minute later, and the
     worker sat idle for 11 minutes until the primary re-sent it.)
 13. **Reach the starting state with a fixture, and plan it before Up.** A
