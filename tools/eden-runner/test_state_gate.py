@@ -73,6 +73,21 @@ class BlockTests(unittest.TestCase):
         text = block(5, MENU).replace(' frame=10', ' ev=12 frame=10')
         self.assertEqual(sg.latest(text, 'tr.menu')['rev'], 5)
 
+    def test_crc_valid_duplicate_ldn_fact_cannot_become_a_unique_named_selection(self):
+        page = 'ldn.room_list=[1,0,[["abcdef01",1,"Own Peer"]]]'
+        for earlier in [page, 'ldn.room_list=unknown']:
+            with self.subTest(earlier=earlier):
+                text = block(5, [earlier, page], name='ssbu.ui')
+                self.assertIsNone(sg.latest(text, 'ssbu.ui'))
+        # A duplicated wire ordinal/fragment can hide the first value before
+        # even reconstructing the key=value lines used for the CRC.
+        for parts, prefix in [(None, 'state.0 '), ({0: 16}, 'state.0.part=1/'), ({0: 16}, 'state.0 ')]:
+            with self.subTest(prefix=prefix, parts=parts):
+                lines = block(5, [page], name='ssbu.ui', parts=parts).splitlines()
+                extra = (lines[1] if 'part' in prefix else '[Bridge] state.0 ldn.room_list=unknown frame=10 wall=20')
+                lines.insert(1, extra)
+                self.assertIsNone(sg.latest('\n'.join(lines), 'ssbu.ui'))
+
 
 class GateTests(unittest.TestCase):
     base = sg.latest(block(5, MENU), 'tr.menu')

@@ -26,6 +26,13 @@ END = re.compile(r'\[Bridge\] state end name=(\S+) rev=(\d+) crc=([0-9a-f]{8})')
 BOUNDARY = re.compile(r'\[Bridge\] hello |\[Adapter\] (bridge connected|reconnect|connection idle)')
 
 
+class _BareUnknown(str):
+    """String-compatible for existing predicates; only the bare token has this identity."""
+
+
+BARE_UNKNOWN = _BareUnknown('unknown')
+
+
 def unquote(value):
     """A quoted string value (`"…"` with \\" \\\\ \\n escapes), or the value as sent."""
     if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
@@ -38,7 +45,7 @@ def unquote(value):
                 out.append(s[i])
                 i += 1
         return ''.join(out)
-    return value
+    return BARE_UNKNOWN if value == 'unknown' else value
 
 
 def blocks(text, provider, *, with_clock=False):
@@ -65,8 +72,16 @@ def blocks(text, provider, *, with_clock=False):
         m = LINE.search(line)
         if m:
             n = int(m[1])
+            if n >= cur['count'] or n in cur['lines'] or (not m[2] and n in cur['parts']):
+                cur = None
+                continue
             if m[2]:
-                cur['parts'].setdefault(n, {})[int(m[2])] = (int(m[3]), m[4])
+                part, total = int(m[2]), int(m[3])
+                parts = cur['parts'].setdefault(n, {})
+                if not 1 <= part <= total or part in parts:
+                    cur = None
+                    continue
+                parts[part] = (total, m[4])
             else:
                 cur['lines'][n] = m[4]
             continue
@@ -77,19 +92,23 @@ def blocks(text, provider, *, with_clock=False):
                 continue  # torn: the end belongs to another block
             for n, parts in block['parts'].items():
                 total = next(iter(parts.values()))[0]
-                if sorted(parts) != list(range(1, total + 1)) or any(t != total for t, _ in parts.values()):
+                if len(parts) != total or any(t != total for t, _ in parts.values()):
                     break
                 block['lines'][n] = ''.join(parts[k][1] for k in range(1, total + 1))
             else:
-                payload = [block['lines'].get(n) for n in range(block['count'])]
-                if None in payload or len(block['lines']) != block['count']:
+                if len(block['lines']) != block['count']:
                     continue
+                payload = [block['lines'][n] for n in range(block['count'])]
                 if f'{zlib.crc32(chr(10).join(payload).encode()):08x}' != m[3]:
                     continue
                 values = {}
                 for item in payload:
-                    key, _, value = item.partition('=')
+                    key, sep, value = item.partition('=')
+                    if not sep or not key or key in values:
+                        break  # A complete CRC is not evidence for two values of the same fact.
                     values[key] = unquote(value)
+                if len(values) != len(payload):
+                    continue
                 parsed = {'name': block['name'], 'schema': block['schema'], 'rev': block['rev'], 'boot': block['boot'],
                           'filtered': block['filtered'], 'values': values}
                 if 'wall' in block:

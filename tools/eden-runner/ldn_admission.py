@@ -80,10 +80,12 @@ def _cursor(values):
     return int(index), int(rows), int(generation)
 
 
-def _focus_target(io, guest, key, name, deadline):
+def _focus_target(io, guest, key, name, deadline, *, selection=None, inspect_list=None):
     boot = guest["boot"]
     values = _block(guest, boot)
     index, rows, generation = _cursor(values)
+    if inspect_list:
+        inspect_list(values)
     while values.get("ldn.room.key") != key:
         _require(rows is None or index < rows, "owned peer key is absent from the ready native Rooms List")
         _require(io.now() < deadline, "timed out selecting the owned peer")
@@ -101,6 +103,8 @@ def _focus_target(io, guest, key, name, deadline):
                 io.delay()
                 continue
             next_index, next_rows, next_generation = _cursor(found)
+            if inspect_list:
+                inspect_list(found)
             _require(rows is None or (next_rows, next_generation) == (rows, generation),
                      "native Rooms List size or scan generation changed during focus")
             if next_index == index:
@@ -112,7 +116,7 @@ def _focus_target(io, guest, key, name, deadline):
             break
         else:
             raise RuntimeError("Local Wireless Join: timed out verifying the next native row")
-    return guest, values, _selection(values, key, name)
+    return guest, values, (selection or _selection)(values, key, name)
 
 
 def _selection(values, key, name):
