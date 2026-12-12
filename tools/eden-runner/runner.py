@@ -1763,7 +1763,7 @@ class Runner:
         if not self.pace['first_row_done'] and time.time() - self.pace['started'] > self.pace_seconds:
             raise StopRun(f'pace: no row finished {self.pace_seconds // 60} minutes after the run started')
 
-    def call(self, on, method, params=None, job_cap=15, running_ok=False):
+    def call(self, on, method, params=None, job_cap=15, running_ok=False, *, secret_value=False):
         """One control call. An accepted job is followed to completion within job_cap seconds. With running_ok, a
         job still running at the cap is fine: a ui click that opens a modal dialog (Host Room, a confirm box) stays
         running until that dialog is handled, by design (CLIControl.md); the next gate checks the outcome."""
@@ -1772,11 +1772,19 @@ class Runner:
             self.check_stop()  # cleanup and bookkeeping calls still go through after a STOP
         if not self._gate_valid():
             raise closed_loop.DispatchRejected(f'{method} on {on}: request was abandoned')
-        reply = self.clients[on].request(method, params or {})
+        try:
+            reply = self.clients[on].request(method, params or {})
+        except Exception:
+            if secret_value:
+                raise RuntimeError(f'{method} on {on}: password entry transport failed') from None
+            raise
         if not self._gate_valid():
             raise closed_loop.DispatchRejected(f'{method} on {on}: request was abandoned')
-        self.log({'on': on, 'method': method, 'params': params, 'ok': reply.get('ok')})
+        self.log({'on': on, 'method': method, 'params': {'property': 'text'} if secret_value else params,
+                  'ok': reply.get('ok')})
         if not reply.get('ok'):
+            if secret_value:
+                raise RuntimeError(f'{method} on {on}: password entry rejected')
             raise RuntimeError(f'{method} on {on}: {reply}')
         value = reply.get('result')
         if isinstance(value, dict) and value.get('accepted') and value.get('job'):
@@ -1791,6 +1799,8 @@ class Runner:
                 if state in ('done', 'completed', 'finished'):
                     break
                 if state in ('failed', 'error') or not job.get('ok'):
+                    if secret_value:
+                        raise RuntimeError(f'{method} job on {on}: password entry failed')
                     raise RuntimeError(f'{method} job on {on}: {job}')
                 if time.monotonic() > until:
                     if running_ok and state == 'running':
@@ -1798,7 +1808,7 @@ class Runner:
                         break
                     raise RuntimeError(f'{method} job on {on} still {state} after {job_cap} s')
                 time.sleep(.1)
-        return value
+        return None if secret_value else value
 
     def _candidate_shot(self, on, name, gate):
         target = self.instances[on].get('screenshot_target')

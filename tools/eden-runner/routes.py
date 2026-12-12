@@ -1336,7 +1336,28 @@ def _frontend_dialog_value(ctx, tree, anchor_name, field_name):
     return _frontend_text(fields[0]) if fields is not None and len(fields) == 1 else None
 
 
-def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip='127.0.0.1', members=1, cap=30):
+def _room_password(ctx, ref, anchor):
+    if ref is None:
+        return
+    # This route may consume only its own ephemeral credential, never an arbitrary environment key.
+    if ref != 'EDEN_ROOM_PASSWORD' or not os.environ.get(ref):
+        raise RuntimeError('frontend_room: room password reference is missing or invalid')
+    fields = _frontend_dialog_fields(ctx, ctx.call('ui.tree', {}), anchor, 'password')
+    if not fields or len(fields) != 1:
+        raise RuntimeError('frontend_room: password widget is missing or ambiguous')
+    target = fields[0]['id']
+    # Host is masked by default; Direct Connect on release 5 is not. Confirm before sending text.
+    ctx.runner.call(ctx.on, 'ui.set', {'target': target, 'property': 'echoMode', 'value': 2})
+    masked = ctx.call('ui.tree', {'target': target}) or []
+    if not any(n.get('id') == target and n.get('properties', {}).get('echoMode', {}).get('value') == 2
+               for n in masked):
+        raise RuntimeError('frontend_room: could not confirm masked password entry')
+    ctx.runner.call(ctx.on, 'ui.set', {'target': target, 'property': 'text', 'value': os.environ[ref]},
+                    secret_value=True)
+
+
+def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip='127.0.0.1', members=1, cap=30,
+                  password_ref=None):
     game_running = bool((ctx.call('status') or {}).get('running'))
     if role not in ('host', 'join'):
         raise RuntimeError(f'frontend_room: unknown role {role!r}')
@@ -1446,6 +1467,8 @@ def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip
     verified_saved_port = saved_join_port() if role == 'join' and requested_port is None else None
 
     def reuse(connected, dismissed):
+        if password_ref is not None:
+            raise RuntimeError('frontend_room: an existing connection cannot verify a new password')
         widget, title, count = connected
         if expected_name is None:
             raise RuntimeError(f'frontend_room: this Eden is already connected to "{title}", but no room_name was '
@@ -1496,6 +1519,8 @@ def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip
             raise RuntimeError(f'frontend_room: UDP port {requested_port} is already in use on this host by '
                                f'{_udp_holder_text(holder)}; pass another port or omit it')
     if warning:
+        if password_ref is not None:
+            raise RuntimeError('frontend_room: an existing confirmation cannot verify a new password')
         anchor = 'username' if role == 'host' else 'nickname'
         actual_port = _frontend_dialog_value(ctx, tree, anchor, 'port')
         try:
@@ -1587,6 +1612,7 @@ def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip
             port_marked_edited = False
         ctx.runner.ui(ctx.on, {'ui': 'set', 'target': {'class': 'QComboBox', 'name': 'host_type'},
                                'property': 'currentIndex', 'value': 1})
+        _room_password(ctx, password_ref, 'username')
         ctx.runner.ui(ctx.on, {'ui': 'click', 'target': {'class': 'QPushButton', 'name': 'host'}})
         evidence['frontend_leave'] = _frontend_host_wait(
             ctx, {'class': 'QPushButton', 'name': 'disconnect', 'text': '^Leave Room$'}, cap, port,
@@ -1600,6 +1626,7 @@ def frontend_room(ctx, role='host', port=None, nickname=None, room_name=None, ip
         for name, value in (('nickname', nickname), ('ip', ip), ('port', str(port))):
             ctx.runner.ui(ctx.on, {'ui': 'set', 'target': {'class': 'QLineEdit', 'name': name},
                                    'property': 'text', 'value': value})
+        _room_password(ctx, password_ref, 'nickname')
         ctx.runner.ui(ctx.on, {'ui': 'click', 'target': {'class': 'QPushButton', 'name': 'connect'}})
     wait = _frontend_host_wait if role == 'host' and port is not None else _frontend_wait
     wait_args = (port, members) if wait is _frontend_host_wait else (members,)

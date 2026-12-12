@@ -386,6 +386,12 @@ plugin log's name: a Switch instance has `diag_log` and `bridge_log` on one file
 
 ## Online pairs (`routes_online`)
 
+For a private frontend room, pass `password_ref: EDEN_ROOM_PASSWORD` to `frontend_room`
+and supply that run's disposable value in the runner process environment. Both Host and
+Direct Connect set a masked field before submitting. Omit the argument for ordinary rooms.
+Never put the value in rows, shell arguments, captures or receipts. A reused connection
+does not prove password admission: start from the disconnected frontend.
+
 These checks are taken from the runs that passed: runtime-calibration-4 (LAN, 2026-11-15) and
 eden-ldn-coexistence runtime-12/13 (Local Wireless). They have not been booted again as blocks.
 

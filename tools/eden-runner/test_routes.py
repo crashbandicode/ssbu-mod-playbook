@@ -1316,6 +1316,35 @@ class FrontendRoomTests(unittest.TestCase):
         self.assertEqual(json.loads((self.out / 'frontend-room.json').read_text()),
                          {'port': 24872, 'port_verified': True, 'room_name': 'TR24872', 'instance': 'a'})
 
+    def test_room_password_requires_confirmed_mask_on_both_dialogs(self):
+        import secrets
+        secret = secrets.token_urlsafe(16)
+        with mock.patch.dict(routes.os.environ, EDEN_ROOM_PASSWORD=secret):
+            for anchor in ('username', 'nickname'):
+                field = {'class': 'QLineEdit', 'name': 'password', 'id': 'p', 'window': 'w',
+                         'properties': {'echoMode': {'value': 0}}}
+                self.nodes = [dict(field, id='a', name=anchor), field]
+                self.runner.call = mock.Mock()
+                with self.assertRaisesRegex(RuntimeError, 'masked'):
+                    routes._room_password(self.ctx, 'EDEN_ROOM_PASSWORD', anchor)
+                self.assertEqual(self.runner.call.call_count, 1)
+                field['properties']['echoMode']['value'] = 2
+                routes._room_password(self.ctx, 'EDEN_ROOM_PASSWORD', anchor)
+                self.assertTrue(self.runner.call.call_args.kwargs.get('secret_value'))
+                self.assertTrue(self.runner.call.call_args.args[2]['value'] == secret)
+
+    def test_password_transport_failure_does_not_disclose_request_or_reply(self):
+        import secrets
+        secret = secrets.token_urlsafe(16)
+        client = mock.Mock()
+        r = types.SimpleNamespace(check_stop=lambda: None, _gate_valid=lambda: True,
+                                  clients={'a': client}, log=mock.Mock())
+        for response in ({'ok': False, 'error': secret}, ValueError(secret)):
+            client.request.side_effect = [response]
+            with self.assertRaises(RuntimeError) as caught:
+                runner.Runner.call(r, 'a', 'ui.set', {'value': secret}, secret_value=True)
+            self.assertFalse(secret in str(caught.exception) or secret in str(r.log.call_args_list))
+
     def test_frontend_host_and_join_pin_marker_and_record_membership(self):
         self.ctx.instance['profile'] = str(self.run / 'profile-a')
         existing = {'b': {'role': 'join', 'utc': 'earlier'}}
