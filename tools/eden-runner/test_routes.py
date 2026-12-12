@@ -1322,13 +1322,13 @@ class FrontendRoomTests(unittest.TestCase):
         with mock.patch.dict(routes.os.environ, EDEN_ROOM_PASSWORD=secret):
             for anchor in ('username', 'nickname'):
                 field = {'class': 'QLineEdit', 'name': 'password', 'id': 'p', 'window': 'w',
-                         'properties': {'echoMode': {'value': 0}}}
+                         'properties': {'echoMode': {'value': 'Normal'}}}
                 self.nodes = [dict(field, id='a', name=anchor), field]
                 self.runner.call = mock.Mock()
                 with self.assertRaisesRegex(RuntimeError, 'masked'):
                     routes._room_password(self.ctx, 'EDEN_ROOM_PASSWORD', anchor)
                 self.assertEqual(self.runner.call.call_count, 1)
-                field['properties']['echoMode']['value'] = 2
+                field['properties']['echoMode']['value'] = 'Password'
                 routes._room_password(self.ctx, 'EDEN_ROOM_PASSWORD', anchor)
                 self.assertTrue(self.runner.call.call_args.kwargs.get('secret_value'))
                 self.assertTrue(self.runner.call.call_args.args[2]['value'] == secret)

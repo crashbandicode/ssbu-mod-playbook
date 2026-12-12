@@ -1349,7 +1349,7 @@ def _room_password(ctx, ref, anchor):
     # Host is masked by default; Direct Connect on release 5 is not. Confirm before sending text.
     ctx.runner.call(ctx.on, 'ui.set', {'target': target, 'property': 'echoMode', 'value': 2})
     masked = ctx.call('ui.tree', {'target': target}) or []
-    if not any(n.get('id') == target and n.get('properties', {}).get('echoMode', {}).get('value') == 2
+    if not any(n.get('id') == target and n.get('properties', {}).get('echoMode', {}).get('value') in ('Password', 2)
                for n in masked):
         raise RuntimeError('frontend_room: could not confirm masked password entry')
     ctx.runner.call(ctx.on, 'ui.set', {'target': target, 'property': 'text', 'value': os.environ[ref]},
