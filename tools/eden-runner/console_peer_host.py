@@ -75,6 +75,7 @@ class Host:
             raise ValueError("peer run, owner or seat differs from the nominated claim")
         self.seat, = (s for s in config["instances"] if local_host is None or s['key'] == local_host)
         self.key = self.seat["key"]
+        self.same_run = local_host is not None
         self.expected = expected
         self.ledger_identity = expected.get("ledger_authority")
         if self.ledger_identity is not None:
@@ -156,16 +157,7 @@ class Host:
         if not profile.resolve().is_relative_to(self.run / "work") or profile.resolve() != profile:
             raise ValueError("peer profile is outside its private work tree")
         folder = profile / "user/sdmc/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
-        actual = {p.name: digest(p) for p in folder.glob("*.nro")}
-        if (actual != read(self.run / "rows/card-pins.json")["plugins"]
-                or actual["libtraining_rooms.nro"] != self.expected["plugin_sha256"]
-                or actual["libssbu_hw_bridge.nro"] != self.expected["bridge_sha256"]):
-            raise ValueError("peer's actual installed plugin set differs")
-        self.modules = {}
-        for name in ("libtraining_rooms.nro", "libssbu_hw_bridge.nro"):
-            with (folder / name).open("rb") as plugin_file:
-                plugin_file.seek(0x40)
-                self.modules[name] = plugin_file.read(32).hex()
+        self.modules = self.installed_modules(folder)
         captures = [read(path) for path in (self.run / "out").glob("bridge-run*/capture.json")]
         capture, = [c for c in captures if c["instance"] == self.key and c["transport"] == "file"]
         log = Path(capture["bridge_log"])
@@ -179,6 +171,34 @@ class Host:
         self.ctx = runner.StepContext(self.tool, self.key)
         self.frames = still_fresh.FrameSource(log)
         self.reader = routes.BridgePickerIO(self.ctx)
+
+    def installed_modules(self, folder):
+        required = {'libtraining_rooms.nro', 'libssbu_hw_bridge.nro'}
+        if self.same_run:
+            staged = self.config['staged_plugins'][self.key]
+            pins = {p['name']: p['sha256'] for p in staged}
+            if len(staged) != len(pins):
+                raise ValueError('ambiguous staged plugin list')
+            if 'libssbu_eden_connect.nro' in pins:
+                required.add('libssbu_eden_connect.nro')
+        else:
+            pins = read(self.run / 'rows/card-pins.json')['plugins']
+        actual, modules = {}, {}
+        for path in folder.glob('*.nro'):
+            with path.open('rb') as f:
+                actual[path.name] = hashlib.file_digest(f, 'sha256').hexdigest()
+                if path.name in required:
+                    f.seek(0x40)
+                    build_id = f.read(32)
+                    if len(build_id) != 32 or not any(build_id):
+                        raise ValueError('missing installed module build ID: ' + path.name)
+                    modules[path.name] = build_id.hex()
+        if (actual != pins or actual.get('libtraining_rooms.nro') != self.expected['plugin_sha256']
+                or actual.get('libssbu_hw_bridge.nro') != self.expected['bridge_sha256']):
+            raise ValueError("peer's actual installed plugin set differs")
+        if len(set(modules.values())) != len(modules):
+            raise ValueError('ambiguous installed module build ID')
+        return modules
 
     def identity(self, boot):
         self.claim()

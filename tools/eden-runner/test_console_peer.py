@@ -155,6 +155,49 @@ class LedgerTransportTests(unittest.TestCase):
 
 
 class PeerTests(unittest.TestCase):
+    def test_same_run_staged_inventory_and_guest_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = ['libtraining_rooms.nro', 'libssbu_hw_bridge.nro', 'libssbu_eden_connect.nro']
+            images = {name: bytes(64) + hashlib.sha256(name.encode()).digest() for name in names}
+            pins = [{'name': n, 'sha256': hashlib.sha256(images[n]).hexdigest()} for n in names]
+            peer = object.__new__(Host)
+            peer.same_run = True
+            peer.expected = dict(plugin_sha256=pins[0]['sha256'], bridge_sha256=pins[1]['sha256'])
+            peer.config = {'staged_plugins': {'a': pins[:2], 'b': pins[:2]}}
+            for seat in ('a', 'b'):
+                peer.key = seat
+                folder = root / seat
+                folder.mkdir()
+                for name in names[:2]:
+                    (folder / name).write_bytes(images[name])
+                self.assertEqual(set(peer.installed_modules(folder)), set(names[:2]))
+            # Same two seats, but the lifecycle now stages the guest candidate on A.
+            peer.config['staged_plugins']['a'] = pins
+            peer.key = 'a'
+            with self.assertRaisesRegex(ValueError, 'installed plugin set differs'):
+                peer.installed_modules(root / 'a')  # matches B exactly, but not its own list
+            candidate = root / 'a' / names[2]
+            candidate.write_bytes(images[names[2]] + b'wrong build')
+            with self.assertRaisesRegex(ValueError, 'installed plugin set differs'):
+                peer.installed_modules(root / 'a')
+            candidate.write_bytes(images[names[2]])
+            peer.modules = peer.installed_modules(root / 'a')
+            peer.key = 'b'
+            self.assertEqual(set(peer.installed_modules(root / 'b')), set(names[:2]))
+            peer.key = 'a'
+            peer.claim = Mock(); peer.reader = Mock(); peer.reader.read.return_value.block = {'boot': 'current'}
+            peer.ctx = Mock(instance={'control_log': str(root / 'control.jsonl')})
+            (root / 'run.json').write_text(json.dumps({'owned_pids': [{}]}))
+            mounted = [{'build_id': images[n][64:].hex()} for n in names]
+            peer.expected.update(owner='test', label='qa', source_commit='c'*40, executable_sha256='f'*64)
+            with patch('console_peer_host.live_pid', return_value=True):
+                peer.ctx.call.return_value = {'modules': mounted[:2]}
+                with self.assertRaisesRegex(RuntimeError, 'runtime module differs'):
+                    peer.identity('current')
+                peer.ctx.call.return_value = {'modules': mounted}
+                self.assertEqual(peer.identity('current')['boot'], 'current')
+
     def test_same_run_binding_and_live_identity(self):
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder).resolve(); entries = {}
