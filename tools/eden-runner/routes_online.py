@@ -109,8 +109,12 @@ def ldn_join(ctx, host="peer", guest="sw", cap=25, guest_fighter=None, native_fi
 def _ldn_join(ctx, host, guest, cap, guest_fighter, manual_guest_pick=False):
     import ldn_admission
 
+    local_verify = None
     if (not callable(getattr(getattr(ctx, 'runner', None), 'verify_ldn_peer', None))
-            or host == guest):
+            and {host, guest} == {'a', 'b'} and ctx.on == guest):
+        from console_peer_host import Host
+        local_verify = Host.same_run_verifier(ctx, host, guest)
+    elif not callable(getattr(getattr(ctx, 'runner', None), 'verify_ldn_peer', None)) or host == guest:
         raise RuntimeError("Local Wireless Join is disabled without a separate verified owned peer")
     if type(cap) not in (int, float) or not 1 <= cap <= 60:
         raise ValueError("Local Wireless Join cap must be 1 to 60 seconds")
@@ -119,6 +123,8 @@ def _ldn_join(ctx, host, guest, cap, guest_fighter, manual_guest_pick=False):
     if type(manual_guest_pick) is not bool or (manual_guest_pick and guest_fighter is not None):
         raise ValueError("Hand-driven guest pick requires explicit opt-in and no automatic fighter")
     io = ldn_admission.BridgeJoin(ctx, host, guest)
+    if local_verify is not None:
+        io.owned = local_verify
     if manual_guest_pick:
         io.enable_manual_pick()
     ready_guest = None

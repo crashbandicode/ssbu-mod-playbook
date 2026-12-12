@@ -39,13 +39,41 @@ def live_pid(process):
 
 
 class Host:
-    def __init__(self, run, expected):
+    @classmethod
+    def same_run_verifier(cls, ctx, host, guest):
+        tool = ctx.runner
+        run = Path(tool.out).parent.resolve(strict=True)
+        seats = {host, guest}
+        if (ctx.on != guest or seats != {'a', 'b'} or set(tool.instances) != seats
+                or Path(tool.out) != run/'out' or tool.manifest_path != run/'rows/rows.json'):
+            raise ValueError('Join needs the other owned seat of this pair')
+        config = read(run/'config.json')
+        entries = read(run/'state/instances.json')
+        if (config.get('pair_authorized') is not True or config['state_dir'] != str(run/'state')
+                or {s['key'] for s in config['instances']} != seats or set(entries) != seats):
+            raise ValueError('pair lifecycle differs')
+        for key in seats:
+            for field, path in [('socket', run/'state'/f'run-{key}'/'control.sock'),
+                                ('control_log', run/'state'/f'run-{key}'/'control.jsonl'),
+                                ('profile', run/'work/profiles'/f'profile-{key}')]:
+                if path.resolve(strict=True) != path or entries[key][field] != str(path) or tool.instances[key][field] != str(path):
+                    raise ValueError('pair seat binding differs: ' + field)
+        seat, = (s for s in config['instances'] if s['key'] == host)
+        target = read(tool.manifest_path)['target']
+        peer = cls(run, dict(label=run.name, owner=config['owner'], executable_sha256=seat['app']['sha256'],
+                             source_commit=target['plugin']['commit'], plugin_sha256=target['plugin']['nro_sha256'],
+                             bridge_sha256=target['bridge_sha256'], screenshot_target='screen'), local_host=host)
+        peer.claim()
+        peer.bind_live()
+        return peer.identity
+
+    def __init__(self, run, expected, *, local_host=None):
         self.run = run.resolve(strict=True)
         self.config = config = read(run / "config.json")
         if (self.run != run or run.name != expected["label"] or config["label"] != run.name
-                or config["owner"] != expected["owner"] or len(config["instances"]) != 1):
+                or config["owner"] != expected["owner"] or len(config["instances"]) != (1 if local_host is None else 2)):
             raise ValueError("peer run, owner or seat differs from the nominated claim")
-        self.seat, = config["instances"]
+        self.seat, = (s for s in config["instances"] if local_host is None or s['key'] == local_host)
         self.key = self.seat["key"]
         self.expected = expected
         self.ledger_identity = expected.get("ledger_authority")
@@ -118,6 +146,10 @@ class Host:
         self.claim()
         if eden_test.cmd_run(self.run, rows=",".join(self.expected["boot_rows"])):
             raise RuntimeError("peer pretitle or Main row failed")
+        self.bind_live()
+        return self.identity(self.reader.read("ssbu.ui", 5).block["boot"])
+
+    def bind_live(self):
         instances = read(self.run / "state/instances.json")
         entry = instances[self.key]
         profile = Path(entry["profile"])
@@ -147,7 +179,6 @@ class Host:
         self.ctx = runner.StepContext(self.tool, self.key)
         self.frames = still_fresh.FrameSource(log)
         self.reader = routes.BridgePickerIO(self.ctx)
-        return self.identity(self.reader.read("ssbu.ui", 5).block["boot"])
 
     def identity(self, boot):
         self.claim()

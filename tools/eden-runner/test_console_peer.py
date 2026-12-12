@@ -155,6 +155,41 @@ class LedgerTransportTests(unittest.TestCase):
 
 
 class PeerTests(unittest.TestCase):
+    def test_same_run_binding_and_live_identity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder).resolve(); entries = {}
+            for key in ('a', 'b'):
+                state = run/'state'/f'run-{key}'; state.mkdir(parents=True)
+                profile = run/'work/profiles'/f'profile-{key}'; profile.mkdir(parents=True)
+                entries[key] = dict(socket=str(state/'control.sock'), control_log=str(state/'control.jsonl'), profile=str(profile))
+                for field in ('socket', 'control_log'): Path(entries[key][field]).touch()
+            app = run/'app'; app.write_bytes(b'eden')
+            seats = [dict(key=k, app=dict(path=str(app), sha256=hashlib.sha256(b'eden').hexdigest())) for k in entries]
+            config = dict(instances=seats, state_dir=str(run/'state'), label=run.name, owner='test', pair_authorized=True)
+            target = dict(plugin=dict(commit='c'*40, nro_sha256='a'*64), bridge_sha256='b'*64)
+            (run/'rows').mkdir(); manifest = run/'rows/rows.json'; manifest.write_text(json.dumps(dict(target=target)))
+            (run/'config.json').write_text(json.dumps(config)); (run/'state/instances.json').write_text(json.dumps(entries))
+            ctx = Mock(on='a', runner=Mock(out=run/'out', manifest_path=manifest, instances=entries))
+            with patch('console_peer_host.runner.up_check', return_value={'errors': []}), patch.object(Host, 'bind_live'), \
+                 patch('console_peer_host.eden_test._open_claims', return_value=['lifecycle=test']):
+                life = run/'state/lifecycle.json'; life.write_text(json.dumps(dict(token='test', phase='up', owner='test', claimed=True)))
+                verify = Host.same_run_verifier(ctx, 'b', 'a'); peer = verify.__self__
+                peer.reader = Mock(); peer.reader.read.return_value.block = {'boot': 'current'}
+                peer.ctx = Mock(instance=entries['b']); peer.modules = {'bridge':'id'}
+                peer.ctx.call.return_value = {'modules':[{'build_id':'id'}]}
+                (run/'state/run-b/run.json').write_text(json.dumps(dict(owned_pids=[{}])))
+                with patch('console_peer_host.live_pid', return_value=True) as pid:
+                    self.assertEqual(verify('current')['owner'], 'test')
+                    with self.assertRaisesRegex(RuntimeError, 'boot changed'): verify('old')
+                    pid.return_value = False
+                    with self.assertRaisesRegex(RuntimeError, 'process'): verify('current')
+                    peer.modules['bridge'] = 'other'
+                    with self.assertRaisesRegex(RuntimeError, 'module'): verify('current')
+                life.write_text('{}')
+                with self.assertRaisesRegex(RuntimeError, 'claim'): verify('current')
+                entries['b']['socket'] = entries['a']['socket']
+                with self.assertRaisesRegex(ValueError, 'binding'): Host.same_run_verifier(ctx, 'b', 'a')
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
