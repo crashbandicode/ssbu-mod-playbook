@@ -58,6 +58,8 @@ here installs only what it can show is safe:
 - **Hook placement:** hook after a function's prologue instead of at its
   entry, which leaves the entry free for plugins that replace it
   (ssbu-tile-cursor `docs/HOOKS.md`).
+- Give every exported hook symbol the plugin's prefix. TrainingRooms and Eden Connect
+  both exported `frame`, which sent Quickplay into the wrong callback and crashed the game.
 - **Call before hook:** prefer calling a game function to hooking it.
 
 **Before you choose a site, check the card.** The plugins on the card are
